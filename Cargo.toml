@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["carpet-core", "carpet-cli", "carpet-android"]
+members = ["astrolabe-core", "astrolabe-cli", "astrolabe-android"]
 
 [profile.release]
 opt-level = 3

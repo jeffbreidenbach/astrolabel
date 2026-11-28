@@ -1,4 +1,4 @@
-package dev.carpet.app
+package dev.astrolabe.app
 
 import android.Manifest
 import android.annotation.SuppressLint
@@ -43,7 +43,7 @@ import kotlin.math.roundToInt
 
 class MainActivity : ComponentActivity() {
 
-    /* Positions are decoded and shown in carpet cells. */
+    /* Positions are decoded and shown in chart cells. */
 
     /** Shown in the diagnostics row so it's obvious which build is on the phone. */
     private val versionLine: String by lazy {
@@ -61,7 +61,7 @@ class MainActivity : ComponentActivity() {
     private val outSide = 176
     private val searchCrops = intArrayOf(176, 440, 1080)
 
-    /** The code needs 13 cells along each carpet axis; at an arbitrary angle
+    /** The code needs 13 cells along each chart axis; at an arbitrary angle
      *  that means ~19 cells across the square. */
     private val minCells = 19.0
 
@@ -87,14 +87,14 @@ class MainActivity : ComponentActivity() {
     private val stats = ModeStats()
 
 
-    // Tracking (analysis thread): the last accepted fix and the carpet
+    // Tracking (analysis thread): the last accepted fix and the chart
     // velocity (cells/frame) of the point under the frame centre.
-    private var track: CarpetFix? = null
+    private var track: Fix? = null
     private var trackVel = 0.0 to 0.0
     private var trackMisses = 0
 
     // UI-thread state.
-    private var lastLock: CarpetFix? = null
+    private var lastLock: Fix? = null
     private var lastLockAt = 0L
     private var lastLockCrop = 0
     private var lastSearchTextAt = 0L
@@ -115,7 +115,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         previewView = PreviewView(this).apply { scaleType = PreviewView.ScaleType.FILL_CENTER }
         reticle = Reticle(this)
-        hud = Hud(this).apply { searching("Point at a carpet", HELP, versionLine) }
+        hud = Hud(this).apply { searching("Point at a chart", HELP, versionLine) }
         val root = FrameLayout(this).apply {
             addView(previewView)
             addView(reticle)
@@ -228,7 +228,7 @@ class MainActivity : ComponentActivity() {
                 val fPx = focalPerSensorWidth * sw * zoom
                 val (code, fix) = try {
                     // pitchMm = 1: the pose's distances come out in cells (only tilt is shown).
-                    CarpetDecoder.decode(image, crop = crop, outSide = outSide, fPx = fPx, pitchMm = 1.0, prior = predictPrior())
+                    AstrolabeDecoder.decode(image, crop = crop, outSide = outSide, fPx = fPx, pitchMm = 1.0, prior = predictPrior())
                 } finally {
                     image.close()
                 }
@@ -260,7 +260,7 @@ class MainActivity : ComponentActivity() {
     private fun predictPrior(): DoubleArray? {
         val t = track ?: return null
         val (vx, vy) = trackVel
-        // The carpet point under the centre moves by v: H' = H · T(−v).
+        // The chart point under the centre moves by v: H' = H · T(−v).
         val h = t.h
         return doubleArrayOf(
             h[0], h[1], h[2] - h[0] * vx - h[1] * vy,
@@ -269,7 +269,7 @@ class MainActivity : ComponentActivity() {
         )
     }
 
-    private fun updateTrack(fix: CarpetFix?) {
+    private fun updateTrack(fix: Fix?) {
         if (fix != null && fix.accepted) {
             track?.let { trackVel = (fix.x - it.x) to (fix.y - it.y) }
             track = fix
@@ -280,7 +280,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun onFrame(code: Int, fix: CarpetFix?, ms: Double, crop: Int, frame: Frame, zoom: Float) {
+    private fun onFrame(code: Int, fix: Fix?, ms: Double, crop: Int, frame: Frame, zoom: Float) {
         val now = SystemClock.elapsedRealtime()
         msAvg = if (msAvg == 0.0) ms else 0.9 * msAvg + 0.1 * ms
         if (fix != null && fix.accepted) {
@@ -315,16 +315,16 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun searchHint(code: Int, fix: CarpetFix?, crop: Int): String = when {
+    private fun searchHint(code: Int, fix: Fix?, crop: Int): String = when {
         fix != null && crop / fix.cellPx < minCells -> "Move back or zoom out — too few dots in view"
         fix != null && fix.cellPx < 3.5 -> "Move closer or zoom in — dots too small"
         fix != null -> "Dot grid found — hold steady"
-        code == CarpetDecoder.TOO_FEW_CELLS -> "Move back or zoom out — too few dots in view"
-        code == CarpetDecoder.NO_LATTICE -> "No dot grid seen — tap to focus or zoom in"
-        else -> "Point at a carpet"
+        code == AstrolabeDecoder.TOO_FEW_CELLS -> "Move back or zoom out — too few dots in view"
+        code == AstrolabeDecoder.NO_LATTICE -> "No dot grid seen — tap to focus or zoom in"
+        else -> "Point at a chart"
     }
 
-    private fun detailLine(fix: CarpetFix): String {
+    private fun detailLine(fix: Fix): String {
         val parts = ArrayList<String>()
         parts.add(String.format(Locale.US, "%.1f px/cell", fix.cellPx))
         fix.pose?.let { parts.add(String.format(Locale.US, "tilt %.0f°", it.tiltDeg)) }
@@ -338,7 +338,7 @@ class MainActivity : ComponentActivity() {
     }
 
     /** Analysis-frame geometry: sensor-oriented size and the rotation that makes it upright. */
-    /** Logs (tag CarpetStats) every 60 frames: lock rate and median confidence of full and tracked decodes. */
+    /** Logs (tag AstrolabeStats) every 60 frames: lock rate and median confidence of full and tracked decodes. */
     class ModeStats {
         private var mode = ""
         private var frames = 0
@@ -348,7 +348,7 @@ class MainActivity : ComponentActivity() {
         private val iso = ArrayList<Int>()
         private val exp = ArrayList<Long>()
 
-        fun add(m: String, code: Int, fix: CarpetFix?, expNs: Long, isoNow: Int) {
+        fun add(m: String, code: Int, fix: Fix?, expNs: Long, isoNow: Int) {
             if (m != mode) { flush(); mode = m }
             frames++
             iso.add(isoNow); exp.add(expNs)
@@ -365,7 +365,7 @@ class MainActivity : ComponentActivity() {
 
         private fun flush() {
             if (frames > 0) {
-                android.util.Log.d("CarpetStats", String.format(Locale.US,
+                android.util.Log.d("AstrolabeStats", String.format(Locale.US,
                     "%s  frames %d  locked %.0f%%  conf full %s (n=%d)  tracked %s (n=%d)  exp %s ns  iso %s",
                     mode, frames, 100.0 * locks / frames,
                     med(full.map { Math.round(it * 10) / 10.0 }), full.size,
@@ -396,10 +396,10 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * Crosshair at the decoded point and, while locked, the carpet's x (red)
+     * Crosshair at the decoded point and, while locked, the chart's x (red)
      * and y (blue) axes drawn through the decoded homography, out to ±r cells
      * (r = half the decode window), with arrowheads on the + ends. A thin
-     * outline shows the carpet square |x|,|y| ≤ r: under tilt it becomes a
+     * outline shows the chart square |x|,|y| ≤ r: under tilt it becomes a
      * trapezoid, and the two arrows take different lengths on screen.
      */
     private class Reticle(ctx: android.content.Context) : View(ctx) {
@@ -420,10 +420,10 @@ class MainActivity : ComponentActivity() {
         private val square = stroke(Color.argb(220, 255, 255, 255), 3f)
         private val squareShadow = stroke(shadow, 7f)
         private var frame: Frame? = null
-        private var fix: CarpetFix? = null
+        private var fix: Fix? = null
         private var crop = 0
 
-        fun update(f: Frame, lock: CarpetFix?, cropPx: Int) {
+        fun update(f: Frame, lock: Fix?, cropPx: Int) {
             if (lock !== fix || f != frame || cropPx != crop) {
                 frame = f; fix = lock; crop = cropPx
                 invalidate()
@@ -445,7 +445,7 @@ class MainActivity : ComponentActivity() {
             val r = if (crop > 0 && fx.cellPx > 0) crop / (2.0 * fx.cellPx) else 8.0
             val (ox, oy) = fx.x to fx.y
 
-            // Carpet square, traced through the homography (straight lines stay straight).
+            // Chart square, traced through the homography (straight lines stay straight).
             val corners = listOf(view(ox - r, oy - r), view(ox + r, oy - r), view(ox + r, oy + r), view(ox - r, oy + r))
             val quad = android.graphics.Path().apply {
                 moveTo(corners[0].first, corners[0].second)

@@ -5,7 +5,7 @@ android/local.properties
 android/app/build
 android/app/src/main/jniLibs
 
-# Generated carpets and phone captures; keep only the colour-chart source.
+# Generated charts and phone captures; keep only the colour test card.
 /screen/*
 !/screen/screen-input.png
 # Third-party test image (download separately).

@@ -1,13 +1,13 @@
-package dev.carpet.app
+package dev.astrolabe.app
 
 import androidx.camera.core.ImageProxy
 
 /** Result of decoding one camera frame. */
-data class CarpetFix(
+data class Fix(
     /** Global cell coordinates of the frame centre (cell centres are integers). */
     val x: Double,
     val y: Double,
-    /** Direction of the carpet's +x axis in the analysed frame, radians. */
+    /** Direction of the chart's +x axis in the analysed frame, radians. */
     val angle: Double,
     /** Cell pitch in analysed-frame pixels. */
     val cellPx: Double,
@@ -15,21 +15,21 @@ data class CarpetFix(
     val confidence: Double,
     val cells: Int,
     val accepted: Boolean,
-    /** Homography carpet cells → frame pixels (row-major; sensor orientation). */
+    /** Homography chart cells → frame pixels (row-major; sensor orientation). */
     val h: DoubleArray,
     /** Camera pose, or null without a focal length. Angles are in the sensor frame. */
-    val pose: CarpetPose?,
+    val pose: Pose?,
     /** Decoded by tracking from the prior (true) or by the full search. */
     val tracked: Boolean,
 ) {
-    /** Maps carpet coordinates (cells) to frame pixels. */
+    /** Maps chart coordinates (cells) to frame pixels. */
     fun toFrame(x: Double, y: Double): Pair<Double, Double> {
         val w = h[6] * x + h[7] * y + h[8]
         return (h[0] * x + h[1] * y + h[2]) / w to (h[3] * x + h[4] * y + h[5]) / w
     }
 }
 
-data class CarpetPose(
+data class Pose(
     val distanceMm: Double,
     val heightMm: Double,
     val tiltDeg: Double,
@@ -38,7 +38,7 @@ data class CarpetPose(
     val rollDeg: Double,
 )
 
-object CarpetDecoder {
+object AstrolabeDecoder {
     const val OK = 0
     const val LOW_CONFIDENCE = 1
     const val NO_LATTICE = 2
@@ -46,7 +46,7 @@ object CarpetDecoder {
     const val BAD_INPUT = 4
 
     init {
-        System.loadLibrary("carpet_android")
+        System.loadLibrary("astrolabe_android")
     }
 
     /**
@@ -66,13 +66,13 @@ object CarpetDecoder {
     /**
      * Decodes the centre [crop]×[crop] frame pixels, shrunk to at most
      * [outSide]×[outSide] first. Returns the status code and the fix (accepted
-     * or not); [CarpetFix.cellPx] is in frame pixels.
+     * or not); [Fix.cellPx] is in frame pixels.
      */
     fun decode(
         image: ImageProxy, crop: Int, outSide: Int = 176, blueWeight: Double = 1.0,
         fPx: Double = 0.0, pitchMm: Double = 0.0,
         prior: DoubleArray? = null, radius: Int = 12,
-    ): Pair<Int, CarpetFix?> {
+    ): Pair<Int, Fix?> {
         val y = image.planes[0]
         val u = image.planes[1]
         val out = DoubleArray(21)
@@ -83,8 +83,8 @@ object CarpetDecoder {
             crop, outSide, blueWeight, fPx, pitchMm, prior ?: DoubleArray(0), radius, out,
         )
         val fix = if (status == OK || status == LOW_CONFIDENCE) {
-            val pose = if (out[15].isNaN()) null else CarpetPose(out[15], out[16], out[17], out[18], out[19])
-            CarpetFix(out[0], out[1], out[2], out[3], out[4], out[5].toInt(), status == OK, out.copyOfRange(6, 15), pose, out[20] == 1.0)
+            val pose = if (out[15].isNaN()) null else Pose(out[15], out[16], out[17], out[18], out[19])
+            Fix(out[0], out[1], out[2], out[3], out[4], out[5].toInt(), status == OK, out.copyOfRange(6, 15), pose, out[20] == 1.0)
         } else null
         return status to fix
     }

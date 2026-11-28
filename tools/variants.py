@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Side-by-side comparison of carpet layouts, for judging print appearance.
+"""Side-by-side comparison of chart layouts, for judging print appearance.
 
-Renders the same picture (the colour chart) with
+Renders the same picture (the colour test card) with
 different code layouts, using the same displaced-dot screen as the Rust
 encoder (exact per-cell coverage, pixels inked in order of distance from the
 displaced dot centre, cell-level Floyd-Steinberg, 8 % floor):
@@ -15,9 +15,9 @@ displaced dot centre, cell-level Floyd-Steinberg, 8 % floor):
 each at 0 deg and with the whole cell grid rotated 45 deg.
 
 Outputs (in out/variants/):
-  <variant>-<angle>deg.png  the colour chart at 3840x2160, 8 px cells: view
+  <variant>-<angle>deg.png  the colour test card at 3840x2160, 8 px cells: view
                             full-screen at 1:1 to compare with
-                            screen/carpet-preview.png
+                            screen/chart-preview.png
   compare.png               the same 960x540 region of each, at 1:1
   metrics.txt               visible-texture RMS on flat grey
 
@@ -30,7 +30,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 
 DPI = 600
-CELL = 8            # screen pixels per cell, as in screen/carpet-preview.png
+CELL = 8            # screen pixels per cell, as in screen/chart-preview.png
 SHIFT = 0.18        # dot displacement, fraction of a cell
 FLOOR = 0.08
 GCR = 0.7
@@ -38,7 +38,7 @@ PATCH_MM = (88.0, 62.0)
 OUT = "out/variants"
 
 
-def load_codes(path="carpet-core/src/default_codes.txt"):
+def load_codes(path="astrolabe-core/src/default_codes.txt"):
     c = {}
     for line in open(path):
         if line.startswith("#") or not line.strip():
@@ -195,7 +195,7 @@ def pdf(patches, labels, path, page=(612.0, 792.0)):
         xobj.append(f"/Im{n} {{}} 0 R")
         content.append(f"q {wpt:.4f} 0 0 {hpt:.4f} {xp:.4f} {yp:.4f} cm /Im{n} Do Q")
         content.append(f"BT /F1 9 Tf {xp:.2f} {yp + hpt + 4:.2f} Td ({label}) Tj ET")
-    content.append("BT /F1 8 Tf 36 30 Td (Carpet layout comparison - print at Actual size, colour management off. "
+    content.append("BT /F1 8 Tf 36 30 Td (Chart layout comparison - print at Actual size, colour management off. "
                    "600 dpi, 6 px cells = 100 lpi.) Tj ET")
     stream = "\n".join(content).encode()
     out = bytearray(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")
@@ -243,13 +243,13 @@ def texture_metrics(planes):
 
 
 def main():
-    """Renders the colour chart (screen/screen-input.png, one pixel per cell)
+    """Renders the colour test card (screen/screen-input.png, one pixel per cell)
     at the laptop's native 3840x2160 with 8 px cells, once per variant, so each
-    can be viewed full-screen at 1:1 like screen/carpet-preview.png."""
+    can be viewed full-screen at 1:1 like screen/chart-preview.png."""
     os.makedirs(OUT, exist_ok=True)
     W, H = 3840, 2160
-    chart = Image.open("screen/screen-input.png").convert("RGB").resize((W, H), Image.BILINEAR)
-    src = np.asarray(chart, dtype=np.float64) / 255
+    card = Image.open("screen/screen-input.png").convert("RGB").resize((W, H), Image.BILINEAR)
+    src = np.asarray(card, dtype=np.float64) / 255
     variants = [("current", 0), ("mask32", 0), ("random", 0), ("current", 45), ("mask32", 45), ("random", 45)]
     names = {"current": "current (8x8 mask)", "mask32": "32x32 mask", "random": "random bits (2-D code look)"}
     crops, lines = [], []

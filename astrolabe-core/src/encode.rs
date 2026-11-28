@@ -117,8 +117,8 @@ fn apply_floor(t: [f32; 4], floor: f32, floor_ink: usize) -> [f32; 4] {
     t
 }
 
-/// Renders the carpet. `origin` is the global address of the tone image's
-/// top-left cell; pages of one carpet use different origins.
+/// Renders the chart. `origin` is the global address of the tone image's
+/// top-left cell; separate charts use different origins.
 pub fn encode(tones: &ToneImage, origin: (i64, i64), codes: &CodeSet, screen: &Screen) -> Separations {
     let p = &screen.params;
     let n = p.cell_px;

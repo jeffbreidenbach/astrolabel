@@ -4,16 +4,16 @@ plugins {
 }
 
 android {
-    namespace = "dev.carpet.app"
+    namespace = "dev.astrolabe.app"
     compileSdk = 36
     ndkVersion = "30.0.16248370"
 
     defaultConfig {
-        applicationId = "dev.carpet.app"
+        applicationId = "dev.astrolabe.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 15
-        versionName = "0.15"
+        versionCode = 17
+        versionName = "0.17"
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
         }
@@ -33,7 +33,7 @@ android {
     }
 }
 
-// Builds the Rust decoder (../carpet-android) into src/main/jniLibs.
+// Builds the Rust decoder (../astrolabe-android) into src/main/jniLibs.
 // Needs: rustup targets for Android, `cargo install cargo-ndk`, and the NDK
 // (ANDROID_NDK_HOME, or installed through the SDK manager).
 val cargoNdk by tasks.registering(Exec::class) {
@@ -49,7 +49,7 @@ val cargoNdk by tasks.registering(Exec::class) {
         cargo, "ndk",
         "-t", "arm64-v8a", "-t", "armeabi-v7a", "-t", "x86_64",
         "-o", project.file("src/main/jniLibs").absolutePath,
-        "build", "--release", "-p", "carpet-android",
+        "build", "--release", "-p", "astrolabe-android",
     )
 }
 tasks.named("preBuild") { dependsOn(cargoNdk) }

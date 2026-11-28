@@ -1,5 +1,5 @@
 [package]
-name = "carpet-core"
+name = "astrolabe-core"
 version = "0.1.0"
 edition = "2021"
 

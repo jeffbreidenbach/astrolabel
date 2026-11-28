@@ -1,18 +1,18 @@
-//! `carpet` — command-line encoder / decoder / benchmark for displaced-dot
-//! address carpets.
+//! `astrolabe` — command-line encoder / decoder / benchmark for
+//! self-locating halftone charts.
 
-use carpet_core::codes::{CodeSet, Rng};
-use carpet_core::decode::{decode, DecodeError, DecodeParams, Image};
-use carpet_core::encode::{encode, rgb_to_cmyk, Screen, ScreenParams, ToneImage, CHANNELS};
-use carpet_core::sim::{render_print, shoot, synthetic_tone, CameraModel, PrintModel};
+use astrolabe_core::codes::{CodeSet, Rng};
+use astrolabe_core::decode::{decode, DecodeError, DecodeParams, Image};
+use astrolabe_core::encode::{encode, rgb_to_cmyk, Screen, ScreenParams, ToneImage, CHANNELS};
+use astrolabe_core::sim::{render_print, shoot, synthetic_tone, CameraModel, PrintModel};
 use std::collections::HashMap;
 use std::process::ExitCode;
 
 const USAGE: &str = "\
-carpet — displaced-dot address carpets
+astrolabe — self-locating halftone charts
 
 USAGE
-  carpet encode <input-image> <out-prefix> [options]
+  astrolabe encode <input-image> <out-prefix> [options]
       --width-mm <mm>       printed width (default: one input pixel per cell)
       --dpi <n>             device resolution (default 1200)
       --cell <px>           cell size in device pixels (default 8 → 150 lpi at 1200 dpi)
@@ -28,19 +28,19 @@ USAGE
            render as solid black and never re-screen),
            <out-prefix>-preview.png (simulated print) and <out-prefix>.txt (metadata)
 
-  carpet decode <photo> [--codes <file>] [--pitch-mm <mm>] [--min-confidence <z>]
+  astrolabe decode <photo> [--codes <file>] [--pitch-mm <mm>] [--min-confidence <z>]
 
-  carpet simulate <out.png> [--x <cell>] [--y <cell>] [--size <px>] [--ppc <px/cell>]
+  astrolabe simulate <out.png> [--x <cell>] [--y <cell>] [--size <px>] [--ppc <px/cell>]
                   [--angle <deg>] [--blur <px>] [--noise <n>] [--tilt <t>]
                   [--tilt-deg <deg>] [--tilt-dir <deg>] [--fov <deg>]
 
-  carpet bench [--trials <n>] [--codes <file>] [--tilt]
+  astrolabe bench [--trials <n>] [--codes <file>] [--tilt]
       --tilt   instead, sweep physical camera tilt (pinhole, 10 deg field of view)
-               along a carpet axis and a diagonal, with a failure breakdown
+               along a chart axis and a diagonal, with a failure breakdown
       --track  instead, simulate frame sequences moving at 0-12 cells/frame and
                compare tracked decoding (with full-decode fallback) to full decoding
 
-  carpet codes <k> <d> <len1> <len2> [--seed <n>]   (lengths must be coprime)
+  astrolabe codes <k> <d> <len1> <len2> [--seed <n>]   (lengths must be coprime)
 ";
 
 fn main() -> ExitCode {
@@ -239,7 +239,7 @@ fn cmd_decode(pos: &[String], o: &Opts) -> Result<(), String> {
             );
             if let Some(pitch) = o.get("pitch-mm") {
                 let pitch: f64 = pitch.parse().map_err(|_| "bad --pitch-mm")?;
-                println!("x {:.2} mm  y {:.2} mm  (from the carpet's global origin)", (f.x + 0.5) * pitch, (f.y + 0.5) * pitch);
+                println!("x {:.2} mm  y {:.2} mm  (from the chart's global origin)", (f.x + 0.5) * pitch, (f.y + 0.5) * pitch);
             }
             Ok(())
         }
@@ -366,7 +366,7 @@ fn cmd_bench(o: &Opts) -> Result<(), String> {
 /// Physical tilt sweep. Columns: correct / wrong accepted / rejected with a
 /// lattice found / no lattice; and how well the pose recovers the tilt.
 fn cmd_bench_tilt(o: &Opts) -> Result<(), String> {
-    use carpet_core::decode::{mat3_mul, pose_from_homography};
+    use astrolabe_core::decode::{mat3_mul, pose_from_homography};
     let trials: usize = opt(o, "trials", 100)?;
     let codes = load_codes(o)?;
     let screen = Screen::new(ScreenParams::default());
@@ -456,7 +456,7 @@ fn cmd_bench_tilt(o: &Opts) -> Result<(), String> {
 /// (with constant-velocity prediction); if tracking fails the full decoder
 /// runs. Every frame is also decoded in full, for comparison.
 fn cmd_bench_track(o: &Opts) -> Result<(), String> {
-    use carpet_core::decode::{decode_tracked, mat3_mul};
+    use astrolabe_core::decode::{decode_tracked, mat3_mul};
     let seqs: usize = opt(o, "trials", 20)?;
     let frames = 15;
     let radius: i64 = opt(o, "radius", 12)?;
@@ -474,7 +474,7 @@ fn cmd_bench_track(o: &Opts) -> Result<(), String> {
             let mut c = (rng.f64() * codes.period_x() as f64, rng.f64() * codes.period_y() as f64);
             let mut angle = rng.f64() * std::f64::consts::TAU;
             let mut heading = rng.f64() * std::f64::consts::TAU;
-            let mut last: Option<carpet_core::decode::Fix> = None;
+            let mut last: Option<astrolabe_core::decode::Fix> = None;
             let mut vel = (0.0, 0.0);
             for f in 0..frames {
                 if f > 0 {
@@ -490,7 +490,7 @@ fn cmd_bench_track(o: &Opts) -> Result<(), String> {
                 t_full.push(t.elapsed().as_secs_f64() * 1e3);
                 let mut got = None;
                 if let Some(prev) = &last {
-                    // Constant velocity: the carpet point under the centre moves by vel.
+                    // Constant velocity: the chart point under the centre moves by vel.
                     let prior = mat3_mul(&prev.h, &[1.0, 0.0, -vel.0, 0.0, 1.0, -vel.1, 0.0, 0.0, 1.0]);
                     let t = std::time::Instant::now();
                     let r = decode_tracked(&img, &codes, &p, &prior, radius);
@@ -563,7 +563,7 @@ fn cmd_codes(pos: &[String], o: &Opts) -> Result<(), String> {
 /// The page is US Letter (or larger if the image doesn't fit), and the image
 /// sits on a whole number of device pixels so it lines up with the printer's
 /// grid when printed at actual size.
-fn pdf_page(sep: &carpet_core::encode::Separations, dpi: u32, mono: bool) -> Vec<u8> {
+fn pdf_page(sep: &astrolabe_core::encode::Separations, dpi: u32, mono: bool) -> Vec<u8> {
     use std::io::Write;
     let (w, h) = (sep.width, sep.height);
     let row_bits = if mono { w } else { 4 * w };

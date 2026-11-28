@@ -30,7 +30,7 @@ pub struct CameraModel {
     /// for a pinhole camera; 0 disables it.
     pub tilt_deg: f64,
     /// Direction of the tilt's foreshortening, measured on the page from the
-    /// carpet's +x axis (degrees): 0 squashes along x, 45 along a diagonal.
+    /// chart's +x axis (degrees): 0 squashes along x, 45 along a diagonal.
     pub tilt_dir_deg: f64,
     /// Horizontal field of view of the frame (degrees). The decode window of
     /// a phone covers roughly 7-15 degrees.
@@ -125,7 +125,7 @@ pub struct Shot {
     pub y: f64,
 }
 
-/// Renders the carpet around global cell position `center`, "prints" it and
+/// Renders the chart around global cell position `center`, "prints" it and
 /// photographs it.
 pub fn shoot(
     codes: &CodeSet,

@@ -1,9 +1,9 @@
-//! JNI bridge: Android camera frames (YUV_420_888) → carpet position.
+//! JNI bridge: Android camera frames (YUV_420_888) → chart position.
 //!
-//! Kotlin side: `dev.carpet.app.CarpetDecoder.nativeDecode(...)`.
+//! Kotlin side: `dev.astrolabe.app.AstrolabeDecoder.nativeDecode(...)`.
 
-use carpet_core::codes::CodeSet;
-use carpet_core::decode::{decode, decode_tracked, mat3_mul, pose_from_homography, DecodeError, DecodeParams, Image};
+use astrolabe_core::codes::CodeSet;
+use astrolabe_core::decode::{decode, decode_tracked, mat3_mul, pose_from_homography, DecodeError, DecodeParams, Image};
 use jni::objects::{JByteBuffer, JClass, JDoubleArray};
 use jni::sys::{jdouble, jint};
 use jni::JNIEnv;
@@ -31,19 +31,19 @@ pub const OUT_LEN: usize = 21;
 /// `out` (length ≥ OUT_LEN) is filled for OK and LOW_CONFIDENCE with:
 /// * 0..6: x, y (global cells at the crop centre), angle (radians), cell pitch
 ///   in frame pixels, confidence, number of cells used;
-/// * 6..15: homography from carpet cells to *frame* pixels (row-major, frame
+/// * 6..15: homography from chart cells to *frame* pixels (row-major, frame
 ///   in sensor orientation, pixel centres at integers);
 /// * 15..20: pose — distance mm, height mm, tilt °, tilt direction °, roll °
 ///   (angles in the sensor-oriented frame; NaN when unavailable);
 /// * 20: 1 if the frame was decoded by tracking, 0 if by the full search.
 ///
 /// `prior` (length 9, frame pixels, or length 0 for none) is a predicted
-/// homography carpet → frame pixels, normally the last fix moved by the
+/// homography chart → frame pixels, normally the last fix moved by the
 /// estimated velocity. With a prior the frame is first decoded by tracking
 /// within `radius` cells; if that fails the full decoder runs.
 #[no_mangle]
 #[allow(clippy::too_many_arguments)]
-pub extern "system" fn Java_dev_carpet_app_CarpetDecoder_nativeDecode<'l>(
+pub extern "system" fn Java_dev_astrolabe_app_AstrolabeDecoder_nativeDecode<'l>(
     env: JNIEnv<'l>,
     _class: JClass<'l>,
     width: jint,
@@ -103,7 +103,7 @@ pub extern "system" fn Java_dev_carpet_app_CarpetDecoder_nativeDecode<'l>(
         // Decoder pixel p (centre) sits at frame coordinate x0 + (p + 0.5)·scale − 0.5.
         let off = 0.5 * scale - 0.5;
         let to_frame = [scale, 0.0, x0 as f64 + off, 0.0, scale, y0 as f64 + off, 0.0, 0.0, 1.0];
-        let pack = |f: &carpet_core::decode::Fix| {
+        let pack = |f: &astrolabe_core::decode::Fix| {
             let hf = mat3_mul(&to_frame, &f.h);
             let mut o = [f64::NAN; OUT_LEN];
             o[..6].copy_from_slice(&[f.x, f.y, f.angle, f.cell_px * scale, f.confidence, f.cells as f64]);
@@ -130,7 +130,7 @@ pub extern "system" fn Java_dev_carpet_app_CarpetDecoder_nativeDecode<'l>(
         if !tracked {
             result = decode(&img, codes(), &params);
         }
-        let pack = |f: &carpet_core::decode::Fix| {
+        let pack = |f: &astrolabe_core::decode::Fix| {
             let mut o = pack(f);
             o[20] = if tracked { 1.0 } else { 0.0 };
             o

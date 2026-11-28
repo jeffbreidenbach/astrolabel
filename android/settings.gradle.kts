@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "CarpetReader"
+rootProject.name = "Astrolabe"
 include(":app")

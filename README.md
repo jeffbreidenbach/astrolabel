@@ -1,20 +1,24 @@
-# Displaced-dot address carpets
+# Astrolabe: a self-locating halftone
 
 A colour halftone screen that is also a 2-D position code. Every halftone
 dot carries two bits through **where** it sits in its cell; the picture's tone
 is carried by **how much** ink the dot has. A phone camera that sees a few
-millimetres of the print can tell exactly where on the carpet it is looking.
+millimetres of the print can tell exactly where on the page it is looking.
+
+Vocabulary: a printed pattern is a **chart**; positions on it are **chart
+coordinates**, in **cells**; one decoded reading is a **fix**. Every chart
+occupies its own region of a shared **address space**, set by its origin.
 
 ```
-carpet-core/     Rust library: code sequences, encoder, decoder, simulator (no dependencies)
-carpet-cli/      `carpet` command: encode images, decode photos, benchmark
-carpet-android/  JNI bridge (cdylib) used by the Android app
+astrolabe-core/     Rust library: code sequences, encoder, decoder, simulator (no dependencies)
+astrolabe-cli/      `astrolabe` command: encode images, decode photos, benchmark
+astrolabe-android/  JNI bridge (cdylib) used by the Android app
 android/         Kotlin + CameraX reader app
 ```
 
 ## 1. The cell
 
-The carpet is an ordinary clustered-dot screen at 0°, by default 8×8 device
+A chart is an ordinary clustered-dot screen at 0°, by default 8×8 device
 pixels per cell (150 lpi at 1200 dpi, pitch 0.169 mm).
 
 * **Tone**: a cell's coverage is exactly the requested fraction of its pixels.
@@ -85,7 +89,7 @@ alignment, written as contiguous dot products so it vectorises.
 
 Each page is printed with its own `--origin`, so every page and every spot on
 it has a unique address. Larger spaces cost a slightly bigger window
-(`carpet codes`):
+(`astrolabe codes`):
 
 | window k | achievable lengths | span per axis | at 150 lpi |
 |---|---|---|---|
@@ -95,7 +99,7 @@ it has a unique address. Larger spaces cost a slightly bigger window
 
 ### How small a region identifies a location
 
-* By construction, the code needs 13 consecutive cells along each carpet axis.
+* By construction, the code needs 13 consecutive cells along each chart axis.
 * At an arbitrary rotation, the camera must see a 13 × 13 square somewhere,
   which means a disc about 13√2 ≈ 19 cells (3.1 mm) across.
 * In simulation (see §4), a frame 16 cells across (2.7 mm) decodes 99% of
@@ -103,7 +107,7 @@ it has a unique address. Larger spaces cost a slightly bigger window
 * The decoder reports the position of the frame centre to within about
   0.15 cell (25 µm), plus rotation and scale.
 
-## 3. Decoder pipeline (`carpet-core/src/decode.rs`)
+## 3. Decoder pipeline (`astrolabe-core/src/decode.rs`)
 
 1. **Darkness image**: for RGB input, the sum of the three channels'
    absorption. On Android it's Y plus the blue channel recovered from Cb, so
@@ -133,7 +137,7 @@ it has a unique address. Larger spaces cost a slightly bigger window
 
 ## 4. Simulated performance
 
-`carpet bench` renders the carpet, models ink spread, then photographs it
+`astrolabe bench` renders a chart, models ink spread, then photographs it
 with rotation, perspective tilt, blur, noise and uneven lighting. A frame
 counts as correct when the position is within 0.5 cell. Results:
 
@@ -168,9 +172,9 @@ phone timing still needs measuring.
 
 ```bash
 cargo build --release
-./target/release/carpet encode photo.jpg out/page1 --width-mm 180 --origin 0,0
-./target/release/carpet decode snapshot.png --pitch-mm 0.16933
-./target/release/carpet bench --trials 100
+./target/release/astrolabe encode photo.jpg out/page1 --width-mm 180 --origin 0,0
+./target/release/astrolabe decode snapshot.png --pitch-mm 0.16933
+./target/release/astrolabe bench --trials 100
 ```
 
 `encode` writes three files:
@@ -201,7 +205,7 @@ nothing to change, provided the file reaches the engine unaltered:
    `--cell` or `--floor`.
 
 ```bash
-./target/release/carpet encode photo.png out/page --dpi 600 --cell 6 --width-mm 180 --origin 0,3000
+./target/release/astrolabe encode photo.png out/page --dpi 600 --cell 6 --width-mm 180 --origin 0,3000
 ```
 
 For a commercial press, hand over the TIFF and ask for a 1-bit
@@ -220,15 +224,15 @@ cd android && gradle assembleDebug       # runs cargo ndk first
 Gradle 8.14 needs a JDK 17–21. Android Studio's bundled JDK 25 is too new
 for it; select a JDK 21 under Settings → Build Tools → Gradle → Gradle JDK.
 
-The Gradle task `cargoNdk` builds `carpet-android` into
-`app/src/main/jniLibs`. `CarpetDecoder.decode(imageProxy)` returns the fix.
+The Gradle task `cargoNdk` builds `astrolabe-android` into
+`app/src/main/jniLibs`. `AstrolabeDecoder.decode(imageProxy)` returns the fix.
 
-Besides the position, each fix carries the full homography from carpet
+Besides the position, each fix carries the full homography from chart
 cells to frame pixels (`Fix::h`). Given the lens focal length (read from
 the camera's characteristics) and the printed pitch,
 `pose_from_homography` turns it into the camera pose: tilt angle, the
 direction in which the page recedes, and viewing distance. The app draws
-the carpet's own cell grid through the homography, so perspective is
+the chart's own cell grid through the homography, so perspective is
 visible on screen. Rotation and tilt directions are reported in screen
 orientation.
 

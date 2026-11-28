@@ -1,4 +1,4 @@
-package dev.carpet.app
+package dev.astrolabe.app
 
 import android.content.Context
 import android.graphics.Color
@@ -14,7 +14,7 @@ import android.widget.TextView
  * The readout panel at the bottom of the screen. Four rows, each one line
  * high, so the panel never changes size:
  *
- *   ● Locked                         carpet cells
+ *   ● Locked                         chart cells
  *   (1234.5, 678.9)                  ← the answer, large
  *   5.0 px/cell · tilt 12° · signal ▮▮▮▮▯
  *   1.0× · 9 ms tracking · 1/120 s ISO 130 · v0.14
@@ -73,7 +73,7 @@ class Hud(ctx: Context) : LinearLayout(ctx) {
 
     fun locked(position: String, details: String, diagnostics: String) {
         state("Locked", GREEN)
-        unit.text = "carpet cells"
+        unit.text = "chart cells"
         main.text = position
         detail.setTextColor(SOFT)
         detail.text = details
@@ -83,7 +83,7 @@ class Hud(ctx: Context) : LinearLayout(ctx) {
     fun searching(hint: String, help: String, diagnostics: String) {
         state("Searching", AMBER)
         unit.text = help
-        main.text = "No carpet locked"
+        main.text = "No fix"
         detail.setTextColor(AMBER)
         detail.text = hint
         diag.text = diagnostics

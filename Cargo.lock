@@ -9,6 +9,28 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
+name = "astrolabe-android"
+version = "0.1.0"
+dependencies = [
+ "astrolabe-core",
+ "jni",
+]
+
+[[package]]
+name = "astrolabe-cli"
+version = "0.1.0"
+dependencies = [
+ "astrolabe-core",
+ "flate2",
+ "image",
+ "tiff",
+]
+
+[[package]]
+name = "astrolabe-core"
+version = "0.1.0"
+
+[[package]]
 name = "autocfg"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -37,28 +59,6 @@ name = "bytes"
 version = "1.12.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
-
-[[package]]
-name = "carpet-android"
-version = "0.1.0"
-dependencies = [
- "carpet-core",
- "jni",
-]
-
-[[package]]
-name = "carpet-cli"
-version = "0.1.0"
-dependencies = [
- "carpet-core",
- "flate2",
- "image",
- "tiff",
-]
-
-[[package]]
-name = "carpet-core"
-version = "0.1.0"
 
 [[package]]
 name = "cesu8"

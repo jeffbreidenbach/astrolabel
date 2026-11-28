@@ -1,6 +1,6 @@
 //! Position sequences.
 //!
-//! The carpet uses four cyclic binary sequences:
+//! The chart uses four cyclic binary sequences:
 //!
 //! * `hx`, `hy` drive the h-bit (horizontal dot shift): `h(i,j) = hx[i] ^ hy[j]`
 //! * `vx`, `vy` drive the v-bit (vertical dot shift):   `v(i,j) = vx[i] ^ vy[j]`
@@ -213,7 +213,7 @@ pub struct CodeSet {
 }
 
 /// Mask side for new code sets. 32 hides the mask's own repeat better than 8
-/// (judged on screen renders of the colour chart).
+/// (judged on screen renders of the colour test card).
 pub const DEFAULT_MASK: usize = 32;
 
 /// Looks for an n×n mask such that no cyclic shift of it differs from it by
@@ -363,7 +363,7 @@ impl CodeSet {
     pub fn to_text(&self) -> String {
         let mut s = String::new();
         let bits = |v: &Vec<u8>| v.iter().map(|b| char::from(b'0' + b)).collect::<String>();
-        writeln!(s, "# carpet code set v1").unwrap();
+        writeln!(s, "# astrolabe code set v1").unwrap();
         writeln!(s, "k {}", self.k).unwrap();
         writeln!(s, "d {}", self.d).unwrap();
         for (n, v) in [("hx", &self.hx), ("hy", &self.hy), ("vx", &self.vx), ("vy", &self.vy)] {

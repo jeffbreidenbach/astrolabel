@@ -1,4 +1,4 @@
-//! Decoder: camera image → absolute carpet position.
+//! Decoder: camera image → absolute chart position.
 //!
 //! Pipeline
 //! 1. find the cell lattice from the two fundamental peaks of the spectrum;
@@ -145,7 +145,7 @@ pub struct DecodeParams {
     pub samples: usize,
     /// The strongest spectral peak must exceed the median local maximum by
     /// this factor to count as a dot grid. Noise and plain images give
-    /// 2.2–3.1; carpets give 6 (blurred, noisy, 3 px cells) to 100.
+    /// 2.2–3.1; charts give 6 (blurred, noisy, 3 px cells) to 100.
     pub min_peak_ratio: f64,
     /// Side of the window measured when tracking, in cells.
     pub track_cells: usize,
@@ -168,7 +168,7 @@ pub struct Fix {
     /// Global cell coordinates of the image centre (cell centres are integers).
     pub x: f64,
     pub y: f64,
-    /// Direction of the carpet's +x axis in the image, radians (image y down).
+    /// Direction of the chart's +x axis in the image, radians (image y down).
     pub angle: f64,
     /// Cell pitch in camera pixels.
     pub cell_px: f64,
@@ -178,7 +178,7 @@ pub struct Fix {
     pub strength: f64,
     /// Number of cells that contributed.
     pub cells: usize,
-    /// Homography from global carpet coordinates (cells) to image pixels,
+    /// Homography from global chart coordinates (cells) to image pixels,
     /// row-major: [x y w]ᵀ = H [X Y 1]ᵀ. Carries rotation, scale and
     /// perspective; see [`pose_from_homography`] for the 3-D camera pose.
     pub h: [f64; 9],
@@ -197,7 +197,7 @@ pub struct Pose {
     /// Image direction (degrees, x right, y down) in which the page recedes,
     /// i.e. towards which the cells get smaller.
     pub tilt_dir_deg: f64,
-    /// Rotation of the carpet's +x axis in the image at the principal point (degrees).
+    /// Rotation of the chart's +x axis in the image at the principal point (degrees).
     pub roll_deg: f64,
 }
 
@@ -475,7 +475,7 @@ fn find_lattice(img: &Image, p: &DecodeParams) -> Option<Lattice> {
         let k = v.len() / 2;
         if v.is_empty() { 0.0 } else { *v.select_nth_unstable_by(k, |a, b| a.partial_cmp(b).unwrap()).1 }
     };
-    if std::env::var("CARPET_DEBUG").is_ok() {
+    if std::env::var("ASTROLABE_DEBUG").is_ok() {
         eprintln!("lattice peak / median local max = {:.1}", top / typical.max(1e-12));
     }
     if top < p.min_peak_ratio as f32 * typical {
@@ -928,7 +928,7 @@ fn align(s: &[f64], cols: usize, rows: usize, xs: &[u8], ys: &[u8]) -> (usize, u
 
 /// (i, j) = R_rot (m, n): the four proper rotations of the lattice axes.
 /// Decodes a frame using a prediction from a recent fix, which is much
-/// cheaper than [`decode`]: `prior` maps carpet coordinates (cells) to this
+/// cheaper than [`decode`]: `prior` maps chart coordinates (cells) to this
 /// image's pixels — typically the previous frame's homography, re-expressed
 /// in this image's coordinates. The rotation comes from the prior, and only
 /// addresses within `radius` cells of the predicted one are scored (mask
@@ -939,10 +939,10 @@ pub fn decode_tracked(img: &Image, codes: &CodeSet, p: &DecodeParams, prior: &[f
     if img.width < 32 || img.height < 32 {
         return Err(DecodeError::TooSmall);
     }
-    let dbg = std::env::var("CARPET_DEBUG").is_ok();
+    let dbg = std::env::var("ASTROLABE_DEBUG").is_ok();
     let t0 = std::time::Instant::now();
     let Observation { lat, g, mx, my, qc, .. } = {
-        // Seed: the prior with lattice indices re-based to the integer carpet
+        // Seed: the prior with lattice indices re-based to the integer chart
         // cell under the image centre, keeping the fit well conditioned.
         let c = Lattice::apply(&inv3(prior).ok_or(DecodeError::NoLattice)?, img.width as f64 / 2.0, img.height as f64 / 2.0);
         let (cx, cy) = (c[0].round(), c[1].round());
@@ -950,14 +950,14 @@ pub fn decode_tracked(img: &Image, codes: &CodeSet, p: &DecodeParams, prior: &[f
         observe(img, p, dbg, t0, Some((seed, p.track_cells as f64 / 2.0)))?
     };
     let pinv = inv3(prior).ok_or(DecodeError::NoLattice)?;
-    let carpet = |m: f64, n: f64| {
+    let chart = |m: f64, n: f64| {
         let px = lat.to_px(m, n);
         Lattice::apply(&pinv, px[0], px[1])
     };
-    // Which lattice direction is carpet +x / +y, according to the prior.
-    let c0 = carpet(qc[0], qc[1]);
-    let c1 = carpet(qc[0] + 1.0, qc[1]);
-    let c2 = carpet(qc[0], qc[1] + 1.0);
+    // Which lattice direction is chart +x / +y, according to the prior.
+    let c0 = chart(qc[0], qc[1]);
+    let c1 = chart(qc[0] + 1.0, qc[1]);
+    let c2 = chart(qc[0], qc[1] + 1.0);
     let (d1, d2) = ([c1[0] - c0[0], c1[1] - c0[1]], [c2[0] - c0[0], c2[1] - c0[1]]);
     let (mut rot, mut err) = (0, f64::INFINITY);
     for r in 0..4 {
@@ -1054,7 +1054,7 @@ pub fn decode_tracked(img: &Image, codes: &CodeSet, p: &DecodeParams, prior: &[f
     let edge = bx == 0 || by == 0 || bx == side as i64 - 1 || by == side as i64 - 1;
     let confidence = if edge { 0.0 } else { ((sh[best] - second(&sh)) / nh).min((sv[best] - second(&sv)) / nv) };
     let (ox, oy) = ((oxp + bx - radius) as f64, (oyp + by - radius) as f64);
-    let (angle, cell_px) = carpet_axis(&lat, rot, qc);
+    let (angle, cell_px) = chart_axis(&lat, rot, qc);
     if dbg {
         eprintln!("timing: tracked total {:?}", t0.elapsed());
     }
@@ -1066,7 +1066,7 @@ pub fn decode_tracked(img: &Image, codes: &CodeSet, p: &DecodeParams, prior: &[f
         confidence,
         strength,
         cells: used.len(),
-        h: carpet_homography(&lat, rot, ox, oy),
+        h: chart_homography(&lat, rot, ox, oy),
     };
     if fix.confidence < p.min_confidence || fix.strength < p.min_strength {
         return Err(DecodeError::LowConfidence(fix));
@@ -1227,10 +1227,10 @@ pub fn crt(r1: usize, l1: usize, r2: usize, l2: usize) -> usize {
     (0..l2).map(|k| r1 + k * l1).find(|x| x % l2 == r2).expect("lengths are coprime")
 }
 
-/// Homography carpet (X, Y) → pixels, for a lattice whose rotated indices
+/// Homography chart (X, Y) → pixels, for a lattice whose rotated indices
 /// (i, j) = rotate(rot, m, n) satisfy X = i + ox, Y = j + oy.
-fn carpet_homography(lat: &Lattice, rot: usize, ox: f64, oy: f64) -> [f64; 9] {
-    // Carpet (X, Y) → local (i, j) → lattice (m, n) → pixels.
+fn chart_homography(lat: &Lattice, rot: usize, ox: f64, oy: f64) -> [f64; 9] {
+    // Chart (X, Y) → local (i, j) → lattice (m, n) → pixels.
     let shift = [1.0, 0.0, -ox, 0.0, 1.0, -oy, 0.0, 0.0, 1.0];
     let unrot = match (4 - rot) % 4 {
         0 => [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
@@ -1241,8 +1241,8 @@ fn carpet_homography(lat: &Lattice, rot: usize, ox: f64, oy: f64) -> [f64; 9] {
     mul3(&lat.h, &mul3(&unrot, &shift))
 }
 
-/// Carpet +x axis at lattice point qc for rotation `rot`: (angle, cell px).
-fn carpet_axis(lat: &Lattice, rot: usize, qc: [f64; 2]) -> (f64, f64) {
+/// Chart +x axis at lattice point qc for rotation `rot`: (angle, cell px).
+fn chart_axis(lat: &Lattice, rot: usize, qc: [f64; 2]) -> (f64, f64) {
     let (a1, a2) = lat.axes_at(qc[0], qc[1]);
     let ei = match rot {
         0 => a1,
@@ -1285,7 +1285,7 @@ fn observe(img: &Image, p: &DecodeParams, dbg: bool, t0: std::time::Instant, see
     if dbg {
         eprintln!("timing: lattice {:?} refine {:?}", t1, t2 - t1);
     }
-    if std::env::var("CARPET_DEBUG").is_ok() {
+    if std::env::var("ASTROLABE_DEBUG").is_ok() {
         let len = |a: [f64; 2]| (a[0] * a[0] + a[1] * a[1]).sqrt();
         let (b1, b2) = lat0.axes_at(0.0, 0.0);
         let (c1, c2) = lat.axes_at(0.0, 0.0);
@@ -1319,7 +1319,7 @@ pub fn decode(img: &Image, codes: &CodeSet, p: &DecodeParams) -> Result<Fix, Dec
     if img.width < 32 || img.height < 32 {
         return Err(DecodeError::TooSmall);
     }
-    let dbg = std::env::var("CARPET_DEBUG").is_ok();
+    let dbg = std::env::var("ASTROLABE_DEBUG").is_ok();
     let t0 = std::time::Instant::now();
     let Observation { lat, g, mx, my, cells, qc } = observe(img, p, dbg, t0, None)?;
 
@@ -1477,7 +1477,7 @@ pub fn decode(img: &Image, codes: &CodeSet, p: &DecodeParams) -> Result<Fix, Dec
             2 => [-a1[0], -a1[1]],
             _ => [-a2[0], -a2[1]],
         };
-        let h = carpet_homography(&lat, rot, gi - imin as f64, gj - jmin as f64);
+        let h = chart_homography(&lat, rot, gi - imin as f64, gj - jmin as f64);
         let fix = Fix {
             h,
             x: gi + (ci - imin as f64),
