@@ -1,0 +1,240 @@
+# Displaced-dot address carpets
+
+A colour halftone screen that is also a 2-D position code. Every halftone
+dot carries two bits through **where** it sits in its cell; the picture's tone
+is carried by **how much** ink the dot has. A phone camera that sees a few
+millimetres of the print can tell exactly where on the carpet it is looking.
+
+```
+carpet-core/     Rust library: code sequences, encoder, decoder, simulator (no dependencies)
+carpet-cli/      `carpet` command: encode images, decode photos, benchmark
+carpet-android/  JNI bridge (cdylib) used by the Android app
+android/         Kotlin + CameraX reader app
+```
+
+## 1. The cell
+
+The carpet is an ordinary clustered-dot screen at 0°, by default 8×8 device
+pixels per cell (150 lpi at 1200 dpi, pitch 0.169 mm).
+
+* **Tone**: a cell's coverage is exactly the requested fraction of its pixels.
+  Pixels are inked in order of distance from the dot's centre, so the dot
+  grows as a round spot. Past 50 % the dot is clipped by the cell and the
+  leftover white collects in the far corners.
+* **Data**: the dot centre is displaced by ±δ (default 0.18 cell) along x and
+  along y. The sign of the x shift is the *h-bit* and the sign of the y shift
+  is the *v-bit*. Coverage doesn't depend on the shift, so the data doesn't
+  change the tone, and the ink centroid moves the same way at every tone from
+  8 % to 92 % (see the `encode` unit test).
+* **Colour, dot-on-dot**: C, M, Y and K share one grid and one fill order, and
+  each ink's dot in a cell is shifted the same way. Benefits:
+  * no moiré between the inks;
+  * every camera channel sees a shift in the same direction, so the decoder
+    adds up the R, G and B evidence;
+  * in shadows the white "holes" of all inks coincide, so paper shows through
+    exactly where the code needs it.
+* **Signal floor**: a cell with no ink, or a solid cell, can't carry a shift.
+  So no ink exceeds 92 %, and cells that would be blank get 8 % yellow.
+  Yellow on white is nearly invisible to the eye but shows strongly in a
+  camera's blue channel. Black-only prints (`--mono`) use 8 % black instead.
+* **Error diffusion**: per-cell coverage is quantised to whole pixels (65
+  levels for 8×8 cells). The rounding error is diffused to neighbouring cells
+  (Floyd–Steinberg, serpentine), so smooth gradients don't band.
+
+## 2. The position code
+
+Four cyclic binary sequences plus two 8×8 masks:
+
+```
+h(i, j) = hx[i] XOR hy[j] XOR mh[i mod 8][j mod 8]     (x-shift of the dot in column i, row j)
+v(i, j) = vx[i] XOR vy[j] XOR mv[i mod 8][j mod 8]     (y-shift)
+```
+
+* `len(hx) = 331` and `len(vx) = 330` are coprime, so the column index is
+  known modulo 331 · 330 = 109,230 (Chinese remainder theorem). The same holds
+  for rows with `hy` and `vy`.
+* Each sequence is searched so that every 13-bit window *and the complement of
+  every window* are pairwise at Hamming distance ≥ 2. The complement rule is
+  needed because a column-times-row code is only known up to a shared sign.
+* Column code XOR row code gives the decoder a lot of redundancy: one column
+  bit is repeated, with known signs, in every visible row.
+* Without the masks, that same structure makes neighbouring dots pair up the
+  same way along whole rows and columns, which prints as a visible plaid. The
+  8×8 pseudo-random masks break it up, so the print shows only fine random
+  jitter. Each mask is chosen so that no shifted copy of it differs from it
+  by a separable pattern.
+* The decoder finds the mask phase by trying all 64. Only the right phase
+  restores the column × row structure, which shows up as a dominant singular
+  value. A wrong rotation leaves no phase that does, so the same test also
+  picks the rotation. The decoded address, mod 8, must then match the phase
+  found, which rejects 63 of 64 accidental alignments.
+
+Once the mask is removed, the decoder searches over every (x, y) offset with
+a bilinear correlation. For each of the 331 × 331 offsets it computes
+Σ score · α[i] · β[j] per channel. This is an exact maximum-likelihood
+alignment, written as contiguous dot products so it vectorises.
+
+### Address space
+
+| | default (k = 13) |
+|---|---|
+| unique columns × rows | 109,230 × 109,230 ≈ 1.19 × 10¹⁰ cells (33.5 bits) |
+| span at 150 lpi (0.169 mm) | 18.5 m × 18.5 m ≈ 342 m² ≈ 5,700 US-letter pages |
+| span at 100 lpi (0.254 mm) | 27.7 m × 27.7 m ≈ 768 m² |
+| minimum code window | 13 × 13 cells = 2.2 mm square at 150 lpi |
+
+Each page is printed with its own `--origin`, so every page and every spot on
+it has a unique address. Larger spaces cost a slightly bigger window
+(`carpet codes`):
+
+| window k | achievable lengths | span per axis | at 150 lpi |
+|---|---|---|---|
+| 12 | ~190 / 189 | ~36,000 cells | 6.1 m |
+| 13 | 331 / 330 | 109,230 cells | 18.5 m |
+| 14 | ~580 / 579 | ~336,000 cells | 57 m |
+
+### How small a region identifies a location
+
+* By construction, the code needs 13 consecutive cells along each carpet axis.
+* At an arbitrary rotation, the camera must see a 13 × 13 square somewhere,
+  which means a disc about 13√2 ≈ 19 cells (3.1 mm) across.
+* In simulation (see §4), a frame 16 cells across (2.7 mm) decodes 99% of
+  the time and 25 cells (4.2 mm) decodes every time.
+* The decoder reports the position of the frame centre to within about
+  0.15 cell (25 µm), plus rotation and scale.
+
+## 3. Decoder pipeline (`carpet-core/src/decode.rs`)
+
+1. **Darkness image**: for RGB input, the sum of the three channels'
+   absorption. On Android it's Y plus the blue channel recovered from Cb, so
+   the yellow floor dots are visible.
+2. **Lattice from the spectrum**: Hann-windowed FFT, weighted by frequency to
+   whiten the picture content, then the strongest peak and its 90° partner.
+   The dot shifts put real energy at half-lattice frequencies, which can look
+   like a coarser lattice. Candidates are therefore checked by folding the
+   image onto them: a real lattice folds into one dot per cell, a false one
+   into two copies of the same dot.
+3. **Refinement**: the ink centroid of each cell is fitted with an affine map,
+   then a homography. The fit grows outward from the frame centre so that
+   errors at the edges never exceed half a cell. The data shifts average out,
+   so the fit lands on the true cell centres.
+4. **Per-cell measurement**: the first ink moment along each lattice axis. Blur
+   leaks darkness from neighbours in proportion to their tone difference. Bits
+   are independent of tone, so the leak coefficient is regressed out using the
+   frame itself.
+5. **Rotation and mask phase**: 4 rotations × 64 phases, scored by the
+   rank-1 energy fraction (power iteration).
+6. **Alignment**: maximum-likelihood search for the best rotation (and a close
+   runner-up), then the CRT, then the position of the frame centre.
+7. **Acceptance**: all of these must hold:
+   * per channel, the margin over the runner-up is at least 1.5σ;
+   * per channel, the best score is at least 6σ;
+   * the decoded address mod 8 equals the mask phase.
+
+## 4. Simulated performance
+
+`carpet bench` renders the carpet, models ink spread, then photographs it
+with rotation, perspective tilt, blur, noise and uneven lighting. A frame
+counts as correct when the position is within 0.5 cell. Results:
+
+| frame px | px/cell | blur σ px | noise | tilt | correct | wrong accepted | rejected | median ms |
+|---|---|---|---|---|---|---|---|---|
+| 128 | 5 | 0.8 | 4 | 0 | 100.0% | 0.0% | 0.0% | 54.8 |
+| 96 | 5 | 0.8 | 4 | 0 | 94.0% | 0.0% | 6.0% | 30.2 |
+| 80 | 5 | 0.8 | 4 | 0 | 99.0% | 0.0% | 1.0% | 23.6 |
+| 128 | 3 | 0.7 | 4 | 0 | 100.0% | 0.0% | 0.0% | 122.0 |
+| 128 | 8 | 1.5 | 4 | 0 | 100.0% | 0.0% | 0.0% | 40.0 |
+| 128 | 5 | 1.5 | 4 | 0 | 96.0% | 0.0% | 4.0% | 71.4 |
+| 128 | 5 | 0.8 | 12 | 0 | 100.0% | 0.0% | 0.0% | 64.5 |
+| 128 | 5 | 0.8 | 4 | 0.15 | 99.0% | 0.0% | 1.0% | 61.7 |
+| 256 | 5 | 1 | 6 | 0.2 | 97.0% | 0.0% | 3.0% | 215.7 |
+| 256 | 8 | 1.2 | 6 | 0.3 | 71.0% | 1.0% | 28.0% | 117.3 |
+
+Default thresholds, 100 trials per row, laptop under load (ms are inflated).
+The one wrong answer accepted happened at an extreme tilt (0.3 across the
+frame) and sat just above the thresholds (strength 6.8, confidence 1.76).
+Raising `min_confidence` to 2 would have rejected it.
+
+Rough guide for a phone: keep 3–8 px per cell and blur below about 0.25 cell.
+A 1920×1080 stream at 6–8 cm gives about 4–6 px per cell at 150 lpi. The app
+reads an adaptive centre square sized to hold about 35 cells (from the last
+measured cell size) and shrinks it to 176 px, so the decoder always sees about
+5 px per cell and costs the same at any zoom. Until it locks on, it cycles
+through 176, 440 and 1080 px squares, which together cover about 3.5–57 frame
+px per cell. A 176 px frame decodes in roughly 50–90 ms on one laptop core;
+phone timing still needs measuring.
+
+## 5. Usage
+
+```bash
+cargo build --release
+./target/release/carpet encode photo.jpg out/page1 --width-mm 180 --origin 0,0
+./target/release/carpet decode snapshot.png --pitch-mm 0.16933
+./target/release/carpet bench --trials 100
+```
+
+`encode` writes three files:
+* a CMYK TIFF whose samples are 0 or 255, tagged with the dpi;
+* a PDF holding the same pixels as a 1-bit DeviceCMYK image on a Letter
+  page (larger if needed), placed on whole device pixels. With `--mono` it is
+  instead a black 1-bit image mask, which printers draw like text and never
+  re-screen;
+* a simulated-print preview PNG.
+
+Ghostscript renders the PDF pixel-for-pixel identical to the TIFF.
+
+### Printing on a colour laser
+
+Every pixel is 0 % or 100 % of an ink, so the printer's own halftoning has
+nothing to change, provided the file reaches the engine unaltered:
+
+1. **Match the engine's resolution.** Most colour lasers are 600 dpi. Use
+   `--dpi 600 --cell 6`, which gives 100 lpi (0.254 mm cells). Lasers can't
+   hold isolated 1–2 px dots reliably, so 4 px cells at 600 dpi are risky.
+2. **Print at actual size** (100 %), never "fit to page".
+3. **Turn off colour management** in the driver ("colour matching: off",
+   "CMYK simulation: none", or similar). If the driver converts 100 % cyan
+   into a mix of inks, the mix gets re-screened and the dots break up.
+4. **Try `--mono` first.** A black image mask is the path least likely to be
+   altered.
+5. Photograph a patch with the app. If dots look ragged or merged, increase
+   `--cell` or `--floor`.
+
+```bash
+./target/release/carpet encode photo.png out/page --dpi 600 --cell 6 --width-mm 180 --origin 0,3000
+```
+
+For a commercial press, hand over the TIFF and ask for a 1-bit
+"copydot" / pre-screened pass-through.
+
+### Android
+
+```bash
+rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+cargo install cargo-ndk
+# install the NDK: Android Studio → SDK Manager → SDK Tools → NDK (Side by side)
+# open android/ in Android Studio (it creates the Gradle wrapper), or:
+cd android && gradle assembleDebug       # runs cargo ndk first
+```
+
+Gradle 8.14 needs a JDK 17–21. Android Studio's bundled JDK 25 is too new
+for it; select a JDK 21 under Settings → Build Tools → Gradle → Gradle JDK.
+
+The Gradle task `cargoNdk` builds `carpet-android` into
+`app/src/main/jniLibs`. `CarpetDecoder.decode(imageProxy)` returns the fix.
+
+Besides the position, each fix carries the full homography from carpet
+cells to frame pixels (`Fix::h`). Given the lens focal length (read from
+the camera's characteristics) and the printed pitch,
+`pose_from_homography` turns it into the camera pose: tilt angle, the
+direction in which the page recedes, and viewing distance. The app draws
+the carpet's own cell grid through the homography, so perspective is
+visible on screen. Rotation and tilt directions are reported in screen
+orientation.
+
+## 6. Notes
+
+* **Error diffusion**: used at the cell level (above). Pixel-level error
+  diffusion (FM screening) isn't used for the carrier. Its 21 µm dots are
+  below a phone camera's resolution at reading distance and unstable on
+  press, and the decoder relies on a periodic carrier to find the grid.

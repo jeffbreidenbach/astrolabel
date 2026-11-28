@@ -1,0 +1,637 @@
+//! `carpet` — command-line encoder / decoder / benchmark for displaced-dot
+//! address carpets.
+
+use carpet_core::codes::{CodeSet, Rng};
+use carpet_core::decode::{decode, DecodeError, DecodeParams, Image};
+use carpet_core::encode::{encode, rgb_to_cmyk, Screen, ScreenParams, ToneImage, CHANNELS};
+use carpet_core::sim::{render_print, shoot, synthetic_tone, CameraModel, PrintModel};
+use std::collections::HashMap;
+use std::process::ExitCode;
+
+const USAGE: &str = "\
+carpet — displaced-dot address carpets
+
+USAGE
+  carpet encode <input-image> <out-prefix> [options]
+      --width-mm <mm>       printed width (default: one input pixel per cell)
+      --dpi <n>             device resolution (default 1200)
+      --cell <px>           cell size in device pixels (default 8 → 150 lpi at 1200 dpi)
+      --shift <f>           dot displacement, fraction of a cell (default 0.18)
+      --floor <f>           minimum minority coverage (default 0.08)
+      --origin <x>,<y>      global address of the top-left cell (default 0,0)
+      --mono                black ink only (floor uses black instead of yellow)
+      --no-diffusion        disable cell-level error diffusion
+      --codes <file>        code set (default: built-in)
+    writes <out-prefix>.tif (1-bit-valued CMYK, tagged with the dpi),
+           <out-prefix>.pdf (the same pixels as a 1-bit image on a Letter page, or
+           larger if needed; with --mono a 1-bit image mask, which printers
+           render as solid black and never re-screen),
+           <out-prefix>-preview.png (simulated print) and <out-prefix>.txt (metadata)
+
+  carpet decode <photo> [--codes <file>] [--pitch-mm <mm>] [--min-confidence <z>]
+
+  carpet simulate <out.png> [--x <cell>] [--y <cell>] [--size <px>] [--ppc <px/cell>]
+                  [--angle <deg>] [--blur <px>] [--noise <n>] [--tilt <t>]
+                  [--tilt-deg <deg>] [--tilt-dir <deg>] [--fov <deg>]
+
+  carpet bench [--trials <n>] [--codes <file>] [--tilt]
+      --tilt   instead, sweep physical camera tilt (pinhole, 10 deg field of view)
+               along a carpet axis and a diagonal, with a failure breakdown
+      --track  instead, simulate frame sequences moving at 0-12 cells/frame and
+               compare tracked decoding (with full-decode fallback) to full decoding
+
+  carpet codes <k> <d> <len1> <len2> [--seed <n>]   (lengths must be coprime)
+";
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let Some(cmd) = args.first() else {
+        eprint!("{USAGE}");
+        return ExitCode::FAILURE;
+    };
+    let (pos, opts) = parse(&args[1..]);
+    let res = match cmd.as_str() {
+        "encode" => cmd_encode(&pos, &opts),
+        "decode" => cmd_decode(&pos, &opts),
+        "simulate" => cmd_simulate(&pos, &opts),
+        "bench" => cmd_bench(&opts),
+        "codes" => cmd_codes(&pos, &opts),
+        _ => Err(USAGE.to_string()),
+    };
+    match res {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("{e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+type Opts = HashMap<String, String>;
+
+fn parse(args: &[String]) -> (Vec<String>, Opts) {
+    let (mut pos, mut opts) = (Vec::new(), HashMap::new());
+    let mut i = 0;
+    while i < args.len() {
+        if let Some(name) = args[i].strip_prefix("--") {
+            // `--tilt` is a switch for `bench` but takes a number for `simulate`.
+            let numeric_next = args.get(i + 1).is_some_and(|v| v.parse::<f64>().is_ok());
+            let takes_value = match name {
+                "mono" | "no-diffusion" | "track" => false,
+                "tilt" => numeric_next,
+                _ => true,
+            };
+            if takes_value && i + 1 < args.len() {
+                opts.insert(name.to_string(), args[i + 1].clone());
+                i += 2;
+            } else {
+                opts.insert(name.to_string(), String::new());
+                i += 1;
+            }
+        } else {
+            pos.push(args[i].clone());
+            i += 1;
+        }
+    }
+    (pos, opts)
+}
+
+fn opt<T: std::str::FromStr>(o: &Opts, k: &str, default: T) -> Result<T, String> {
+    match o.get(k) {
+        None => Ok(default),
+        Some(v) => v.parse().map_err(|_| format!("bad value for --{k}: {v}")),
+    }
+}
+
+fn load_codes(o: &Opts) -> Result<CodeSet, String> {
+    match o.get("codes") {
+        None => Ok(CodeSet::builtin()),
+        Some(p) => CodeSet::from_text(&std::fs::read_to_string(p).map_err(|e| e.to_string())?),
+    }
+}
+
+fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
+    let [input, prefix] = pos else { return Err(USAGE.into()) };
+    let codes = load_codes(o)?;
+    let dpi: u32 = opt(o, "dpi", 1200)?;
+    let cell_px: usize = opt(o, "cell", 8)?;
+    let mono = o.contains_key("mono");
+    let params = ScreenParams {
+        cell_px,
+        shift: opt(o, "shift", 0.18)?,
+        floor: opt(o, "floor", 0.08)?,
+        error_diffusion: !o.contains_key("no-diffusion"),
+        floor_ink: if mono { 3 } else { 2 },
+    };
+    let origin = match o.get("origin") {
+        None => (0i64, 0i64),
+        Some(s) => {
+            let (a, b) = s.split_once(',').ok_or("--origin wants x,y")?;
+            (a.trim().parse().map_err(|_| "bad origin")?, b.trim().parse().map_err(|_| "bad origin")?)
+        }
+    };
+    let src = image::open(input).map_err(|e| format!("{input}: {e}"))?.to_rgb8();
+    let pitch_mm = cell_px as f64 / dpi as f64 * 25.4;
+    let cells_w = match o.get("width-mm") {
+        Some(_) => (opt::<f64>(o, "width-mm", 0.0)? / pitch_mm).round() as usize,
+        None => src.width() as usize,
+    };
+    let cells_h = ((cells_w as f64) * src.height() as f64 / src.width() as f64).round() as usize;
+    if cells_w == 0 || cells_h == 0 {
+        return Err("output would be empty".into());
+    }
+    // Box-filter the picture down (or up) to one tone per cell.
+    let (sw, sh) = (src.width() as f64, src.height() as f64);
+    let mut tones = Vec::with_capacity(cells_w * cells_h);
+    for j in 0..cells_h {
+        for i in 0..cells_w {
+            let (x0, x1) = (i as f64 * sw / cells_w as f64, (i + 1) as f64 * sw / cells_w as f64);
+            let (y0, y1) = (j as f64 * sh / cells_h as f64, (j + 1) as f64 * sh / cells_h as f64);
+            let (mut acc, mut n) = ([0.0f64; 3], 0.0);
+            for y in (y0 as u32)..(y1.ceil() as u32).min(src.height()).max(y0 as u32 + 1) {
+                for x in (x0 as u32)..(x1.ceil() as u32).min(src.width()).max(x0 as u32 + 1) {
+                    let p = src.get_pixel(x.min(src.width() - 1), y.min(src.height() - 1));
+                    for c in 0..3 {
+                        acc[c] += p[c] as f64 / 255.0;
+                    }
+                    n += 1.0;
+                }
+            }
+            let [r, g, b] = acc.map(|v| (v / n) as f32);
+            tones.push(if mono {
+                [0.0, 0.0, 0.0, 1.0 - (0.299 * r + 0.587 * g + 0.114 * b)]
+            } else {
+                rgb_to_cmyk(r, g, b, 0.7)
+            });
+        }
+    }
+    let screen = Screen::new(params.clone());
+    let sep = encode(&ToneImage { width: cells_w, height: cells_h, tones }, origin, &codes, &screen);
+
+    // CMYK TIFF with 0/255 samples, so a RIP passes dots through unscreened.
+    let (w, h) = (sep.width, sep.height);
+    let mut cmyk = vec![0u8; w * h * 4];
+    for (c, plane) in sep.planes.iter().enumerate() {
+        for (k, &v) in plane.iter().enumerate() {
+            cmyk[k * 4 + c] = v * 255;
+        }
+    }
+    let tif_path = format!("{prefix}.tif");
+    let f = std::fs::File::create(&tif_path).map_err(|e| e.to_string())?;
+    let mut enc = tiff::encoder::TiffEncoder::new(std::io::BufWriter::new(f)).map_err(|e| e.to_string())?;
+    let mut img = enc.new_image::<tiff::encoder::colortype::CMYK8>(w as u32, h as u32).map_err(|e| e.to_string())?;
+    img.resolution(tiff::tags::ResolutionUnit::Inch, tiff::encoder::Rational { n: dpi, d: 1 });
+    img.write_data(&cmyk).map_err(|e| e.to_string())?;
+
+    let pdf_path = format!("{prefix}.pdf");
+    std::fs::write(&pdf_path, pdf_page(&sep, dpi, mono)).map_err(|e| e.to_string())?;
+
+    // Simulated print preview.
+    let refl = render_print(&sep, 0.7);
+    let mut prev = image::RgbImage::new(w as u32, h as u32);
+    for (k, px) in prev.pixels_mut().enumerate() {
+        *px = image::Rgb([0, 1, 2].map(|c| (refl[c][k] * 255.0).round() as u8));
+    }
+    let prev_path = format!("{prefix}-preview.png");
+    prev.save(&prev_path).map_err(|e| e.to_string())?;
+
+    let coverage: Vec<String> = sep
+        .planes
+        .iter()
+        .zip(CHANNELS)
+        .map(|(p, n)| format!("{n} {:.1}%", 100.0 * p.iter().map(|&v| v as f64).sum::<f64>() / p.len() as f64))
+        .collect();
+    let meta = format!(
+        "cells {cells_w} x {cells_h}\norigin {} {}\ncell_px {cell_px}\ndpi {dpi}\npitch_mm {pitch_mm:.5}\nsize_mm {:.2} x {:.2}\nshift {}\nfloor {}\ncoverage {}\n",
+        origin.0,
+        origin.1,
+        cells_w as f64 * pitch_mm,
+        cells_h as f64 * pitch_mm,
+        params.shift,
+        params.floor,
+        coverage.join(", ")
+    );
+    std::fs::write(format!("{prefix}.txt"), &meta).map_err(|e| e.to_string())?;
+    print!("wrote {tif_path}, {pdf_path}, {prev_path}\n{meta}");
+    Ok(())
+}
+
+fn cmd_decode(pos: &[String], o: &Opts) -> Result<(), String> {
+    let [input] = pos else { return Err(USAGE.into()) };
+    let codes = load_codes(o)?;
+    let src = image::open(input).map_err(|e| format!("{input}: {e}"))?.to_rgb8();
+    let img = Image::darkness_from_rgb8(src.width() as usize, src.height() as usize, src.as_raw());
+    let p = DecodeParams { min_confidence: opt(o, "min-confidence", DecodeParams::default().min_confidence)?, ..Default::default() };
+    let t = std::time::Instant::now();
+    let r = decode(&img, &codes, &p);
+    let ms = t.elapsed().as_secs_f64() * 1e3;
+    match r {
+        Ok(f) => {
+            println!(
+                "x {:.2}  y {:.2}  (cells)\nangle {:.1}°  cell {:.2} px  confidence {:.2}  strength {:.1}  cells used {}  time {ms:.1} ms",
+                f.x,
+                f.y,
+                f.angle.to_degrees(),
+                f.cell_px,
+                f.confidence,
+                f.strength,
+                f.cells
+            );
+            if let Some(pitch) = o.get("pitch-mm") {
+                let pitch: f64 = pitch.parse().map_err(|_| "bad --pitch-mm")?;
+                println!("x {:.2} mm  y {:.2} mm  (from the carpet's global origin)", (f.x + 0.5) * pitch, (f.y + 0.5) * pitch);
+            }
+            Ok(())
+        }
+        Err(DecodeError::LowConfidence(f)) => {
+            Err(format!("rejected: confidence {:.2}, strength {:.1} (best guess x {:.1} y {:.1})", f.confidence, f.strength, f.x, f.y))
+        }
+        Err(e) => Err(format!("decode failed: {e:?}")),
+    }
+}
+
+fn cmd_simulate(pos: &[String], o: &Opts) -> Result<(), String> {
+    let [out] = pos else { return Err(USAGE.into()) };
+    let codes = load_codes(o)?;
+    let size: usize = opt(o, "size", 128)?;
+    let cam = CameraModel {
+        width: size,
+        height: size,
+        px_per_cell: opt(o, "ppc", 5.0)?,
+        angle: opt::<f64>(o, "angle", 20.0)?.to_radians(),
+        tilt: [opt(o, "tilt", 0.0)?, 0.0],
+        tilt_deg: opt(o, "tilt-deg", 0.0)?,
+        tilt_dir_deg: opt(o, "tilt-dir", 0.0)?,
+        fov_deg: opt(o, "fov", 10.0)?,
+        blur_px: opt(o, "blur", 0.8)?,
+        noise: opt(o, "noise", 4.0)?,
+        shading: 0.2,
+    };
+    let center = (opt(o, "x", 12345.0)?, opt(o, "y", 67890.0)?);
+    let tone = synthetic_tone(opt(o, "seed", 1)?);
+    let mut rng = Rng::new(opt(o, "seed", 1)?);
+    let screen = Screen::new(ScreenParams::default());
+    let shot = shoot(&codes, &screen, &tone, center, &PrintModel::default(), &cam, &mut rng);
+    image::RgbImage::from_raw(shot.width as u32, shot.height as u32, shot.rgb)
+        .ok_or("bad buffer")?
+        .save(out)
+        .map_err(|e| e.to_string())?;
+    println!("wrote {out}: centre at x {:.2} y {:.2}", shot.x, shot.y);
+    Ok(())
+}
+
+fn cmd_bench(o: &Opts) -> Result<(), String> {
+    if o.contains_key("tilt") {
+        return cmd_bench_tilt(o);
+    }
+    if o.contains_key("track") {
+        return cmd_bench_track(o);
+    }
+    let trials: usize = opt(o, "trials", 100)?;
+    let codes = load_codes(o)?;
+    let screen = Screen::new(ScreenParams::default());
+    let mut rng = Rng::new(opt(o, "seed", 7)?);
+    let defaults = DecodeParams::default();
+    let mut wrong_strengths = Vec::new();
+    let dp = DecodeParams { min_confidence: f64::NEG_INFINITY, ..Default::default() };
+    println!("frame  px/cell  blur  noise  tilt |  correct  wrong-accepted  rejected | median ms");
+    let cases: &[(usize, f64, f64, f64, f64)] = &[
+        (128, 5.0, 0.8, 4.0, 0.0),
+        (96, 5.0, 0.8, 4.0, 0.0),
+        (80, 5.0, 0.8, 4.0, 0.0),
+        (128, 3.0, 0.7, 4.0, 0.0),
+        (128, 8.0, 1.5, 4.0, 0.0),
+        (128, 5.0, 1.5, 4.0, 0.0),
+        (128, 5.0, 0.8, 12.0, 0.0),
+        (128, 5.0, 0.8, 4.0, 0.15),
+        (256, 5.0, 1.0, 6.0, 0.2),
+        (256, 8.0, 1.2, 6.0, 0.3),
+    ];
+    for &(size, ppc, blur, noise, tilt) in cases {
+        let tone = synthetic_tone(rng.next_u64());
+        let (mut ok, mut bad, mut rej) = (0, 0, 0);
+        let mut times = Vec::new();
+        for _ in 0..trials {
+            let cam = CameraModel {
+                width: size,
+                height: size,
+                px_per_cell: ppc,
+                angle: rng.f64() * std::f64::consts::TAU,
+                blur_px: blur,
+                noise,
+                tilt: [tilt * (2.0 * rng.f64() - 1.0), tilt * (2.0 * rng.f64() - 1.0)],
+                shading: 0.2,
+                ..Default::default()
+            };
+            let c = (rng.f64() * codes.period_x() as f64, rng.f64() * codes.period_y() as f64);
+            let shot = shoot(&codes, &screen, &tone, c, &PrintModel::default(), &cam, &mut rng);
+            let img = Image::darkness_from_rgb8(shot.width, shot.height, &shot.rgb);
+            let t = std::time::Instant::now();
+            let r = decode(&img, &codes, &dp);
+            times.push(t.elapsed().as_secs_f64() * 1e3);
+            match r {
+                Ok(f) => {
+                    let right = (f.x - shot.x).hypot(f.y - shot.y) < 0.5;
+                    let accept = f.confidence >= defaults.min_confidence && f.strength >= defaults.min_strength;
+                    if !right && accept {
+                        wrong_strengths.push(((f.x - shot.x).hypot(f.y - shot.y), f.strength, f.confidence));
+                    }
+                    if accept {
+                        if right { ok += 1 } else { bad += 1 }
+                    } else {
+                        rej += 1
+                    }
+                }
+                _ => rej += 1,
+            }
+        }
+        times.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        println!(
+            "{size:5}  {ppc:7}  {blur:4}  {noise:5}  {tilt:4} |  {:6.1}%  {:13.1}%  {:7.1}% | {:6.1}",
+            100.0 * ok as f64 / trials as f64,
+            100.0 * bad as f64 / trials as f64,
+            100.0 * rej as f64 / trials as f64,
+            times[times.len() / 2]
+        );
+    }
+    if !wrong_strengths.is_empty() {
+        println!("accepted wrong answers (error in cells, strength, confidence):");
+        for (e, st, c) in &wrong_strengths {
+            println!("  {e:10.2} {st:6.1} {c:6.2}");
+        }
+    }
+    Ok(())
+}
+
+/// Physical tilt sweep. Columns: correct / wrong accepted / rejected with a
+/// lattice found / no lattice; and how well the pose recovers the tilt.
+fn cmd_bench_tilt(o: &Opts) -> Result<(), String> {
+    use carpet_core::decode::{mat3_mul, pose_from_homography};
+    let trials: usize = opt(o, "trials", 100)?;
+    let codes = load_codes(o)?;
+    let screen = Screen::new(ScreenParams::default());
+    let mut rng = Rng::new(opt(o, "seed", 11)?);
+    let defaults = DecodeParams::default();
+    let dp = DecodeParams { min_confidence: f64::NEG_INFINITY, ..Default::default() };
+    let (size, ppc, fov) = (opt(o, "size", 160usize)?, opt(o, "ppc", 6.0)?, opt(o, "fov", 10.0)?);
+    println!("frame {size} px, {ppc} px/cell face-on, field of view {fov} deg, blur 0.8, noise 4");
+    println!(" tilt  dir |  correct  wrong  rejected  no-lattice | tilt seen (median)  error | median ms");
+    let mut wrong = Vec::new();
+    for dir in [0.0, 45.0] {
+        for tilt in [0.0, 15.0, 30.0, 40.0, 50.0, 60.0] {
+            let tone = synthetic_tone(rng.next_u64());
+            let (mut ok, mut bad, mut rej, mut nolat) = (0, 0, 0, 0);
+            let (mut times, mut seen) = (Vec::new(), Vec::new());
+            for _ in 0..trials {
+                let cam = CameraModel {
+                    width: size,
+                    height: size,
+                    px_per_cell: ppc,
+                    angle: rng.f64() * std::f64::consts::TAU,
+                    tilt_deg: tilt,
+                    tilt_dir_deg: dir,
+                    fov_deg: fov,
+                    ..Default::default()
+                };
+                let c = (rng.f64() * codes.period_x() as f64, rng.f64() * codes.period_y() as f64);
+                let shot = shoot(&codes, &screen, &tone, c, &PrintModel::default(), &cam, &mut rng);
+                let img = Image::darkness_from_rgb8(shot.width, shot.height, &shot.rgb);
+                let t = std::time::Instant::now();
+                let r = decode(&img, &codes, &dp);
+                times.push(t.elapsed().as_secs_f64() * 1e3);
+                match r {
+                    Ok(f) => {
+                        let right = (f.x - shot.x).hypot(f.y - shot.y) < 0.5;
+                        let accept = f.confidence >= defaults.min_confidence && f.strength >= defaults.min_strength;
+                        match (accept, right) {
+                            (true, true) => {
+                                ok += 1;
+                                let fpx = size as f64 / 2.0 / (fov.to_radians() / 2.0).tan();
+                                let local = [1.0, 0.0, f.x, 0.0, 1.0, f.y, 0.0, 0.0, 1.0];
+                                let cc = (size as f64 - 1.0) / 2.0;
+                                if let Some(p) = pose_from_homography(&mat3_mul(&f.h, &local), fpx, cc, cc) {
+                                    seen.push(p.tilt_deg);
+                                }
+                            }
+                            (true, false) => {
+                                bad += 1;
+                                wrong.push((tilt, dir, (f.x - shot.x).hypot(f.y - shot.y), f.strength, f.confidence));
+                            }
+                            _ => rej += 1,
+                        }
+                    }
+                    Err(DecodeError::NoLattice) | Err(DecodeError::TooFewCells { .. }) => nolat += 1,
+                    Err(_) => rej += 1,
+                }
+            }
+            times.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            seen.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            let (med, err) = if seen.is_empty() {
+                ("-".to_string(), "-".to_string())
+            } else {
+                let m = seen[seen.len() / 2];
+                let mut e: Vec<f64> = seen.iter().map(|s| (s - tilt).abs()).collect();
+                e.sort_by(|a, b| a.partial_cmp(b).unwrap());
+                (format!("{m:.1}"), format!("{:.1}", e[e.len() / 2]))
+            };
+            let pc = |n: usize| 100.0 * n as f64 / trials as f64;
+            println!(
+                "{tilt:5} {:4} | {:6.1}% {:5.1}% {:8.1}% {:10.1}% | {med:>18} {err:>6} | {:6.1}",
+                if dir == 0.0 { "axis" } else { "diag" },
+                pc(ok), pc(bad), pc(rej), pc(nolat), times[times.len() / 2]
+            );
+        }
+    }
+    if !wrong.is_empty() {
+        println!("accepted wrong answers (tilt, dir, error in cells, strength, confidence):");
+        for (t, d, e, st, c) in &wrong {
+            println!("  {t:4} {d:4} {e:10.2} {st:6.1} {c:6.2}");
+        }
+    }
+    Ok(())
+}
+
+/// Frame sequences: the camera drifts at a set speed (cells/frame) in a random,
+/// slowly turning direction. Each frame is tracked from the last accepted fix
+/// (with constant-velocity prediction); if tracking fails the full decoder
+/// runs. Every frame is also decoded in full, for comparison.
+fn cmd_bench_track(o: &Opts) -> Result<(), String> {
+    use carpet_core::decode::{decode_tracked, mat3_mul};
+    let seqs: usize = opt(o, "trials", 20)?;
+    let frames = 15;
+    let radius: i64 = opt(o, "radius", 12)?;
+    let codes = load_codes(o)?;
+    let screen = Screen::new(ScreenParams::default());
+    let mut rng = Rng::new(opt(o, "seed", 5)?);
+    let p = DecodeParams::default();
+    println!("{seqs} sequences x {frames} frames, 176 px, 5 px/cell, search radius {radius} cells");
+    println!("speed |  tracked  fell back  lost | wrong accepted | median ms: tracked  full decode");
+    for speed in [0.0, 2.0, 5.0, 8.0, 12.0] {
+        let (mut tracked, mut fell, mut lost, mut wrong) = (0, 0, 0, 0);
+        let (mut t_tr, mut t_full) = (Vec::new(), Vec::new());
+        for _ in 0..seqs {
+            let tone = synthetic_tone(rng.next_u64());
+            let mut c = (rng.f64() * codes.period_x() as f64, rng.f64() * codes.period_y() as f64);
+            let mut angle = rng.f64() * std::f64::consts::TAU;
+            let mut heading = rng.f64() * std::f64::consts::TAU;
+            let mut last: Option<carpet_core::decode::Fix> = None;
+            let mut vel = (0.0, 0.0);
+            for f in 0..frames {
+                if f > 0 {
+                    heading += 0.3 * (rng.f64() - 0.5);
+                    c = (c.0 + speed * heading.cos(), c.1 + speed * heading.sin());
+                    angle += 0.02 * (rng.f64() - 0.5);
+                }
+                let cam = CameraModel { width: 176, height: 176, px_per_cell: 5.0, angle, ..Default::default() };
+                let shot = shoot(&codes, &screen, &tone, c, &PrintModel::default(), &cam, &mut rng);
+                let img = Image::darkness_from_rgb8(shot.width, shot.height, &shot.rgb);
+                let t = std::time::Instant::now();
+                let full = decode(&img, &codes, &p);
+                t_full.push(t.elapsed().as_secs_f64() * 1e3);
+                let mut got = None;
+                if let Some(prev) = &last {
+                    // Constant velocity: the carpet point under the centre moves by vel.
+                    let prior = mat3_mul(&prev.h, &[1.0, 0.0, -vel.0, 0.0, 1.0, -vel.1, 0.0, 0.0, 1.0]);
+                    let t = std::time::Instant::now();
+                    let r = decode_tracked(&img, &codes, &p, &prior, radius);
+                    t_tr.push(t.elapsed().as_secs_f64() * 1e3);
+                    if let Ok(fx) = r {
+                        tracked += 1;
+                        got = Some(fx);
+                    }
+                }
+                if got.is_none() {
+                    if let Ok(fx) = full {
+                        if last.is_some() {
+                            fell += 1;
+                        }
+                        got = Some(fx);
+                    } else if last.is_some() {
+                        lost += 1;
+                    }
+                }
+                if let Some(fx) = got {
+                    if (fx.x - shot.x).hypot(fx.y - shot.y) >= 0.5 {
+                        wrong += 1;
+                    }
+                    if let Some(prev) = &last {
+                        vel = (fx.x - prev.x, fx.y - prev.y);
+                    }
+                    last = Some(fx);
+                } else {
+                    last = None;
+                    vel = (0.0, 0.0);
+                }
+            }
+        }
+        let n = (seqs * (frames - 1)) as f64;
+        let med = |v: &mut Vec<f64>| {
+            v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            if v.is_empty() { f64::NAN } else { v[v.len() / 2] }
+        };
+        println!(
+            "{speed:5} | {:7.1}%  {:8.1}%  {:4.1}% | {:13.1}% | {:17.1}  {:11.1}",
+            100.0 * tracked as f64 / n,
+            100.0 * fell as f64 / n,
+            100.0 * lost as f64 / n,
+            100.0 * wrong as f64 / (seqs * frames) as f64,
+            med(&mut t_tr),
+            med(&mut t_full)
+        );
+    }
+    Ok(())
+}
+
+fn cmd_codes(pos: &[String], o: &Opts) -> Result<(), String> {
+    let [k, d, l1, l2] = pos else { return Err(USAGE.into()) };
+    let p = |s: &String| s.parse::<usize>().map_err(|_| format!("bad number {s}"));
+    let (k, d, l1, l2) = (p(k)?, p(d)?, p(l1)?, p(l2)?);
+    let cs = CodeSet::search(k, d, (l1, l2), (l1, l2), opt(o, "seed", 1000)?).ok_or("search failed; try shorter lengths or a larger k")?;
+    print!("{}", cs.to_text());
+    eprintln!("period {} x {} cells", cs.period_x(), cs.period_y());
+    Ok(())
+}
+
+/// One-page PDF holding the separations as a 1-bit image at exactly `dpi`.
+///
+/// Colour: a DeviceCMYK image with 1 bit per component, no ICC profile and no
+/// interpolation. Every sample is 0 % or 100 %, so a printer that re-screens
+/// still reproduces it (a solid stays solid), provided nothing resamples it
+/// or converts its colours. Mono: a black /ImageMask, which renderers treat
+/// like text, at device resolution with no halftoning at all.
+///
+/// The page is US Letter (or larger if the image doesn't fit), and the image
+/// sits on a whole number of device pixels so it lines up with the printer's
+/// grid when printed at actual size.
+fn pdf_page(sep: &carpet_core::encode::Separations, dpi: u32, mono: bool) -> Vec<u8> {
+    use std::io::Write;
+    let (w, h) = (sep.width, sep.height);
+    let row_bits = if mono { w } else { 4 * w };
+    let row_bytes = row_bits.div_ceil(8);
+    let mut raw = vec![0u8; row_bytes * h];
+    for y in 0..h {
+        for x in 0..w {
+            let k = y * w + x;
+            let samples: &[u8] = if mono {
+                // ImageMask: sample 0 paints (Decode [0 1]).
+                &[1 - sep.planes[3][k]]
+            } else {
+                &[sep.planes[0][k], sep.planes[1][k], sep.planes[2][k], sep.planes[3][k]]
+            };
+            for (c, &v) in samples.iter().enumerate() {
+                if v != 0 {
+                    let bit = if mono { x } else { 4 * x + c };
+                    raw[y * row_bytes + bit / 8] |= 0x80 >> (bit % 8);
+                }
+            }
+        }
+    }
+    let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::best());
+    z.write_all(&raw).unwrap();
+    let data = z.finish().unwrap();
+
+    let pt = |px: f64| px * 72.0 / dpi as f64;
+    let (img_w, img_h) = (pt(w as f64), pt(h as f64));
+    let page_w = 612f64.max(img_w + 36.0);
+    let page_h = 792f64.max(img_h + 36.0);
+    // Centre on the page, snapped to device pixels.
+    let snap = |v: f64| pt((v * dpi as f64 / 72.0).round());
+    let (ox, oy) = (snap((page_w - img_w) / 2.0), snap((page_h - img_h) / 2.0));
+
+    let content = if mono {
+        format!("q 0 0 0 1 k {img_w:.4} 0 0 {img_h:.4} {ox:.4} {oy:.4} cm /Im0 Do Q\n")
+    } else {
+        format!("q {img_w:.4} 0 0 {img_h:.4} {ox:.4} {oy:.4} cm /Im0 Do Q\n")
+    };
+    let image_dict = if mono {
+        format!("<< /Type /XObject /Subtype /Image /Width {w} /Height {h} /ImageMask true /BitsPerComponent 1 /Decode [0 1] /Interpolate false /Filter /FlateDecode /Length {} >>", data.len())
+    } else {
+        format!("<< /Type /XObject /Subtype /Image /Width {w} /Height {h} /ColorSpace /DeviceCMYK /BitsPerComponent 1 /Interpolate false /Intent /RelativeColorimetric /Filter /FlateDecode /Length {} >>", data.len())
+    };
+
+    let mut out: Vec<u8> = b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n".to_vec();
+    let mut offsets = Vec::new();
+    let mut obj = |out: &mut Vec<u8>, body: &[u8]| {
+        offsets.push(out.len());
+        out.extend_from_slice(format!("{} 0 obj\n", offsets.len()).as_bytes());
+        out.extend_from_slice(body);
+        out.extend_from_slice(b"\nendobj\n");
+    };
+    obj(&mut out, b"<< /Type /Catalog /Pages 2 0 R >>");
+    obj(&mut out, b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
+    obj(&mut out, format!(
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {page_w:.2} {page_h:.2}] /Resources << /XObject << /Im0 5 0 R >> >> /Contents 4 0 R >>"
+    ).as_bytes());
+    obj(&mut out, format!("<< /Length {} >>\nstream\n{content}endstream", content.len()).as_bytes());
+    let mut img = format!("{image_dict}\nstream\n").into_bytes();
+    img.extend_from_slice(&data);
+    img.extend_from_slice(b"\nendstream");
+    obj(&mut out, &img);
+    let xref = out.len();
+    out.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", offsets.len() + 1).as_bytes());
+    for o in &offsets {
+        out.extend_from_slice(format!("{o:010} 00000 n \n").as_bytes());
+    }
+    out.extend_from_slice(format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", offsets.len() + 1).as_bytes());
+    out
+}

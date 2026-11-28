@@ -1,0 +1,10 @@
+[workspace]
+resolver = "2"
+members = ["carpet-core", "carpet-cli", "carpet-android"]
+
+[profile.release]
+opt-level = 3
+debug = false
+
+[profile.dev]
+opt-level = 2

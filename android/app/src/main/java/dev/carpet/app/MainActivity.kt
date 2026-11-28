@@ -1,0 +1,486 @@
+package dev.carpet.app
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.pm.PackageManager
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.hardware.camera2.CameraCaptureSession
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CaptureRequest
+import android.hardware.camera2.CaptureResult
+import android.hardware.camera2.TotalCaptureResult
+import android.os.Bundle
+import android.os.SystemClock
+import android.util.Size
+import android.view.GestureDetector
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.ScaleGestureDetector
+import android.view.View
+import android.widget.FrameLayout
+import androidx.activity.ComponentActivity
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.camera.camera2.interop.Camera2CameraControl
+import androidx.camera.camera2.interop.Camera2CameraInfo
+import androidx.camera.camera2.interop.CaptureRequestOptions
+import androidx.camera.camera2.interop.Camera2Interop
+import androidx.camera.camera2.interop.ExperimentalCamera2Interop
+import androidx.camera.core.Camera
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.FocusMeteringAction
+import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.view.PreviewView
+import androidx.core.content.ContextCompat
+import java.util.Locale
+import java.util.concurrent.Executors
+import kotlin.math.roundToInt
+
+class MainActivity : ComponentActivity() {
+
+    /* Positions are decoded and shown in carpet cells. */
+
+    /** Shown in the diagnostics row so it's obvious which build is on the phone. */
+    private val versionLine: String by lazy {
+        "v" + packageManager.getPackageInfo(packageName, 0).versionName
+    }
+
+    /*
+     * Adaptive decode region. The decoder reads a centre square sized to hold
+     * ~targetCells cells (from the last measured cell size), shrunk to
+     * outSide px so it always sees ~5 px per cell and costs the same at any
+     * zoom. Until something locks on, it cycles through searchCrops, which
+     * between them cover ~3.5–57 frame px per cell.
+     */
+    private val targetCells = 35.0
+    private val outSide = 176
+    private val searchCrops = intArrayOf(176, 440, 1080)
+
+    /** The code needs 13 cells along each carpet axis; at an arbitrary angle
+     *  that means ~19 cells across the square. */
+    private val minCells = 19.0
+
+    /** A lock is shown for this long after the last accepted frame, so a single
+     *  missed frame doesn't make the overlay and text flicker. */
+    private val holdMs = 600L
+
+    /** While unlocked, the status text changes at most this often. */
+    private val searchTextPeriodMs = 1000L
+
+    // Analysis-thread state.
+    private var cellPx: Double? = null
+    private var misses = 0
+    private var searchIdx = 0
+
+    // Camera facts, written from camera callbacks, read on the analysis thread.
+    /** Lens focal length divided by the sensor's physical width (both mm). */
+    @Volatile private var focalPerSensorWidth = 0.0
+
+    // Exposure the camera reports for each frame (shown in the diagnostics row).
+    @Volatile private var frameExposureNs = 0L
+    @Volatile private var frameIso = 0
+    private val stats = ModeStats()
+
+
+    // Tracking (analysis thread): the last accepted fix and the carpet
+    // velocity (cells/frame) of the point under the frame centre.
+    private var track: CarpetFix? = null
+    private var trackVel = 0.0 to 0.0
+    private var trackMisses = 0
+
+    // UI-thread state.
+    private var lastLock: CarpetFix? = null
+    private var lastLockAt = 0L
+    private var lastLockCrop = 0
+    private var lastSearchTextAt = 0L
+    private val hintVotes = HashMap<String, Int>()
+    private var msAvg = 0.0
+
+    private lateinit var previewView: PreviewView
+    private lateinit var reticle: Reticle
+    private lateinit var hud: Hud
+    private var camera: Camera? = null
+    private val analysisExecutor = Executors.newSingleThreadExecutor()
+
+    private val permission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) startCamera() else hud.message("No camera", "Camera permission is required.")
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        previewView = PreviewView(this).apply { scaleType = PreviewView.ScaleType.FILL_CENTER }
+        reticle = Reticle(this)
+        hud = Hud(this).apply { searching("Point at a carpet", HELP, versionLine) }
+        val root = FrameLayout(this).apply {
+            addView(previewView)
+            addView(reticle)
+            val m = (10 * resources.displayMetrics.density).toInt()
+            addView(hud, FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM).apply {
+                setMargins(m, m, m, 3 * m)
+            })
+        }
+        setContentView(root)
+        installGestures()
+
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+            startCamera()
+        } else {
+            permission.launch(Manifest.permission.CAMERA)
+        }
+    }
+
+    /** Pinch zooms the camera (so the decoder sees the zoomed frames too); a tap refocuses there. */
+    @SuppressLint("ClickableViewAccessibility")
+    private fun installGestures() {
+        val scale = ScaleGestureDetector(this, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            override fun onScale(detector: ScaleGestureDetector): Boolean {
+                val cam = camera ?: return false
+                val zs = cam.cameraInfo.zoomState.value ?: return false
+                val ratio = (zs.zoomRatio * detector.scaleFactor).coerceIn(zs.minZoomRatio, zs.maxZoomRatio)
+                cam.cameraControl.setZoomRatio(ratio)
+                return true
+            }
+        })
+        val tap = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
+            override fun onSingleTapUp(e: MotionEvent): Boolean {
+                focusAt(e.x, e.y)
+                return true
+            }
+        })
+        previewView.setOnTouchListener { _, event ->
+            scale.onTouchEvent(event)
+            if (!scale.isInProgress) tap.onTouchEvent(event)
+            true
+        }
+    }
+
+    private fun focusAt(x: Float, y: Float) {
+        val cam = camera ?: return
+        val point = previewView.meteringPointFactory.createPoint(x, y)
+        cam.cameraControl.startFocusAndMetering(FocusMeteringAction.Builder(point).build())
+    }
+
+    @androidx.annotation.OptIn(markerClass = [ExperimentalCamera2Interop::class])
+    private fun readCameraFacts(cam: Camera) {
+        val info = Camera2CameraInfo.from(cam.cameraInfo)
+        val f = info.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.firstOrNull()
+        val sensor = info.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)
+        if (f != null && sensor != null && sensor.width > 0f) focalPerSensorWidth = f.toDouble() / sensor.width
+    }
+
+    /**
+     * Raw-ish frames for the decoder: no sharpening (its halos bias the dot
+     * centroids) and no noise reduction (it smears small dots; the decoder
+     * averages noise away itself).
+     */
+    @androidx.annotation.OptIn(markerClass = [ExperimentalCamera2Interop::class])
+    private fun applyCaptureOptions() {
+        val cam = camera ?: return
+        val b = CaptureRequestOptions.Builder()
+            .setCaptureRequestOption(CaptureRequest.EDGE_MODE, CaptureRequest.EDGE_MODE_OFF)
+            .setCaptureRequestOption(CaptureRequest.NOISE_REDUCTION_MODE, CaptureRequest.NOISE_REDUCTION_MODE_OFF)
+        Camera2CameraControl.from(cam.cameraControl).setCaptureRequestOptions(b.build())
+    }
+
+    /** Records the exposure of every frame the camera produces. */
+    @androidx.annotation.OptIn(markerClass = [ExperimentalCamera2Interop::class])
+    private fun watchExposure(builder: ImageAnalysis.Builder) {
+        Camera2Interop.Extender(builder).setSessionCaptureCallback(object : CameraCaptureSession.CaptureCallback() {
+            override fun onCaptureCompleted(session: CameraCaptureSession, request: CaptureRequest, result: TotalCaptureResult) {
+                frameExposureNs = result.get(CaptureResult.SENSOR_EXPOSURE_TIME) ?: 0L
+                frameIso = result.get(CaptureResult.SENSOR_SENSITIVITY) ?: 0
+            }
+        })
+    }
+
+    private fun startCamera() {
+        val future = ProcessCameraProvider.getInstance(this)
+        future.addListener({
+            val provider = future.get()
+            val preview = Preview.Builder().build().also { it.surfaceProvider = previewView.surfaceProvider }
+            // Full-HD analysis frames; the decoder reads an adaptive centre square.
+            val analysisBuilder = ImageAnalysis.Builder()
+                .setResolutionSelector(
+                    ResolutionSelector.Builder()
+                        .setResolutionStrategy(ResolutionStrategy(Size(1920, 1080),
+                            ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER))
+                        .build())
+                .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_YUV_420_888)
+            watchExposure(analysisBuilder)
+            val analysis = analysisBuilder.build()
+            analysis.setAnalyzer(analysisExecutor) { image ->
+                val t0 = SystemClock.elapsedRealtimeNanos()
+                val rotation = image.imageInfo.rotationDegrees
+                val (sw, sh) = image.width to image.height // sensor orientation
+                val maxSide = minOf(sw, sh)
+                // Locked: ~targetCells cells, in 16 px steps so the region doesn't breathe.
+                val crop = (cellPx?.let { ((targetCells * it) / 16.0).roundToInt() * 16 } ?: searchCrops[searchIdx % searchCrops.size])
+                    .coerceIn(64, maxSide)
+                val zoom = camera?.cameraInfo?.zoomState?.value?.zoomRatio ?: 1f
+                // Digital zoom crops the sensor, which lengthens the effective focal length.
+                val fPx = focalPerSensorWidth * sw * zoom
+                val (code, fix) = try {
+                    // pitchMm = 1: the pose's distances come out in cells (only tilt is shown).
+                    CarpetDecoder.decode(image, crop = crop, outSide = outSide, fPx = fPx, pitchMm = 1.0, prior = predictPrior())
+                } finally {
+                    image.close()
+                }
+                updateTrack(fix)
+                stats.add("auto", code, fix, frameExposureNs, frameIso)
+                // Any fix (even uncertain) has a trustworthy lattice: track its cell size.
+                if (fix != null && fix.cellPx in 2.0..200.0) {
+                    cellPx = cellPx?.let { 0.5 * it + 0.5 * fix.cellPx } ?: fix.cellPx
+                    misses = 0
+                } else if (cellPx != null) {
+                    if (++misses >= 3) cellPx = null
+                } else {
+                    searchIdx++
+                }
+                val ms = (SystemClock.elapsedRealtimeNanos() - t0) / 1e6
+                runOnUiThread { onFrame(code, fix, ms, crop, Frame(sw, sh, rotation), zoom) }
+            }
+            provider.unbindAll()
+            val cam = provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
+            camera = cam
+            readCameraFacts(cam)
+            applyCaptureOptions()
+            // Keep focus on the centre of the frame, where the decoder looks.
+            previewView.post { focusAt(previewView.width / 2f, previewView.height / 2f) }
+        }, ContextCompat.getMainExecutor(this))
+    }
+
+    /** Homography the next frame should show: the last fix moved by the velocity. */
+    private fun predictPrior(): DoubleArray? {
+        val t = track ?: return null
+        val (vx, vy) = trackVel
+        // The carpet point under the centre moves by v: H' = H · T(−v).
+        val h = t.h
+        return doubleArrayOf(
+            h[0], h[1], h[2] - h[0] * vx - h[1] * vy,
+            h[3], h[4], h[5] - h[3] * vx - h[4] * vy,
+            h[6], h[7], h[8] - h[6] * vx - h[7] * vy,
+        )
+    }
+
+    private fun updateTrack(fix: CarpetFix?) {
+        if (fix != null && fix.accepted) {
+            track?.let { trackVel = (fix.x - it.x) to (fix.y - it.y) }
+            track = fix
+            trackMisses = 0
+        } else if (++trackMisses >= 3) {
+            track = null
+            trackVel = 0.0 to 0.0
+        }
+    }
+
+    private fun onFrame(code: Int, fix: CarpetFix?, ms: Double, crop: Int, frame: Frame, zoom: Float) {
+        val now = SystemClock.elapsedRealtime()
+        msAvg = if (msAvg == 0.0) ms else 0.9 * msAvg + 0.1 * ms
+        if (fix != null && fix.accepted) {
+            lastLock = fix
+            lastLockAt = now
+            lastLockCrop = crop
+        }
+        val held = lastLock?.takeIf { now - lastLockAt <= holdMs }
+        reticle.update(frame, held, lastLockCrop)
+        val exp = if (frameExposureNs > 0) String.format(Locale.US, " · 1/%.0f s ISO %d", 1e9 / frameExposureNs, frameIso) else ""
+        val path = when {
+            fix?.accepted != true -> ""
+            fix.tracked -> " tracking"
+            else -> " full search"
+        }
+        val diagnostics = String.format(Locale.US, "%.1f× · %.0f ms%s%s · %s", zoom, msAvg, path, exp, versionLine)
+        if (held != null) {
+            hud.locked(String.format(Locale.US, "(%.1f, %.1f)", held.x, held.y), detailLine(held), diagnostics)
+            hintVotes.clear()
+            lastSearchTextAt = 0L
+            return
+        }
+        // Not locked: collect what the frames suggest and report the most
+        // common suggestion once a second, instead of flashing every frame.
+        val hint = searchHint(code, fix, crop)
+        hintVotes[hint] = (hintVotes[hint] ?: 0) + 1
+        if (now - lastSearchTextAt >= searchTextPeriodMs) {
+            val best = hintVotes.maxByOrNull { it.value }?.key ?: hint
+            hintVotes.clear()
+            lastSearchTextAt = now
+            hud.searching(best, HELP, diagnostics)
+        }
+    }
+
+    private fun searchHint(code: Int, fix: CarpetFix?, crop: Int): String = when {
+        fix != null && crop / fix.cellPx < minCells -> "Move back or zoom out — too few dots in view"
+        fix != null && fix.cellPx < 3.5 -> "Move closer or zoom in — dots too small"
+        fix != null -> "Dot grid found — hold steady"
+        code == CarpetDecoder.TOO_FEW_CELLS -> "Move back or zoom out — too few dots in view"
+        code == CarpetDecoder.NO_LATTICE -> "No dot grid seen — tap to focus or zoom in"
+        else -> "Point at a carpet"
+    }
+
+    private fun detailLine(fix: CarpetFix): String {
+        val parts = ArrayList<String>()
+        parts.add(String.format(Locale.US, "%.1f px/cell", fix.cellPx))
+        fix.pose?.let { parts.add(String.format(Locale.US, "tilt %.0f°", it.tiltDeg)) }
+        parts.add("signal " + Hud.signalBars(fix.confidence))
+        return parts.joinToString(" · ")
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        analysisExecutor.shutdown()
+    }
+
+    /** Analysis-frame geometry: sensor-oriented size and the rotation that makes it upright. */
+    /** Logs (tag CarpetStats) every 60 frames: lock rate and median confidence of full and tracked decodes. */
+    class ModeStats {
+        private var mode = ""
+        private var frames = 0
+        private var locks = 0
+        private val full = ArrayList<Double>()
+        private val tracked = ArrayList<Double>()
+        private val iso = ArrayList<Int>()
+        private val exp = ArrayList<Long>()
+
+        fun add(m: String, code: Int, fix: CarpetFix?, expNs: Long, isoNow: Int) {
+            if (m != mode) { flush(); mode = m }
+            frames++
+            iso.add(isoNow); exp.add(expNs)
+            if (fix != null && fix.accepted) {
+                locks++
+                (if (fix.tracked) tracked else full).add(fix.confidence)
+            } else if (fix != null && !fix.tracked) {
+                full.add(fix.confidence)
+            }
+            if (frames >= 60) flush()
+        }
+
+        private fun <T : Comparable<T>> med(v: List<T>): String = if (v.isEmpty()) "-" else v.sorted()[v.size / 2].toString()
+
+        private fun flush() {
+            if (frames > 0) {
+                android.util.Log.d("CarpetStats", String.format(Locale.US,
+                    "%s  frames %d  locked %.0f%%  conf full %s (n=%d)  tracked %s (n=%d)  exp %s ns  iso %s",
+                    mode, frames, 100.0 * locks / frames,
+                    med(full.map { Math.round(it * 10) / 10.0 }), full.size,
+                    med(tracked.map { Math.round(it * 10) / 10.0 }), tracked.size, med(exp), med(iso)))
+            }
+            frames = 0; locks = 0; full.clear(); tracked.clear(); iso.clear(); exp.clear()
+        }
+    }
+
+    data class Frame(val w: Int, val h: Int, val rotation: Int) {
+        val displayW get() = if (rotation % 180 == 0) w else h
+        val displayH get() = if (rotation % 180 == 0) h else w
+
+        /** Sensor-frame pixel → upright (display-oriented) frame pixel. */
+        fun toDisplay(p: Pair<Double, Double>): Pair<Double, Double> {
+            val (x, y) = p
+            return when (rotation) {
+                90 -> (h - 1 - y) to x
+                180 -> (w - 1 - x) to (h - 1 - y)
+                270 -> y to (w - 1 - x)
+                else -> x to y
+            }
+        }
+    }
+
+    companion object {
+        const val HELP = "Pinch to zoom · tap to focus"
+    }
+
+    /**
+     * Crosshair at the decoded point and, while locked, the carpet's x (red)
+     * and y (blue) axes drawn through the decoded homography, out to ±r cells
+     * (r = half the decode window), with arrowheads on the + ends. A thin
+     * outline shows the carpet square |x|,|y| ≤ r: under tilt it becomes a
+     * trapezoid, and the two arrows take different lengths on screen.
+     */
+    private class Reticle(ctx: android.content.Context) : View(ctx) {
+        private val cross = Paint().apply { color = Color.WHITE; strokeWidth = 3f; alpha = 200 }
+        private fun stroke(c: Int, w: Float) = Paint().apply {
+            color = c; strokeWidth = w; isAntiAlias = true
+            style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
+        }
+        private val red = Color.rgb(255, 40, 40)
+        private val blue = Color.rgb(60, 140, 255)
+        private val shadow = Color.argb(200, 0, 0, 0)
+        private val xAxis = stroke(red, 10f)
+        private val yAxis = stroke(blue, 10f)
+        private val xNeg = stroke(red, 5f)
+        private val yNeg = stroke(blue, 5f)
+        private val outline = stroke(shadow, 16f)
+        private val outlineNeg = stroke(shadow, 10f)
+        private val square = stroke(Color.argb(220, 255, 255, 255), 3f)
+        private val squareShadow = stroke(shadow, 7f)
+        private var frame: Frame? = null
+        private var fix: CarpetFix? = null
+        private var crop = 0
+
+        fun update(f: Frame, lock: CarpetFix?, cropPx: Int) {
+            if (lock !== fix || f != frame || cropPx != crop) {
+                frame = f; fix = lock; crop = cropPx
+                invalidate()
+            }
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            val (cx, cy) = width / 2f to height / 2f
+            canvas.drawLine(cx - 30, cy, cx + 30, cy, cross)
+            canvas.drawLine(cx, cy - 30, cx, cy + 30, cross)
+            val fr = frame ?: return
+            val fx = fix ?: return
+            // FILL_CENTER: the upright frame is scaled to cover the view and centred.
+            val s = maxOf(width.toDouble() / fr.displayW, height.toDouble() / fr.displayH)
+            fun view(x: Double, y: Double): Pair<Float, Float> {
+                val (dx, dy) = fr.toDisplay(fx.toFrame(x, y))
+                return ((dx - fr.displayW / 2.0) * s + width / 2.0).toFloat() to ((dy - fr.displayH / 2.0) * s + height / 2.0).toFloat()
+            }
+            val r = if (crop > 0 && fx.cellPx > 0) crop / (2.0 * fx.cellPx) else 8.0
+            val (ox, oy) = fx.x to fx.y
+
+            // Carpet square, traced through the homography (straight lines stay straight).
+            val corners = listOf(view(ox - r, oy - r), view(ox + r, oy - r), view(ox + r, oy + r), view(ox - r, oy + r))
+            val quad = android.graphics.Path().apply {
+                moveTo(corners[0].first, corners[0].second)
+                for (c in corners.drop(1)) lineTo(c.first, c.second)
+                close()
+            }
+            canvas.drawPath(quad, squareShadow)
+            canvas.drawPath(quad, square)
+
+            val o = view(ox, oy)
+            fun arrow(tip: Pair<Float, Float>): android.graphics.Path {
+                val dx = tip.first - o.first
+                val dy = tip.second - o.second
+                val len = kotlin.math.hypot(dx, dy).coerceAtLeast(1f)
+                val (ux, uy) = dx / len to dy / len
+                val head = minOf(36f, len * 0.35f)
+                val bx = tip.first - ux * head
+                val by = tip.second - uy * head
+                return android.graphics.Path().apply {
+                    moveTo(o.first, o.second); lineTo(tip.first, tip.second)
+                    moveTo(bx - uy * head * 0.55f, by + ux * head * 0.55f)
+                    lineTo(tip.first, tip.second)
+                    lineTo(bx + uy * head * 0.55f, by - ux * head * 0.55f)
+                }
+            }
+            fun tail(end: Pair<Float, Float>) = android.graphics.Path().apply {
+                moveTo(o.first, o.second); lineTo(end.first, end.second)
+            }
+            val xm = tail(view(ox - r, oy)); val ym = tail(view(ox, oy - r))
+            val xp = arrow(view(ox + r, oy)); val yp = arrow(view(ox, oy + r))
+            // Dark outlines first, so the colours sit on top over any background.
+            for (p in listOf(xm, ym)) canvas.drawPath(p, outlineNeg)
+            for (p in listOf(xp, yp)) canvas.drawPath(p, outline)
+            canvas.drawPath(xm, xNeg); canvas.drawPath(ym, yNeg)
+            canvas.drawPath(xp, xAxis); canvas.drawPath(yp, yAxis)
+        }
+    }
+}
