@@ -56,8 +56,17 @@ class MainActivity : ComponentActivity() {
      * outSide px so it always sees ~5 px per cell and costs the same at any
      * zoom. Until something locks on, it cycles through searchCrops, which
      * between them cover ~3.5–57 frame px per cell.
+     *
+     * Only accepted fixes set the cell size. A rejected frame's lattice can be
+     * moiré (a screen's pixel grid aliases into false 6–20 px "cells"), so its
+     * size is only a guess, tried for guessFrames frames. After a lock is lost
+     * the last good size is kept for holdSizeMs, then tried on every other
+     * search frame for a while, since the camera is usually still near it.
      */
     private val targetCells = 35.0
+    private val holdSizeNs = 700_000_000L
+    private val rememberSizeNs = 5_000_000_000L
+    private val guessFrames = 2
     private val outSide = 176
     private val searchCrops = intArrayOf(176, 440, 1080)
 
@@ -73,9 +82,12 @@ class MainActivity : ComponentActivity() {
     private val searchTextPeriodMs = 1000L
 
     // Analysis-thread state.
-    private var cellPx: Double? = null
-    private var misses = 0
+    private var goodCellPx: Double? = null
+    private var lastGoodNs = 0L
+    private var guessCellPx: Double? = null
+    private var guessLeft = 0
     private var searchIdx = 0
+    private var altFrame = false
 
     // Camera facts, written from camera callbacks, read on the analysis thread.
     /** Lens focal length divided by the sensor's physical width (both mm). */
@@ -220,30 +232,47 @@ class MainActivity : ComponentActivity() {
                 val rotation = image.imageInfo.rotationDegrees
                 val (sw, sh) = image.width to image.height // sensor orientation
                 val maxSide = minOf(sw, sh)
-                // Locked: ~targetCells cells, in 16 px steps so the region doesn't breathe.
-                val crop = (cellPx?.let { ((targetCells * it) / 16.0).roundToInt() * 16 } ?: searchCrops[searchIdx % searchCrops.size])
-                    .coerceIn(64, maxSide)
+                // ~targetCells cells, in 16 px steps so the region doesn't breathe.
+                fun cropFor(px: Double) = ((targetCells * px) / 16.0).roundToInt() * 16
+                val sinceGood = t0 - lastGoodNs
+                val good = goodCellPx
+                altFrame = !altFrame
+                var fromCycle = false
+                val crop = when {
+                    good != null && sinceGood < holdSizeNs -> cropFor(good)
+                    guessCellPx != null && guessLeft > 0 -> { guessLeft--; cropFor(guessCellPx!!) }
+                    good != null && sinceGood < rememberSizeNs && altFrame -> cropFor(good)
+                    else -> { fromCycle = true; searchCrops[searchIdx++ % searchCrops.size] }
+                }.coerceIn(64, maxSide)
                 val zoom = camera?.cameraInfo?.zoomState?.value?.zoomRatio ?: 1f
                 // Digital zoom crops the sensor, which lengthens the effective focal length.
                 val fPx = focalPerSensorWidth * sw * zoom
+                val prior = predictPrior()
+                val hadPrior = prior != null
                 val (code, fix) = try {
                     // pitchMm = 1: the pose's distances come out in cells (only tilt is shown).
-                    AstrolabeDecoder.decode(image, crop = crop, outSide = outSide, fPx = fPx, pitchMm = 1.0, prior = predictPrior())
+                    AstrolabeDecoder.decode(image, crop = crop, outSide = outSide, fPx = fPx, pitchMm = 1.0, prior = prior)
                 } finally {
                     image.close()
                 }
                 updateTrack(fix)
                 stats.add("auto", code, fix, frameExposureNs, frameIso)
-                // Any fix (even uncertain) has a trustworthy lattice: track its cell size.
-                if (fix != null && fix.cellPx in 2.0..200.0) {
-                    cellPx = cellPx?.let { 0.5 * it + 0.5 * fix.cellPx } ?: fix.cellPx
-                    misses = 0
-                } else if (cellPx != null) {
-                    if (++misses >= 3) cellPx = null
-                } else {
-                    searchIdx++
+                if (fix != null && fix.accepted && fix.cellPx in 2.0..200.0) {
+                    val recent = good != null && sinceGood < holdSizeNs
+                    goodCellPx = if (recent) 0.5 * good!! + 0.5 * fix.cellPx else fix.cellPx
+                    lastGoodNs = t0
+                    guessCellPx = null; guessLeft = 0
+                } else if (fromCycle && fix != null && fix.cellPx in 2.0..200.0) {
+                    // An unconfirmed lattice from a search crop: worth a couple of frames.
+                    guessCellPx = fix.cellPx; guessLeft = guessFrames
                 }
                 val ms = (SystemClock.elapsedRealtimeNanos() - t0) / 1e6
+                // One line per frame for offline analysis (adb logcat -s AstrolabeFrame).
+                android.util.Log.d("AstrolabeFrame", String.format(Locale.US,
+                    "code %d crop %d prior %d cellpx %.2f conf %.2f acc %d trk %d tilt %.0f x %.1f y %.1f ms %.1f exp %d iso %d zoom %.2f",
+                    code, crop, if (hadPrior) 1 else 0, fix?.cellPx ?: 0.0, fix?.confidence ?: 0.0,
+                    if (fix?.accepted == true) 1 else 0, if (fix?.tracked == true) 1 else 0,
+                    fix?.pose?.tiltDeg ?: -1.0, fix?.x ?: 0.0, fix?.y ?: 0.0, ms, frameExposureNs, frameIso, zoom))
                 runOnUiThread { onFrame(code, fix, ms, crop, Frame(sw, sh, rotation), zoom) }
             }
             provider.unbindAll()
