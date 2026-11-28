@@ -139,13 +139,17 @@ class ChartView(ctx: Context) : View(ctx) {
 
     private fun toChart(x: Float, y: Float): Pair<Double, Double> {
         val midY = (topInset + height - bottomInset) / 2.0
-        return cx + (x - width / 2.0) / scale to cy + (y - midY) / scale
+        val midX = (leftInset + width - rightInset) / 2.0
+        return cx + (x - midX) / scale to cy + (y - midY) / scale
     }
 
     /** Screen pixels at the bottom covered by the HUD, kept clear of the map. */
     var bottomInset = 0
     /** Screen pixels at the top covered by buttons and the camera inset. */
     var topInset = 0
+    /** Screen pixels at the sides covered by system bars or the HUD (landscape). */
+    var leftInset = 0
+    var rightInset = 0
 
     private val cache = HashMap<Long, Pair<Bitmap, Int>>()
     private var cacheGeneration = -1.0
@@ -198,7 +202,9 @@ class ChartView(ctx: Context) : View(ctx) {
         }
         val top = topInset.toFloat()
         val bottom = (height - bottomInset).toFloat()
-        val midX = width / 2f
+        val left = leftInset.toFloat()
+        val right = (width - rightInset).toFloat()
+        val midX = (left + right) / 2f
         val midY = (top + bottom) / 2f
         val b = doubleArrayOf(info[1], info[2], info[3], info[4])
         if (b[0].isNaN()) {
@@ -210,7 +216,7 @@ class ChartView(ctx: Context) : View(ctx) {
         val margin = 6.0
         val spanX = max(b[2] - b[0] + 2 * margin, 60.0)
         val spanY = max(b[3] - b[1] + 2 * margin, 60.0)
-        val tScale = min(width / spanX, (bottom - top) / spanY)
+        val tScale = min((right - left) / spanX, (bottom - top) / spanY)
         var tcx = (b[0] + b[2]) / 2
         var tcy = (b[1] + b[3]) / 2
         if (cx.isNaN()) { cx = tcx; cy = tcy; scale = tScale; mode = Mode.FIT } else if (mode != Mode.FREE) {
@@ -268,8 +274,9 @@ class ChartView(ctx: Context) : View(ctx) {
     private fun drawGrid(canvas: Canvas, top: Float, bottom: Float, sx: (Double) -> Float, sy: (Double) -> Float) {
         val steps = intArrayOf(10, 50, 100, 500, 1000, 5000, 10000, 50000)
         val step = steps.firstOrNull { it * scale >= 90 * density } ?: steps.last()
-        val x0 = cx - (width / 2.0) / scale
-        val x1 = cx + (width / 2.0) / scale
+        val midX = (leftInset + width - rightInset) / 2.0
+        val x0 = cx - midX / scale
+        val x1 = cx + (width - midX) / scale
         val y0 = cy - ((bottom - top) / 2.0) / scale
         val y1 = cy + ((bottom - top) / 2.0) / scale
         var gx = ceil(x0 / step) * step

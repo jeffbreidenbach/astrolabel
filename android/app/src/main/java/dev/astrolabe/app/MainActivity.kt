@@ -157,29 +157,27 @@ class MainActivity : ComponentActivity() {
             addView(cameraBox)
             addView(chartView)
             val m = (10 * dp).toInt()
-            addView(hud, FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM).apply {
-                setMargins(m, m, m, 3 * m)
-            })
-            val buttons = android.widget.LinearLayout(this@MainActivity).apply {
+            addView(hud)
+            buttons = android.widget.LinearLayout(this@MainActivity).apply {
                 orientation = android.widget.LinearLayout.HORIZONTAL
                 addView(modeButton)
                 addView(clearButton, android.widget.LinearLayout.LayoutParams(
                     android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
                     android.widget.LinearLayout.LayoutParams.WRAP_CONTENT).apply { leftMargin = m })
             }
-            addView(buttons, FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START).apply {
-                setMargins(m, (40 * dp).toInt(), m, m)
-            })
+            addView(buttons)
         }
         setContentView(root)
-        // Keep the map clear of the HUD at the bottom and the buttons at the top.
-        hud.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
-            chartView.bottomInset = root.height - v.top
+        // The app draws edge to edge: keep controls clear of the system bars
+        // and cutouts, which move to the sides in landscape.
+        root.setOnApplyWindowInsetsListener { _, insets ->
+            val b = insets.getInsets(android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout())
+            arrange(b.left, b.top, b.right, b.bottom)
+            insets
         }
-        chartView.topInset = (84 * dp).toInt()
-        setMapMode(true)
+        arrange(0, (30 * dp).toInt(), 0, 0)
+        setMapMode(savedInstanceState?.getBoolean("mapMode") ?: true)
+        hud.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> hudBottomWatch?.invoke() }
         installGestures()
 
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
@@ -188,6 +186,52 @@ class MainActivity : ComponentActivity() {
             permission.launch(Manifest.permission.CAMERA)
         }
     }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean("mapMode", mapMode)
+    }
+
+    /**
+     * Places the HUD, buttons and the map's free area for the orientation and
+     * the system insets (px). Portrait: HUD across the bottom. Landscape: HUD
+     * in a column on the right, so the map keeps the full height.
+     */
+    private fun arrange(left: Int, top: Int, right: Int, bottom: Int) {
+        val dp = resources.displayMetrics.density
+        val m = (10 * dp).toInt()
+        val landscape = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+        val hudW = (330 * dp).toInt()
+        hud.layoutParams = if (landscape) {
+            FrameLayout.LayoutParams(hudW, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.END).apply {
+                setMargins(m, m, m + right, m + bottom)
+            }
+        } else {
+            FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM).apply {
+                setMargins(m + left, m, m + right, 2 * m + bottom)
+            }
+        }
+        buttons.layoutParams = FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START).apply {
+            setMargins(m + left, m + top, m, m)
+        }
+        chartView.topInset = top + (54 * dp).toInt()
+        chartView.leftInset = left
+        if (landscape) {
+            chartView.rightInset = right + hudW + 2 * m
+            chartView.bottomInset = bottom
+            hudBottomWatch = null
+        } else {
+            chartView.rightInset = right
+            // The HUD's height depends on its text: track where its top lands.
+            hudBottomWatch = { chartView.bottomInset = (hud.parent as View).height - hud.top }
+        }
+        hudBottomWatch?.invoke()
+        chartView.invalidate()
+    }
+
+    private var hudBottomWatch: (() -> Unit)? = null
+    private lateinit var buttons: android.widget.LinearLayout
 
     private fun pill(label: String, onTap: () -> Unit) = android.widget.TextView(this).apply {
         text = label
