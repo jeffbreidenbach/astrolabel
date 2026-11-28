@@ -142,7 +142,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         previewView = PreviewView(this).apply { scaleType = PreviewView.ScaleType.FILL_CENTER }
         reticle = Reticle(this)
-        hud = Hud(this).apply { searching("Point at a chart", HELP, versionLine) }
+        hud = Hud(this).apply { searching("Point at a chart", "", versionLine) }
         chartView = ChartView(this)
         cameraBox = FrameLayout(this).apply {
             addView(previewView)
@@ -475,16 +475,16 @@ class MainActivity : ComponentActivity() {
             val best = hintVotes.maxByOrNull { it.value }?.key ?: hint
             hintVotes.clear()
             lastSearchTextAt = now
-            hud.searching(best, if (mapMode) MAP_HELP else HELP, diagnostics)
+            hud.searching(best, if (mapMode) "" else HELP, diagnostics)
         }
     }
 
     private fun searchHint(code: Int, fix: Fix?, crop: Int): String = when {
-        fix != null && crop / fix.cellPx < minCells -> "Move back or zoom out — too few dots in view"
-        fix != null && fix.cellPx < 3.5 -> "Move closer or zoom in — dots too small"
+        fix != null && crop / fix.cellPx < minCells -> "Move back — too few dots in view"
+        fix != null && fix.cellPx < 3.5 -> "Move closer — dots too small"
         fix != null -> "Point at a chart"  // a grid was seen but may be noise: claim nothing
-        code == AstrolabeDecoder.TOO_FEW_CELLS -> "Move back or zoom out — too few dots in view"
-        code == AstrolabeDecoder.NO_LATTICE -> "No dot grid seen — tap to focus or zoom in"
+        code == AstrolabeDecoder.TOO_FEW_CELLS -> "Move back — too few dots in view"
+        code == AstrolabeDecoder.NO_LATTICE -> "No dot grid seen"
         else -> "Point at a chart"
     }
 
@@ -558,7 +558,6 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val HELP = "Pinch to zoom · tap to focus"
-        const val MAP_HELP = "Pinch or drag the map · double-tap to fit"
     }
 
     /**

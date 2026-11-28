@@ -170,7 +170,7 @@ class ChartView(ctx: Context) : View(ctx) {
     private val footShadow = stroke(Color.argb(170, 0, 0, 0), 5f)
     private val foot = stroke(Color.WHITE, 2f)
     private val footDim = stroke(Color.argb(110, 255, 255, 255), 2f)
-    private val dot = Paint().apply { color = Color.rgb(255, 196, 64); isAntiAlias = true }
+    private val dot = Paint().apply { isAntiAlias = true }
     private val dotRing = stroke(Color.argb(200, 0, 0, 0), 2f)
     private val emptyText = Paint().apply {
         color = Color.argb(150, 200, 210, 235); textSize = 16f * density; isAntiAlias = true
@@ -266,7 +266,10 @@ class ChartView(ctx: Context) : View(ctx) {
             canvas.drawRect(sq, if (locked) foot else footDim)
         }
         val rad = 6f * density
-        canvas.drawCircle(sx(f.x), sy(f.y), rad, dot.apply { alpha = if (locked) 255 else 110 })
+        // Green while locked, as the HUD's "Locked"; dim amber, as "Searching", otherwise.
+        dot.color = if (locked) Hud.GREEN else Hud.AMBER
+        dot.alpha = if (locked) 255 else 130
+        canvas.drawCircle(sx(f.x), sy(f.y), rad, dot)
         canvas.drawCircle(sx(f.x), sy(f.y), rad, dotRing)
     }
 
