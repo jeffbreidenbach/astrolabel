@@ -518,40 +518,84 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
         c.map(|c| (black + (1.0 - black) * c) * (1.0 - dark))
     };
 
-    // Jigsaw cut: piece (a, b) covers cells [a·pw, (a+1)·pw) × [b·ph, (b+1)·ph).
-    // Each inner edge gets a knob: a circle centred just past the edge, owned
-    // by the piece it sticks out of (a tab there, a blank in the neighbour).
+    // Jigsaw cut: piece (a, b) covers cells [a·pw, (a+1)·pw) × [b·ph, (b+1)·ph)
+    // of the chart, with classic tabs on inner edges (see jigsaw_edge). Pieces
+    // are polygons in chart cells, filled into a label map at LR samples per
+    // cell so membership is a lookup.
     let (pw, ph) = (n as f64 / pc as f64, n as f64 / pr as f64);
     let mut rng = Rng::new(seed);
-    struct Knob { x: f64, y: f64, r: f64, owner: (usize, usize) }
-    let mut knobs = Vec::new();
+    let corner = |a: usize, b: usize| (a as f64 * pw - 0.5, b as f64 * ph - 0.5);
+    let mut edge = |rng: &mut Rng, p: (f64, f64), q: (f64, f64), inner: bool| {
+        if inner { jigsaw_edge(rng, p, q) } else { vec![p, q] }
+    };
+    let mut hedge = HashMap::new(); // (a, b): top edge of row b at column a, left → right
+    let mut vedge = HashMap::new(); // (a, b): left edge of column a at row b, top → bottom
+    for b in 0..=pr {
+        for a in 0..pc {
+            hedge.insert((a, b), edge(&mut rng, corner(a, b), corner(a + 1, b), b > 0 && b < pr));
+        }
+    }
+    for a in 0..=pc {
+        for b in 0..pr {
+            vedge.insert((a, b), edge(&mut rng, corner(a, b), corner(a, b + 1), a > 0 && a < pc));
+        }
+    }
+    const LR: usize = 8;
+    let lsize = n * LR;
+    let mut label = vec![u8::MAX; lsize * lsize];
     for b in 0..pr {
         for a in 0..pc {
-            for (da, db) in [(1usize, 0usize), (0, 1)] {
-                let (na, nb) = (a + da, b + db);
-                if na >= pc || nb >= pr { continue; }
-                let size = if da == 1 { ph } else { pw };
-                let out = if rng.bit() == 1 { 1.0 } else { -1.0 }; // +1: tab from (a, b) into the neighbour
-                let along = 0.5 + 0.12 * (rng.f64() - 0.5);
-                let (ex, ey) = if da == 1 { ((a + 1) as f64 * pw, (b as f64 + along) * ph) } else { ((a as f64 + along) * pw, (b + 1) as f64 * ph) };
-                let off = 0.14 * size * out;
-                let (x, y) = if da == 1 { (ex + off, ey) } else { (ex, ey + off) };
-                knobs.push(Knob { x: x - 0.5, y: y - 0.5, r: 0.17 * size, owner: if out > 0.0 { (a, b) } else { (na, nb) } });
+            // Clockwise: top, right, bottom (reversed), left (reversed); each list
+            // includes both ends, so drop the last point of each.
+            let mut poly: Vec<(f64, f64)> = Vec::new();
+            let mut push = |v: &[(f64, f64)], rev: bool| {
+                let mut v = v.to_vec();
+                if rev { v.reverse(); }
+                v.pop();
+                poly.extend(v);
+            };
+            push(&hedge[&(a, b)], false);
+            push(&vedge[&(a + 1, b)], false);
+            push(&hedge[&(a, b + 1)], true);
+            push(&vedge[&(a, b)], true);
+            let id = (b * pc + a) as u8;
+            let to_l = |c: f64| (c + 0.5) * LR as f64 - 0.5;
+            let (ymin, ymax) = poly.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |m, p| (m.0.min(p.1), m.1.max(p.1)));
+            let (r0, r1) = (to_l(ymin).floor().max(0.0) as usize, (to_l(ymax).ceil() as usize).min(lsize - 1));
+            let mut xs = Vec::new();
+            for row in r0..=r1 {
+                let y = (row as f64 + 0.5) / LR as f64 - 0.5;
+                xs.clear();
+                for k in 0..poly.len() {
+                    let (p, q) = (poly[k], poly[(k + 1) % poly.len()]);
+                    if (p.1 <= y) != (q.1 <= y) {
+                        xs.push(p.0 + (y - p.1) / (q.1 - p.1) * (q.0 - p.0));
+                    }
+                }
+                xs.sort_by(|u, v| u.partial_cmp(v).unwrap());
+                for pair in xs.chunks(2) {
+                    if pair.len() < 2 { break; }
+                    let c0 = to_l(pair[0]).ceil().max(0.0) as usize;
+                    let c1 = (to_l(pair[1]).floor() as i64).min(lsize as i64 - 1);
+                    for c in c0 as i64..=c1 {
+                        label[row * lsize + c as usize] = id;
+                    }
+                }
             }
         }
     }
-    // Which piece chart point (x, y) belongs to (cells; cell edges at half-integers).
+    let _ = &mut edge;
+    // Which piece chart point (x, y) belongs to.
     let owner = |x: f64, y: f64| -> Option<(usize, usize)> {
-        for k in &knobs {
-            if (x - k.x).powi(2) + (y - k.y).powi(2) <= k.r * k.r { return Some(k.owner); }
-        }
-        let (a, b) = (((x + 0.5) / pw).floor(), ((y + 0.5) / ph).floor());
-        (a >= 0.0 && b >= 0.0 && (a as usize) < pc && (b as usize) < pr).then(|| (a as usize, b as usize))
+        let (c, r) = (((x + 0.5) * LR as f64).floor(), ((y + 0.5) * LR as f64).floor());
+        if c < 0.0 || r < 0.0 || c >= lsize as f64 || r >= lsize as f64 { return None; }
+        let id = label[r as usize * lsize + c as usize];
+        (id != u8::MAX).then(|| (id as usize % pc, id as usize / pc))
     };
 
     // Scatter: random centres at least ~1.2 piece widths apart, random angles.
     let cellf = cell as f64;
-    let reach = 0.5 * pw.max(ph) * cellf * 1.45; // half-diagonal plus a knob, px
+    let reach = pw.max(ph) * cellf * 1.05; // half-diagonal plus a tab, px
     let mut places: Vec<(f64, f64, f64)> = Vec::new();
     let order: Vec<(usize, usize)> = {
         let mut v: Vec<_> = (0..pr).flat_map(|b| (0..pc).map(move |a| (a, b))).collect();
@@ -626,6 +670,37 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
     print!("{listing}");
     println!("wrote {out} and {}", txt.display());
     Ok(())
+}
+
+/// One jigsaw edge from p to q (chart cells): the classic tab profile of three
+/// cubic Béziers (shoulder, round head on a narrower neck, shoulder), bulging
+/// to a random side, every control point jittered so no two tabs match.
+/// Returns points from p to q inclusive.
+fn jigsaw_edge(rng: &mut Rng, p: (f64, f64), q: (f64, f64)) -> Vec<(f64, f64)> {
+    let mut jit = |j: f64| (rng.f64() * 2.0 - 1.0) * j;
+    let (t, j) = (0.1, 0.04);
+    let (a, b, c, d, e) = (jit(j), jit(j), jit(j), jit(j), jit(j));
+    let side = if jit(1.0) > 0.0 { 1.0 } else { -1.0 };
+    let (dx, dy) = (q.0 - p.0, q.1 - p.1);
+    let (nx, ny) = (-dy * side, dx * side);
+    let pt = |l: f64, w: f64| (p.0 + dx * l + nx * w, p.1 + dy * l + ny * w);
+    let k = [
+        pt(0.0, 0.0), pt(0.2, a), pt(0.5 + b + d, -t + c), pt(0.5 - t + b, t + c),
+        pt(0.5 - 2.0 * t + b - d, 3.0 * t + c), pt(0.5 + 2.0 * t + b - d, 3.0 * t + c), pt(0.5 + t + b, t + c),
+        pt(0.5 + b + d, -t + c), pt(0.8, e), pt(1.0, 0.0),
+    ];
+    let mut out = Vec::new();
+    for seg in 0..3 {
+        let [p0, p1, p2, p3] = [k[3 * seg], k[3 * seg + 1], k[3 * seg + 2], k[3 * seg + 3]];
+        for i in 0..32 {
+            let s = i as f64 / 32.0;
+            let m = 1.0 - s;
+            let w = [m * m * m, 3.0 * m * m * s, 3.0 * m * s * s, s * s * s];
+            out.push((w[0] * p0.0 + w[1] * p1.0 + w[2] * p2.0 + w[3] * p3.0, w[0] * p0.1 + w[1] * p1.1 + w[2] * p2.1 + w[3] * p3.1));
+        }
+    }
+    out.push(q);
+    out
 }
 
 fn cmd_simulate(pos: &[String], o: &Opts) -> Result<(), String> {

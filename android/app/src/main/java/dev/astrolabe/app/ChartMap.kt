@@ -46,13 +46,16 @@ object ChartPainter {
             IntArray(3) { image.planes[it].rowStride }, IntArray(3) { image.planes[it].pixelStride })
     }
 
-    /** Paints [p] within [rMax] cells of [fix]; returns map pixels written. */
-    fun paint(p: Planes, fix: Fix, rMax: Double): Int = nativePaint(
+    /**
+     * Paints [p] within [rMax] cells of [fix] where its dots confirm it;
+     * [strict] for a fix the decoder did not accept. Returns map pixels written.
+     */
+    fun paint(p: Planes, fix: Fix, rMax: Double, strict: Boolean): Int = nativePaint(
         p.w, p.h,
         p.buf[0], p.row[0], p.pix[0],
         p.buf[1], p.row[1], p.pix[1],
         p.buf[2], p.row[2], p.pix[2],
-        fix.h, fix.x, fix.y, rMax,
+        fix.h, fix.x, fix.y, rMax, strict,
     )
 
     fun clear() = nativeClear()
@@ -77,7 +80,7 @@ object ChartPainter {
         y: java.nio.ByteBuffer, yRow: Int, yPix: Int,
         u: java.nio.ByteBuffer, uRow: Int, uPix: Int,
         v: java.nio.ByteBuffer, vRow: Int, vPix: Int,
-        h: DoubleArray, fx: Double, fy: Double, rMax: Double,
+        h: DoubleArray, fx: Double, fy: Double, rMax: Double, strict: Boolean,
     ): Int
     @JvmStatic private external fun nativeClear()
     @JvmStatic private external fun nativeState(info: DoubleArray): IntArray?

@@ -28,11 +28,15 @@ pub struct RegionParams {
     /// On the region's edge, 2 × 2-cell parts of a block are kept only if
     /// their own correlation reaches this (so cut edges are followed closely).
     pub edge_threshold: f64,
+    /// For an unconfirmed fix: require most of the 3 × 3 blocks around it to
+    /// pass and the region to reach `min_blocks`, or return an empty region.
+    pub strict: bool,
+    pub min_blocks: usize,
 }
 
 impl Default for RegionParams {
     fn default() -> Self {
-        RegionParams { block: 4, threshold: 0.3, max_cells: 200.0, min_cells: 10, edge_threshold: 0.5 }
+        RegionParams { block: 4, threshold: 0.3, max_cells: 200.0, min_cells: 10, edge_threshold: 0.5, strict: false, min_blocks: 12 }
     }
 }
 
@@ -56,6 +60,12 @@ impl Region {
     fn index(&self, bx: i64, by: i64) -> Option<usize> {
         let (c, r) = (bx - self.bx0, by - self.by0);
         (c >= 0 && r >= 0 && (c as usize) < self.cols && (r as usize) < self.rows).then(|| r as usize * self.cols + c as usize)
+    }
+
+    /// Correlation of the block holding chart cell (i, j) (NaN if unmeasured
+    /// or outside the grid).
+    pub fn block_score(&self, i: i64, j: i64) -> f32 {
+        self.index(i.div_euclid(self.block), j.div_euclid(self.block)).map_or(f32::NAN, |k| self.score[k])
     }
 
     /// Whether chart cell (i, j) is in the region.
@@ -226,7 +236,14 @@ pub fn verified_region(
     let pass: Vec<bool> = region.score.iter().map(|&s| s.is_finite() && s as f64 >= p.threshold).collect();
     let start = (fx.round() as i64).div_euclid(bs);
     let start_y = (fy.round() as i64).div_euclid(bs);
-    if let Some(k0) = region.index(start, start_y) {
+    let centre_ok = !p.strict || {
+        let n = (-1..=1)
+            .flat_map(|dy| (-1..=1).map(move |dx| (dx, dy)))
+            .filter(|&(dx, dy)| region.index(start + dx, start_y + dy).is_some_and(|k| pass[k]))
+            .count();
+        n >= 5
+    };
+    if let Some(k0) = region.index(start, start_y).filter(|_| centre_ok) {
         let mut stack = vec![k0];
         region.inside[k0] = true;
         while let Some(k) = stack.pop() {
@@ -243,7 +260,38 @@ pub fn verified_region(
                 }
             }
         }
-        // Close small holes: a block with at least 3 of 4 neighbours inside joins.
+        // A piece of chart has no holes: blocks the outside cannot reach
+        // (through blocks not in the region) are enclosed gaps, so they join.
+        let mut outside = vec![false; cols * rows];
+        let mut stack: Vec<usize> = (0..cols * rows)
+            .filter(|&k| {
+                let (r, c) = (k / cols, k % cols);
+                (r == 0 || c == 0 || r == rows - 1 || c == cols - 1) && !region.inside[k]
+            })
+            .collect();
+        for &k in &stack {
+            outside[k] = true;
+        }
+        while let Some(k) = stack.pop() {
+            let (r, c) = ((k / cols) as i64, (k % cols) as i64);
+            for (dr, dc) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
+                let (rr, cc) = (r + dr, c + dc);
+                if rr < 0 || cc < 0 || rr >= rows as i64 || cc >= cols as i64 {
+                    continue;
+                }
+                let kk = rr as usize * cols + cc as usize;
+                if !region.inside[kk] && !outside[kk] {
+                    outside[kk] = true;
+                    stack.push(kk);
+                }
+            }
+        }
+        for k in 0..cols * rows {
+            if !outside[k] {
+                region.inside[k] = true;
+            }
+        }
+        // Close small notches: a block with at least 3 of 4 neighbours inside joins.
         for _ in 0..2 {
             let mut add = Vec::new();
             for r in 0..rows as i64 {
@@ -270,6 +318,10 @@ pub fn verified_region(
         }
     }
 
+    if p.strict && region.count() < p.min_blocks {
+        region.inside.iter_mut().for_each(|v| *v = false);
+        return region;
+    }
     // Cell mask: inner blocks whole; on the edge, keep 2 × 2 parts that agree.
     let half = (bs / 2).max(1) as usize;
     for br in 0..rows {

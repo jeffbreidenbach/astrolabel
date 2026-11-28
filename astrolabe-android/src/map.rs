@@ -2,11 +2,13 @@
 //!
 //! Each accepted fix gives a homography from chart cells to frame pixels, so
 //! every map pixel the camera can see looks up the frame pixel that shows it;
-//! that undoes the perspective. The homography is measured from the middle of
-//! the frame, so its error grows with distance from there: each map pixel
-//! keeps the distance (its quality) at which it was painted, and only an
-//! equal or closer view replaces it. A first sweep fills the map roughly; later
-//! passes sharpen it.
+//! that undoes the perspective. Views are blended: each map pixel keeps a
+//! running weight, and every view adds its colour in proportion to how sure
+//! it is there — how strongly the dots in that block agree with the code,
+//! less with distance from the fix (where the homography drifts), and less
+//! again for a fix the decoder did not accept. A pixel's alpha shows its
+//! accumulated weight, so a piece fades in as evidence builds rather than
+//! flickering between single noisy frames.
 //!
 //! Pixels live in tiles of TILE × TILE map pixels (TILE_CELLS cells at PPC
 //! pixels per cell), created when first painted.
@@ -21,13 +23,27 @@ pub const TILE: usize = 240;
 /// A fix this far (cells) outside everything painted starts a new map.
 const NEW_MAP_CELLS: f64 = 400.0;
 
-/// Quality step: distances are stored in units of this many cells.
-const Q_CELLS: f64 = 1.5;
+/// Distance from the fix (cells) at which a view's weight halves.
+const HALF_CELLS: f64 = 60.0;
+/// Weight a pixel needs to be drawn opaque.
+const OPAQUE: f32 = 1.5;
+/// Weight cap: past it, new views still blend in at w / CAP.
+const CAP: f32 = 4.0;
+/// Weight of a view from a fix the decoder did not accept.
+const STRICT_WEIGHT: f64 = 0.5;
+
+/// Weight of one view of a block from its dot correlation `s`.
+fn score_weight(s: f32) -> f64 {
+    // Filled-in gaps (unmeasured) count a little; 0.3 → 0.25, ≥ 0.8 → 1.
+    if !s.is_finite() { 0.15 } else { ((s as f64 - 0.3) / 0.5 * 0.75 + 0.25).clamp(0.1, 1.0) }
+}
 
 pub struct Tile {
+    /// 0xAARRGGBB as shown: alpha from the weight.
     pub px: Vec<u32>,
-    /// 0 = never painted; otherwise 1 + distance / Q_CELLS (smaller is better).
-    q: Vec<u8>,
+    /// Blended colour (0–255) and accumulated weight (0 = never painted).
+    rgb: Vec<[f32; 3]>,
+    w: Vec<f32>,
     pub version: u32,
 }
 
@@ -103,7 +119,9 @@ impl Map {
     /// astrolabe_core::region): the piece of chart the fix was read from, not
     /// the table, other pieces, or areas where the homography has drifted.
     /// Returns the number of map pixels written.
-    pub fn paint(&mut self, frame: &Frame, m: &[f64; 9], fx: f64, fy: f64, r_max: f64, codes: &CodeSet) -> usize {
+    /// `strict` is for a fix the decoder did not accept: it paints only if the
+    /// dots around the fix and over a sizeable region confirm it.
+    pub fn paint(&mut self, frame: &Frame, m: &[f64; 9], fx: f64, fy: f64, r_max: f64, strict: bool, codes: &CodeSet) -> usize {
         if let Some(b) = self.bounds {
             let out = (b[0] - fx).max(fx - b[2]).max(b[1] - fy).max(fy - b[3]);
             if out > NEW_MAP_CELLS {
@@ -111,7 +129,7 @@ impl Map {
             }
         }
         let darkness = |x: f64, y: f64| 255.0 - frame.luma(x, y);
-        let params = RegionParams { max_cells: r_max, ..Default::default() };
+        let params = RegionParams { max_cells: r_max, strict, ..Default::default() };
         let region = verified_region(frame.w, frame.h, darkness, m, codes, fx, fy, &params);
         let Some((rx0, ry0, rx1, ry1)) = region.cell_bounds() else { return 0 };
         // Chart region the frame covers: its corners traced back, clipped to r_max.
@@ -144,6 +162,7 @@ impl Map {
         if g1x < g0x || g1y < g0y {
             return 0;
         }
+        let view_w = if strict { STRICT_WEIGHT } else { 1.0 };
         let t = TILE as i64;
         let (wmax, hmax) = (frame.w as f64 - 1.0, frame.h as f64 - 1.0);
         let mut written = 0;
@@ -161,15 +180,10 @@ impl Map {
                         if !region.contains(cx.round() as i64, cy.round() as i64) {
                             continue;
                         }
-                        let d = ((cx - fx).powi(2) + (cy - fy).powi(2)).sqrt();
-                        let qn = (1.0 + d / Q_CELLS).min(255.0) as u8;
+                        let (ci, cj) = (cx.round() as i64, cy.round() as i64);
+                        let d2 = (cx - fx).powi(2) + (cy - fy).powi(2);
+                        let wv = (score_weight(region.block_score(ci, cj)) * view_w / (1.0 + d2 / (HALF_CELLS * HALF_CELLS))) as f32;
                         let idx = row + (gx - tx * t) as usize;
-                        if let Some(tl) = &tile {
-                            let old = tl.q[idx];
-                            if old != 0 && qn > old {
-                                continue;
-                            }
-                        }
                         let ww = m[6] * cx + m[7] * cy + m[8];
                         if ww <= 0.0 {
                             continue;
@@ -179,13 +193,26 @@ impl Map {
                         if !(sx >= 0.0 && sy >= 0.0 && sx < wmax && sy < hmax) {
                             continue;
                         }
-                        let tl = tile.get_or_insert_with(|| Tile { px: vec![0; TILE * TILE], q: vec![0; TILE * TILE], version: 0 });
-                        if tl.q[idx] == 0 {
-                            let (ci, cj) = (cx.round() as i64, cy.round() as i64);
+                        let tl = tile.get_or_insert_with(|| Tile {
+                            px: vec![0; TILE * TILE],
+                            rgb: vec![[0.0; 3]; TILE * TILE],
+                            w: vec![0.0; TILE * TILE],
+                            version: 0,
+                        });
+                        if tl.w[idx] == 0.0 {
                             self.fresh.insert((ci.div_euclid(FRESH_BLOCK) as i32, cj.div_euclid(FRESH_BLOCK) as i32));
                         }
-                        tl.px[idx] = frame.rgb(sx, sy);
-                        tl.q[idx] = qn;
+                        let c = frame.rgb(sx, sy);
+                        let s = [(c >> 16 & 255) as f32, (c >> 8 & 255) as f32, (c & 255) as f32];
+                        let wt = tl.w[idx] + wv;
+                        let k = wv / wt;
+                        let o = &mut tl.rgb[idx];
+                        for ch in 0..3 {
+                            o[ch] += (s[ch] - o[ch]) * k;
+                        }
+                        tl.w[idx] = wt.min(CAP);
+                        let a = (40.0 + 215.0 * (tl.w[idx] / OPAQUE).min(1.0)) as u32;
+                        tl.px[idx] = a << 24 | (o[0] as u32) << 16 | (o[1] as u32) << 8 | o[2] as u32;
                         changed = true;
                         written += 1;
                         pb = [pb[0].min(cx), pb[1].min(cy), pb[2].max(cx), pb[3].max(cy)];

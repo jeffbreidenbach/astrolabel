@@ -351,7 +351,9 @@ class MainActivity : ComponentActivity() {
                     // pitchMm = 1: the pose's distances come out in cells (only tilt is shown).
                     val result = AstrolabeDecoder.decode(image, crop = crop, outSide = outSide, fPx = fPx, pitchMm = 1.0, prior = prior)
                     val f = result.second
-                    if (f != null && f.accepted && f.cellPx > 0) {
+                    // Accepted fixes paint; so do rejected ones, but only where
+                    // the dots over a sizeable region confirm them (strict).
+                    if (f != null && f.cellPx > 0) {
                         // Paint the decoded square onto the map (it's where the homography is best).
                         val p0 = SystemClock.elapsedRealtimeNanos()
                         // Paint the whole camera view on the paint thread, from a
@@ -360,7 +362,7 @@ class MainActivity : ComponentActivity() {
                             val planes = ChartPainter.snapshot(image, spare.getAndSet(null))
                             paintExecutor.execute {
                                 val q0 = SystemClock.elapsedRealtimeNanos()
-                                ChartPainter.paint(planes, f, fullPaintCells)
+                                ChartPainter.paint(planes, f, fullPaintCells, strict = !f.accepted)
                                 lastPaintMs = (SystemClock.elapsedRealtimeNanos() - q0) / 1e6
                                 spare.set(planes)
                                 paintBusy.set(false)
