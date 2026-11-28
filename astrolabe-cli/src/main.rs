@@ -43,6 +43,7 @@ USAGE
   astrolabe region <photo> <overlay.png> [--crop <px>] [--threshold <f>]
   astrolabe screen <picture> <out.png> [--cell <px>] [--origin <x>,<y>] [--strength <a>]
                   [--shift <f>] [--spot <f>] [--black <f>] [--canvas <w>x<h>]
+                  [--fit contain|cover] [--anchor <0-1>]
       a chart for display on a screen (no halftone): the picture in continuous
       tone, one cell per --cell screen pixels (default 6), each cell carrying
       its code as a soft dark spot --shift cells off-centre (default 0.15),
@@ -160,7 +161,22 @@ fn cmd_screen(pos: &[String], o: &Opts) -> Result<(), String> {
     // (Lanczos), sharpening gently when enlarging so detail survives on screen.
     let src = match canvas {
         None => src,
-        Some((cw, ch)) => fit_picture(&src, cw, ch, cell),
+        Some((cw, ch)) => match o.get("fit").map(String::as_str) {
+            None | Some("contain") => fit_picture(&src, cw, ch, cell),
+            Some("cover") => {
+                // Fill the whole canvas: scale to cover it, then crop. --anchor
+                // (0 = top/left, 1 = bottom/right, default 0.5) picks what stays.
+                let anchor: f64 = opt(o, "anchor", 0.5)?;
+                let s = (cw as f64 / src.width() as f64).max(ch as f64 / src.height() as f64);
+                let (bw, bh) = ((src.width() as f64 * s).ceil() as u32, (src.height() as f64 * s).ceil() as u32);
+                let big = fit_picture(&src, bw.div_ceil(cell as u32) * cell as u32, bh.div_ceil(cell as u32) * cell as u32, cell);
+                let (tw, th) = (cw / cell as u32 * cell as u32, ch / cell as u32 * cell as u32);
+                let x0 = ((big.width() - tw) as f64 * anchor.clamp(0.0, 1.0)).round() as u32;
+                let y0 = ((big.height() - th) as f64 * anchor.clamp(0.0, 1.0)).round() as u32;
+                image::imageops::crop_imm(&big, x0, y0, tw, th).to_image()
+            }
+            Some(f) => return Err(format!("--fit wants contain or cover, not {f}")),
+        },
     };
     let (cols, rows) = (src.width() as usize / cell, src.height() as usize / cell);
     let (w, h) = (cols * cell, rows * cell);

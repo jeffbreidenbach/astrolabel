@@ -238,7 +238,10 @@ cell's code direction:
 
 With `--canvas`, the picture is scaled (Lanczos, with a gentle unsharp mask
 when enlarging) to the largest whole-cell size that fits, and centred on
-black. Without it, the picture is used at its own size, trimmed to whole
+black. To fill the whole screen instead, add `--fit cover`: the
+picture is scaled to cover the canvas and cropped, keeping the middle
+(`--anchor 0` keeps the top or left, `1` the bottom or right). On a 4K screen
+the Webb picture then becomes a 640 × 360-cell chart with no black sides. Without it, the picture is used at its own size, trimmed to whole
 cells. Show the credit line next to the picture whenever the chart is shown.
 
 The spots are always dark, because the decoder centres each cell on its
