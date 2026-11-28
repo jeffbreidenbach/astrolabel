@@ -11,23 +11,20 @@ import android.widget.LinearLayout
 import android.widget.TextView
 
 /**
- * The readout panel at the bottom of the screen. Four rows, each one line
- * high, so the panel never changes size:
+ * The readout: one slim pill, one line.
  *
- *   ● Locked                         chart cells
- *   (1234.5, 678.9)                  ← the answer, large
- *   5.0 px/cell · tilt 12° · signal ▮▮▮▮▯
- *   1.0× · 9 ms tracking · 1/120 s ISO 130 · v0.14
+ *   ● Locked  (1234.5, 678.9)  ▮▮▮▮▯   9 ms · v0.32
+ *   ● Searching  No dot grid seen       18 ms · v0.32
  *
- * While searching, the large row says so, the next row says what to do, and
- * the header's right side carries the gesture help.
- * Digits are tabular, so numbers don't shift sideways as they change.
+ * The state and its dot are green when locked and amber while searching; the
+ * trailing grey text is for checking the build and speed. Digits are tabular,
+ * so numbers don't shift sideways as they change.
  */
 class Hud(ctx: Context) : LinearLayout(ctx) {
     private val density = ctx.resources.displayMetrics.density
     private fun dp(v: Float) = (v * density).toInt()
 
-    private fun row(sizeSp: Float, color: Int, bold: Boolean = false) = TextView(context).apply {
+    private fun label(sizeSp: Float, color: Int, bold: Boolean = false) = TextView(context).apply {
         setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp)
         setTextColor(color)
         typeface = Typeface.create("sans-serif", if (bold) Typeface.BOLD else Typeface.NORMAL)
@@ -37,66 +34,56 @@ class Hud(ctx: Context) : LinearLayout(ctx) {
         ellipsize = TextUtils.TruncateAt.END
     }
 
-    private val stateDot = row(14f, GREY, bold = true)
-    private val stateText = row(14f, GREY, bold = true)
-    private val unit = row(12f, DIM).apply { gravity = Gravity.END }
-    private val main = row(30f, Color.WHITE, bold = true)
-    private val detail = row(14f, SOFT)
-    private val diag = row(11f, DIM)
+    private val stateText = label(14f, GREY, bold = true)
+    private val main = label(17f, Color.WHITE, bold = true)
+    private val bars = label(13f, GREEN)
+    private val diag = label(11f, DIM)
 
     init {
-        orientation = VERTICAL
-        setPadding(dp(18f), dp(12f), dp(18f), dp(14f))
+        orientation = HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(dp(16f), dp(9f), dp(16f), dp(9f))
         background = GradientDrawable().apply {
-            setColor(0xC8101214.toInt())
-            cornerRadius = dp(18f).toFloat()
+            setColor(0xD0101214.toInt())
+            cornerRadius = dp(22f).toFloat()
         }
-        val header = LinearLayout(ctx).apply {
-            orientation = HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            addView(stateDot)
-            addView(stateText, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = dp(6f) })
-            addView(unit)
-        }
-        addView(header)
-        addView(main, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = dp(2f) })
-        addView(detail, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = dp(2f) })
-        addView(diag, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = dp(2f) })
-        stateDot.text = "●"
+        fun gap(v: TextView, left: Float) = addView(v, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { leftMargin = dp(left) })
+        addView(stateText)
+        gap(main, 10f)
+        gap(bars, 10f)
+        gap(diag, 12f)
     }
 
     private fun state(label: String, color: Int) {
-        stateDot.setTextColor(color)
         stateText.setTextColor(color)
-        stateText.text = label
+        stateText.text = "● $label"
     }
 
-    fun locked(position: String, details: String, diagnostics: String) {
+    fun locked(position: String, confidence: Double, diagnostics: String) {
         state("Locked", GREEN)
-        unit.text = "chart cells"
+        main.setTextColor(Color.WHITE)
+        main.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
         main.text = position
-        detail.setTextColor(SOFT)
-        detail.text = details
+        bars.text = signalBars(confidence)
+        bars.visibility = VISIBLE
         diag.text = diagnostics
     }
 
-    /** The header says "Searching"; the large row stays empty (it keeps its
-     *  height, so nothing jumps) until there is a position to show. */
-    fun searching(hint: String, help: String, diagnostics: String) {
+    fun searching(hint: String, diagnostics: String) {
         state("Searching", AMBER)
-        unit.text = help
-        main.text = ""
-        detail.setTextColor(AMBER)
-        detail.text = hint
+        main.setTextColor(SOFT)
+        main.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+        main.text = hint
+        bars.visibility = GONE
         diag.text = diagnostics
     }
 
     fun message(title: String, body: String) {
         state(title, GREY)
-        unit.text = ""
-        main.text = ""
-        detail.setTextColor(Color.WHITE)
-        detail.text = body
+        main.setTextColor(Color.WHITE)
+        main.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+        main.text = body
+        bars.visibility = GONE
         diag.text = ""
     }
 

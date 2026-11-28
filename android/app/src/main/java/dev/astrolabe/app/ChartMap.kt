@@ -180,14 +180,18 @@ class ChartView(ctx: Context) : View(ctx) {
     private var fix: Fix? = null
     private var locked = false
     private var paintR = 0.0
+    private var fade = 1f
+    private val fadeMs = 1000f
 
     // Smoothed view: chart point at the centre of the free area, and screen px per cell.
     private var cx = Double.NaN
     private var cy = 0.0
     private var scale = 0.0
 
-    fun update(lastFix: Fix?, isLocked: Boolean, r: Double) {
+    /** [lostMs]: how long ago the lock was lost (≤ 0 while locked); the marker fades out over [fadeMs]. */
+    fun update(lastFix: Fix?, isLocked: Boolean, r: Double, lostMs: Long) {
         fix = lastFix; locked = isLocked; paintR = r
+        fade = if (isLocked) 1f else (1f - lostMs.toFloat() / fadeMs).coerceIn(0f, 1f)
         invalidate()
     }
 
@@ -259,16 +263,22 @@ class ChartView(ctx: Context) : View(ctx) {
         drawGrid(canvas, top, bottom, ::sx, ::sy)
 
         val f = fix ?: return
+        // After the lock is lost the marker fades away rather than claim a stale position.
+        if (fade <= 0f) return
         // The square being painted, in chart coordinates (so always upright).
         if (paintR > 0) {
             val sq = android.graphics.RectF(sx(f.x - paintR), sy(f.y - paintR), sx(f.x + paintR), sy(f.y + paintR))
+            footShadow.alpha = (170 * fade).toInt()
             canvas.drawRect(sq, footShadow)
-            canvas.drawRect(sq, if (locked) foot else footDim)
+            val p = if (locked) foot else footDim
+            p.alpha = ((if (locked) 255 else 110) * fade).toInt()
+            canvas.drawRect(sq, p)
         }
         val rad = 6f * density
         // Green while locked, as the HUD's "Locked"; dim amber, as "Searching", otherwise.
         dot.color = if (locked) Hud.GREEN else Hud.AMBER
-        dot.alpha = if (locked) 255 else 130
+        dot.alpha = ((if (locked) 255 else 130) * fade).toInt()
+        dotRing.alpha = (200 * fade).toInt()
         canvas.drawCircle(sx(f.x), sy(f.y), rad, dot)
         canvas.drawCircle(sx(f.x), sy(f.y), rad, dotRing)
     }

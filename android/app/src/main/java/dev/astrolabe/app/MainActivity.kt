@@ -142,7 +142,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         previewView = PreviewView(this).apply { scaleType = PreviewView.ScaleType.FILL_CENTER }
         reticle = Reticle(this)
-        hud = Hud(this).apply { searching("Point at a chart", "", versionLine) }
+        hud = Hud(this).apply { searching("Point at a chart", versionLine) }
         chartView = ChartView(this)
         cameraBox = FrameLayout(this).apply {
             addView(previewView)
@@ -193,23 +193,16 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * Places the HUD, buttons and the map's free area for the orientation and
-     * the system insets (px). Portrait: HUD across the bottom. Landscape: HUD
-     * in a column on the right, so the map keeps the full height.
+     * Places the HUD pill, buttons and the map's free area for the system
+     * insets (px), which move to the sides in landscape. The pill sits at the
+     * bottom centre in both orientations; the map stays clear of it.
      */
     private fun arrange(left: Int, top: Int, right: Int, bottom: Int) {
         val dp = resources.displayMetrics.density
         val m = (10 * dp).toInt()
-        val landscape = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
-        val hudW = (330 * dp).toInt()
-        hud.layoutParams = if (landscape) {
-            FrameLayout.LayoutParams(hudW, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.END).apply {
-                setMargins(m, m, m + right, m + bottom)
-            }
-        } else {
-            FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM).apply {
-                setMargins(m + left, m, m + right, 2 * m + bottom)
-            }
+        hud.layoutParams = FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+            setMargins(m + left, m, m + right, m + bottom)
         }
         buttons.layoutParams = FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START).apply {
@@ -217,15 +210,8 @@ class MainActivity : ComponentActivity() {
         }
         chartView.topInset = top + (54 * dp).toInt()
         chartView.leftInset = left
-        if (landscape) {
-            chartView.rightInset = right + hudW + 2 * m
-            chartView.bottomInset = bottom
-            hudBottomWatch = null
-        } else {
-            chartView.rightInset = right
-            // The HUD's height depends on its text: track where its top lands.
-            hudBottomWatch = { chartView.bottomInset = (hud.parent as View).height - hud.top }
-        }
+        chartView.rightInset = right
+        hudBottomWatch = { chartView.bottomInset = (hud.parent as View).height - hud.top }
         hudBottomWatch?.invoke()
         chartView.invalidate()
     }
@@ -453,16 +439,11 @@ class MainActivity : ComponentActivity() {
         }
         val held = lastLock?.takeIf { now - lastLockAt <= holdMs }
         reticle.update(frame, held, lastLockCrop)
-        if (mapMode) chartView.update(held ?: lastLock, held != null, paintR)
-        val path = when {
-            fix?.accepted != true -> ""
-            fix.tracked -> " tracking"
-            else -> " full search"
-        }
-        // Camera settings (zoom, exposure, ISO) go to the telemetry log only.
-        val diagnostics = String.format(Locale.US, "%.0f ms%s · %s", msAvg, path, versionLine)
+        if (mapMode) chartView.update(held ?: lastLock, held != null, paintR, now - lastLockAt - holdMs)
+        // Camera settings, tracking mode, px/cell and tilt go to the telemetry log only.
+        val diagnostics = String.format(Locale.US, "%.0f ms · %s", msAvg, versionLine)
         if (held != null) {
-            hud.locked(String.format(Locale.US, "(%.1f, %.1f)", held.x, held.y), detailLine(held), diagnostics)
+            hud.locked(String.format(Locale.US, "(%.1f, %.1f)", held.x, held.y), held.confidence, diagnostics)
             hintVotes.clear()
             lastSearchTextAt = 0L
             return
@@ -475,7 +456,7 @@ class MainActivity : ComponentActivity() {
             val best = hintVotes.maxByOrNull { it.value }?.key ?: hint
             hintVotes.clear()
             lastSearchTextAt = now
-            hud.searching(best, if (mapMode) "" else HELP, diagnostics)
+            hud.searching(best, diagnostics)
         }
     }
 
@@ -486,14 +467,6 @@ class MainActivity : ComponentActivity() {
         code == AstrolabeDecoder.TOO_FEW_CELLS -> "Move back — too few dots in view"
         code == AstrolabeDecoder.NO_LATTICE -> "No dot grid seen"
         else -> "Point at a chart"
-    }
-
-    private fun detailLine(fix: Fix): String {
-        val parts = ArrayList<String>()
-        parts.add(String.format(Locale.US, "%.1f px/cell", fix.cellPx))
-        fix.pose?.let { parts.add(String.format(Locale.US, "tilt %.0f°", it.tiltDeg)) }
-        parts.add("signal " + Hud.signalBars(fix.confidence))
-        return parts.joinToString(" · ")
     }
 
     override fun onDestroy() {
@@ -557,7 +530,6 @@ class MainActivity : ComponentActivity() {
     }
 
     companion object {
-        const val HELP = "Pinch to zoom · tap to focus"
     }
 
     /**
