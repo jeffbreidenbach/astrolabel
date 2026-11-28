@@ -255,7 +255,7 @@ against about 11 for the halftone chart on the same screen.
 
 To test reassembly without printing and cutting, `astrolabe puzzle` cuts a
 screen chart into jigsaw pieces and scatters them, turned at random, on a
-dark table that fills the screen:
+black table that fills the screen:
 
 ```bash
 ./target/release/astrolabe puzzle examples/pillars-of-creation.jpg screen/puzzle.png \

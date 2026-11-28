@@ -613,13 +613,8 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
         places.push((best.0, best.1, (rng.f64() * 360.0 - 180.0).to_radians()));
     }
 
-    // Table: dark green felt with a little grain (no dot pattern).
+    // Table: plain black.
     let mut img = image::RgbImage::new(cw, ch);
-    for (x, y, p) in img.enumerate_pixels_mut() {
-        let h = (x.wrapping_mul(2654435761) ^ y.wrapping_mul(40503).rotate_left(13)).wrapping_mul(2246822519) >> 27;
-        let t = h as f64 / 31.0 - 0.5;
-        p.0 = [(22.0 + 6.0 * t) as u8, (40.0 + 8.0 * t) as u8, (34.0 + 6.0 * t) as u8];
-    }
     let mut listing = String::new();
     const SS: usize = 3;
     for (k, &(a, b)) in order.iter().enumerate() {

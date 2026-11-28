@@ -28,6 +28,9 @@ pub struct RegionParams {
     /// On the region's edge, 2 × 2-cell parts of a block are kept only if
     /// their own correlation reaches this (so cut edges are followed closely).
     pub edge_threshold: f64,
+    /// Near the region's edge, a cell is kept if the correlation over its
+    /// 3 × 3 neighbourhood reaches this.
+    pub cell_threshold: f64,
     /// For an unconfirmed fix: require most of the 3 × 3 blocks around it to
     /// pass and the region to reach `min_blocks`, or return an empty region.
     pub strict: bool,
@@ -36,7 +39,7 @@ pub struct RegionParams {
 
 impl Default for RegionParams {
     fn default() -> Self {
-        RegionParams { block: 4, threshold: 0.3, max_cells: 200.0, min_cells: 10, edge_threshold: 0.5, strict: false, min_blocks: 12 }
+        RegionParams { block: 4, threshold: 0.3, max_cells: 200.0, min_cells: 10, edge_threshold: 0.5, cell_threshold: 0.3, strict: false, min_blocks: 12 }
     }
 }
 
@@ -322,37 +325,128 @@ pub fn verified_region(
         region.inside.iter_mut().for_each(|v| *v = false);
         return region;
     }
-    // Cell mask: inner blocks whole; on the edge, keep 2 × 2 parts that agree.
-    let half = (bs / 2).max(1) as usize;
-    for br in 0..rows {
-        for bc in 0..cols {
-            let k = br * cols + bc;
-            if !region.inside[k] {
+    // Cell mask. Blocks wholly surrounded by region blocks count whole; near
+    // the region's edge (within one block, either side) each cell is judged by
+    // its own 3 × 3 neighbourhood, so a cut edge is followed to the cell rather
+    // than losing every block the cut passes through.
+    let (crow, ccol) = (rows * bs as usize, cw);
+    let b = bs as usize;
+    let block_of = |r: usize, c: usize| (r / b) * cols + c / b;
+    let mut near = vec![false; cols * rows];
+    let mut interior = vec![false; cols * rows];
+    for br in 0..rows as i64 {
+        for bc in 0..cols as i64 {
+            let at = |r: i64, c: i64| r >= 0 && c >= 0 && r < rows as i64 && c < cols as i64 && region.inside[r as usize * cols + c as usize];
+            let k = br as usize * cols + bc as usize;
+            let nb = (-1..=1).flat_map(|dr| (-1..=1).map(move |dc| (dr, dc)));
+            near[k] = nb.clone().any(|(dr, dc)| at(br + dr, bc + dc));
+            interior[k] = nb.clone().all(|(dr, dc)| at(br + dr, bc + dc));
+        }
+    }
+    // Mean nudge over the region (blur and perspective bias), for the cells.
+    let (mut sa, mut sb, mut n) = (0.0, 0.0, 0usize);
+    for r in 0..crow {
+        for c in 0..ccol {
+            let k = r * ccol + c;
+            if region.inside[block_of(r, c)] && !mx[k].is_nan() {
+                sa += mx[k];
+                sb += my[k];
+                n += 1;
+            }
+        }
+    }
+    if n == 0 {
+        return region;
+    }
+    let (ma, mb) = (sa / n as f64, sb / n as f64);
+    // Typical dot contrast on the piece: the median nudge size in the region.
+    let amp = |k: usize| (mx[k] - ma).abs() + (my[k] - mb).abs();
+    let mut amps: Vec<f64> = (0..crow * ccol).filter(|&k| region.inside[block_of(k / ccol, k % ccol)] && !mx[k].is_nan()).map(amp).collect();
+    let mid = amps.len() / 2;
+    let typical = *amps.select_nth_unstable_by(mid, |a, b| a.total_cmp(b)).1;
+    let mut on = vec![false; crow * ccol];
+    for r in 0..crow {
+        for c in 0..ccol {
+            let bk = block_of(r, c);
+            if interior[bk] {
+                on[r * ccol + c] = true;
                 continue;
             }
-            let edge = [(-1i64, 0i64), (1, 0), (0, -1), (0, 1)].iter().any(|&(dr, dc)| {
-                let (rr, cc) = (br as i64 + dr, bc as i64 + dc);
-                rr < 0 || cc < 0 || rr >= rows as i64 || cc >= cols as i64 || !region.inside[rr as usize * cols + cc as usize]
-            });
-            let b = bs as usize;
-            for sr in (0..b).step_by(half) {
-                for sc in (0..b).step_by(half) {
-                    let part: Vec<usize> = (sr..(sr + half).min(b))
-                        .flat_map(|dr| (sc..(sc + half).min(b)).map(move |dc| (br * b + dr) * cw + bc * b + dc))
-                        .collect();
-                    let keep = !edge || {
-                        let (ma, mb) = mean[k];
-                        let (s, n) = corr(&mut part.iter().copied(), ma, mb);
-                        n * 2 >= part.len() && s >= p.edge_threshold
-                    };
-                    if keep {
-                        for &kk in &part {
-                            region.cells[kk] = true;
+            if !near[bk] {
+                continue;
+            }
+            let mut ks = (r.saturating_sub(1)..(r + 2).min(crow)).flat_map(|rr| (c.saturating_sub(1)..(c + 2).min(ccol)).map(move |cc| rr * ccol + cc));
+            let ks: Vec<usize> = ks.by_ref().filter(|&k| !mx[k].is_nan()).collect();
+            let (s, m) = corr(&mut ks.iter().copied(), ma, mb);
+            // Felt or table next to the piece has little contrast: it would
+            // borrow agreement from the chart cells beside it.
+            let a = ks.iter().map(|&k| amp(k)).sum::<f64>() / ks.len().max(1) as f64;
+            let own = !mx[r * ccol + c].is_nan() && amp(r * ccol + c) >= 0.3 * typical;
+            on[r * ccol + c] = m >= 5 && s >= p.cell_threshold && a >= 0.5 * typical && own;
+        }
+    }
+    // Smooth: majority of the 3 × 3 neighbourhood, twice.
+    for _ in 0..2 {
+        let prev = on.clone();
+        for r in 0..crow {
+            for c in 0..ccol {
+                let bk = block_of(r, c);
+                if interior[bk] || !near[bk] {
+                    continue;
+                }
+                let mut cnt = 0;
+                for rr in r as i64 - 1..=r as i64 + 1 {
+                    for cc in c as i64 - 1..=c as i64 + 1 {
+                        if rr >= 0 && cc >= 0 && (rr as usize) < crow && (cc as usize) < ccol && prev[rr as usize * ccol + cc as usize] {
+                            cnt += 1;
                         }
                     }
                 }
+                on[r * ccol + c] = cnt >= 5;
             }
         }
+    }
+    // Keep the part connected to the region's interior, with enclosed gaps filled.
+    let mut keep = vec![false; crow * ccol];
+    let mut stack: Vec<usize> = (0..crow * ccol).filter(|&k| on[k] && region.inside[block_of(k / ccol, k % ccol)]).collect();
+    for &k in &stack {
+        keep[k] = true;
+    }
+    let step = |k: usize| {
+        let (r, c) = ((k / ccol) as i64, (k % ccol) as i64);
+        [(-1i64, 0i64), (1, 0), (0, -1), (0, 1)].into_iter().filter_map(move |(dr, dc)| {
+            let (rr, cc) = (r + dr, c + dc);
+            (rr >= 0 && cc >= 0 && rr < crow as i64 && cc < ccol as i64).then(|| rr as usize * ccol + cc as usize)
+        })
+    };
+    while let Some(k) = stack.pop() {
+        for kk in step(k) {
+            if on[kk] && !keep[kk] {
+                keep[kk] = true;
+                stack.push(kk);
+            }
+        }
+    }
+    let mut out = vec![false; crow * ccol];
+    let mut stack: Vec<usize> = (0..crow * ccol)
+        .filter(|&k| {
+            let (r, c) = (k / ccol, k % ccol);
+            (r == 0 || c == 0 || r == crow - 1 || c == ccol - 1) && !keep[k]
+        })
+        .collect();
+    for &k in &stack {
+        out[k] = true;
+    }
+    while let Some(k) = stack.pop() {
+        for kk in step(k) {
+            if !keep[kk] && !out[kk] {
+                out[kk] = true;
+                stack.push(kk);
+            }
+        }
+    }
+    for k in 0..crow * ccol {
+        region.cells[k] = !out[k];
     }
     region
 }
