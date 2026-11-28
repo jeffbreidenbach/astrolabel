@@ -26,6 +26,10 @@ pub struct RegionParams {
     pub block: i64,
     /// Minimum normalised correlation for a block to pass.
     pub threshold: f64,
+    /// Hysteresis: a block reaching only this joins once at least two of its
+    /// four neighbours are in the region (glare, moiré or blur weaken whole
+    /// patches of a piece; a stray block of table rarely has two such neighbours).
+    pub weak_threshold: f64,
     /// Ignore cells farther than this from the fix (cells, square).
     pub max_cells: f64,
     /// Fewest measurable cells for a block to be judged.
@@ -47,7 +51,7 @@ pub struct RegionParams {
 
 impl Default for RegionParams {
     fn default() -> Self {
-        RegionParams { block: 4, threshold: 0.3, max_cells: 200.0, min_cells: 10, edge_threshold: 0.5, cell_threshold: 0.3, strict: false, min_blocks: 12, seed_search: 0.25 }
+        RegionParams { block: 4, threshold: 0.3, weak_threshold: 0.12, max_cells: 200.0, min_cells: 10, edge_threshold: 0.5, cell_threshold: 0.3, strict: false, min_blocks: 12, seed_search: 0.25 }
     }
 }
 
@@ -360,6 +364,28 @@ pub fn verified_region(
                     if s >= p.threshold {
                         region.inside[kk] = true;
                         heap.push(((s * 1e6) as i64, kk));
+                    }
+                }
+                // Weak blocks around this one that now have two region neighbours join.
+                for (dr, dc) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
+                    let (rr, cc) = (r + dr, c + dc);
+                    if rr < 0 || cc < 0 || rr >= rows as i64 || cc >= cols as i64 {
+                        continue;
+                    }
+                    let kk = rr as usize * cols + cc as usize;
+                    if region.inside[kk] || !done[kk] || !(score[kk] as f64 >= p.weak_threshold) {
+                        continue;
+                    }
+                    let n = [(-1i64, 0i64), (1, 0), (0, -1), (0, 1)]
+                        .iter()
+                        .filter(|&&(er, ec)| {
+                            let (r2, c2) = (rr + er, cc + ec);
+                            r2 >= 0 && c2 >= 0 && r2 < rows as i64 && c2 < cols as i64 && region.inside[r2 as usize * cols + c2 as usize]
+                        })
+                        .count();
+                    if n >= 2 {
+                        region.inside[kk] = true;
+                        heap.push(((score[kk] as f64 * 1e6) as i64, kk));
                     }
                 }
             }
