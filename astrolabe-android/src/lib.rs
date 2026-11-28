@@ -261,6 +261,22 @@ pub extern "system" fn Java_dev_astrolabe_app_ChartPainter_nativeTile<'l>(
     t.version as jint
 }
 
+/// Ring telemetry of the last paint (see map::Map::rings); null while busy.
+#[no_mangle]
+pub extern "system" fn Java_dev_astrolabe_app_ChartPainter_nativeRings<'l>(env: JNIEnv<'l>, _class: JClass<'l>) -> jni::sys::jintArray {
+    let rings = {
+        let Ok(m) = the_map().try_lock() else { return std::ptr::null_mut() };
+        m.rings
+    };
+    match env.new_int_array(rings.len() as i32) {
+        Ok(arr) => {
+            let _ = env.set_int_array_region(&arr, 0, &rings);
+            arr.into_raw()
+        }
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
 /// Blocks painted for the first time since the last call, as [bx, by, …]
 /// (map::FRESH_BLOCK cells square); null while a paint holds the map.
 #[no_mangle]
