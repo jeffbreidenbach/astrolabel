@@ -203,7 +203,7 @@ class MainActivity : ComponentActivity() {
             insets
         }
         arrange(0, (30 * dp).toInt(), 0, 0)
-        setMapMode(savedInstanceState?.getBoolean("mapMode") ?: true)
+        setMapMode(savedInstanceState?.getBoolean("mapMode") ?: false)
         hud.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> hudBottomWatch?.invoke() }
         installGestures()
 
@@ -242,7 +242,9 @@ class MainActivity : ComponentActivity() {
         chartView.topInset = top + (54 * dp).toInt()
         chartView.leftInset = left
         chartView.rightInset = right
-        hudBottomWatch = { chartView.bottomInset = (hud.parent as View).height - hud.top }
+        hudBottomWatch = {
+            chartView.bottomInset = if (hud.visibility == View.VISIBLE) (hud.parent as View).height - hud.top else bottom
+        }
         hudBottomWatch?.invoke()
         chartView.invalidate()
     }
@@ -293,7 +295,15 @@ class MainActivity : ComponentActivity() {
         mapMode = map
         chartView.visibility = if (map) View.VISIBLE else View.GONE
         clearButton.visibility = if (map) View.VISIBLE else View.GONE
+        // The readout is about what the camera sees: Sight only.
+        hud.visibility = if (map) View.GONE else View.VISIBLE
         modeSwitch.select(map)
+        if (map) {
+            lastLock = null
+            chartView.update(null, false, 0, 0, 0, Long.MAX_VALUE / 2)
+        }
+        hudBottomWatch?.invoke()
+        bindCamera()
     }
 
     /** Pinch zooms the camera (so the decoder sees the zoomed frames too); a tap refocuses there. */
@@ -545,17 +555,33 @@ class MainActivity : ComponentActivity() {
                     fix?.pose?.tiltDeg ?: -1.0, fix?.x ?: 0.0, fix?.y ?: 0.0, ms, paintMs, lastPaintMs, lastPaintPx, lastRings, centre.first, centre.second, frameExposureNs, frameIso, zoom))
                 runOnUiThread { onFrame(code, fix, ms, crop, Frame(sw, sh, rotation), zoom) }
             }
-            provider.unbindAll()
-            val cam = provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
-            camera = cam
-            readCameraFacts(cam)
-            applyCaptureOptions()
-            // Keep focus on the centre of the frame, where the decoder looks.
-            previewView.post { focusAt(previewView.width / 2f, previewView.height / 2f) }
+            cameraProvider = provider
+            useCases = arrayOf(preview, analysis)
+            bindCamera()
         }, ContextCompat.getMainExecutor(this))
     }
 
-    /** Homography the next frame should show: the last fix moved by the velocity. */
+    private var cameraProvider: ProcessCameraProvider? = null
+    private var useCases: Array<androidx.camera.core.UseCase>? = null
+
+    /** The camera runs only in Sight; Chart is a viewer of what was charted. */
+    private fun bindCamera() {
+        val provider = cameraProvider ?: return
+        val cases = useCases ?: return
+        provider.unbindAll()
+        if (mapMode) {
+            camera = null
+            track = null
+            return
+        }
+        val cam = provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, *cases)
+        camera = cam
+        readCameraFacts(cam)
+        applyCaptureOptions()
+        // Keep focus on the centre of the frame, where the decoder looks.
+        previewView.post { focusAt(previewView.width / 2f, previewView.height / 2f) }
+    }
+
     private fun invert3(m: DoubleArray): DoubleArray? {
         val (a, b, c) = Triple(m[0], m[1], m[2])
         val (d, e, f) = Triple(m[3], m[4], m[5])
@@ -577,6 +603,7 @@ class MainActivity : ComponentActivity() {
         return (h[0] * x + h[1] * y + h[2]) / w to (h[3] * x + h[4] * y + h[5]) / w
     }
 
+    /** Homography the next frame should show: the last fix moved by the velocity. */
     private fun predictPrior(): DoubleArray? {
         val t = track ?: return null
         // After missed frames the piece has kept moving: extrapolate.
