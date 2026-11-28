@@ -454,7 +454,7 @@ fn cmd_region(pos: &[String], o: &Opts) -> Result<(), String> {
     sc.sort_by(|a, b| a.partial_cmp(b).unwrap());
     let q = |f: f64| sc.get(((sc.len() as f64 - 1.0) * f) as usize).copied().unwrap_or(f32::NAN);
     println!("fix x {:.1} y {:.1} conf {:.1} cell {:.2} px", f.x, f.y, f.confidence, f.cell_px);
-    println!("blocks measured {measured}, passing {passing}, region {} ({ms:.1} ms)", reg.count());
+    println!("blocks measured {measured}, passing {passing}, region {} ({ms:.1} ms), cells {}", reg.count(), reg.cells.iter().filter(|&&c| c).count());
     println!("block scores p10 {:.2} p50 {:.2} p90 {:.2}", q(0.1), q(0.5), q(0.9));
     Ok(())
 }

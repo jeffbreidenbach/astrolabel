@@ -337,8 +337,10 @@ class MainActivity : ComponentActivity() {
      * Short shutter, so the dots stay sharp while the phone moves: the camera's
      * own auto exposure picks 33 ms or more under a screen's light, which
      * smears a dot across several of its own widths. The app runs exposure
-     * itself instead: a fixed [shutterNs], and ISO steered so the middle of
-     * the frame keeps a mid-grey mean (a noisier image, but a sharp one).
+     * itself instead: a fixed [shutterNs], and ISO steered so the bright part
+     * of the frame's middle (its 90th-percentile luma) sits near [TARGET_P90].
+     * Metering the bright part, not the mean, ignores a dark table around the
+     * pieces, which would otherwise push ISO to its limit and wash them out.
      */
     private var shutterNs = 8_000_000L
     private var isoRange = 100..3200
@@ -346,23 +348,27 @@ class MainActivity : ComponentActivity() {
     private var aeFrames = 0
     private var lastAeAt = 0L
 
-    /** Called per frame with the mean luma (0–255) of the frame's middle. */
+    private val TARGET_P90 = 185.0
+    /** ISO ceiling: beyond this the noise costs more than the light gains. */
+    private val MAX_ISO = 3200
+
+    /** Called per frame with the 90th-percentile luma (0–255) of the frame's middle. */
     private fun autoExposure(meanLuma: Double) {
         val now = SystemClock.elapsedRealtime()
         val iso = manualIso
         if (iso == null) {
             // Start from what the camera's own exposure found, at the short shutter.
             if (++aeFrames < 15 || frameExposureNs <= 0 || frameIso <= 0) return
-            val start = (frameIso.toDouble() * frameExposureNs / shutterNs).roundToInt().coerceIn(isoRange.first, isoRange.last)
+            val start = (frameIso.toDouble() * frameExposureNs / shutterNs).roundToInt().coerceIn(isoRange.first, minOf(isoRange.last, MAX_ISO))
             manualIso = start
             lastAeAt = now
             runOnUiThread { applyCaptureOptions() }
             return
         }
         if (now - lastAeAt < 150 || meanLuma <= 1.0) return
-        val ratio = (115.0 / meanLuma).coerceIn(0.7, 1.4)
+        val ratio = (TARGET_P90 / meanLuma).coerceIn(0.7, 1.4)
         if (kotlin.math.abs(ratio - 1.0) < 0.08) return
-        val next = (iso * ratio).roundToInt().coerceIn(isoRange.first, isoRange.last)
+        val next = (iso * ratio).roundToInt().coerceIn(isoRange.first, minOf(isoRange.last, MAX_ISO))
         if (next == iso) return
         manualIso = next
         lastAeAt = now
@@ -438,18 +444,22 @@ class MainActivity : ComponentActivity() {
                 val fPx = focalPerSensorWidth * sw * zoom
                 val prior = predictPrior()
                 val hadPrior = prior != null
-                // Mean luma of the frame's middle half, for the app's exposure.
+                // Luma histogram of the frame's middle half, for the app's exposure.
                 run {
                     val yp = image.planes[0]
                     val buf = yp.buffer
-                    var sum = 0L; var n = 0
+                    val hist = IntArray(256); var n = 0
                     for (gy in 0 until 24) for (gx in 0 until 32) {
                         val x = sw / 4 + gx * sw / 64
                         val y = sh / 4 + gy * sh / 48
                         val i = y * yp.rowStride + x * yp.pixelStride
-                        if (i < buf.limit()) { sum += buf.get(i).toInt() and 0xff; n++ }
+                        if (i < buf.limit()) { hist[buf.get(i).toInt() and 0xff]++; n++ }
                     }
-                    if (n > 0) autoExposure(sum.toDouble() / n)
+                    if (n > 0) {
+                        var acc = 0; var v = 0
+                        while (v < 255 && acc + hist[v] < 0.9 * n) { acc += hist[v]; v++ }
+                        autoExposure(v.toDouble())
+                    }
                 }
                 // Where to decode: on the tracked piece (its painted centre, as
                 // the prior now sees it); while searching, cycle over spots so a
