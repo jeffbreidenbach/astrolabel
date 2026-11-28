@@ -237,18 +237,8 @@ class MainActivity : ComponentActivity() {
             if (!scale.isInProgress) tap.onTouchEvent(event)
             true
         }
-        // On the map, pinch still zooms the camera and a tap refocuses the centre.
-        val mapTap = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
-            override fun onSingleTapUp(e: MotionEvent): Boolean {
-                focusAt(previewView.width / 2f, previewView.height / 2f)
-                return true
-            }
-        })
-        chartView.setOnTouchListener { _, event ->
-            scale.onTouchEvent(event)
-            if (!scale.isInProgress) mapTap.onTouchEvent(event)
-            true
-        }
+        // On the map, gestures move the map (ChartView); a tap refocuses the camera centre.
+        chartView.onTap = { focusAt(previewView.width / 2f, previewView.height / 2f) }
     }
 
     private fun focusAt(x: Float, y: Float) {
@@ -441,7 +431,7 @@ class MainActivity : ComponentActivity() {
             val best = hintVotes.maxByOrNull { it.value }?.key ?: hint
             hintVotes.clear()
             lastSearchTextAt = now
-            hud.searching(best, HELP, diagnostics)
+            hud.searching(best, if (mapMode) MAP_HELP else HELP, diagnostics)
         }
     }
 
@@ -524,6 +514,7 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val HELP = "Pinch to zoom · tap to focus"
+        const val MAP_HELP = "Pinch or drag the map · double-tap to fit"
     }
 
     /**

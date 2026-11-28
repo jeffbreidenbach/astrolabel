@@ -202,7 +202,7 @@ pub extern "system" fn Java_dev_astrolabe_app_ChartPainter_nativePaint<'l>(
             v: plane(&v_buf)?, v_row: v_row as usize, v_pix: v_pix as usize,
         };
         let mut map = the_map().lock().ok()?;
-        Some(map.paint(&frame, &m, fx, fy, r_max) as jint)
+        Some(map.paint(&frame, &m, fx, fy, r_max, codes()) as jint)
     }));
     res.ok().flatten().unwrap_or(-1)
 }

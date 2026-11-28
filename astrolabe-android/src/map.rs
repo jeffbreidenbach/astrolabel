@@ -11,10 +11,12 @@
 //! Pixels live in tiles of TILE × TILE map pixels (TILE_CELLS cells at PPC
 //! pixels per cell), created when first painted.
 
+use astrolabe_core::codes::CodeSet;
+use astrolabe_core::region::{verified_region, RegionParams};
 use std::collections::HashMap;
 
-pub const PPC: f64 = 4.0;
-pub const TILE: usize = 256;
+pub const PPC: f64 = 6.0;
+pub const TILE: usize = 240;
 
 /// A fix this far (cells) outside everything painted starts a new map.
 const NEW_MAP_CELLS: f64 = 400.0;
@@ -53,6 +55,14 @@ pub struct Frame<'a> {
 }
 
 impl Frame<'_> {
+    /// Bilinear luma at (x, y).
+    fn luma(&self, x: f64, y: f64) -> f64 {
+        let (ix, iy) = (x.max(0.0) as usize, y.max(0.0) as usize);
+        let (ax, ay) = (x - ix as f64, y - iy as f64);
+        (1.0 - ay) * ((1.0 - ax) * self.lum(ix, iy) + ax * self.lum(ix + 1, iy))
+            + ay * ((1.0 - ax) * self.lum(ix, iy + 1) + ax * self.lum(ix + 1, iy + 1))
+    }
+
     fn lum(&self, x: usize, y: usize) -> f64 {
         self.y.get(y * self.y_row + x * self.y_pix).copied().unwrap_or(0) as f64
     }
@@ -72,19 +82,6 @@ impl Frame<'_> {
     }
 }
 
-fn invert(m: &[f64; 9]) -> Option<[f64; 9]> {
-    let [a, b, c, d, e, f, g, h, i] = *m;
-    let (ca, cb, cc) = (e * i - f * h, -(d * i - f * g), d * h - e * g);
-    let det = a * ca + b * cb + c * cc;
-    if det.abs() < 1e-12 {
-        return None;
-    }
-    Some([
-        ca / det, -(b * i - c * h) / det, (b * f - c * e) / det,
-        cb / det, (a * i - c * g) / det, -(a * f - c * d) / det,
-        cc / det, -(a * h - b * g) / det, (a * e - b * d) / det,
-    ])
-}
 
 impl Map {
     pub fn clear(&mut self) {
@@ -94,18 +91,25 @@ impl Map {
     }
 
     /// Paints what `frame` shows within `r_max` cells (square) of the fix at
-    /// (fx, fy), given the homography `m` (chart cells → frame pixels).
+    /// (fx, fy), given the homography `m` (chart cells → frame pixels), but
+    /// only the cells where the fix is confirmed by the dots themselves (see
+    /// astrolabe_core::region): the piece of chart the fix was read from, not
+    /// the table, other pieces, or areas where the homography has drifted.
     /// Returns the number of map pixels written.
-    pub fn paint(&mut self, frame: &Frame, m: &[f64; 9], fx: f64, fy: f64, r_max: f64) -> usize {
+    pub fn paint(&mut self, frame: &Frame, m: &[f64; 9], fx: f64, fy: f64, r_max: f64, codes: &CodeSet) -> usize {
         if let Some(b) = self.bounds {
             let out = (b[0] - fx).max(fx - b[2]).max(b[1] - fy).max(fy - b[3]);
             if out > NEW_MAP_CELLS {
                 self.clear();
             }
         }
+        let darkness = |x: f64, y: f64| 255.0 - frame.luma(x, y);
+        let params = RegionParams { max_cells: r_max, ..Default::default() };
+        let region = verified_region(frame.w, frame.h, darkness, m, codes, fx, fy, &params);
+        let Some((rx0, ry0, rx1, ry1)) = region.cell_bounds() else { return 0 };
         // Chart region the frame covers: its corners traced back, clipped to r_max.
-        let (mut x0, mut y0, mut x1, mut y1) = (fx - r_max, fy - r_max, fx + r_max, fy + r_max);
-        if let Some(inv) = invert(m) {
+        let (mut x0, mut y0, mut x1, mut y1) = (rx0 as f64 - 0.5, ry0 as f64 - 0.5, rx1 as f64 + 0.5, ry1 as f64 + 0.5);
+        if let Some(inv) = astrolabe_core::region::invert(m) {
             let (w, h) = (frame.w as f64, frame.h as f64);
             let mut bb = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
             let mut ok = true;
@@ -147,6 +151,9 @@ impl Map {
                     let row = ((gy - ty * t) * t) as usize;
                     for gx in g0x.max(tx * t)..=g1x.min(tx * t + t - 1) {
                         let cx = (gx as f64 + 0.5) / PPC - 0.5;
+                        if !region.contains(cx.round() as i64, cy.round() as i64) {
+                            continue;
+                        }
                         let d = ((cx - fx).powi(2) + (cy - fy).powi(2)).sqrt();
                         let qn = (1.0 + d / Q_CELLS).min(255.0) as u8;
                         let idx = row + (gx - tx * t) as usize;

@@ -21,8 +21,8 @@ import kotlin.math.min
  * closer view replaces it. This object is the Kotlin side of that.
  */
 object ChartPainter {
-    const val PPC = 4
-    const val TILE = 256
+    const val PPC = 6
+    const val TILE = 240
     const val TILE_CELLS = TILE / PPC
 
     init { System.loadLibrary("astrolabe_android") }
@@ -83,6 +83,65 @@ object ChartPainter {
  * is aimed) and the decoded position.
  */
 class ChartView(ctx: Context) : View(ctx) {
+    /** Called on a single tap (the activity refocuses the camera). */
+    var onTap: () -> Unit = {}
+
+    /*
+     * View modes. FIT: everything painted fits the screen (the default; a
+     * double-tap returns to it). FOLLOW: after a pinch, the user's zoom is
+     * kept and the view follows the camera. FREE: after a drag, the view
+     * stays where it was put.
+     */
+    private enum class Mode { FIT, FOLLOW, FREE }
+    private var mode = Mode.FIT
+    private var userScale = 0.0
+
+    private val scaler = android.view.ScaleGestureDetector(ctx, object : android.view.ScaleGestureDetector.SimpleOnScaleGestureListener() {
+        override fun onScale(d: android.view.ScaleGestureDetector): Boolean {
+            if (cx.isNaN()) return false
+            // Zoom about the fingers: the chart point under the focus stays put.
+            val (fxC, fyC) = toChart(d.focusX, d.focusY)
+            scale = (scale * d.scaleFactor).coerceIn(0.05, 80.0 * density)
+            userScale = scale
+            val (nx, ny) = toChart(d.focusX, d.focusY)
+            cx += fxC - nx; cy += fyC - ny
+            if (mode == Mode.FIT) mode = Mode.FOLLOW
+            invalidate()
+            return true
+        }
+    })
+    private val gestures = android.view.GestureDetector(ctx, object : android.view.GestureDetector.SimpleOnGestureListener() {
+        override fun onScroll(e1: android.view.MotionEvent?, e2: android.view.MotionEvent, dx: Float, dy: Float): Boolean {
+            if (cx.isNaN() || scaler.isInProgress) return false
+            cx += dx / scale; cy += dy / scale
+            userScale = scale
+            mode = Mode.FREE
+            invalidate()
+            return true
+        }
+        override fun onDoubleTap(e: android.view.MotionEvent): Boolean {
+            mode = Mode.FIT
+            invalidate()
+            return true
+        }
+        override fun onSingleTapConfirmed(e: android.view.MotionEvent): Boolean {
+            onTap()
+            return true
+        }
+    })
+
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(event: android.view.MotionEvent): Boolean {
+        scaler.onTouchEvent(event)
+        gestures.onTouchEvent(event)
+        return true
+    }
+
+    private fun toChart(x: Float, y: Float): Pair<Double, Double> {
+        val midY = (topInset + height - bottomInset) / 2.0
+        return cx + (x - width / 2.0) / scale to cy + (y - midY) / scale
+    }
+
     /** Screen pixels at the bottom covered by the HUD, kept clear of the map. */
     var bottomInset = 0
     /** Screen pixels at the top covered by buttons and the camera inset. */
@@ -152,11 +211,17 @@ class ChartView(ctx: Context) : View(ctx) {
         val spanX = max(b[2] - b[0] + 2 * margin, 60.0)
         val spanY = max(b[3] - b[1] + 2 * margin, 60.0)
         val tScale = min(width / spanX, (bottom - top) / spanY)
-        val tcx = (b[0] + b[2]) / 2
-        val tcy = (b[1] + b[3]) / 2
-        if (cx.isNaN()) { cx = tcx; cy = tcy; scale = tScale } else {
+        var tcx = (b[0] + b[2]) / 2
+        var tcy = (b[1] + b[3]) / 2
+        if (cx.isNaN()) { cx = tcx; cy = tcy; scale = tScale; mode = Mode.FIT } else if (mode != Mode.FREE) {
+            var ts = tScale
+            if (mode == Mode.FOLLOW) {
+                ts = userScale
+                fix?.let { tcx = it.x; tcy = it.y }
+            }
             val k = 0.2
-            cx += k * (tcx - cx); cy += k * (tcy - cy); scale += k * (tScale - scale)
+            cx += k * (tcx - cx); cy += k * (tcy - cy)
+            if (!scaler.isInProgress) scale += k * (ts - scale)
         }
         fun sx(x: Double) = (midX + (x - cx) * scale).toFloat()
         fun sy(y: Double) = (midY + (y - cy) * scale).toFloat()

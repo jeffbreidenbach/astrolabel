@@ -40,6 +40,7 @@ USAGE
       --track  instead, simulate frame sequences moving at 0-12 cells/frame and
                compare tracked decoding (with full-decode fallback) to full decoding
 
+  astrolabe region <photo> <overlay.png> [--crop <px>] [--threshold <f>]
   astrolabe screen <picture> <out.png> [--cell <px>] [--origin <x>,<y>] [--strength <a>]
                   [--shift <f>] [--spot <f>] [--black <f>] [--canvas <w>x<h>]
       a chart for display on a screen (no halftone): the picture in continuous
@@ -65,6 +66,7 @@ fn main() -> ExitCode {
         "encode" => cmd_encode(&pos, &opts),
         "decode" => cmd_decode(&pos, &opts),
         "simulate" => cmd_simulate(&pos, &opts),
+        "region" => cmd_region(&pos, &opts),
         "bench" => cmd_bench(&opts),
         "codes" => cmd_codes(&pos, &opts),
         "screen" => cmd_screen(&pos, &opts),
@@ -366,6 +368,67 @@ fn cmd_decode(pos: &[String], o: &Opts) -> Result<(), String> {
         }
         Err(e) => Err(format!("decode failed: {e:?}")),
     }
+}
+
+/// Decodes the centre --crop px of a photo, as the app does, then checks the
+/// fix cell by cell over the whole photo and writes an overlay: green blocks
+/// are the region the fix describes, red blocks were measured and rejected.
+fn cmd_region(pos: &[String], o: &Opts) -> Result<(), String> {
+    use astrolabe_core::region::{verified_region, RegionParams};
+    let [input, out] = pos else { return Err(USAGE.into()) };
+    let codes = load_codes(o)?;
+    let src = image::open(input).map_err(|e| format!("{input}: {e}"))?.to_rgb8();
+    let (w, h) = (src.width(), src.height());
+    let crop: u32 = opt::<u32>(o, "crop", 216)?.min(w).min(h);
+    let (ox, oy) = ((w - crop) / 2, (h - crop) / 2);
+    let sub = image::imageops::crop_imm(&src, ox, oy, crop, crop).to_image();
+    let img = Image::darkness_from_rgb8(crop as usize, crop as usize, sub.as_raw());
+    let f = match decode(&img, &codes, &DecodeParams::default()) {
+        Ok(f) => f,
+        Err(DecodeError::LowConfidence(f)) => return Err(format!("rejected: confidence {:.2}", f.confidence)),
+        Err(e) => return Err(format!("decode failed: {e:?}")),
+    };
+    // Crop pixels → photo pixels.
+    let m = f.h;
+    let (dx, dy) = (ox as f64, oy as f64);
+    let hf = [m[0] + dx * m[6], m[1] + dx * m[7], m[2] + dx * m[8], m[3] + dy * m[6], m[4] + dy * m[7], m[5] + dy * m[8], m[6], m[7], m[8]];
+    let full = Image::darkness_from_rgb8(w as usize, h as usize, src.as_raw());
+    let dark = |x: f64, y: f64| -> f64 {
+        let (x0, y0) = (x.floor() as usize, y.floor() as usize);
+        let (tx, ty) = (x - x0 as f64, y - y0 as f64);
+        let g = |xx: usize, yy: usize| full.data[yy.min(h as usize - 1) * w as usize + xx.min(w as usize - 1)] as f64;
+        (g(x0, y0) * (1.0 - tx) + g(x0 + 1, y0) * tx) * (1.0 - ty) + (g(x0, y0 + 1) * (1.0 - tx) + g(x0 + 1, y0 + 1) * tx) * ty
+    };
+    let p = RegionParams { threshold: opt(o, "threshold", RegionParams::default().threshold)?, ..Default::default() };
+    let t = std::time::Instant::now();
+    let reg = verified_region(w as usize, h as usize, dark, &hf, &codes, f.x, f.y, &p);
+    let ms = t.elapsed().as_secs_f64() * 1e3;
+    // Overlay: tint each photo pixel by the block its chart cell falls in.
+    let inv = astrolabe_core::region::invert(&hf).ok_or("singular homography")?;
+    let mut ov = src.clone();
+    for (px, py, pix) in ov.enumerate_pixels_mut() {
+        let (x, y) = (px as f64, py as f64);
+        let ww = inv[6] * x + inv[7] * y + inv[8];
+        if ww <= 0.0 { continue; }
+        let (ci, cj) = (((inv[0] * x + inv[1] * y + inv[2]) / ww).round() as i64, ((inv[3] * x + inv[4] * y + inv[5]) / ww).round() as i64);
+        let (bx, by) = (ci.div_euclid(reg.block) - reg.bx0, cj.div_euclid(reg.block) - reg.by0);
+        if bx < 0 || by < 0 || bx as usize >= reg.cols || by as usize >= reg.rows { continue; }
+        let k = by as usize * reg.cols + bx as usize;
+        let tint = if reg.contains(ci, cj) { Some([40u8, 220, 90]) } else if reg.score[k].is_finite() { Some([230, 50, 40]) } else { None };
+        if let Some(c) = tint {
+            for ch in 0..3 { pix.0[ch] = ((pix.0[ch] as u16 * 3 + c[ch] as u16 * 2) / 5) as u8; }
+        }
+    }
+    ov.save(out).map_err(|e| e.to_string())?;
+    let measured = reg.score.iter().filter(|s| s.is_finite()).count();
+    let passing = reg.score.iter().filter(|s| s.is_finite() && **s as f64 >= p.threshold).count();
+    let mut sc: Vec<f32> = reg.score.iter().copied().filter(|s| s.is_finite()).collect();
+    sc.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    let q = |f: f64| sc.get(((sc.len() as f64 - 1.0) * f) as usize).copied().unwrap_or(f32::NAN);
+    println!("fix x {:.1} y {:.1} conf {:.1} cell {:.2} px", f.x, f.y, f.confidence, f.cell_px);
+    println!("blocks measured {measured}, passing {passing}, region {} ({ms:.1} ms)", reg.count());
+    println!("block scores p10 {:.2} p50 {:.2} p90 {:.2}", q(0.1), q(0.5), q(0.9));
+    Ok(())
 }
 
 fn cmd_simulate(pos: &[String], o: &Opts) -> Result<(), String> {
