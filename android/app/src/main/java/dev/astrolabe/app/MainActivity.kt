@@ -161,7 +161,17 @@ class MainActivity : ComponentActivity() {
         }
         val dp = resources.displayMetrics.density
         modeButton = pill("Sight") { setMapMode(!mapMode) }
-        clearButton = pill("Clear") { paintExecutor.execute { ChartPainter.clear() } }
+        // Clear is the one destructive control: it sits apart from Sight, in
+        // the opposite corner, looks different (outlined, red, no fill), and
+        // turns into Undo for a few seconds afterwards.
+        clearButton = pill("Clear chart") { onClearTapped() }.apply {
+            setTextColor(CLEAR_RED)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = 18 * dp
+                setColor(Color.argb(150, 0, 0, 0))
+                setStroke((1.5f * dp).toInt(), CLEAR_RED)
+            }
+        }
         val root = FrameLayout(this).apply {
             // The camera stays live underneath (hiding it could stall CameraX);
             // in map mode the opaque map covers it.
@@ -172,11 +182,9 @@ class MainActivity : ComponentActivity() {
             buttons = android.widget.LinearLayout(this@MainActivity).apply {
                 orientation = android.widget.LinearLayout.HORIZONTAL
                 addView(modeButton)
-                addView(clearButton, android.widget.LinearLayout.LayoutParams(
-                    android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
-                    android.widget.LinearLayout.LayoutParams.WRAP_CONTENT).apply { leftMargin = m })
             }
             addView(buttons)
+            addView(clearButton)
         }
         setContentView(root)
         // The app draws edge to edge: keep controls clear of the system bars
@@ -219,6 +227,10 @@ class MainActivity : ComponentActivity() {
             FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START).apply {
             setMargins(m + left, m + top, m, m)
         }
+        clearButton.layoutParams = FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END).apply {
+            setMargins(m, m + top, m + right, m)
+        }
         chartView.topInset = top + (54 * dp).toInt()
         chartView.leftInset = left
         chartView.rightInset = right
@@ -228,7 +240,26 @@ class MainActivity : ComponentActivity() {
     }
 
     private var hudBottomWatch: (() -> Unit)? = null
+    private var undoUntil = 0L
+    private val endUndo = Runnable { clearButton.text = "Clear chart"; undoUntil = 0L }
+
+    /** Clears the chart, offering Undo for 5 s; a tap during that restores it. */
+    private fun onClearTapped() {
+        val now = SystemClock.elapsedRealtime()
+        clearButton.removeCallbacks(endUndo)
+        if (now < undoUntil) {
+            paintExecutor.execute { ChartPainter.undoClear() }
+            endUndo.run()
+        } else {
+            paintExecutor.execute { ChartPainter.clear() }
+            clearButton.text = "Undo clear"
+            undoUntil = now + 5000
+            clearButton.postDelayed(endUndo, 5000)
+        }
+    }
     private lateinit var buttons: android.widget.LinearLayout
+
+    private val CLEAR_RED = Color.rgb(255, 110, 100)
 
     private fun pill(label: String, onTap: () -> Unit) = android.widget.TextView(this).apply {
         text = label

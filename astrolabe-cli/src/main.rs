@@ -418,6 +418,15 @@ fn cmd_region(pos: &[String], o: &Opts) -> Result<(), String> {
         let g = |xx: usize, yy: usize| full.data[yy.min(h as usize - 1) * w as usize + xx.min(w as usize - 1)] as f64;
         (g(x0, y0) * (1.0 - tx) + g(x0 + 1, y0) * tx) * (1.0 - ty) + (g(x0, y0 + 1) * (1.0 - tx) + g(x0 + 1, y0 + 1) * tx) * ty
     };
+    // --drift s: test error, scaling the homography by 1 + s about the fix.
+    let drift: f64 = opt(o, "drift", 0.0)?;
+    let hf = {
+        let k = 1.0 + drift;
+        let a = [k, 0.0, f.x * (1.0 - k), 0.0, k, f.y * (1.0 - k), 0.0, 0.0, 1.0];
+        let mut r = [0.0; 9];
+        for i in 0..3 { for j in 0..3 { r[3 * i + j] = (0..3).map(|t| hf[3 * i + t] * a[3 * t + j]).sum(); } }
+        r
+    };
     let p = RegionParams { threshold: opt(o, "threshold", RegionParams::default().threshold)?, ..Default::default() };
     let t = std::time::Instant::now();
     let reg = verified_region(w as usize, h as usize, dark, &hf, &codes, f.x, f.y, &p);

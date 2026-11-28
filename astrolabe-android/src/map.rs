@@ -181,12 +181,9 @@ impl Map {
                 let corners = [(i0 as f64 - 0.5, j as f64 - 0.5), (i1 as f64 + 0.5, j as f64 - 0.5), (i1 as f64 + 0.5, j as f64 + 0.5), (i0 as f64 - 0.5, j as f64 + 0.5)];
                 let mut q = [0f32; 8];
                 for (k, &(x, y)) in corners.iter().enumerate() {
-                    let w = m[6] * x + m[7] * y + m[8];
-                    if w <= 0.0 {
-                        return;
-                    }
-                    q[2 * k] = ((m[0] * x + m[1] * y + m[2]) / w) as f32;
-                    q[2 * k + 1] = ((m[3] * x + m[4] * y + m[5]) / w) as f32;
+                    let Some((px, py)) = region.to_image(m, x, y) else { return };
+                    q[2 * k] = px as f32;
+                    q[2 * k + 1] = py as f32;
                 }
                 self.highlight.extend_from_slice(&q);
             };
@@ -265,12 +262,8 @@ impl Map {
                         let d2 = (cx - fx).powi(2) + (cy - fy).powi(2);
                         let wv = (score_weight(region.block_score(ci, cj)) * view_w / (1.0 + d2 / (HALF_CELLS * HALF_CELLS))) as f32;
                         let idx = row + (gx - tx * t) as usize;
-                        let ww = m[6] * cx + m[7] * cy + m[8];
-                        if ww <= 0.0 {
-                            continue;
-                        }
-                        let sx = (m[0] * cx + m[1] * cy + m[2]) / ww;
-                        let sy = (m[3] * cx + m[4] * cy + m[5]) / ww;
+                        // Through the region's drift correction, not the bare homography.
+                        let Some((sx, sy)) = region.to_image(m, cx, cy) else { continue };
                         if !(sx >= 0.0 && sy >= 0.0 && sx < wmax && sy < hmax) {
                             continue;
                         }

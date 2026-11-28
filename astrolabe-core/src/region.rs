@@ -9,8 +9,13 @@
 //!
 //! Cells are checked in blocks of `block × block`. A block passes when the
 //! measured nudges correlate with the code's (after removing the block's mean
-//! nudge, which blur and tone gradients bias). The region is the passing
-//! blocks connected to the block under the fix, plus small holes closed.
+//! nudge, which blur and tone gradients bias). The region grows from the block
+//! under the fix through passing neighbours. Away from the fix the homography
+//! drifts (it was measured over a small window; lenses distort), so each block
+//! carries its own small correction: a shift in chart cells, found by trying
+//! shifts close to its region neighbours'. The corrections vary smoothly, so
+//! the region can follow the chart far past where the bare homography holds,
+//! and `Region::to_image` gives the corrected image position for painting.
 
 use crate::codes::CodeSet;
 use crate::encode::{dir_index, dir_sign};
@@ -57,6 +62,9 @@ pub struct Region {
     /// Cell-level mask, (cols·block) × (rows·block), row-major from cell
     /// (bx0·block, by0·block): inner blocks whole, edge blocks refined.
     pub cells: Vec<bool>,
+    /// Per block: correction (chart cells) applied before the homography.
+    /// Blocks outside the region take their nearest region block's.
+    pub offset: Vec<(f32, f32)>,
 }
 
 impl Region {
@@ -94,6 +102,33 @@ impl Region {
             }
         }
         b
+    }
+
+    /// Correction at chart point (x, y): bilinear between block centres.
+    pub fn offset_at(&self, x: f64, y: f64) -> (f64, f64) {
+        let b = self.block as f64;
+        let gx = (x + 0.5) / b - 0.5 - self.bx0 as f64;
+        let gy = (y + 0.5) / b - 0.5 - self.by0 as f64;
+        let (c0, r0) = (gx.floor(), gy.floor());
+        let (ax, ay) = (gx - c0, gy - r0);
+        let at = |c: f64, r: f64| {
+            let c = (c as i64).clamp(0, self.cols as i64 - 1) as usize;
+            let r = (r as i64).clamp(0, self.rows as i64 - 1) as usize;
+            let o = self.offset[r * self.cols + c];
+            (o.0 as f64, o.1 as f64)
+        };
+        let (a, bb, c, d) = (at(c0, r0), at(c0 + 1.0, r0), at(c0, r0 + 1.0), at(c0 + 1.0, r0 + 1.0));
+        (
+            (1.0 - ay) * ((1.0 - ax) * a.0 + ax * bb.0) + ay * ((1.0 - ax) * c.0 + ax * d.0),
+            (1.0 - ay) * ((1.0 - ax) * a.1 + ax * bb.1) + ay * ((1.0 - ax) * c.1 + ax * d.1),
+        )
+    }
+
+    /// Image position of chart point (x, y): the homography `h` after the
+    /// region's correction.
+    pub fn to_image(&self, h: &[f64; 9], x: f64, y: f64) -> Option<(f64, f64)> {
+        let (du, dv) = self.offset_at(x, y);
+        apply(h, x + du, y + dv)
     }
 
     pub fn count(&self) -> usize {
@@ -156,113 +191,166 @@ pub fn verified_region(
     let mut score = vec![f32::NAN; cols * rows];
     let cw = cols * bs as usize;
     let ncell = cw * rows * bs as usize;
-    // Per cell: first moments of darkness along the cell axes, and the code's
-    // nudge direction; NaN where the cell is not fully inside the image.
-    let mut mx = vec![f64::NAN; ncell];
-    let mut my = vec![0.0; ncell];
-    let mut sg = vec![(0.0, 0.0); ncell];
+    let (ci0, cj0) = (bx0 * bs, by0 * bs);
 
-    // 4 × 4 samples per cell, at the centres of a 4 × 4 split of the cell.
+    // First moments of darkness along the cell's axes over 4 × 4 samples, for
+    // cell (i, j) seen through the homography after shift (du, dv) cells;
+    // None where the cell is not fully inside the image.
     const S: usize = 4;
     let offs: [f64; S] = std::array::from_fn(|k| (k as f64 + 0.5) / S as f64 - 0.5);
-    let (ci0, cj0) = (bx0 * bs, by0 * bs);
-    for r in 0..rows * bs as usize {
-        for c in 0..cw {
-            let (i, j) = (ci0 + c as i64, cj0 + r as i64);
-            let (fi, fj) = (i as f64, j as f64);
-            // Cell centre and its two half-cell axes (affine within the cell).
-            let (Some(cc), Some(ex), Some(ey)) = (apply(h, fi, fj), apply(h, fi + 0.5, fj), apply(h, fi, fj + 0.5)) else {
-                continue;
-            };
-            let (ax, ay) = (2.0 * (ex.0 - cc.0), 2.0 * (ex.1 - cc.1));
-            let (bx, by) = (2.0 * (ey.0 - cc.0), 2.0 * (ey.1 - cc.1));
-            let reach = (ax.abs() + bx.abs()).max(ay.abs() + by.abs()) * 0.5 + 1.0;
-            if cc.0 < reach || cc.1 < reach || cc.0 > w - 1.0 - reach || cc.1 > ht - 1.0 - reach {
-                continue;
+    let measure = |i: i64, j: i64, du: f64, dv: f64| -> Option<(f64, f64)> {
+        let (fi, fj) = (i as f64 + du, j as f64 + dv);
+        let (cc, ex, ey) = (apply(h, fi, fj)?, apply(h, fi + 0.5, fj)?, apply(h, fi, fj + 0.5)?);
+        let (ax, ay) = (2.0 * (ex.0 - cc.0), 2.0 * (ex.1 - cc.1));
+        let (bx, by) = (2.0 * (ey.0 - cc.0), 2.0 * (ey.1 - cc.1));
+        let reach = (ax.abs() + bx.abs()).max(ay.abs() + by.abs()) * 0.5 + 1.0;
+        if cc.0 < reach || cc.1 < reach || cc.0 > w - 1.0 - reach || cc.1 > ht - 1.0 - reach {
+            return None;
+        }
+        let (mut sx, mut sy) = (0.0, 0.0);
+        for &v in &offs {
+            for &u in &offs {
+                let d = darkness(cc.0 + u * ax + v * bx, cc.1 + u * ay + v * by);
+                sx += d * u;
+                sy += d * v;
             }
-            let (mut sx, mut sy) = (0.0, 0.0);
-            for &v in &offs {
-                for &u in &offs {
-                    let d = darkness(cc.0 + u * ax + v * bx, cc.1 + u * ay + v * by);
-                    sx += d * u;
-                    sy += d * v;
+        }
+        Some((sx, sy))
+    };
+    // The code's nudge direction per cell, computed on first use.
+    let signs: Vec<std::cell::Cell<(f32, f32)>> = vec![std::cell::Cell::new((f32::NAN, 0.0)); ncell];
+    let sign = |i: i64, j: i64| -> (f64, f64) {
+        let k = (j - cj0) as usize * cw + (i - ci0) as usize;
+        let v = signs[k].get();
+        if !v.0.is_nan() {
+            return (v.0 as f64, v.1 as f64);
+        }
+        let (hb, vb) = codes.cell_bits(i, j);
+        let d = dir_sign(dir_index(hb, vb));
+        signs[k].set((d.0 as f32, d.1 as f32));
+        d
+    };
+    // A block's correlation at shift (du, dv), after removing its mean nudge.
+    let block_score = |c: usize, r: usize, du: f64, dv: f64| -> Option<f64> {
+        let mut v = [(0.0, 0.0, (0.0, 0.0)); 64];
+        let mut len = 0;
+        for dj in 0..bs {
+            for di in 0..bs {
+                let (i, j) = ((bx0 + c as i64) * bs + di, (by0 + r as i64) * bs + dj);
+                if let Some((a, b)) = measure(i, j, du, dv) {
+                    if len < v.len() {
+                        v[len] = (a, b, sign(i, j));
+                        len += 1;
+                    }
                 }
             }
-            let (hb, vb) = codes.cell_bits(i, j);
-            let k = r * cw + c;
-            mx[k] = sx;
-            my[k] = sy;
-            sg[k] = dir_sign(dir_index(hb, vb));
         }
-    }
-    let cells_of = |bc: usize, br: usize| {
-        let b = bs as usize;
-        (0..b).flat_map(move |dr| (0..b).map(move |dc| (br * b + dr) * cw + bc * b + dc))
-    };
-    // Correlation of the measured nudges with the code's over `ks`, after
-    // removing the mean nudge (ma, mb).
-    let corr = |ks: &mut dyn Iterator<Item = usize>, ma: f64, mb: f64| -> (f64, usize) {
-        let (mut num, mut den, mut n) = (0.0, 0.0, 0);
-        for k in ks {
-            if mx[k].is_nan() {
-                continue;
-            }
-            let (a, b) = (mx[k] - ma, my[k] - mb);
-            num += a * sg[k].0 + b * sg[k].1;
+        if len < p.min_cells {
+            return None;
+        }
+        let v = &v[..len];
+        let n = len as f64;
+        let (ma, mb) = (v.iter().map(|t| t.0).sum::<f64>() / n, v.iter().map(|t| t.1).sum::<f64>() / n);
+        let (mut num, mut den) = (0.0, 0.0);
+        for &(a, b, s) in v {
+            let (a, b) = (a - ma, b - mb);
+            num += a * s.0 + b * s.1;
             den += a.abs() + b.abs();
-            n += 1;
         }
-        (if den > 0.0 { num / den } else { 0.0 }, n)
+        Some(if den > 0.0 { num / den } else { 0.0 })
     };
-    let mut mean = vec![(0.0, 0.0); cols * rows];
-    for br in 0..rows {
-        for bc in 0..cols {
-            let (mut sa, mut sb, mut n) = (0.0, 0.0, 0);
-            for k in cells_of(bc, br) {
-                if !mx[k].is_nan() {
-                    sa += mx[k];
-                    sb += my[k];
-                    n += 1;
-                }
-            }
-            if n < p.min_cells {
-                continue;
-            }
-            let (ma, mb) = (sa / n as f64, sb / n as f64);
-            mean[br * cols + bc] = (ma, mb);
-            score[br * cols + bc] = corr(&mut cells_of(bc, br), ma, mb).0 as f32;
-        }
-    }
-
-    // Grow from the block under the fix through passing blocks.
-    let mut region = Region { block: bs, bx0, by0, cols, rows, inside: vec![false; cols * rows], score, cells: vec![false; ncell] };
-    let pass: Vec<bool> = region.score.iter().map(|&s| s.is_finite() && s as f64 >= p.threshold).collect();
-    let start = (fx.round() as i64).div_euclid(bs);
-    let start_y = (fy.round() as i64).div_euclid(bs);
-    let centre_ok = !p.strict || {
-        let n = (-1..=1)
-            .flat_map(|dy| (-1..=1).map(move |dx| (dx, dy)))
-            .filter(|&(dx, dy)| region.index(start + dx, start_y + dy).is_some_and(|k| pass[k]))
-            .count();
-        n >= 5
-    };
-    if let Some(k0) = region.index(start, start_y).filter(|_| centre_ok) {
-        let mut stack = vec![k0];
-        region.inside[k0] = true;
-        while let Some(k) = stack.pop() {
-            let (r, c) = ((k / cols) as i64, (k % cols) as i64);
-            for (dr, dc) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
-                let (rr, cc) = (r + dr, c + dc);
-                if rr < 0 || cc < 0 || rr >= rows as i64 || cc >= cols as i64 {
+    // Best shift around (du, dv): on a 3 × 3 grid of `step`, or (`cross`)
+    // just the centre and its four neighbours.
+    let search = |c: usize, r: usize, du: f64, dv: f64, step: f64, cross: bool| -> (f64, (f64, f64)) {
+        let mut best = (f64::NEG_INFINITY, (du, dv));
+        for a in -1i32..=1 {
+            for b in -1i32..=1 {
+                if cross && a != 0 && b != 0 {
                     continue;
                 }
-                let kk = rr as usize * cols + cc as usize;
-                if pass[kk] && !region.inside[kk] {
-                    region.inside[kk] = true;
-                    stack.push(kk);
+                let (u, v) = (du + a as f64 * step, dv + b as f64 * step);
+                if let Some(s) = block_score(c, r, u, v) {
+                    if s > best.0 {
+                        best = (s, (u, v));
+                    }
                 }
             }
         }
+        best
+    };
+
+    let mut region = Region { block: bs, bx0, by0, cols, rows, inside: vec![false; cols * rows], score: vec![], cells: vec![false; ncell], offset: vec![(0.0, 0.0); cols * rows] };
+    let start = (fx.round() as i64).div_euclid(bs);
+    let start_y = (fy.round() as i64).div_euclid(bs);
+    let mut done = vec![false; cols * rows];
+    if let Some(k0) = region.index(start, start_y) {
+        let (c0, r0) = (k0 % cols, k0 / cols);
+        // The fix's own block: a coarse look around zero shift, then finer.
+        let (s1, o1) = search(c0, r0, 0.0, 0.0, 0.25, false);
+        let (s2, o2) = search(c0, r0, o1.0, o1.1, 0.08, false);
+        let (s0, o0) = if s2 >= s1 { (s2, o2) } else { (s1, o1) };
+        done[k0] = true;
+        if s0.is_finite() {
+            score[k0] = s0 as f32;
+            region.offset[k0] = (o0.0 as f32, o0.1 as f32);
+        }
+        let centre_ok = !p.strict || {
+            let mut n = 0;
+            for dr in -1i64..=1 {
+                for dc in -1i64..=1 {
+                    let (c, r) = (c0 as i64 + dc, r0 as i64 + dr);
+                    if c >= 0 && r >= 0 && (c as usize) < cols && (r as usize) < rows {
+                        n += block_score(c as usize, r as usize, o0.0, o0.1).is_some_and(|s| s >= p.threshold) as usize;
+                    }
+                }
+            }
+            n >= 5
+        };
+        if s0 >= p.threshold && centre_ok {
+            region.inside[k0] = true;
+            // Best-first growth: the most certain blocks extend the region first,
+            // so each new block's shift is predicted from good neighbours.
+            let mut heap = std::collections::BinaryHeap::new();
+            heap.push(((s0 * 1e6) as i64, k0));
+            while let Some((_, k)) = heap.pop() {
+                let (r, c) = ((k / cols) as i64, (k % cols) as i64);
+                for (dr, dc) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
+                    let (rr, cc) = (r + dr, c + dc);
+                    if rr < 0 || cc < 0 || rr >= rows as i64 || cc >= cols as i64 {
+                        continue;
+                    }
+                    let kk = rr as usize * cols + cc as usize;
+                    if done[kk] {
+                        continue;
+                    }
+                    done[kk] = true;
+                    // Predicted shift: the mean of its region neighbours'.
+                    let (mut su, mut sv, mut n) = (0.0, 0.0, 0.0);
+                    for (er, ec) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
+                        let (r2, c2) = (rr + er, cc + ec);
+                        if r2 >= 0 && c2 >= 0 && r2 < rows as i64 && c2 < cols as i64 && region.inside[r2 as usize * cols + c2 as usize] {
+                            let o = region.offset[r2 as usize * cols + c2 as usize];
+                            su += o.0 as f64;
+                            sv += o.1 as f64;
+                            n += 1.0;
+                        }
+                    }
+                    let (s, o) = search(cc as usize, rr as usize, su / n, sv / n, 0.06, true);
+                    if !s.is_finite() {
+                        continue;
+                    }
+                    score[kk] = s as f32;
+                    region.offset[kk] = (o.0 as f32, o.1 as f32);
+                    if s >= p.threshold {
+                        region.inside[kk] = true;
+                        heap.push(((s * 1e6) as i64, kk));
+                    }
+                }
+            }
+        }
+    }
+    region.score = score;
+    if region.count() > 0 {
         // A piece of chart has no holes: blocks the outside cannot reach
         // (through blocks not in the region) are enclosed gaps, so they join.
         let mut outside = vec![false; cols * rows];
@@ -320,11 +408,80 @@ pub fn verified_region(
             }
         }
     }
-
     if p.strict && region.count() < p.min_blocks {
         region.inside.iter_mut().for_each(|v| *v = false);
         return region;
     }
+    // Blocks outside the region take the shift of the nearest region block.
+    {
+        let mut set: Vec<bool> = region.inside.clone();
+        let mut frontier: Vec<usize> = (0..cols * rows).filter(|&k| set[k]).collect();
+        while !frontier.is_empty() {
+            let mut next = Vec::new();
+            for &k in &frontier {
+                let (r, c) = ((k / cols) as i64, (k % cols) as i64);
+                for (dr, dc) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
+                    let (rr, cc) = (r + dr, c + dc);
+                    if rr < 0 || cc < 0 || rr >= rows as i64 || cc >= cols as i64 {
+                        continue;
+                    }
+                    let kk = rr as usize * cols + cc as usize;
+                    if !set[kk] {
+                        set[kk] = true;
+                        region.offset[kk] = region.offset[k];
+                        next.push(kk);
+                    }
+                }
+            }
+            frontier = next;
+        }
+    }
+    // Per-cell moments through the corrected homography, for the region and
+    // the blocks around it (the cell mask below needs no others).
+    let mut mx = vec![f64::NAN; ncell];
+    let mut my = vec![0.0; ncell];
+    let mut sg = vec![(0.0, 0.0); ncell];
+    {
+        let b = bs as usize;
+        for r in 0..rows {
+            for c in 0..cols {
+                let near = (-1i64..=1).any(|dr| {
+                    (-1i64..=1).any(|dc| {
+                        let (rr, cc) = (r as i64 + dr, c as i64 + dc);
+                        rr >= 0 && cc >= 0 && rr < rows as i64 && cc < cols as i64 && region.inside[rr as usize * cols + cc as usize]
+                    })
+                });
+                if !near {
+                    continue;
+                }
+                for dr in 0..b {
+                    for dc in 0..b {
+                        let (i, j) = (ci0 + (c * b + dc) as i64, cj0 + (r * b + dr) as i64);
+                        let (du, dv) = region.offset_at(i as f64, j as f64);
+                        if let Some((a, bb)) = measure(i, j, du, dv) {
+                            let k = (r * b + dr) * cw + c * b + dc;
+                            mx[k] = a;
+                            my[k] = bb;
+                            sg[k] = sign(i, j);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let corr = |ks: &mut dyn Iterator<Item = usize>, ma: f64, mb: f64| -> (f64, usize) {
+        let (mut num, mut den, mut n) = (0.0, 0.0, 0);
+        for k in ks {
+            if mx[k].is_nan() {
+                continue;
+            }
+            let (a, b) = (mx[k] - ma, my[k] - mb);
+            num += a * sg[k].0 + b * sg[k].1;
+            den += a.abs() + b.abs();
+            n += 1;
+        }
+        (if den > 0.0 { num / den } else { 0.0 }, n)
+    };
     // Cell mask. Blocks wholly surrounded by region blocks count whole; near
     // the region's edge (within one block, either side) each cell is judged by
     // its own 3 × 3 neighbourhood, so a cut edge is followed to the cell rather

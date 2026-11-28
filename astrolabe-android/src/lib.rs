@@ -215,8 +215,32 @@ pub extern "system" fn Java_dev_astrolabe_app_ChartPainter_nativePaint<'l>(
 #[no_mangle]
 pub extern "system" fn Java_dev_astrolabe_app_ChartPainter_nativeClear<'l>(_env: JNIEnv<'l>, _class: JClass<'l>) {
     if let Ok(mut m) = the_map().lock() {
-        m.clear();
+        // Keep the old map so the clear can be undone.
+        let generation = m.generation.wrapping_add(1);
+        let old = std::mem::take(&mut *m);
+        m.generation = generation;
+        if let Ok(mut u) = undo_slot().lock() {
+            *u = Some(old);
+        }
     }
+}
+
+fn undo_slot() -> &'static std::sync::Mutex<Option<map::Map>> {
+    static UNDO: OnceLock<std::sync::Mutex<Option<map::Map>>> = OnceLock::new();
+    UNDO.get_or_init(Default::default)
+}
+
+/// Restores the map from before the last clear (anything painted since is
+/// dropped). Returns false if there is nothing to restore.
+#[no_mangle]
+pub extern "system" fn Java_dev_astrolabe_app_ChartPainter_nativeUndoClear<'l>(_env: JNIEnv<'l>, _class: JClass<'l>) -> jni::sys::jboolean {
+    let Some(mut old) = undo_slot().lock().ok().and_then(|mut u| u.take()) else { return 0 };
+    if let Ok(mut m) = the_map().lock() {
+        old.generation = m.generation.wrapping_add(1);
+        *m = old;
+        return 1;
+    }
+    0
 }
 
 /// Fills `out` (length ≥ 5) with generation, minX, minY, maxX, maxY (NaN when

@@ -59,6 +59,8 @@ object ChartPainter {
     )
 
     fun clear() = nativeClear()
+    /** Restores the map from before the last [clear]. */
+    fun undoClear(): Boolean = nativeUndoClear()
 
     /**
      * Map generation, painted bounds (NaN when empty) and [tx, ty, version, …]
@@ -87,6 +89,7 @@ object ChartPainter {
         h: DoubleArray, fx: Double, fy: Double, rMax: Double, strict: Boolean,
     ): Int
     @JvmStatic private external fun nativeClear()
+    @JvmStatic private external fun nativeUndoClear(): Boolean
     @JvmStatic private external fun nativeState(info: DoubleArray): IntArray?
     @JvmStatic private external fun nativeTile(tx: Int, ty: Int, out: IntArray): Int
     @JvmStatic private external fun nativeTakeFresh(): IntArray?
