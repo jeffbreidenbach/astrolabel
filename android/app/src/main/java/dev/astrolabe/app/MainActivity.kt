@@ -260,6 +260,8 @@ class MainActivity : ComponentActivity() {
     private lateinit var buttons: android.widget.LinearLayout
 
     private val CLEAR_RED = Color.rgb(255, 110, 100)
+    /** Telemetry code for a frame held by region tracking (decoder codes are 0–4). */
+    private val REGION_TRACKED = 5
 
     private fun pill(label: String, onTap: () -> Unit) = android.widget.TextView(this).apply {
         text = label
@@ -408,7 +410,7 @@ class MainActivity : ComponentActivity() {
                 var paintMs = 0.0
                 val (code, fix) = try {
                     // pitchMm = 1: the pose's distances come out in cells (only tilt is shown).
-                    val result = AstrolabeDecoder.decode(image, crop = crop, cx = centre.first, cy = centre.second, outSide = outSide, fPx = fPx, pitchMm = 1.0, prior = prior)
+                    var result = AstrolabeDecoder.decode(image, crop = crop, cx = centre.first, cy = centre.second, outSide = outSide, fPx = fPx, pitchMm = 1.0, prior = prior)
                     val f = result.second
                     // Only accepted fixes paint: rejected ones are nearly all
                     // garbage and would hold the paint thread from good frames.
@@ -432,6 +434,12 @@ class MainActivity : ComponentActivity() {
                                 paintBusy.set(false)
                             }
                         }
+                        paintMs = (SystemClock.elapsedRealtimeNanos() - p0) / 1e6
+                    } else if (prior != null) {
+                        // The decoder lost it, but the piece may still be in view:
+                        // check the dots where motion says it is.
+                        val p0 = SystemClock.elapsedRealtimeNanos()
+                        regionTrack(image, prior, sw, sh)?.let { result = REGION_TRACKED to it }
                         paintMs = (SystemClock.elapsedRealtimeNanos() - p0) / 1e6
                     }
                     result
@@ -470,6 +478,20 @@ class MainActivity : ComponentActivity() {
     }
 
     /** Homography the next frame should show: the last fix moved by the velocity. */
+    private fun invert3(m: DoubleArray): DoubleArray? {
+        val (a, b, c) = Triple(m[0], m[1], m[2])
+        val (d, e, f) = Triple(m[3], m[4], m[5])
+        val (g, h, i) = Triple(m[6], m[7], m[8])
+        val ca = e * i - f * h; val cb = -(d * i - f * g); val cc = d * h - e * g
+        val det = a * ca + b * cb + c * cc
+        if (abs(det) < 1e-12) return null
+        return doubleArrayOf(
+            ca / det, -(b * i - c * h) / det, (b * f - c * e) / det,
+            cb / det, (a * i - c * g) / det, -(a * f - c * d) / det,
+            cc / det, -(a * h - b * g) / det, (a * e - b * d) / det,
+        )
+    }
+
     /** Frame pixel of chart point (x, y) under homography [h], if in front. */
     private fun project(h: DoubleArray, x: Double, y: Double): Pair<Double, Double>? {
         val w = h[6] * x + h[7] * y + h[8]
@@ -487,6 +509,41 @@ class MainActivity : ComponentActivity() {
             h[3], h[4], h[5] - h[3] * vx - h[4] * vy,
             h[6], h[7], h[8] - h[6] * vx - h[7] * vy,
         )
+    }
+
+    private val trackOut = DoubleArray(3)
+
+    /**
+     * Tracking by the dots themselves: the predicted homography [prior] is
+     * checked against the code from the middle of the piece last painted (or
+     * the point nearest it well inside the frame), wherever the crosshair is.
+     * If a sizeable region agrees, that region is painted and a fix through
+     * the corrected homography is returned.
+     */
+    private fun regionTrack(image: androidx.camera.core.ImageProxy, prior: DoubleArray, sw: Int, sh: Int): Fix? {
+        val t = track ?: return null
+        val pc = pieceCentre?.takeIf { abs(it.first - t.x) + abs(it.second - t.y) < 150.0 } ?: (t.x to t.y)
+        val (px, py) = project(prior, pc.first, pc.second) ?: return null
+        val inv = invert3(prior) ?: return null
+        val (sx, sy) = project(inv, px.coerceIn(0.2 * sw, 0.8 * sw), py.coerceIn(0.2 * sh, 0.8 * sh)) ?: return null
+        if (!paintBusy.compareAndSet(false, true)) return null
+        try {
+            lastPaintPx = ChartPainter.paint(ChartPainter.planesOf(image), prior, sx, sy, fullPaintCells, true, trackOut)
+            ChartPainter.rings()?.let { r -> if (r[17] == 1) pieceCentre = r[15] / 10.0 to r[16] / 10.0 }
+            ChartPainter.highlight()?.let { h -> highlight = h; highlightAt = SystemClock.elapsedRealtime() }
+        } finally {
+            paintBusy.set(false)
+        }
+        if (trackOut[0] < 12) return null
+        // Corrected homography: h(x, y) = prior(x + du, y + dv).
+        val (du, dv) = trackOut[1] to trackOut[2]
+        val h = prior.copyOf()
+        for (r in 0..2) h[3 * r + 2] = prior[3 * r] * du + prior[3 * r + 1] * dv + prior[3 * r + 2]
+        val (x, y) = invert3(h)?.let { project(it, (sw - 1) / 2.0, (sh - 1) / 2.0) } ?: return null
+        val (ax, ay) = project(h, x, y) ?: return null
+        val (bx, by) = project(h, x + 1, y) ?: return null
+        return Fix(x, y, kotlin.math.atan2(by - ay, bx - ax), kotlin.math.hypot(bx - ax, by - ay),
+            t.confidence, (trackOut[0] * 16).toInt(), true, h, null, true)
     }
 
     private fun updateTrack(fix: Fix?) {
@@ -531,14 +588,10 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun searchHint(code: Int, fix: Fix?, crop: Int): String = when {
-        fix != null && crop / fix.cellPx < minCells -> "Move back — too few dots in view"
-        fix != null && fix.cellPx < 3.5 -> "Move closer — dots too small"
-        fix != null -> "Point at a chart"  // a grid was seen but may be noise: claim nothing
-        code == AstrolabeDecoder.TOO_FEW_CELLS -> "Move back — too few dots in view"
-        code == AstrolabeDecoder.NO_LATTICE -> "No dot grid seen"
-        else -> "Point at a chart"
-    }
+    // Guesses about why nothing locked ("move back", "move closer") fired on
+    // scenes with no chart at all, so the app claims only what it knows.
+    @Suppress("UNUSED_PARAMETER")
+    private fun searchHint(code: Int, fix: Fix?, crop: Int): String = "Cannot see dots"
 
     override fun onDestroy() {
         super.onDestroy()
@@ -604,14 +657,18 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * Crosshair at the decoded point and, while locked, the chart's x (red)
-     * and y (blue) axes drawn through the decoded homography, out to ±r cells
-     * (r = half the decode window), with arrowheads on the + ends. A thin
-     * outline shows the chart square |x|,|y| ≤ r: under tilt it becomes a
-     * trapezoid, and the two arrows take different lengths on screen.
+     * A small crosshair; while locked, a small cross along the chart's axes
+     * (it turns and skews with the chart), and the region being charted
+     * tinted green.
      */
     private class Reticle(ctx: android.content.Context) : View(ctx) {
-        private val cross = Paint().apply { color = Color.WHITE; strokeWidth = 3f; alpha = 200 }
+        private val cross = Paint().apply { color = Color.WHITE; strokeWidth = 3f; alpha = 150 }
+        private val crossLine = Paint().apply {
+            color = Color.WHITE; strokeWidth = 3.5f; isAntiAlias = true; style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND
+        }
+        private val crossShadow = Paint().apply {
+            color = Color.argb(160, 0, 0, 0); strokeWidth = 8f; isAntiAlias = true; style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND
+        }
         private fun stroke(c: Int, w: Float) = Paint().apply {
             color = c; strokeWidth = w; isAntiAlias = true
             style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
@@ -642,8 +699,11 @@ class MainActivity : ComponentActivity() {
 
         override fun onDraw(canvas: Canvas) {
             val (cx, cy) = width / 2f to height / 2f
-            canvas.drawLine(cx - 30, cy, cx + 30, cy, cross)
-            canvas.drawLine(cx, cy - 30, cx, cy + 30, cross)
+            if (fix == null) {
+                val a = 14f * resources.displayMetrics.density
+                canvas.drawLine(cx - a, cy, cx + a, cy, cross)
+                canvas.drawLine(cx, cy - a, cx, cy + a, cross)
+            }
             val fr = frame ?: return
             // FILL_CENTER: the upright frame is scaled to cover the view and centred.
             val s = maxOf(width.toDouble() / fr.displayW, height.toDouble() / fr.displayH)
@@ -662,49 +722,25 @@ class MainActivity : ComponentActivity() {
                 canvas.drawPath(path, fill)
             }
             val fx = fix ?: return
+            // A small cross along the chart's axes at the decoded point, so it
+            // turns with the chart and its arms skew with perspective.
+            val (ox, oy) = fx.x to fx.y
             fun view(x: Double, y: Double): Pair<Float, Float> {
                 val (dx, dy) = fr.toDisplay(fx.toFrame(x, y))
                 return ((dx - fr.displayW / 2.0) * s + width / 2.0).toFloat() to ((dy - fr.displayH / 2.0) * s + height / 2.0).toFloat()
             }
-            val r = if (crop > 0 && fx.cellPx > 0) crop / (2.0 * fx.cellPx) else 8.0
-            val (ox, oy) = fx.x to fx.y
-
-            // Chart square, traced through the homography (straight lines stay straight).
-            val corners = listOf(view(ox - r, oy - r), view(ox + r, oy - r), view(ox + r, oy + r), view(ox - r, oy + r))
-            val quad = android.graphics.Path().apply {
-                moveTo(corners[0].first, corners[0].second)
-                for (c in corners.drop(1)) lineTo(c.first, c.second)
-                close()
-            }
-            canvas.drawPath(quad, squareShadow)
-            canvas.drawPath(quad, square)
-
             val o = view(ox, oy)
-            fun arrow(tip: Pair<Float, Float>): android.graphics.Path {
-                val dx = tip.first - o.first
-                val dy = tip.second - o.second
-                val len = kotlin.math.hypot(dx, dy).coerceAtLeast(1f)
-                val (ux, uy) = dx / len to dy / len
-                val head = minOf(36f, len * 0.35f)
-                val bx = tip.first - ux * head
-                val by = tip.second - uy * head
-                return android.graphics.Path().apply {
-                    moveTo(o.first, o.second); lineTo(tip.first, tip.second)
-                    moveTo(bx - uy * head * 0.55f, by + ux * head * 0.55f)
-                    lineTo(tip.first, tip.second)
-                    lineTo(bx + uy * head * 0.55f, by - ux * head * 0.55f)
-                }
+            val ex = view(ox + 1, oy); val ey = view(ox, oy + 1)
+            val lx = kotlin.math.hypot(ex.first - o.first, ex.second - o.second)
+            val ly = kotlin.math.hypot(ey.first - o.first, ey.second - o.second)
+            val arm = 22f * resources.displayMetrics.density / maxOf(lx, ly, 1e-3f)
+            val path = android.graphics.Path()
+            for (e in listOf(ex, ey)) {
+                val (vx, vy) = (e.first - o.first) * arm to (e.second - o.second) * arm
+                path.moveTo(o.first - vx, o.second - vy); path.lineTo(o.first + vx, o.second + vy)
             }
-            fun tail(end: Pair<Float, Float>) = android.graphics.Path().apply {
-                moveTo(o.first, o.second); lineTo(end.first, end.second)
-            }
-            val xm = tail(view(ox - r, oy)); val ym = tail(view(ox, oy - r))
-            val xp = arrow(view(ox + r, oy)); val yp = arrow(view(ox, oy + r))
-            // Dark outlines first, so the colours sit on top over any background.
-            for (p in listOf(xm, ym)) canvas.drawPath(p, outlineNeg)
-            for (p in listOf(xp, yp)) canvas.drawPath(p, outline)
-            canvas.drawPath(xm, xNeg); canvas.drawPath(ym, yNeg)
-            canvas.drawPath(xp, xAxis); canvas.drawPath(yp, yAxis)
+            canvas.drawPath(path, crossShadow)
+            canvas.drawPath(path, crossLine)
         }
     }
 }

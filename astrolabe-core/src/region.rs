@@ -40,11 +40,14 @@ pub struct RegionParams {
     /// pass and the region to reach `min_blocks`, or return an empty region.
     pub strict: bool,
     pub min_blocks: usize,
+    /// How far (cells) to look for the fix's own block around its predicted
+    /// position: small for a decoded fix, larger for one predicted from motion.
+    pub seed_search: f64,
 }
 
 impl Default for RegionParams {
     fn default() -> Self {
-        RegionParams { block: 4, threshold: 0.3, max_cells: 200.0, min_cells: 10, edge_threshold: 0.5, cell_threshold: 0.3, strict: false, min_blocks: 12 }
+        RegionParams { block: 4, threshold: 0.3, max_cells: 200.0, min_cells: 10, edge_threshold: 0.5, cell_threshold: 0.3, strict: false, min_blocks: 12, seed_search: 0.25 }
     }
 }
 
@@ -286,7 +289,20 @@ pub fn verified_region(
     if let Some(k0) = region.index(start, start_y) {
         let (c0, r0) = (k0 % cols, k0 / cols);
         // The fix's own block: a coarse look around zero shift, then finer.
-        let (s1, o1) = search(c0, r0, 0.0, 0.0, 0.25, false);
+        let mut s1 = f64::NEG_INFINITY;
+        let mut o1 = (0.0, 0.0);
+        let n = (p.seed_search / 0.25).round().max(1.0) as i32;
+        for a in -n..=n {
+            for b in -n..=n {
+                let (u, v) = (a as f64 * 0.25, b as f64 * 0.25);
+                if let Some(s) = block_score(c0, r0, u, v) {
+                    if s > s1 {
+                        s1 = s;
+                        o1 = (u, v);
+                    }
+                }
+            }
+        }
         let (s2, o2) = search(c0, r0, o1.0, o1.1, 0.08, false);
         let (s0, o0) = if s2 >= s1 { (s2, o2) } else { (s1, o1) };
         done[k0] = true;

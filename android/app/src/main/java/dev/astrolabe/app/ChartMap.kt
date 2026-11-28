@@ -50,13 +50,23 @@ object ChartPainter {
      * Paints [p] within [rMax] cells of [fix] where its dots confirm it;
      * [strict] for a fix the decoder did not accept. Returns map pixels written.
      */
-    fun paint(p: Planes, fix: Fix, rMax: Double, strict: Boolean): Int = nativePaint(
+    fun paint(p: Planes, fix: Fix, rMax: Double, strict: Boolean): Int = paint(p, fix.h, fix.x, fix.y, rMax, strict, DoubleArray(3))
+
+    /**
+     * Paints from homography [h] around chart point ([x], [y]). [out] gets the
+     * region's size in blocks and the correction (cells) found at that point.
+     */
+    fun paint(p: Planes, h: DoubleArray, x: Double, y: Double, rMax: Double, strict: Boolean, out: DoubleArray): Int = nativePaint(
         p.w, p.h,
         p.buf[0], p.row[0], p.pix[0],
         p.buf[1], p.row[1], p.pix[1],
         p.buf[2], p.row[2], p.pix[2],
-        fix.h, fix.x, fix.y, rMax, strict,
+        h, x, y, rMax, strict, out,
     )
+
+    /** The image's own planes, valid until it is closed (no copy). */
+    fun planesOf(image: ImageProxy) = Planes(image.width, image.height,
+        Array(3) { image.planes[it].buffer }, IntArray(3) { image.planes[it].rowStride }, IntArray(3) { image.planes[it].pixelStride })
 
     fun clear() = nativeClear()
     /** Restores the map from before the last [clear]. */
@@ -86,7 +96,7 @@ object ChartPainter {
         y: java.nio.ByteBuffer, yRow: Int, yPix: Int,
         u: java.nio.ByteBuffer, uRow: Int, uPix: Int,
         v: java.nio.ByteBuffer, vRow: Int, vPix: Int,
-        h: DoubleArray, fx: Double, fy: Double, rMax: Double, strict: Boolean,
+        h: DoubleArray, fx: Double, fy: Double, rMax: Double, strict: Boolean, out: DoubleArray,
     ): Int
     @JvmStatic private external fun nativeClear()
     @JvmStatic private external fun nativeUndoClear(): Boolean

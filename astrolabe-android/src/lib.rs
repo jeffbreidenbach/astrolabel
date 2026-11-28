@@ -190,6 +190,7 @@ pub extern "system" fn Java_dev_astrolabe_app_ChartPainter_nativePaint<'l>(
     fy: jdouble,
     r_max: jdouble,
     strict: jni::sys::jboolean,
+    out: JDoubleArray<'l>,
 ) -> jint {
     let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Option<jint> {
         let plane = |b: &JByteBuffer| -> Option<&[u8]> {
@@ -207,7 +208,10 @@ pub extern "system" fn Java_dev_astrolabe_app_ChartPainter_nativePaint<'l>(
             v: plane(&v_buf)?, v_row: v_row as usize, v_pix: v_pix as usize,
         };
         let mut map = the_map().lock().ok()?;
-        Some(map.paint(&frame, &m, fx, fy, r_max, strict != 0, codes()) as jint)
+        let n = map.paint(&frame, &m, fx, fy, r_max, strict != 0, codes()) as jint;
+        // out: region blocks, and the correction (cells) at (fx, fy).
+        let _ = env.set_double_array_region(&out, 0, &[map.last_blocks as f64, map.last_seed.0, map.last_seed.1]);
+        Some(n)
     }));
     res.ok().flatten().unwrap_or(-1)
 }

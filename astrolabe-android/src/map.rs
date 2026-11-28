@@ -64,6 +64,9 @@ pub struct Map {
     /// camera view: quads (x0, y0, … x3, y3), one per run of region cells
     /// along a chart row.
     pub highlight: Vec<f32>,
+    /// Last paint: region blocks, and the correction (cells) at the fix.
+    pub last_blocks: usize,
+    pub last_seed: (f64, f64),
 }
 
 /// Side of the blocks reported in `fresh`, cells.
@@ -134,11 +137,15 @@ impl Map {
         // A fix the decoder did not accept may only add to the map in place,
         // never start a new one.
         if far && strict {
+            self.last_blocks = 0;
             return 0;
         }
         let darkness = |x: f64, y: f64| 255.0 - frame.luma(x, y);
-        let params = RegionParams { max_cells: r_max, strict, ..Default::default() };
+        // A strict (predicted) fix may be off by a cell or two: look wider.
+        let params = RegionParams { max_cells: r_max, strict, seed_search: if strict { 1.5 } else { 0.25 }, ..Default::default() };
         let region = verified_region(frame.w, frame.h, darkness, m, codes, fx, fy, &params);
+        self.last_blocks = region.count();
+        self.last_seed = region.offset_at(fx, fy);
         self.rings = [0; 18];
         for r in 0..region.rows {
             for c in 0..region.cols {
