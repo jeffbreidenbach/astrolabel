@@ -239,7 +239,7 @@ class ChartView(ctx: Context) : View(ctx) {
         val midY = (top + bottom) / 2f
         val b = doubleArrayOf(info[1], info[2], info[3], info[4])
         if (b[0].isNaN()) {
-            canvas.drawText("Sweep the camera over a chart to map it", midX, midY, emptyText)
+            canvas.drawText("Point the camera at any piece of a chart", midX, midY, emptyText)
             return
         }
 
