@@ -265,6 +265,23 @@ pub extern "system" fn Java_dev_astrolabe_app_ChartPainter_nativeTile<'l>(
     t.version as jint
 }
 
+/// The last painted region as quads in frame pixels (see map::Map::highlight);
+/// null while a paint holds the map.
+#[no_mangle]
+pub extern "system" fn Java_dev_astrolabe_app_ChartPainter_nativeHighlight<'l>(env: JNIEnv<'l>, _class: JClass<'l>) -> jni::sys::jfloatArray {
+    let q = {
+        let Ok(m) = the_map().try_lock() else { return std::ptr::null_mut() };
+        m.highlight.clone()
+    };
+    match env.new_float_array(q.len() as i32) {
+        Ok(arr) => {
+            let _ = env.set_float_array_region(&arr, 0, &q);
+            arr.into_raw()
+        }
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
 /// Ring telemetry of the last paint (see map::Map::rings); null while busy.
 #[no_mangle]
 pub extern "system" fn Java_dev_astrolabe_app_ChartPainter_nativeRings<'l>(env: JNIEnv<'l>, _class: JClass<'l>) -> jni::sys::jintArray {

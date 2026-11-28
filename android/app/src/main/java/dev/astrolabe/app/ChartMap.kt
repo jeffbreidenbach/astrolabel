@@ -73,6 +73,8 @@ object ChartPainter {
     fun takeFresh(): IntArray? = nativeTakeFresh()
     /** Last paint's blocks measured / passing / in region, per 20-cell ring. */
     fun rings(): IntArray? = nativeRings()
+    /** Last painted region as quads in frame pixels (8 floats each). */
+    fun highlight(): FloatArray? = nativeHighlight()
 
     /** Copies a tile's ARGB pixels into [out]; returns its version or −1. */
     fun tile(tx: Int, ty: Int, out: IntArray): Int = nativeTile(tx, ty, out)
@@ -89,6 +91,7 @@ object ChartPainter {
     @JvmStatic private external fun nativeTile(tx: Int, ty: Int, out: IntArray): Int
     @JvmStatic private external fun nativeTakeFresh(): IntArray?
     @JvmStatic private external fun nativeRings(): IntArray?
+    @JvmStatic private external fun nativeHighlight(): FloatArray?
 }
 
 /**

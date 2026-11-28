@@ -138,7 +138,10 @@ class MainActivity : ComponentActivity() {
     /** Farthest the map is painted from a fix (cells): beyond, the homography drifts. */
     private val fullPaintCells = 160.0
     /** Map view (the chart rebuilt from what the camera saw) or the full camera view. */
-    private var mapMode = true
+    @Volatile private var mapMode = true
+    /** Region last painted (frame-pixel quads) and when, for the Sight view. */
+    @Volatile private var highlight: FloatArray? = null
+    @Volatile private var highlightAt = 0L
     private var camera: Camera? = null
     private val analysisExecutor = Executors.newSingleThreadExecutor()
 
@@ -361,6 +364,8 @@ class MainActivity : ComponentActivity() {
                 // piece off the middle of the view is found too.
                 val c0 = (sw - 1) / 2.0 to (sh - 1) / 2.0
                 val centre = when {
+                    // Sight: what's under the crosshair is what gets charted.
+                    !mapMode -> c0
                     prior != null -> {
                         val t = track!!
                         val pc = pieceCentre?.takeIf { abs(it.first - t.x) + abs(it.second - t.y) < 150.0 } ?: (t.x to t.y)
@@ -390,6 +395,7 @@ class MainActivity : ComponentActivity() {
                                     lastRings = r.take(15).joinToString(",")
                                     if (r[17] == 1) pieceCentre = r[15] / 10.0 to r[16] / 10.0
                                 }
+                                ChartPainter.highlight()?.let { h -> highlight = h; highlightAt = SystemClock.elapsedRealtime() }
                                 lastPaintMs = (SystemClock.elapsedRealtimeNanos() - q0) / 1e6
                                 spare.set(planes)
                                 paintBusy.set(false)
@@ -472,7 +478,7 @@ class MainActivity : ComponentActivity() {
             lastLockCrop = crop
         }
         val held = lastLock?.takeIf { now - lastLockAt <= holdMs }
-        reticle.update(frame, held, lastLockCrop)
+        reticle.update(frame, held, lastLockCrop, highlight.takeIf { now - highlightAt < 400 })
         if (mapMode) chartView.update(held ?: lastLock, held != null, lastLockCrop, frame.w, frame.h, now - lastLockAt - holdMs)
         // Camera settings, tracking mode, px/cell and tilt go to the telemetry log only.
         val diagnostics = String.format(Locale.US, "%.0f ms · %s", msAvg, versionLine)
@@ -593,10 +599,12 @@ class MainActivity : ComponentActivity() {
         private var frame: Frame? = null
         private var fix: Fix? = null
         private var crop = 0
+        private var quads: FloatArray? = null
+        private val fill = Paint().apply { color = Color.argb(95, 80, 220, 120); style = Paint.Style.FILL; isAntiAlias = false }
 
-        fun update(f: Frame, lock: Fix?, cropPx: Int) {
-            if (lock !== fix || f != frame || cropPx != crop) {
-                frame = f; fix = lock; crop = cropPx
+        fun update(f: Frame, lock: Fix?, cropPx: Int, region: FloatArray?) {
+            if (lock !== fix || f != frame || cropPx != crop || region !== quads) {
+                frame = f; fix = lock; crop = cropPx; quads = region
                 invalidate()
             }
         }
@@ -606,9 +614,23 @@ class MainActivity : ComponentActivity() {
             canvas.drawLine(cx - 30, cy, cx + 30, cy, cross)
             canvas.drawLine(cx, cy - 30, cx, cy + 30, cross)
             val fr = frame ?: return
-            val fx = fix ?: return
             // FILL_CENTER: the upright frame is scaled to cover the view and centred.
             val s = maxOf(width.toDouble() / fr.displayW, height.toDouble() / fr.displayH)
+            // What is being charted: the region the dots confirmed, tinted green.
+            quads?.let { q ->
+                val path = android.graphics.Path()
+                for (k in 0 until q.size / 8) {
+                    for (c in 0 until 4) {
+                        val (dx, dy) = fr.toDisplay(q[8 * k + 2 * c].toDouble() to q[8 * k + 2 * c + 1].toDouble())
+                        val vx = ((dx - fr.displayW / 2.0) * s + width / 2.0).toFloat()
+                        val vy = ((dy - fr.displayH / 2.0) * s + height / 2.0).toFloat()
+                        if (c == 0) path.moveTo(vx, vy) else path.lineTo(vx, vy)
+                    }
+                    path.close()
+                }
+                canvas.drawPath(path, fill)
+            }
+            val fx = fix ?: return
             fun view(x: Double, y: Double): Pair<Float, Float> {
                 val (dx, dy) = fr.toDisplay(fx.toFrame(x, y))
                 return ((dx - fr.displayW / 2.0) * s + width / 2.0).toFloat() to ((dy - fr.displayH / 2.0) * s + height / 2.0).toFloat()

@@ -60,6 +60,10 @@ pub struct Map {
     /// 80+ cells from the fix, blocks measured, passing, and in the region.
     /// Then the centroid of the last painted region, cells × 10, and 1 if any.
     pub rings: [i32; 18],
+    /// The last painted region in frame pixels, for highlighting it on the
+    /// camera view: quads (x0, y0, … x3, y3), one per run of region cells
+    /// along a chart row.
+    pub highlight: Vec<f32>,
 }
 
 /// Side of the blocks reported in `fresh`, cells.
@@ -167,6 +171,38 @@ impl Map {
                 self.rings[15] = (sx / n * 10.0).round() as i32;
                 self.rings[16] = (sy / n * 10.0).round() as i32;
                 self.rings[17] = 1;
+            }
+        }
+        self.highlight.clear();
+        {
+            let cw = region.cols * region.block as usize;
+            let (ci0, cj0) = (region.bx0 * region.block, region.by0 * region.block);
+            let mut push = |i0: i64, i1: i64, j: i64| {
+                let corners = [(i0 as f64 - 0.5, j as f64 - 0.5), (i1 as f64 + 0.5, j as f64 - 0.5), (i1 as f64 + 0.5, j as f64 + 0.5), (i0 as f64 - 0.5, j as f64 + 0.5)];
+                let mut q = [0f32; 8];
+                for (k, &(x, y)) in corners.iter().enumerate() {
+                    let w = m[6] * x + m[7] * y + m[8];
+                    if w <= 0.0 {
+                        return;
+                    }
+                    q[2 * k] = ((m[0] * x + m[1] * y + m[2]) / w) as f32;
+                    q[2 * k + 1] = ((m[3] * x + m[4] * y + m[5]) / w) as f32;
+                }
+                self.highlight.extend_from_slice(&q);
+            };
+            for r in 0..region.cells.len() / cw.max(1) {
+                let mut run: Option<usize> = None;
+                for c in 0..=cw {
+                    let on = c < cw && region.cells[r * cw + c];
+                    match (on, run) {
+                        (true, None) => run = Some(c),
+                        (false, Some(c0)) => {
+                            push(ci0 + c0 as i64, ci0 + c as i64 - 1, cj0 + r as i64);
+                            run = None;
+                        }
+                        _ => {}
+                    }
+                }
             }
         }
         let Some((rx0, ry0, rx1, ry1)) = region.cell_bounds() else { return 0 };
