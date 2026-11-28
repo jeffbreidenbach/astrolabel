@@ -5,141 +5,94 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
-import android.graphics.Path
 import android.graphics.Typeface
 import android.view.View
 import androidx.camera.core.ImageProxy
 import java.util.Locale
-import java.util.concurrent.ConcurrentHashMap
-import kotlin.math.abs
 import kotlin.math.ceil
-import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 
 /**
- * The chart as the camera has seen it, rebuilt in chart coordinates.
- *
- * Every accepted fix carries the homography from chart cells to camera
- * pixels, so each map pixel inside the decoded square can look up the camera
- * pixel that shows it: the perspective comes out for free. Pixels are kept
- * in tiles of TILE_CELLS × TILE_CELLS cells at PPC pixels per cell, created
- * as they are first painted, so memory follows what has been seen.
- *
- * paint() runs on the analysis thread (the per-pixel work is in Rust);
- * ChartView reads tiles on the UI thread. A tile being repainted while it is drawn can tear for one frame,
- * which is harmless here.
+ * The chart as the camera has seen it, rebuilt in chart coordinates. The map
+ * itself lives in Rust (astrolabe-android/src/map.rs): each accepted fix
+ * paints what the camera sees through the fix's homography, and each map
+ * pixel keeps how far from the decode centre it was painted, so only a
+ * closer view replaces it. This object is the Kotlin side of that.
  */
-class ChartPainter {
-    companion object {
-        const val PPC = 4
-        const val TILE_CELLS = 64
-        const val TILE = PPC * TILE_CELLS
+object ChartPainter {
+    const val PPC = 4
+    const val TILE = 256
+    const val TILE_CELLS = TILE / PPC
 
-        /** A fix this far (cells) outside everything painted starts a new map. */
-        const val NEW_MAP_CELLS = 400.0
+    init { System.loadLibrary("astrolabe_android") }
 
-        /** Outer fraction of the painted square that is blended, not replaced. */
-        const val FEATHER = 0.25
+    /** A copy of a YUV_420_888 frame's planes, so painting can outlive the ImageProxy. */
+    class Planes(val w: Int, val h: Int, val buf: Array<java.nio.ByteBuffer>, val row: IntArray, val pix: IntArray)
 
-        /** Largest half-width painted (cells), so a square spans at most 2 × 2 tiles. */
-        const val MAX_R = 30.0
-
-        fun key(tx: Int, ty: Int) = (tx.toLong() shl 32) or (ty.toLong() and 0xffffffffL)
-
-        init { System.loadLibrary("astrolabe_android") }
-
-        /** Samples, converts and blends in Rust (astrolabe-android); see lib.rs. */
-        @JvmStatic
-        private external fun nativePaint(
-            width: Int, height: Int,
-            y: java.nio.ByteBuffer, yRow: Int, yPix: Int,
-            u: java.nio.ByteBuffer, uRow: Int, uPix: Int,
-            v: java.nio.ByteBuffer, vRow: Int, vPix: Int,
-            h: DoubleArray, fx: Double, fy: Double, r: Double, feather: Double,
-            ppc: Int, tile: Int, tx0: Int, ty0: Int, tiles: Array<IntArray?>,
-        ): Int
-    }
-
-    class Tile(val tx: Int, val ty: Int) {
-        val px = IntArray(TILE * TILE)
-        @Volatile var version = 0
-    }
-
-    val tiles = ConcurrentHashMap<Long, Tile>()
-
-    /** Painted extent in cells: minX, minY, maxX, maxY; null when empty. */
-    @Volatile var bounds: DoubleArray? = null
-        private set
-
-    /** Changes whenever the map is cleared, so views drop their cached bitmaps. */
-    @Volatile var generation = 0
-        private set
-
-    @Volatile private var clearRequested = false
-
-    /** Asks the analysis thread to start a new map (safe from any thread). */
-    fun requestClear() { clearRequested = true }
-
-    private fun clear() {
-        tiles.clear()
-        bounds = null
-        generation++
-    }
-
-    /** Paints the chart square |x − fix.x|, |y − fix.y| ≤ r (cells) from [image]. Returns r used. */
-    fun paint(image: ImageProxy, fix: Fix, rIn: Double): Double {
-        if (clearRequested) { clearRequested = false; clear() }
-        bounds?.let { b ->
-            val out = max(max(b[0] - fix.x, fix.x - b[2]), max(b[1] - fix.y, fix.y - b[3]))
-            if (out > NEW_MAP_CELLS) clear()
+    /** Copies [image]'s planes, reusing [reuse]'s buffers when they are big enough. */
+    fun snapshot(image: ImageProxy, reuse: Planes?): Planes {
+        val bufs = Array(3) { i ->
+            val src = image.planes[i].buffer.duplicate().apply { rewind() }
+            val old = reuse?.buf?.get(i)
+            val dst = if (old != null && old.capacity() >= src.remaining()) old.apply { clear() }
+            else java.nio.ByteBuffer.allocateDirect(src.remaining())
+            dst.put(src)
+            dst.flip()
+            dst
         }
-        // At most 2 × 2 tiles: the square must be under one tile wide.
-        val r = min(rIn, MAX_R)
-        val g0x = ceil((fix.x - r + 0.5) * PPC - 0.5).toInt()
-        val g1x = floor((fix.x + r + 0.5) * PPC - 0.5).toInt()
-        val g0y = ceil((fix.y - r + 0.5) * PPC - 0.5).toInt()
-        val g1y = floor((fix.y + r + 0.5) * PPC - 0.5).toInt()
-        val tx0 = Math.floorDiv(g0x, TILE); val ty0 = Math.floorDiv(g0y, TILE)
-        val needX = Math.floorDiv(g1x, TILE) > tx0
-        val needY = Math.floorDiv(g1y, TILE) > ty0
-        val ts = arrayOfNulls<Tile>(4)
-        for (j in 0..1) for (i in 0..1) {
-            if ((i == 1 && !needX) || (j == 1 && !needY)) continue
-            ts[j * 2 + i] = tiles.getOrPut(key(tx0 + i, ty0 + j)) { Tile(tx0 + i, ty0 + j) }
-        }
-        val yp = image.planes[0]; val up = image.planes[1]; val vp = image.planes[2]
-        val mask = nativePaint(
-            image.width, image.height,
-            yp.buffer, yp.rowStride, yp.pixelStride,
-            up.buffer, up.rowStride, up.pixelStride,
-            vp.buffer, vp.rowStride, vp.pixelStride,
-            fix.h, fix.x, fix.y, r, FEATHER, PPC, TILE, tx0, ty0,
-            Array(4) { ts[it]?.px },
-        )
-        if (mask > 0) {
-            for (k in 0..3) if (mask and (1 shl k) != 0) ts[k]?.let { it.version++ }
-            val b = bounds
-            bounds = if (b == null) doubleArrayOf(fix.x - r, fix.y - r, fix.x + r, fix.y + r)
-            else doubleArrayOf(min(b[0], fix.x - r), min(b[1], fix.y - r), max(b[2], fix.x + r), max(b[3], fix.y + r))
-        }
-        return r
+        return Planes(image.width, image.height, bufs,
+            IntArray(3) { image.planes[it].rowStride }, IntArray(3) { image.planes[it].pixelStride })
     }
+
+    /** Paints [p] within [rMax] cells of [fix]; returns map pixels written. */
+    fun paint(p: Planes, fix: Fix, rMax: Double): Int = nativePaint(
+        p.w, p.h,
+        p.buf[0], p.row[0], p.pix[0],
+        p.buf[1], p.row[1], p.pix[1],
+        p.buf[2], p.row[2], p.pix[2],
+        fix.h, fix.x, fix.y, rMax,
+    )
+
+    fun clear() = nativeClear()
+
+    /**
+     * Map generation, painted bounds (NaN when empty) and [tx, ty, version, …]
+     * for every tile; null while a paint holds the map (keep the last state).
+     */
+    fun state(info: DoubleArray): IntArray? = nativeState(info)
+
+    /** Copies a tile's ARGB pixels into [out]; returns its version or −1. */
+    fun tile(tx: Int, ty: Int, out: IntArray): Int = nativeTile(tx, ty, out)
+
+    @JvmStatic private external fun nativePaint(
+        width: Int, height: Int,
+        y: java.nio.ByteBuffer, yRow: Int, yPix: Int,
+        u: java.nio.ByteBuffer, uRow: Int, uPix: Int,
+        v: java.nio.ByteBuffer, vRow: Int, vPix: Int,
+        h: DoubleArray, fx: Double, fy: Double, rMax: Double,
+    ): Int
+    @JvmStatic private external fun nativeClear()
+    @JvmStatic private external fun nativeState(info: DoubleArray): IntArray?
+    @JvmStatic private external fun nativeTile(tx: Int, ty: Int, out: IntArray): Int
 }
 
 /**
  * Shows the painted map, fitted to the free part of the screen (above the
- * HUD), with a chart-coordinate grid, the square being painted and the
- * decoded position.
+ * HUD), with a chart-coordinate grid, the decode square (where the camera
+ * is aimed) and the decoded position.
  */
-class ChartView(ctx: Context, private val painter: ChartPainter) : View(ctx) {
+class ChartView(ctx: Context) : View(ctx) {
     /** Screen pixels at the bottom covered by the HUD, kept clear of the map. */
     var bottomInset = 0
     /** Screen pixels at the top covered by buttons and the camera inset. */
     var topInset = 0
 
     private val cache = HashMap<Long, Pair<Bitmap, Int>>()
-    private var cacheGeneration = -1
+    private var cacheGeneration = -1.0
+    private val info = doubleArrayOf(-1.0, Double.NaN, Double.NaN, Double.NaN, Double.NaN)
+    private var lastList = IntArray(0)
+    private val tileBuf = IntArray(ChartPainter.TILE * ChartPainter.TILE)
     private val bitmapPaint = Paint().apply { isFilterBitmap = true }
     private val density = ctx.resources.displayMetrics.density
     private fun stroke(c: Int, w: Float) = Paint().apply {
@@ -177,18 +130,19 @@ class ChartView(ctx: Context, private val painter: ChartPainter) : View(ctx) {
 
     override fun onDraw(canvas: Canvas) {
         canvas.drawColor(Color.rgb(6, 9, 22))
-        if (painter.generation != cacheGeneration) {
+        val list = ChartPainter.state(info)?.also { lastList = it } ?: lastList
+        if (info[0] != cacheGeneration) {
             for ((bmp, _) in cache.values) bmp.recycle()
             cache.clear()
-            cacheGeneration = painter.generation
+            cacheGeneration = info[0]
             cx = Double.NaN
         }
         val top = topInset.toFloat()
         val bottom = (height - bottomInset).toFloat()
         val midX = width / 2f
         val midY = (top + bottom) / 2f
-        val b = painter.bounds
-        if (b == null) {
+        val b = doubleArrayOf(info[1], info[2], info[3], info[4])
+        if (b[0].isNaN()) {
             canvas.drawText("Sweep the camera over a chart to map it", midX, midY, emptyText)
             return
         }
@@ -198,11 +152,11 @@ class ChartView(ctx: Context, private val painter: ChartPainter) : View(ctx) {
         val spanX = max(b[2] - b[0] + 2 * margin, 60.0)
         val spanY = max(b[3] - b[1] + 2 * margin, 60.0)
         val tScale = min(width / spanX, (bottom - top) / spanY)
-        val tx = (b[0] + b[2]) / 2
-        val ty = (b[1] + b[3]) / 2
-        if (cx.isNaN()) { cx = tx; cy = ty; scale = tScale } else {
+        val tcx = (b[0] + b[2]) / 2
+        val tcy = (b[1] + b[3]) / 2
+        if (cx.isNaN()) { cx = tcx; cy = tcy; scale = tScale } else {
             val k = 0.2
-            cx += k * (tx - cx); cy += k * (ty - cy); scale += k * (tScale - scale)
+            cx += k * (tcx - cx); cy += k * (tcy - cy); scale += k * (tScale - scale)
         }
         fun sx(x: Double) = (midX + (x - cx) * scale).toFloat()
         fun sy(y: Double) = (midY + (y - cy) * scale).toFloat()
@@ -210,17 +164,20 @@ class ChartView(ctx: Context, private val painter: ChartPainter) : View(ctx) {
         // Tiles: map pixel g sits at chart (g + 0.5) / PPC − 0.5, so a tile's
         // left edge is chart x = tx·TILE_CELLS − 0.5.
         val ppc = ChartPainter.PPC
-        for ((k, t) in painter.tiles) {
+        for (i in 0 until list.size / 3) {
+            val tx = list[3 * i]; val ty = list[3 * i + 1]; val ver = list[3 * i + 2]
+            val k = (tx.toLong() shl 32) or (ty.toLong() and 0xffffffffL)
             var entry = cache[k]
-            if (entry == null || entry.second != t.version) {
+            if (entry == null || entry.second != ver) {
+                val got = ChartPainter.tile(tx, ty, tileBuf)
+                if (got < 0) continue
                 val bmp = entry?.first ?: Bitmap.createBitmap(ChartPainter.TILE, ChartPainter.TILE, Bitmap.Config.ARGB_8888)
-                val v = t.version
-                bmp.setPixels(t.px, 0, ChartPainter.TILE, 0, 0, ChartPainter.TILE, ChartPainter.TILE)
-                entry = bmp to v
+                bmp.setPixels(tileBuf, 0, ChartPainter.TILE, 0, 0, ChartPainter.TILE, ChartPainter.TILE)
+                entry = bmp to got
                 cache[k] = entry
             }
-            val x0 = t.tx * ChartPainter.TILE_CELLS - 0.5
-            val y0 = t.ty * ChartPainter.TILE_CELLS - 0.5
+            val x0 = tx * ChartPainter.TILE_CELLS - 0.5
+            val y0 = ty * ChartPainter.TILE_CELLS - 0.5
             canvas.save()
             canvas.translate(sx(x0), sy(y0))
             canvas.scale((scale / ppc).toFloat(), (scale / ppc).toFloat())

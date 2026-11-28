@@ -4,7 +4,7 @@
 
 use astrolabe_core::codes::CodeSet;
 use astrolabe_core::decode::{decode, decode_tracked, mat3_mul, pose_from_homography, DecodeError, DecodeParams, Image};
-use jni::objects::{JByteBuffer, JClass, JDoubleArray, JIntArray, JObjectArray, ReleaseMode};
+use jni::objects::{JByteBuffer, JClass, JDoubleArray, JIntArray};
 use jni::sys::{jdouble, jint};
 use jni::JNIEnv;
 use std::sync::OnceLock;
@@ -155,17 +155,20 @@ pub extern "system" fn Java_dev_astrolabe_app_AstrolabeDecoder_nativeDecode<'l>(
     }
 }
 
-/// Paints the chart square |x − fx|, |y − fy| ≤ r (cells) of one camera frame
-/// into up to four map tiles (2 × 2, the first at tile (tx0, ty0)), for the
-/// app's map view. `h` maps chart cells to frame pixels. A map pixel g
-/// covers chart x = (g + 0.5) / ppc − 0.5. Pixels in the outer `feather`
-/// fraction of the square are blended with what is there; the rest replace
-/// it. `tiles` holds four int[tile·tile] ARGB arrays or nulls (row-major
-/// 2 × 2). Returns a bitmask of the tiles written, or −1 on bad input.
+mod map;
+
+fn the_map() -> &'static std::sync::Mutex<map::Map> {
+    static MAP: OnceLock<std::sync::Mutex<map::Map>> = OnceLock::new();
+    MAP.get_or_init(Default::default)
+}
+
+/// Paints what the frame shows within `r_max` cells of the fix (fx, fy) onto
+/// the map; `hom` maps chart cells to frame pixels. Returns map pixels
+/// written, or −1 on bad input.
 #[no_mangle]
 #[allow(clippy::too_many_arguments)]
 pub extern "system" fn Java_dev_astrolabe_app_ChartPainter_nativePaint<'l>(
-    mut env: JNIEnv<'l>,
+    env: JNIEnv<'l>,
     _class: JClass<'l>,
     width: jint,
     height: jint,
@@ -181,92 +184,78 @@ pub extern "system" fn Java_dev_astrolabe_app_ChartPainter_nativePaint<'l>(
     hom: JDoubleArray<'l>,
     fx: jdouble,
     fy: jdouble,
-    r: jdouble,
-    feather: jdouble,
-    ppc: jint,
-    tile: jint,
-    tx0: jint,
-    ty0: jint,
-    tiles: JObjectArray<'l>,
+    r_max: jdouble,
 ) -> jint {
     let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Option<jint> {
-        let plane = |env: &JNIEnv, b: &JByteBuffer| -> Option<&[u8]> {
+        let plane = |b: &JByteBuffer| -> Option<&[u8]> {
             let ptr = env.get_direct_buffer_address(b).ok()?;
             let len = env.get_direct_buffer_capacity(b).ok()?;
             // SAFETY: as in nativeDecode, the planes outlive this call.
             Some(unsafe { std::slice::from_raw_parts(ptr, len) })
         };
-        let (ys, us, vs) = (plane(&env, &y_buf)?, plane(&env, &u_buf)?, plane(&env, &v_buf)?);
         let mut m = [0.0f64; 9];
         env.get_double_array_region(&hom, 0, &mut m).ok()?;
-        let arrays: Vec<Option<JIntArray>> = (0..4)
-            .map(|i| {
-                let o = env.get_object_array_element(&tiles, i).ok()?;
-                if o.is_null() { None } else { Some(JIntArray::from(o)) }
-            })
-            .collect();
-        let mut elems = Vec::with_capacity(4);
-        for a in &arrays {
-            elems.push(match a {
-                // SAFETY: each tile array is only touched here while we hold it.
-                Some(a) => Some(unsafe { env.get_array_elements(a, ReleaseMode::CopyBack) }.ok()?),
-                None => None,
-            });
-        }
-        let (w, h) = (width as usize, height as usize);
-        let (yr, yp, ur, up, vr, vp) = (y_row as usize, y_pix as usize, u_row as usize, u_pix as usize, v_row as usize, v_pix as usize);
-        let ppcf = ppc as f64;
-        let t = tile as i64;
-        let g0x = ((fx - r + 0.5) * ppcf - 0.5).ceil() as i64;
-        let g1x = ((fx + r + 0.5) * ppcf - 0.5).floor() as i64;
-        let g0y = ((fy - r + 0.5) * ppcf - 0.5).ceil() as i64;
-        let g1y = ((fy + r + 0.5) * ppcf - 0.5).floor() as i64;
-        let lum = |x: usize, y: usize| ys.get(y * yr + x * yp).copied().unwrap_or(0) as f64;
-        let mut touched = 0;
-        for gy in g0y..=g1y {
-            let cy = (gy as f64 + 0.5) / ppcf - 0.5;
-            let tyi = gy.div_euclid(t) - ty0 as i64;
-            if !(0..2).contains(&tyi) { continue; }
-            for gx in g0x..=g1x {
-                let txi = gx.div_euclid(t) - tx0 as i64;
-                if !(0..2).contains(&txi) { continue; }
-                let k = (tyi * 2 + txi) as usize;
-                let Some(Some(px)) = elems.get_mut(k) else { continue };
-                let cx = (gx as f64 + 0.5) / ppcf - 0.5;
-                let d = (cx - fx).abs().max((cy - fy).abs()) / r;
-                let a = ((1.0 - d) / feather).clamp(0.0, 1.0);
-                if a <= 0.0 { continue; }
-                let ww = m[6] * cx + m[7] * cy + m[8];
-                if ww <= 0.0 { continue; }
-                let sx = (m[0] * cx + m[1] * cy + m[2]) / ww;
-                let sy = (m[3] * cx + m[4] * cy + m[5]) / ww;
-                if !(sx >= 0.0 && sy >= 0.0 && sx < w as f64 - 1.0 && sy < h as f64 - 1.0) { continue; }
-                let (ix, iy) = (sx as usize, sy as usize);
-                let (ax, ay) = (sx - ix as f64, sy - iy as f64);
-                let yy = (1.0 - ay) * ((1.0 - ax) * lum(ix, iy) + ax * lum(ix + 1, iy))
-                    + ay * ((1.0 - ax) * lum(ix, iy + 1) + ax * lum(ix + 1, iy + 1));
-                let (cxi, cyi) = (ix / 2, iy / 2);
-                let u = us.get(cyi * ur + cxi * up).copied().unwrap_or(128) as f64 - 128.0;
-                let v = vs.get(cyi * vr + cxi * vp).copied().unwrap_or(128) as f64 - 128.0;
-                // Full-range BT.601, as camera YUV is.
-                let mut rgb = [yy + 1.402 * v, yy - 0.344136 * u - 0.714136 * v, yy + 1.772 * u];
-                let idx = ((gy - (ty0 as i64 + tyi) * t) * t + (gx - (tx0 as i64 + txi) * t)) as usize;
-                let old = px[idx] as u32;
-                if old >> 24 != 0 && a < 1.0 {
-                    for (c, sh) in rgb.iter_mut().zip([16, 8, 0]) {
-                        *c = a * *c + (1.0 - a) * ((old >> sh) & 0xff) as f64;
-                    }
-                }
-                let [rr, gg, bb] = rgb.map(|c| c.round().clamp(0.0, 255.0) as u32);
-                px[idx] = (0xff00_0000 | (rr << 16) | (gg << 8) | bb) as i32;
-                touched |= 1 << k;
-            }
-        }
-        drop(elems);
-        Some(touched)
+        let frame = map::Frame {
+            w: width as usize, h: height as usize,
+            y: plane(&y_buf)?, y_row: y_row as usize, y_pix: y_pix as usize,
+            u: plane(&u_buf)?, u_row: u_row as usize, u_pix: u_pix as usize,
+            v: plane(&v_buf)?, v_row: v_row as usize, v_pix: v_pix as usize,
+        };
+        let mut map = the_map().lock().ok()?;
+        Some(map.paint(&frame, &m, fx, fy, r_max) as jint)
     }));
-    match res {
-        Ok(Some(t)) => t,
-        _ => -1,
+    res.ok().flatten().unwrap_or(-1)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_dev_astrolabe_app_ChartPainter_nativeClear<'l>(_env: JNIEnv<'l>, _class: JClass<'l>) {
+    if let Ok(mut m) = the_map().lock() {
+        m.clear();
     }
+}
+
+/// Fills `out` (length ≥ 5) with generation, minX, minY, maxX, maxY (NaN when
+/// empty) and returns the tiles as [tx, ty, version, …]; null while a paint
+/// holds the map.
+#[no_mangle]
+pub extern "system" fn Java_dev_astrolabe_app_ChartPainter_nativeState<'l>(
+    env: JNIEnv<'l>,
+    _class: JClass<'l>,
+    out: JDoubleArray<'l>,
+) -> jni::sys::jintArray {
+    let (info, list) = {
+        // Never wait for a paint in progress: the caller keeps its last state.
+        let Ok(m) = the_map().try_lock() else { return std::ptr::null_mut() };
+        let b = m.bounds.unwrap_or([f64::NAN; 4]);
+        let list: Vec<jint> = m.tiles.iter().flat_map(|(&(x, y), t)| [x, y, t.version as jint]).collect();
+        ([m.generation as f64, b[0], b[1], b[2], b[3]], list)
+    };
+    let _ = env.set_double_array_region(&out, 0, &info);
+    match env.new_int_array(list.len() as i32) {
+        Ok(arr) => {
+            let _ = env.set_int_array_region(&arr, 0, &list);
+            arr.into_raw()
+        }
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+/// Copies tile (tx, ty)'s ARGB pixels into `out` (TILE²); returns its
+/// version, or −1 if there is no such tile or a paint holds the map.
+#[no_mangle]
+pub extern "system" fn Java_dev_astrolabe_app_ChartPainter_nativeTile<'l>(
+    env: JNIEnv<'l>,
+    _class: JClass<'l>,
+    tx: jint,
+    ty: jint,
+    out: JIntArray<'l>,
+) -> jint {
+    let Ok(m) = the_map().try_lock() else { return -1 };
+    let Some(t) = m.tiles.get(&(tx, ty)) else { return -1 };
+    // SAFETY: u32 and i32 have the same layout.
+    let px: &[i32] = unsafe { std::slice::from_raw_parts(t.px.as_ptr() as *const i32, t.px.len()) };
+    if env.set_int_array_region(&out, 0, px).is_err() {
+        return -1;
+    }
+    t.version as jint
 }

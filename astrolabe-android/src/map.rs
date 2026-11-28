@@ -1,0 +1,192 @@
+//! The app's map: the chart rebuilt in chart coordinates from camera frames.
+//!
+//! Each accepted fix gives a homography from chart cells to frame pixels, so
+//! every map pixel the camera can see looks up the frame pixel that shows it;
+//! that undoes the perspective. The homography is measured from the middle of
+//! the frame, so its error grows with distance from there: each map pixel
+//! keeps the distance (its quality) at which it was painted, and only an
+//! equal or closer view replaces it. A first sweep fills the map roughly; later
+//! passes sharpen it.
+//!
+//! Pixels live in tiles of TILE × TILE map pixels (TILE_CELLS cells at PPC
+//! pixels per cell), created when first painted.
+
+use std::collections::HashMap;
+
+pub const PPC: f64 = 4.0;
+pub const TILE: usize = 256;
+
+/// A fix this far (cells) outside everything painted starts a new map.
+const NEW_MAP_CELLS: f64 = 400.0;
+
+/// Quality step: distances are stored in units of this many cells.
+const Q_CELLS: f64 = 1.5;
+
+pub struct Tile {
+    pub px: Vec<u32>,
+    /// 0 = never painted; otherwise 1 + distance / Q_CELLS (smaller is better).
+    q: Vec<u8>,
+    pub version: u32,
+}
+
+#[derive(Default)]
+pub struct Map {
+    pub tiles: HashMap<(i32, i32), Tile>,
+    /// minX, minY, maxX, maxY of painted pixels, in cells.
+    pub bounds: Option<[f64; 4]>,
+    pub generation: u32,
+}
+
+/// One YUV_420_888 frame.
+pub struct Frame<'a> {
+    pub w: usize,
+    pub h: usize,
+    pub y: &'a [u8],
+    pub y_row: usize,
+    pub y_pix: usize,
+    pub u: &'a [u8],
+    pub u_row: usize,
+    pub u_pix: usize,
+    pub v: &'a [u8],
+    pub v_row: usize,
+    pub v_pix: usize,
+}
+
+impl Frame<'_> {
+    fn lum(&self, x: usize, y: usize) -> f64 {
+        self.y.get(y * self.y_row + x * self.y_pix).copied().unwrap_or(0) as f64
+    }
+
+    /// Bilinear luma and nearest chroma at (sx, sy), as 0xffRRGGBB.
+    fn rgb(&self, sx: f64, sy: f64) -> u32 {
+        let (ix, iy) = (sx as usize, sy as usize);
+        let (ax, ay) = (sx - ix as f64, sy - iy as f64);
+        let yy = (1.0 - ay) * ((1.0 - ax) * self.lum(ix, iy) + ax * self.lum(ix + 1, iy))
+            + ay * ((1.0 - ax) * self.lum(ix, iy + 1) + ax * self.lum(ix + 1, iy + 1));
+        let (cx, cy) = (ix / 2, iy / 2);
+        let u = self.u.get(cy * self.u_row + cx * self.u_pix).copied().unwrap_or(128) as f64 - 128.0;
+        let v = self.v.get(cy * self.v_row + cx * self.v_pix).copied().unwrap_or(128) as f64 - 128.0;
+        // Full-range BT.601, as camera YUV is.
+        let c = |x: f64| x.round().clamp(0.0, 255.0) as u32;
+        0xff00_0000 | c(yy + 1.402 * v) << 16 | c(yy - 0.344136 * u - 0.714136 * v) << 8 | c(yy + 1.772 * u)
+    }
+}
+
+fn invert(m: &[f64; 9]) -> Option<[f64; 9]> {
+    let [a, b, c, d, e, f, g, h, i] = *m;
+    let (ca, cb, cc) = (e * i - f * h, -(d * i - f * g), d * h - e * g);
+    let det = a * ca + b * cb + c * cc;
+    if det.abs() < 1e-12 {
+        return None;
+    }
+    Some([
+        ca / det, -(b * i - c * h) / det, (b * f - c * e) / det,
+        cb / det, (a * i - c * g) / det, -(a * f - c * d) / det,
+        cc / det, -(a * h - b * g) / det, (a * e - b * d) / det,
+    ])
+}
+
+impl Map {
+    pub fn clear(&mut self) {
+        self.tiles.clear();
+        self.bounds = None;
+        self.generation = self.generation.wrapping_add(1);
+    }
+
+    /// Paints what `frame` shows within `r_max` cells (square) of the fix at
+    /// (fx, fy), given the homography `m` (chart cells → frame pixels).
+    /// Returns the number of map pixels written.
+    pub fn paint(&mut self, frame: &Frame, m: &[f64; 9], fx: f64, fy: f64, r_max: f64) -> usize {
+        if let Some(b) = self.bounds {
+            let out = (b[0] - fx).max(fx - b[2]).max(b[1] - fy).max(fy - b[3]);
+            if out > NEW_MAP_CELLS {
+                self.clear();
+            }
+        }
+        // Chart region the frame covers: its corners traced back, clipped to r_max.
+        let (mut x0, mut y0, mut x1, mut y1) = (fx - r_max, fy - r_max, fx + r_max, fy + r_max);
+        if let Some(inv) = invert(m) {
+            let (w, h) = (frame.w as f64, frame.h as f64);
+            let mut bb = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
+            let mut ok = true;
+            for (px, py) in [(0.0, 0.0), (w, 0.0), (w, h), (0.0, h)] {
+                let ww = inv[6] * px + inv[7] * py + inv[8];
+                if ww <= 0.0 {
+                    ok = false;
+                    break;
+                }
+                let (x, y) = ((inv[0] * px + inv[1] * py + inv[2]) / ww, (inv[3] * px + inv[4] * py + inv[5]) / ww);
+                bb = [bb[0].min(x), bb[1].min(y), bb[2].max(x), bb[3].max(y)];
+            }
+            if ok {
+                x0 = x0.max(bb[0]);
+                y0 = y0.max(bb[1]);
+                x1 = x1.min(bb[2]);
+                y1 = y1.min(bb[3]);
+            }
+        }
+        // Map pixel g covers chart x = (g + 0.5) / PPC − 0.5 (cell centres are integers).
+        let g0x = ((x0 + 0.5) * PPC - 0.5).ceil() as i64;
+        let g1x = ((x1 + 0.5) * PPC - 0.5).floor() as i64;
+        let g0y = ((y0 + 0.5) * PPC - 0.5).ceil() as i64;
+        let g1y = ((y1 + 0.5) * PPC - 0.5).floor() as i64;
+        if g1x < g0x || g1y < g0y {
+            return 0;
+        }
+        let t = TILE as i64;
+        let (wmax, hmax) = (frame.w as f64 - 1.0, frame.h as f64 - 1.0);
+        let mut written = 0;
+        let mut pb = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
+        for ty in g0y.div_euclid(t)..=g1y.div_euclid(t) {
+            for tx in g0x.div_euclid(t)..=g1x.div_euclid(t) {
+                let key = (tx as i32, ty as i32);
+                let mut tile = self.tiles.remove(&key);
+                let mut changed = false;
+                for gy in g0y.max(ty * t)..=g1y.min(ty * t + t - 1) {
+                    let cy = (gy as f64 + 0.5) / PPC - 0.5;
+                    let row = ((gy - ty * t) * t) as usize;
+                    for gx in g0x.max(tx * t)..=g1x.min(tx * t + t - 1) {
+                        let cx = (gx as f64 + 0.5) / PPC - 0.5;
+                        let d = ((cx - fx).powi(2) + (cy - fy).powi(2)).sqrt();
+                        let qn = (1.0 + d / Q_CELLS).min(255.0) as u8;
+                        let idx = row + (gx - tx * t) as usize;
+                        if let Some(tl) = &tile {
+                            let old = tl.q[idx];
+                            if old != 0 && qn > old {
+                                continue;
+                            }
+                        }
+                        let ww = m[6] * cx + m[7] * cy + m[8];
+                        if ww <= 0.0 {
+                            continue;
+                        }
+                        let sx = (m[0] * cx + m[1] * cy + m[2]) / ww;
+                        let sy = (m[3] * cx + m[4] * cy + m[5]) / ww;
+                        if !(sx >= 0.0 && sy >= 0.0 && sx < wmax && sy < hmax) {
+                            continue;
+                        }
+                        let tl = tile.get_or_insert_with(|| Tile { px: vec![0; TILE * TILE], q: vec![0; TILE * TILE], version: 0 });
+                        tl.px[idx] = frame.rgb(sx, sy);
+                        tl.q[idx] = qn;
+                        changed = true;
+                        written += 1;
+                        pb = [pb[0].min(cx), pb[1].min(cy), pb[2].max(cx), pb[3].max(cy)];
+                    }
+                }
+                if let Some(mut tl) = tile {
+                    if changed {
+                        tl.version = tl.version.wrapping_add(1);
+                    }
+                    self.tiles.insert(key, tl);
+                }
+            }
+        }
+        if written > 0 {
+            self.bounds = Some(match self.bounds {
+                None => pb,
+                Some(b) => [b[0].min(pb[0]), b[1].min(pb[1]), b[2].max(pb[2]), b[3].max(pb[3])],
+            });
+        }
+        written
+    }
+}

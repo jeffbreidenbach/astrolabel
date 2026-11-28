@@ -120,9 +120,15 @@ class MainActivity : ComponentActivity() {
     private lateinit var chartView: ChartView
     private lateinit var modeButton: android.widget.TextView
     private lateinit var clearButton: android.widget.TextView
-    private val painter = ChartPainter()
     /** Half-width (cells) of the square last painted; read on the UI thread. */
     @Volatile private var paintR = 0.0
+    private val paintExecutor = Executors.newSingleThreadExecutor()
+    private val paintBusy = java.util.concurrent.atomic.AtomicBoolean(false)
+    /** Frame copy the paint thread has finished with, reused for the next. */
+    private val spare = java.util.concurrent.atomic.AtomicReference<ChartPainter.Planes?>(null)
+    @Volatile private var lastPaintMs = 0.0
+    /** Farthest the map is painted from a fix (cells): beyond, the homography drifts. */
+    private val fullPaintCells = 160.0
     /** Map view (the chart rebuilt from what the camera saw) or the full camera view. */
     private var mapMode = true
     private var camera: Camera? = null
@@ -137,17 +143,19 @@ class MainActivity : ComponentActivity() {
         previewView = PreviewView(this).apply { scaleType = PreviewView.ScaleType.FILL_CENTER }
         reticle = Reticle(this)
         hud = Hud(this).apply { searching("Point at a chart", HELP, versionLine) }
-        chartView = ChartView(this, painter)
+        chartView = ChartView(this)
         cameraBox = FrameLayout(this).apply {
             addView(previewView)
             addView(reticle)
         }
         val dp = resources.displayMetrics.density
         modeButton = pill("Camera") { setMapMode(!mapMode) }
-        clearButton = pill("Clear") { painter.requestClear() }
+        clearButton = pill("Clear") { paintExecutor.execute { ChartPainter.clear() } }
         val root = FrameLayout(this).apply {
-            addView(chartView)
+            // The camera stays live underneath (hiding it could stall CameraX);
+            // in map mode the opaque map covers it.
             addView(cameraBox)
+            addView(chartView)
             val m = (10 * dp).toInt()
             addView(hud, FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM).apply {
@@ -196,26 +204,11 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * Map mode: the rebuilt chart fills the screen and the camera shrinks to a
-     * corner inset. Camera mode: the camera fills the screen, as before.
+     * Map mode: the rebuilt chart covers the screen (the camera keeps running
+     * underneath). Camera mode: the camera view, as before.
      */
     private fun setMapMode(map: Boolean) {
         mapMode = map
-        val dp = resources.displayMetrics.density
-        cameraBox.layoutParams = if (map) {
-            val w = (resources.displayMetrics.widthPixels * 0.34).toInt()
-            FrameLayout.LayoutParams(w, w * 4 / 3, Gravity.TOP or Gravity.END).apply {
-                setMargins(0, (40 * dp).toInt(), (10 * dp).toInt(), 0)
-            }
-        } else {
-            FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
-        }
-        cameraBox.clipToOutline = map
-        cameraBox.outlineProvider = if (map) object : android.view.ViewOutlineProvider() {
-            override fun getOutline(view: View, outline: android.graphics.Outline) {
-                outline.setRoundRect(0, 0, view.width, view.height, 12 * dp)
-            }
-        } else android.view.ViewOutlineProvider.BACKGROUND
         chartView.visibility = if (map) View.VISIBLE else View.GONE
         clearButton.visibility = if (map) View.VISIBLE else View.GONE
         modeButton.text = if (map) "Camera" else "Map"
@@ -343,7 +336,19 @@ class MainActivity : ComponentActivity() {
                     if (f != null && f.accepted && f.cellPx > 0) {
                         // Paint the decoded square onto the map (it's where the homography is best).
                         val p0 = SystemClock.elapsedRealtimeNanos()
-                        paintR = painter.paint(image, f, crop / (2.0 * f.cellPx))
+                        // Paint the whole camera view on the paint thread, from a
+                        // copy of the frame; skip this fix if it is still busy.
+                        paintR = crop / (2.0 * f.cellPx)
+                        if (paintBusy.compareAndSet(false, true)) {
+                            val planes = ChartPainter.snapshot(image, spare.getAndSet(null))
+                            paintExecutor.execute {
+                                val q0 = SystemClock.elapsedRealtimeNanos()
+                                ChartPainter.paint(planes, f, fullPaintCells)
+                                lastPaintMs = (SystemClock.elapsedRealtimeNanos() - q0) / 1e6
+                                spare.set(planes)
+                                paintBusy.set(false)
+                            }
+                        }
                         paintMs = (SystemClock.elapsedRealtimeNanos() - p0) / 1e6
                     }
                     result
@@ -364,10 +369,10 @@ class MainActivity : ComponentActivity() {
                 val ms = (SystemClock.elapsedRealtimeNanos() - t0) / 1e6
                 // One line per frame for offline analysis (adb logcat -s AstrolabeFrame).
                 android.util.Log.d("AstrolabeFrame", String.format(Locale.US,
-                    "code %d crop %d prior %d cellpx %.2f conf %.2f acc %d trk %d tilt %.0f x %.1f y %.1f ms %.1f paint %.1f exp %d iso %d zoom %.2f",
+                    "code %d crop %d prior %d cellpx %.2f conf %.2f acc %d trk %d tilt %.0f x %.1f y %.1f ms %.1f paint %.1f bgpaint %.1f exp %d iso %d zoom %.2f",
                     code, crop, if (hadPrior) 1 else 0, fix?.cellPx ?: 0.0, fix?.confidence ?: 0.0,
                     if (fix?.accepted == true) 1 else 0, if (fix?.tracked == true) 1 else 0,
-                    fix?.pose?.tiltDeg ?: -1.0, fix?.x ?: 0.0, fix?.y ?: 0.0, ms, paintMs, frameExposureNs, frameIso, zoom))
+                    fix?.pose?.tiltDeg ?: -1.0, fix?.x ?: 0.0, fix?.y ?: 0.0, ms, paintMs, lastPaintMs, frameExposureNs, frameIso, zoom))
                 runOnUiThread { onFrame(code, fix, ms, crop, Frame(sw, sh, rotation), zoom) }
             }
             provider.unbindAll()
@@ -460,6 +465,7 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         super.onDestroy()
         analysisExecutor.shutdown()
+        paintExecutor.shutdown()
     }
 
     /** Analysis-frame geometry: sensor-oriented size and the rotation that makes it upright. */
