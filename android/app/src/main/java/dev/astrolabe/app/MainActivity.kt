@@ -125,6 +125,7 @@ class MainActivity : ComponentActivity() {
     /** Frame copy the paint thread has finished with, reused for the next. */
     private val spare = java.util.concurrent.atomic.AtomicReference<ChartPainter.Planes?>(null)
     @Volatile private var lastPaintMs = 0.0
+    @Volatile private var lastPaintPx = 0
     /** Farthest the map is painted from a fix (cells): beyond, the homography drifts. */
     private val fullPaintCells = 160.0
     /** Map view (the chart rebuilt from what the camera saw) or the full camera view. */
@@ -147,7 +148,7 @@ class MainActivity : ComponentActivity() {
             addView(reticle)
         }
         val dp = resources.displayMetrics.density
-        modeButton = pill("Camera") { setMapMode(!mapMode) }
+        modeButton = pill("Sight") { setMapMode(!mapMode) }
         clearButton = pill("Clear") { paintExecutor.execute { ChartPainter.clear() } }
         val root = FrameLayout(this).apply {
             // The camera stays live underneath (hiding it could stall CameraX);
@@ -239,7 +240,7 @@ class MainActivity : ComponentActivity() {
         mapMode = map
         chartView.visibility = if (map) View.VISIBLE else View.GONE
         clearButton.visibility = if (map) View.VISIBLE else View.GONE
-        modeButton.text = if (map) "Camera" else "Map"
+        modeButton.text = if (map) "Sight" else "Chart"
     }
 
     /** Pinch zooms the camera (so the decoder sees the zoomed frames too); a tap refocuses there. */
@@ -351,9 +352,9 @@ class MainActivity : ComponentActivity() {
                     // pitchMm = 1: the pose's distances come out in cells (only tilt is shown).
                     val result = AstrolabeDecoder.decode(image, crop = crop, outSide = outSide, fPx = fPx, pitchMm = 1.0, prior = prior)
                     val f = result.second
-                    // Accepted fixes paint; so do rejected ones, but only where
-                    // the dots over a sizeable region confirm them (strict).
-                    if (f != null && f.cellPx > 0) {
+                    // Only accepted fixes paint: rejected ones are nearly all
+                    // garbage and would hold the paint thread from good frames.
+                    if (f != null && f.accepted && f.cellPx > 0) {
                         // Paint the decoded square onto the map (it's where the homography is best).
                         val p0 = SystemClock.elapsedRealtimeNanos()
                         // Paint the whole camera view on the paint thread, from a
@@ -362,7 +363,7 @@ class MainActivity : ComponentActivity() {
                             val planes = ChartPainter.snapshot(image, spare.getAndSet(null))
                             paintExecutor.execute {
                                 val q0 = SystemClock.elapsedRealtimeNanos()
-                                ChartPainter.paint(planes, f, fullPaintCells, strict = !f.accepted)
+                                lastPaintPx = ChartPainter.paint(planes, f, fullPaintCells, strict = false)
                                 lastPaintMs = (SystemClock.elapsedRealtimeNanos() - q0) / 1e6
                                 spare.set(planes)
                                 paintBusy.set(false)
@@ -388,10 +389,10 @@ class MainActivity : ComponentActivity() {
                 val ms = (SystemClock.elapsedRealtimeNanos() - t0) / 1e6
                 // One line per frame for offline analysis (adb logcat -s AstrolabeFrame).
                 android.util.Log.d("AstrolabeFrame", String.format(Locale.US,
-                    "code %d crop %d prior %d cellpx %.2f conf %.2f acc %d trk %d tilt %.0f x %.1f y %.1f ms %.1f paint %.1f bgpaint %.1f exp %d iso %d zoom %.2f",
+                    "code %d crop %d prior %d cellpx %.2f conf %.2f acc %d trk %d tilt %.0f x %.1f y %.1f ms %.1f paint %.1f bgpaint %.1f px %d exp %d iso %d zoom %.2f",
                     code, crop, if (hadPrior) 1 else 0, fix?.cellPx ?: 0.0, fix?.confidence ?: 0.0,
                     if (fix?.accepted == true) 1 else 0, if (fix?.tracked == true) 1 else 0,
-                    fix?.pose?.tiltDeg ?: -1.0, fix?.x ?: 0.0, fix?.y ?: 0.0, ms, paintMs, lastPaintMs, frameExposureNs, frameIso, zoom))
+                    fix?.pose?.tiltDeg ?: -1.0, fix?.x ?: 0.0, fix?.y ?: 0.0, ms, paintMs, lastPaintMs, lastPaintPx, frameExposureNs, frameIso, zoom))
                 runOnUiThread { onFrame(code, fix, ms, crop, Frame(sw, sh, rotation), zoom) }
             }
             provider.unbindAll()
