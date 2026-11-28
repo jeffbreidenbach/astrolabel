@@ -211,6 +211,26 @@ nothing to change, provided the file reaches the engine unaltered:
 For a commercial press, hand over the TIFF and ask for a 1-bit
 "copydot" / pre-screened pass-through.
 
+### Charts for a screen
+
+A monitor shows continuous colour, so a chart meant for a screen doesn't
+need a halftone. `astrolabe screen` keeps the picture as it is and adds one
+soft dark spot per cell, nudged `--shift` cells (default 0.15) toward the
+cell's code direction:
+
+```
+# picture already sized to whole cells: here 2160×2160 px = 360×360 cells of 6 px
+./target/release/astrolabe screen picture.png screen/picture-chart.png \
+    --cell 6 --origin 0,1000 --strength 0.45 --canvas 3840x2160
+```
+
+The spots are always dark, because the decoder centres each cell on its
+darkness. Light spots in shadows would put its grid half a cell off. Pure
+black is lifted to `--black` (default 0.04), so even the deepest shadows can
+carry a spot. `--canvas` centres the chart on a black screen. At strength
+0.45, simulated camera views of a photograph decode with confidence 12–17,
+against about 11 for the halftone chart on the same screen.
+
 ### Android
 
 ```bash

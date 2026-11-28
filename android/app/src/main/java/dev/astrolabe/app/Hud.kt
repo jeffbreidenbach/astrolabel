@@ -83,7 +83,7 @@ class Hud(ctx: Context) : LinearLayout(ctx) {
     fun searching(hint: String, help: String, diagnostics: String) {
         state("Searching", AMBER)
         unit.text = help
-        main.text = "No fix"
+        main.text = "Scanning the sky…"
         detail.setTextColor(AMBER)
         detail.text = hint
         diag.text = diagnostics

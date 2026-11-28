@@ -40,6 +40,16 @@ USAGE
       --track  instead, simulate frame sequences moving at 0-12 cells/frame and
                compare tracked decoding (with full-decode fallback) to full decoding
 
+  astrolabe screen <picture> <out.png> [--cell <px>] [--origin <x>,<y>] [--strength <a>]
+                  [--shift <f>] [--spot <f>] [--black <f>] [--canvas <w>x<h>]
+      a chart for display on a screen (no halftone): the picture in continuous
+      tone, one cell per --cell screen pixels (default 6), each cell carrying
+      its code as a soft dark spot --shift cells off-centre (default 0.15),
+      darkening by up to --strength (default 0.4), radius --spot cells
+      (default 0.25); pure black is lifted to --black (default 0.04). The
+      picture should already be cols*cell x rows*cell px; --canvas centres it
+      on a black screen of that size.
+
   astrolabe codes <k> <d> <len1> <len2> [--seed <n>]   (lengths must be coprime)
 ";
 
@@ -56,6 +66,7 @@ fn main() -> ExitCode {
         "simulate" => cmd_simulate(&pos, &opts),
         "bench" => cmd_bench(&opts),
         "codes" => cmd_codes(&pos, &opts),
+        "screen" => cmd_screen(&pos, &opts),
         _ => Err(USAGE.to_string()),
     };
     match res {
@@ -108,6 +119,73 @@ fn load_codes(o: &Opts) -> Result<CodeSet, String> {
         None => Ok(CodeSet::builtin()),
         Some(p) => CodeSet::from_text(&std::fs::read_to_string(p).map_err(|e| e.to_string())?),
     }
+}
+
+/// Screen chart: the picture itself, untouched except for one soft dark spot
+/// per cell, --shift cells off-centre toward the cell's code direction.
+/// Every cell having a spot gives the decoder its grid (it centres cells on
+/// darkness, so the spots must be dark, never light); where the spot sits
+/// gives the bits. Darkening is proportional to the pixel's value, so the
+/// colour stays the picture's own; --black lifts pure black slightly so the
+/// deepest shadows can still carry a spot.
+fn cmd_screen(pos: &[String], o: &Opts) -> Result<(), String> {
+    use astrolabe_core::encode::{dir_index, dir_sign};
+    let [input, out] = pos else { return Err(USAGE.into()) };
+    let codes = load_codes(o)?;
+    let cell: usize = opt(o, "cell", 6)?;
+    let strength: f64 = opt(o, "strength", 0.4)?;
+    let shift: f64 = opt(o, "shift", 0.15)?;
+    let spot: f64 = opt(o, "spot", 0.25)?;
+    let black: f64 = opt(o, "black", 0.04)?;
+    let origin = match o.get("origin") {
+        None => (0i64, 0i64),
+        Some(s) => {
+            let (a, b) = s.split_once(',').ok_or("--origin wants x,y")?;
+            (a.trim().parse().map_err(|_| "bad origin")?, b.trim().parse().map_err(|_| "bad origin")?)
+        }
+    };
+    let src = image::open(input).map_err(|e| format!("{input}: {e}"))?.to_rgb8();
+    let (cols, rows) = (src.width() as usize / cell, src.height() as usize / cell);
+    let (w, h) = (cols * cell, rows * cell);
+    let mut img = image::RgbImage::new(w as u32, h as u32);
+    let g = |dx: f64, dy: f64| (-(dx * dx + dy * dy) / (2.0 * spot * spot)).exp();
+    for j in 0..rows {
+        for i in 0..cols {
+            let (hb, vb) = codes.cell_bits(origin.0 + i as i64, origin.1 + j as i64);
+            let (sx, sy) = dir_sign(dir_index(hb, vb));
+            let (cx, cy) = (sx * shift, sy * shift);
+            for y in 0..cell {
+                for x in 0..cell {
+                    // Pixel centre relative to the cell centre, in cells.
+                    let u = (x as f64 + 0.5) / cell as f64 - 0.5;
+                    let v = (y as f64 + 0.5) / cell as f64 - 0.5;
+                    let dark = strength * g(u - cx, v - cy);
+                    let (px, py) = ((i * cell + x) as u32, (j * cell + y) as u32);
+                    let p = src.get_pixel(px, py).0;
+                    let q = p.map(|c| {
+                        let c = c as f64 / 255.0;
+                        let c = (black + (1.0 - black) * c) * (1.0 - dark);
+                        (c * 255.0).round().clamp(0.0, 255.0) as u8
+                    });
+                    img.put_pixel(px, py, image::Rgb(q));
+                }
+            }
+        }
+    }
+    let img = match o.get("canvas") {
+        None => img,
+        Some(sz) => {
+            let (a, b) = sz.split_once('x').ok_or("--canvas wants WxH")?;
+            let (cw, ch): (u32, u32) = (a.parse().map_err(|_| "bad canvas")?, b.parse().map_err(|_| "bad canvas")?);
+            let mut canvas = image::RgbImage::new(cw, ch);
+            let (ox, oy) = ((cw.saturating_sub(w as u32)) / 2, (ch.saturating_sub(h as u32)) / 2);
+            image::imageops::overlay(&mut canvas, &img, ox as i64, oy as i64);
+            canvas
+        }
+    };
+    img.save(out).map_err(|e| e.to_string())?;
+    println!("wrote {out}: {cols} x {rows} cells of {cell} px, origin {} {}", origin.0, origin.1);
+    Ok(())
 }
 
 fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
