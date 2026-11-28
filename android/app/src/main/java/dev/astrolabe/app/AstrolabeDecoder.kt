@@ -59,17 +59,18 @@ object AstrolabeDecoder {
         width: Int, height: Int,
         y: java.nio.ByteBuffer, yRowStride: Int,
         u: java.nio.ByteBuffer, uRowStride: Int, uPixelStride: Int,
-        crop: Int, outSide: Int, blueWeight: Double,
+        crop: Int, cx: Double, cy: Double, outSide: Int, blueWeight: Double,
         fPx: Double, pitchMm: Double, prior: DoubleArray, radius: Int, out: DoubleArray,
     ): Int
 
     /**
-     * Decodes the centre [crop]×[crop] frame pixels, shrunk to at most
+     * Decodes [crop]×[crop] frame pixels centred on ([cx], [cy]) (frame
+     * centre if negative), shrunk to at most
      * [outSide]×[outSide] first. Returns the status code and the fix (accepted
      * or not); [Fix.cellPx] is in frame pixels.
      */
     fun decode(
-        image: ImageProxy, crop: Int, outSide: Int = 176, blueWeight: Double = 1.0,
+        image: ImageProxy, crop: Int, cx: Double = -1.0, cy: Double = -1.0, outSide: Int = 176, blueWeight: Double = 1.0,
         fPx: Double = 0.0, pitchMm: Double = 0.0,
         prior: DoubleArray? = null, radius: Int = 12,
     ): Pair<Int, Fix?> {
@@ -80,7 +81,7 @@ object AstrolabeDecoder {
             image.width, image.height,
             y.buffer, y.rowStride,
             u.buffer, u.rowStride, u.pixelStride,
-            crop, outSide, blueWeight, fPx, pitchMm, prior ?: DoubleArray(0), radius, out,
+            crop, cx, cy, outSide, blueWeight, fPx, pitchMm, prior ?: DoubleArray(0), radius, out,
         )
         val fix = if (status == OK || status == LOW_CONFIDENCE) {
             val pose = if (out[15].isNaN()) null else Pose(out[15], out[16], out[17], out[18], out[19])

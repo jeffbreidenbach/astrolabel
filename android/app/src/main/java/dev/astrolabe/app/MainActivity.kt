@@ -39,6 +39,7 @@ import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
 import java.util.Locale
 import java.util.concurrent.Executors
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 class MainActivity : ComponentActivity() {
@@ -127,6 +128,13 @@ class MainActivity : ComponentActivity() {
     @Volatile private var lastPaintMs = 0.0
     @Volatile private var lastPaintPx = 0
     @Volatile private var lastRings = "-"
+    /** Centre (chart cells) of the piece last painted, to keep the crop on it. */
+    @Volatile private var pieceCentre: Pair<Double, Double>? = null
+    /** Search spots for the crop (fractions of frame width/height from the centre). */
+    private val searchSpots = arrayOf(0.0 to 0.0, -0.3 to 0.0, 0.3 to 0.0, 0.0 to 0.0, -0.28 to -0.25, 0.28 to -0.25, -0.28 to 0.25, 0.28 to 0.25)
+    private var spotIdx = 0
+    /** Frame pixel the last accepted fix's crop was centred on. */
+    private var lastFixCentre: Pair<Double, Double>? = null
     /** Farthest the map is painted from a fix (cells): beyond, the homography drifts. */
     private val fullPaintCells = 160.0
     /** Map view (the chart rebuilt from what the camera saw) or the full camera view. */
@@ -348,10 +356,23 @@ class MainActivity : ComponentActivity() {
                 val fPx = focalPerSensorWidth * sw * zoom
                 val prior = predictPrior()
                 val hadPrior = prior != null
+                // Where to decode: on the tracked piece (its painted centre, as
+                // the prior now sees it); while searching, cycle over spots so a
+                // piece off the middle of the view is found too.
+                val c0 = (sw - 1) / 2.0 to (sh - 1) / 2.0
+                val centre = when {
+                    prior != null -> {
+                        val t = track!!
+                        val pc = pieceCentre?.takeIf { abs(it.first - t.x) + abs(it.second - t.y) < 150.0 } ?: (t.x to t.y)
+                        project(prior, pc.first, pc.second) ?: c0
+                    }
+                    fromCycle -> searchSpots[spotIdx++ % searchSpots.size].let { (dx, dy) -> c0.first + dx * sw to c0.second + dy * sh }
+                    else -> lastFixCentre ?: c0
+                }
                 var paintMs = 0.0
                 val (code, fix) = try {
                     // pitchMm = 1: the pose's distances come out in cells (only tilt is shown).
-                    val result = AstrolabeDecoder.decode(image, crop = crop, outSide = outSide, fPx = fPx, pitchMm = 1.0, prior = prior)
+                    val result = AstrolabeDecoder.decode(image, crop = crop, cx = centre.first, cy = centre.second, outSide = outSide, fPx = fPx, pitchMm = 1.0, prior = prior)
                     val f = result.second
                     // Only accepted fixes paint: rejected ones are nearly all
                     // garbage and would hold the paint thread from good frames.
@@ -365,7 +386,10 @@ class MainActivity : ComponentActivity() {
                             paintExecutor.execute {
                                 val q0 = SystemClock.elapsedRealtimeNanos()
                                 lastPaintPx = ChartPainter.paint(planes, f, fullPaintCells, strict = false)
-                                ChartPainter.rings()?.let { r -> lastRings = r.joinToString(",") }
+                                ChartPainter.rings()?.let { r ->
+                                    lastRings = r.take(15).joinToString(",")
+                                    if (r[17] == 1) pieceCentre = r[15] / 10.0 to r[16] / 10.0
+                                }
                                 lastPaintMs = (SystemClock.elapsedRealtimeNanos() - q0) / 1e6
                                 spare.set(planes)
                                 paintBusy.set(false)
@@ -379,6 +403,7 @@ class MainActivity : ComponentActivity() {
                 }
                 updateTrack(fix)
                 stats.add("auto", code, fix, frameExposureNs, frameIso)
+                if (fix != null && fix.accepted) lastFixCentre = centre
                 if (fix != null && fix.accepted && fix.cellPx in 2.0..200.0) {
                     val recent = good != null && sinceGood < holdSizeNs
                     goodCellPx = if (recent) 0.5 * good!! + 0.5 * fix.cellPx else fix.cellPx
@@ -390,11 +415,11 @@ class MainActivity : ComponentActivity() {
                 }
                 val ms = (SystemClock.elapsedRealtimeNanos() - t0) / 1e6
                 // One line per frame for offline analysis (adb logcat -s AstrolabeFrame).
-                android.util.Log.d("AstrolabeFrame", String.format(Locale.US,
-                    "code %d crop %d prior %d cellpx %.2f conf %.2f acc %d trk %d tilt %.0f x %.1f y %.1f ms %.1f paint %.1f bgpaint %.1f px %d rings %s exp %d iso %d zoom %.2f",
+                Telemetry.line(filesDir, String.format(Locale.US,
+                    "code %d crop %d prior %d cellpx %.2f conf %.2f acc %d trk %d tilt %.0f x %.1f y %.1f ms %.1f paint %.1f bgpaint %.1f px %d rings %s at %.0f,%.0f exp %d iso %d zoom %.2f",
                     code, crop, if (hadPrior) 1 else 0, fix?.cellPx ?: 0.0, fix?.confidence ?: 0.0,
                     if (fix?.accepted == true) 1 else 0, if (fix?.tracked == true) 1 else 0,
-                    fix?.pose?.tiltDeg ?: -1.0, fix?.x ?: 0.0, fix?.y ?: 0.0, ms, paintMs, lastPaintMs, lastPaintPx, lastRings, frameExposureNs, frameIso, zoom))
+                    fix?.pose?.tiltDeg ?: -1.0, fix?.x ?: 0.0, fix?.y ?: 0.0, ms, paintMs, lastPaintMs, lastPaintPx, lastRings, centre.first, centre.second, frameExposureNs, frameIso, zoom))
                 runOnUiThread { onFrame(code, fix, ms, crop, Frame(sw, sh, rotation), zoom) }
             }
             provider.unbindAll()
@@ -408,6 +433,13 @@ class MainActivity : ComponentActivity() {
     }
 
     /** Homography the next frame should show: the last fix moved by the velocity. */
+    /** Frame pixel of chart point (x, y) under homography [h], if in front. */
+    private fun project(h: DoubleArray, x: Double, y: Double): Pair<Double, Double>? {
+        val w = h[6] * x + h[7] * y + h[8]
+        if (w <= 0.0) return null
+        return (h[0] * x + h[1] * y + h[2]) / w to (h[3] * x + h[4] * y + h[5]) / w
+    }
+
     private fun predictPrior(): DoubleArray? {
         val t = track ?: return null
         val (vx, vy) = trackVel
@@ -621,5 +653,25 @@ class MainActivity : ComponentActivity() {
             canvas.drawPath(xm, xNeg); canvas.drawPath(ym, yNeg)
             canvas.drawPath(xp, xAxis); canvas.drawPath(yp, yAxis)
         }
+    }
+}
+
+/**
+ * One line per frame to logcat (tag AstrolabeFrame) and to files/telemetry.log,
+ * which starts afresh each time the app process starts (logcat's buffer is
+ * too small to hold a session). Read it with
+ * `adb shell run-as dev.astrolabe.app cat files/telemetry.log`.
+ */
+object Telemetry {
+    private var out: java.io.Writer? = null
+
+    fun line(dir: java.io.File, text: String) {
+        android.util.Log.d("AstrolabeFrame", text)
+        val w = out ?: java.io.File(dir, "telemetry.log").bufferedWriter().also { out = it }
+        w.write(java.time.LocalTime.now().toString())
+        w.write(" ")
+        w.write(text)
+        w.write("\n")
+        w.flush()
     }
 }

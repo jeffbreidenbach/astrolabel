@@ -58,7 +58,8 @@ pub struct Map {
     pub fresh: std::collections::HashSet<(i32, i32)>,
     /// Telemetry from the last paint: for rings 0–20, 20–40, 40–60, 60–80,
     /// 80+ cells from the fix, blocks measured, passing, and in the region.
-    pub rings: [i32; 15],
+    /// Then the centroid of the last painted region, cells × 10, and 1 if any.
+    pub rings: [i32; 18],
 }
 
 /// Side of the blocks reported in `fresh`, cells.
@@ -134,7 +135,7 @@ impl Map {
         let darkness = |x: f64, y: f64| 255.0 - frame.luma(x, y);
         let params = RegionParams { max_cells: r_max, strict, ..Default::default() };
         let region = verified_region(frame.w, frame.h, darkness, m, codes, fx, fy, &params);
-        self.rings = [0; 15];
+        self.rings = [0; 18];
         for r in 0..region.rows {
             for c in 0..region.cols {
                 let k = r * region.cols + c;
@@ -148,6 +149,24 @@ impl Map {
                 self.rings[ring * 3] += 1;
                 self.rings[ring * 3 + 1] += (s >= 0.3) as i32;
                 self.rings[ring * 3 + 2] += region.inside[k] as i32;
+            }
+        }
+        {
+            let (mut sx, mut sy, mut n) = (0.0, 0.0, 0.0);
+            for r in 0..region.rows {
+                for c in 0..region.cols {
+                    if region.inside[r * region.cols + c] {
+                        let b = region.block as f64;
+                        sx += ((region.bx0 + c as i64) as f64 + 0.5) * b;
+                        sy += ((region.by0 + r as i64) as f64 + 0.5) * b;
+                        n += 1.0;
+                    }
+                }
+            }
+            if n > 0.0 {
+                self.rings[15] = (sx / n * 10.0).round() as i32;
+                self.rings[16] = (sy / n * 10.0).round() as i32;
+                self.rings[17] = 1;
             }
         }
         let Some((rx0, ry0, rx1, ry1)) = region.cell_bounds() else { return 0 };

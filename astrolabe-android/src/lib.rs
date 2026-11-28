@@ -22,7 +22,8 @@ pub const TOO_FEW_CELLS: jint = 3;
 pub const BAD_INPUT: jint = 4;
 pub const OUT_LEN: usize = 21;
 
-/// Decodes the centre `crop × crop` region of a YUV_420_888 frame, first
+/// Decodes the `crop × crop` region centred on frame pixel (`cx`, `cy`) (or
+/// the frame centre if `cx` < 0; moved inside the frame) of a YUV_420_888 frame, first
 /// shrinking it (area average) to at most `out_side × out_side` pixels.
 ///
 /// `f_px` is the lens focal length in frame pixels and `pitch_mm` the printed
@@ -54,6 +55,8 @@ pub extern "system" fn Java_dev_astrolabe_app_AstrolabeDecoder_nativeDecode<'l>(
     u_row_stride: jint,
     u_pixel_stride: jint,
     crop: jint,
+    cx: jdouble,
+    cy: jdouble,
     out_side: jint,
     blue_weight: jdouble,
     f_px: jdouble,
@@ -82,8 +85,9 @@ pub extern "system" fn Java_dev_astrolabe_app_AstrolabeDecoder_nativeDecode<'l>(
         }
         let (ys, us, ups) = (y_row_stride as usize, u_row_stride as usize, u_pixel_stride as usize);
         // Even offsets keep luma and chroma aligned.
-        let x0 = ((w - side) / 2) & !1;
-        let y0 = ((h - side) / 2) & !1;
+        let at = |c: f64, n: usize| if c < 0.0 { (n - side) / 2 } else { ((c - side as f64 / 2.0).round().max(0.0) as usize).min(n - side) };
+        let x0 = at(cx, w) & !1;
+        let y0 = at(cy, h) & !1;
         let y_off = y0 * ys + x0;
         let u_off = (y0 / 2) * us + (x0 / 2) * ups;
         let y_need = y_off + (side - 1) * ys + side;
