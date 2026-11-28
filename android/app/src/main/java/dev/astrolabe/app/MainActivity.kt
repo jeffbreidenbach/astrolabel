@@ -111,6 +111,31 @@ class MainActivity : ComponentActivity() {
     private var lastLockCrop = 0
     private var lastSearchTextAt = 0L
     private var wasLocked = false
+
+    private val vibrator: android.os.Vibrator? by lazy {
+        if (android.os.Build.VERSION.SDK_INT >= 31) getSystemService(android.os.VibratorManager::class.java)?.defaultVibrator
+        else @Suppress("DEPRECATION") getSystemService(android.os.Vibrator::class.java)
+    }
+
+    /** A firm click when a lock starts, a light tick when it is lost. */
+    private fun buzz(locked: Boolean) {
+        val v = vibrator?.takeIf { it.hasVibrator() } ?: return
+        val effect = if (android.os.Build.VERSION.SDK_INT >= 29) {
+            android.os.VibrationEffect.createPredefined(
+                if (locked) android.os.VibrationEffect.EFFECT_HEAVY_CLICK else android.os.VibrationEffect.EFFECT_TICK)
+        } else {
+            android.os.VibrationEffect.createOneShot(if (locked) 30L else 12L, android.os.VibrationEffect.DEFAULT_AMPLITUDE)
+        }
+        // As a status change it follows the notification vibration setting, not
+        // touch feedback (which is often off, and then silences it).
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            v.vibrate(effect, android.os.VibrationAttributes.createForUsage(android.os.VibrationAttributes.USAGE_NOTIFICATION))
+        } else {
+            @Suppress("DEPRECATION")
+            v.vibrate(effect, android.media.AudioAttributes.Builder()
+                .setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION_EVENT).build())
+        }
+    }
     private val hintVotes = HashMap<String, Int>()
     private var msAvg = 0.0
 
@@ -441,8 +466,7 @@ class MainActivity : ComponentActivity() {
         // A buzz when a lock starts, a light tick when it is lost.
         if ((held != null) != wasLocked) {
             wasLocked = held != null
-            chartView.performHapticFeedback(
-                if (wasLocked) android.view.HapticFeedbackConstants.CONFIRM else android.view.HapticFeedbackConstants.CLOCK_TICK)
+            buzz(wasLocked)
         }
         // Camera settings, tracking mode, px/cell and tilt go to the telemetry log only.
         val diagnostics = String.format(Locale.US, "%.0f ms · %s", msAvg, versionLine)
