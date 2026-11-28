@@ -233,7 +233,7 @@ cell's code direction:
 ```bash
 # a 4K screen: the 1200 px picture is enlarged to 2160 px = 360×360 cells of 6 px
 ./target/release/astrolabe screen examples/pillars-of-creation.jpg screen/pillars.png \
-    --cell 6 --origin 0,1000 --strength 0.45 --canvas 3840x2160
+    --cell 6 --origin 0,0 --strength 0.45 --canvas 3840x2160
 ```
 
 With `--canvas`, the picture is scaled (Lanczos, with a gentle unsharp mask

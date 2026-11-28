@@ -318,7 +318,7 @@ class MainActivity : ComponentActivity() {
     private fun searchHint(code: Int, fix: Fix?, crop: Int): String = when {
         fix != null && crop / fix.cellPx < minCells -> "Move back or zoom out — too few dots in view"
         fix != null && fix.cellPx < 3.5 -> "Move closer or zoom in — dots too small"
-        fix != null -> "Dot grid found — hold steady"
+        fix != null -> "Point at a chart"  // a grid was seen but may be noise: claim nothing
         code == AstrolabeDecoder.TOO_FEW_CELLS -> "Move back or zoom out — too few dots in view"
         code == AstrolabeDecoder.NO_LATTICE -> "No dot grid seen — tap to focus or zoom in"
         else -> "Point at a chart"
