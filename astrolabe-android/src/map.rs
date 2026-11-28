@@ -37,7 +37,13 @@ pub struct Map {
     /// minX, minY, maxX, maxY of painted pixels, in cells.
     pub bounds: Option<[f64; 4]>,
     pub generation: u32,
+    /// Blocks (FRESH_BLOCK cells square) painted for the first time since the
+    /// app last asked, so it can make them glow briefly.
+    pub fresh: std::collections::HashSet<(i32, i32)>,
 }
+
+/// Side of the blocks reported in `fresh`, cells.
+pub const FRESH_BLOCK: i64 = 4;
 
 /// One YUV_420_888 frame.
 pub struct Frame<'a> {
@@ -87,6 +93,7 @@ impl Map {
     pub fn clear(&mut self) {
         self.tiles.clear();
         self.bounds = None;
+        self.fresh.clear();
         self.generation = self.generation.wrapping_add(1);
     }
 
@@ -173,6 +180,10 @@ impl Map {
                             continue;
                         }
                         let tl = tile.get_or_insert_with(|| Tile { px: vec![0; TILE * TILE], q: vec![0; TILE * TILE], version: 0 });
+                        if tl.q[idx] == 0 {
+                            let (ci, cj) = (cx.round() as i64, cy.round() as i64);
+                            self.fresh.insert((ci.div_euclid(FRESH_BLOCK) as i32, cj.div_euclid(FRESH_BLOCK) as i32));
+                        }
                         tl.px[idx] = frame.rgb(sx, sy);
                         tl.q[idx] = qn;
                         changed = true;

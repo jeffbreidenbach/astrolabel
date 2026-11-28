@@ -110,6 +110,7 @@ class MainActivity : ComponentActivity() {
     private var lastLockAt = 0L
     private var lastLockCrop = 0
     private var lastSearchTextAt = 0L
+    private var wasLocked = false
     private val hintVotes = HashMap<String, Int>()
     private var msAvg = 0.0
 
@@ -120,8 +121,6 @@ class MainActivity : ComponentActivity() {
     private lateinit var chartView: ChartView
     private lateinit var modeButton: android.widget.TextView
     private lateinit var clearButton: android.widget.TextView
-    /** Half-width (cells) of the square last painted; read on the UI thread. */
-    @Volatile private var paintR = 0.0
     private val paintExecutor = Executors.newSingleThreadExecutor()
     private val paintBusy = java.util.concurrent.atomic.AtomicBoolean(false)
     /** Frame copy the paint thread has finished with, reused for the next. */
@@ -358,7 +357,6 @@ class MainActivity : ComponentActivity() {
                         val p0 = SystemClock.elapsedRealtimeNanos()
                         // Paint the whole camera view on the paint thread, from a
                         // copy of the frame; skip this fix if it is still busy.
-                        paintR = crop / (2.0 * f.cellPx)
                         if (paintBusy.compareAndSet(false, true)) {
                             val planes = ChartPainter.snapshot(image, spare.getAndSet(null))
                             paintExecutor.execute {
@@ -439,7 +437,13 @@ class MainActivity : ComponentActivity() {
         }
         val held = lastLock?.takeIf { now - lastLockAt <= holdMs }
         reticle.update(frame, held, lastLockCrop)
-        if (mapMode) chartView.update(held ?: lastLock, held != null, paintR, now - lastLockAt - holdMs)
+        if (mapMode) chartView.update(held ?: lastLock, held != null, lastLockCrop, frame.w, frame.h, now - lastLockAt - holdMs)
+        // A buzz when a lock starts, a light tick when it is lost.
+        if ((held != null) != wasLocked) {
+            wasLocked = held != null
+            chartView.performHapticFeedback(
+                if (wasLocked) android.view.HapticFeedbackConstants.CONFIRM else android.view.HapticFeedbackConstants.CLOCK_TICK)
+        }
         // Camera settings, tracking mode, px/cell and tilt go to the telemetry log only.
         val diagnostics = String.format(Locale.US, "%.0f ms · %s", msAvg, versionLine)
         if (held != null) {

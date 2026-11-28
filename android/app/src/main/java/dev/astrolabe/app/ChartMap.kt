@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.Typeface
 import android.view.View
 import androidx.camera.core.ImageProxy
@@ -62,6 +63,12 @@ object ChartPainter {
      */
     fun state(info: DoubleArray): IntArray? = nativeState(info)
 
+    /** Side (cells) of the blocks reported by [takeFresh]. */
+    const val FRESH_BLOCK = 4
+
+    /** Blocks painted for the first time since the last call, as [bx, by, …]; null if busy. */
+    fun takeFresh(): IntArray? = nativeTakeFresh()
+
     /** Copies a tile's ARGB pixels into [out]; returns its version or −1. */
     fun tile(tx: Int, ty: Int, out: IntArray): Int = nativeTile(tx, ty, out)
 
@@ -75,6 +82,7 @@ object ChartPainter {
     @JvmStatic private external fun nativeClear()
     @JvmStatic private external fun nativeState(info: DoubleArray): IntArray?
     @JvmStatic private external fun nativeTile(tx: Int, ty: Int, out: IntArray): Int
+    @JvmStatic private external fun nativeTakeFresh(): IntArray?
 }
 
 /**
@@ -167,11 +175,18 @@ class ChartView(ctx: Context) : View(ctx) {
         color = Color.argb(150, 170, 195, 255); textSize = 11f * density; isAntiAlias = true
         typeface = Typeface.MONOSPACE
     }
-    private val footShadow = stroke(Color.argb(170, 0, 0, 0), 5f)
-    private val foot = stroke(Color.WHITE, 2f)
-    private val footDim = stroke(Color.argb(110, 255, 255, 255), 2f)
-    private val dot = Paint().apply { isAntiAlias = true }
-    private val dotRing = stroke(Color.argb(200, 0, 0, 0), 2f)
+    private val windowShadow = stroke(Color.argb(170, 0, 0, 0), 6f)
+    private val windowLine = stroke(Hud.GREEN, 2.5f)
+    private val shade = Paint().apply { color = Color.BLACK; style = Paint.Style.FILL; isAntiAlias = true }
+    private val glowPaint = Paint().apply {
+        color = Color.rgb(170, 210, 255); style = Paint.Style.FILL
+        xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.ADD)
+    }
+
+    /** First-painted blocks (chart block coords) and when they appeared, for the glow. */
+    private class Glow(val bx: Int, val by: Int, val at: Long)
+    private val glows = ArrayDeque<Glow>()
+    private val glowMs = 600L
     private val emptyText = Paint().apply {
         color = Color.argb(150, 200, 210, 235); textSize = 16f * density; isAntiAlias = true
         textAlign = Paint.Align.CENTER
@@ -179,7 +194,9 @@ class ChartView(ctx: Context) : View(ctx) {
 
     private var fix: Fix? = null
     private var locked = false
-    private var paintR = 0.0
+    private var cropPx = 0
+    private var fw = 0
+    private var fh = 0
     private var fade = 1f
     private val fadeMs = 1000f
 
@@ -188,9 +205,13 @@ class ChartView(ctx: Context) : View(ctx) {
     private var cy = 0.0
     private var scale = 0.0
 
-    /** [lostMs]: how long ago the lock was lost (≤ 0 while locked); the marker fades out over [fadeMs]. */
-    fun update(lastFix: Fix?, isLocked: Boolean, r: Double, lostMs: Long) {
-        fix = lastFix; locked = isLocked; paintR = r
+    /**
+     * [lostMs]: how long ago the lock was lost (≤ 0 while locked); the window
+     * and spotlight fade out over [fadeMs]. [frameW]×[frameH] and [crop] (sensor
+     * pixels) give the window's shape and size.
+     */
+    fun update(lastFix: Fix?, isLocked: Boolean, crop: Int, frameW: Int, frameH: Int, lostMs: Long) {
+        fix = lastFix; locked = isLocked; cropPx = crop; fw = frameW; fh = frameH
         fade = if (isLocked) 1f else (1f - lostMs.toFloat() / fadeMs).coerceIn(0f, 1f)
         invalidate()
     }
@@ -260,27 +281,78 @@ class ChartView(ctx: Context) : View(ctx) {
             canvas.restore()
         }
 
+        drawGlows(canvas, ::sx, ::sy)
         drawGrid(canvas, top, bottom, ::sx, ::sy)
 
+        drawWindow(canvas, ::sx, ::sy)
+    }
+
+    /**
+     * The camera's window onto the chart: the frame's own shape (so it is
+     * phone-shaped and turns as the phone turns), shrunk about its centre to
+     * the decoded area and traced back onto the chart through the fix. While
+     * locked the rest of the map is dimmed, so the window reads as a spotlight;
+     * after the lock is lost both fade away.
+     */
+    private fun drawWindow(canvas: Canvas, sx: (Double) -> Float, sy: (Double) -> Float) {
         val f = fix ?: return
-        // After the lock is lost the marker fades away rather than claim a stale position.
-        if (fade <= 0f) return
-        // The square being painted, in chart coordinates (so always upright).
-        if (paintR > 0) {
-            val sq = android.graphics.RectF(sx(f.x - paintR), sy(f.y - paintR), sx(f.x + paintR), sy(f.y + paintR))
-            footShadow.alpha = (170 * fade).toInt()
-            canvas.drawRect(sq, footShadow)
-            val p = if (locked) foot else footDim
-            p.alpha = ((if (locked) 255 else 110) * fade).toInt()
-            canvas.drawRect(sq, p)
+        if (fade <= 0f || fw <= 0 || cropPx <= 0) return
+        val inv = invert(f.h) ?: return
+        val k = cropPx.toDouble() / min(fw, fh)
+        val (hx, hy) = fw * k / 2 to fh * k / 2
+        val path = Path()
+        var i = 0
+        for ((px, py) in listOf(-hx to -hy, hx to -hy, hx to hy, -hx to hy)) {
+            val (x, y) = fw / 2.0 + px to fh / 2.0 + py
+            val w = inv[6] * x + inv[7] * y + inv[8]
+            if (w <= 0) return
+            val cxw = sx((inv[0] * x + inv[1] * y + inv[2]) / w)
+            val cyw = sy((inv[3] * x + inv[4] * y + inv[5]) / w)
+            if (i++ == 0) path.moveTo(cxw, cyw) else path.lineTo(cxw, cyw)
         }
-        val rad = 6f * density
-        // Green while locked, as the HUD's "Locked"; dim amber, as "Searching", otherwise.
-        dot.color = if (locked) Hud.GREEN else Hud.AMBER
-        dot.alpha = ((if (locked) 255 else 130) * fade).toInt()
-        dotRing.alpha = (200 * fade).toInt()
-        canvas.drawCircle(sx(f.x), sy(f.y), rad, dot)
-        canvas.drawCircle(sx(f.x), sy(f.y), rad, dotRing)
+        path.close()
+        // Spotlight: everything outside the window is dimmed.
+        val outside = Path().apply {
+            fillType = Path.FillType.EVEN_ODD
+            addRect(0f, 0f, width.toFloat(), height.toFloat(), Path.Direction.CW)
+            addPath(path)
+        }
+        shade.alpha = (95 * fade).toInt()
+        canvas.drawPath(outside, shade)
+        windowShadow.alpha = (170 * fade).toInt()
+        canvas.drawPath(path, windowShadow)
+        windowLine.color = if (locked) Hud.GREEN else Hud.AMBER
+        windowLine.alpha = (255 * fade).toInt()
+        canvas.drawPath(path, windowLine)
+    }
+
+    /** Briefly brightens blocks the map has just painted for the first time. */
+    private fun drawGlows(canvas: Canvas, sx: (Double) -> Float, sy: (Double) -> Float) {
+        val now = android.os.SystemClock.elapsedRealtime()
+        ChartPainter.takeFresh()?.let { fresh ->
+            for (i in 0 until fresh.size / 2) glows.addLast(Glow(fresh[2 * i], fresh[2 * i + 1], now))
+        }
+        while (glows.isNotEmpty() && now - glows.first().at > glowMs) glows.removeFirst()
+        val b = ChartPainter.FRESH_BLOCK
+        for (g in glows) {
+            glowPaint.alpha = (90 * (1f - (now - g.at).toFloat() / glowMs)).toInt().coerceAtLeast(0)
+            val x0 = g.bx * b - 0.5; val y0 = g.by * b - 0.5
+            canvas.drawRect(sx(x0), sy(y0), sx(x0 + b), sy(y0 + b), glowPaint)
+        }
+    }
+
+    private fun invert(m: DoubleArray): DoubleArray? {
+        val a = m[0]; val b = m[1]; val c = m[2]
+        val d = m[3]; val e = m[4]; val f = m[5]
+        val g = m[6]; val h = m[7]; val i = m[8]
+        val ca = e * i - f * h; val cb = -(d * i - f * g); val cc = d * h - e * g
+        val det = a * ca + b * cb + c * cc
+        if (kotlin.math.abs(det) < 1e-12) return null
+        return doubleArrayOf(
+            ca / det, -(b * i - c * h) / det, (b * f - c * e) / det,
+            cb / det, (a * i - c * g) / det, -(a * f - c * d) / det,
+            cc / det, -(a * h - b * g) / det, (a * e - b * d) / det,
+        )
     }
 
     /** Grid lines every 10, 50, 100, 500… cells, whichever is at least ~90 dp apart. */

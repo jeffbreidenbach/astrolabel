@@ -259,3 +259,20 @@ pub extern "system" fn Java_dev_astrolabe_app_ChartPainter_nativeTile<'l>(
     }
     t.version as jint
 }
+
+/// Blocks painted for the first time since the last call, as [bx, by, …]
+/// (map::FRESH_BLOCK cells square); null while a paint holds the map.
+#[no_mangle]
+pub extern "system" fn Java_dev_astrolabe_app_ChartPainter_nativeTakeFresh<'l>(env: JNIEnv<'l>, _class: JClass<'l>) -> jni::sys::jintArray {
+    let list: Vec<jint> = {
+        let Ok(mut m) = the_map().try_lock() else { return std::ptr::null_mut() };
+        m.fresh.drain().flat_map(|(x, y)| [x, y]).collect()
+    };
+    match env.new_int_array(list.len() as i32) {
+        Ok(arr) => {
+            let _ = env.set_int_array_region(&arr, 0, &list);
+            arr.into_raw()
+        }
+        Err(_) => std::ptr::null_mut(),
+    }
+}
