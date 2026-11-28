@@ -142,7 +142,7 @@ impl Map {
         }
         let darkness = |x: f64, y: f64| 255.0 - frame.luma(x, y);
         // A strict (predicted) fix may be off by a cell or two: look wider.
-        let params = RegionParams { max_cells: r_max, strict, seed_search: if strict { 1.5 } else { 0.25 }, ..Default::default() };
+        let params = RegionParams { max_cells: r_max, strict, seed_search: if strict { 3.0 } else { 0.25 }, ..Default::default() };
         let region = verified_region(frame.w, frame.h, darkness, m, codes, fx, fy, &params);
         self.last_blocks = region.count();
         self.last_seed = region.offset_at(fx, fy);

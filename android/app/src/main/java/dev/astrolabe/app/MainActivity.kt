@@ -501,7 +501,9 @@ class MainActivity : ComponentActivity() {
 
     private fun predictPrior(): DoubleArray? {
         val t = track ?: return null
-        val (vx, vy) = trackVel
+        // After missed frames the piece has kept moving: extrapolate.
+        val k = trackMisses + 1
+        val (vx, vy) = trackVel.first * k to trackVel.second * k
         // The chart point under the centre moves by v: H' = H · T(−v).
         val h = t.h
         return doubleArrayOf(
@@ -526,7 +528,12 @@ class MainActivity : ComponentActivity() {
         val (px, py) = project(prior, pc.first, pc.second) ?: return null
         val inv = invert3(prior) ?: return null
         val (sx, sy) = project(inv, px.coerceIn(0.2 * sw, 0.8 * sw), py.coerceIn(0.2 * sh, 0.8 * sh)) ?: return null
-        if (!paintBusy.compareAndSet(false, true)) return null
+        // Wait for a background paint of an earlier frame to finish (≤ ~40 ms).
+        var waited = 0
+        while (!paintBusy.compareAndSet(false, true)) {
+            if (waited >= 50) return null
+            Thread.sleep(2); waited += 2
+        }
         try {
             lastPaintPx = ChartPainter.paint(ChartPainter.planesOf(image), prior, sx, sy, fullPaintCells, true, trackOut)
             ChartPainter.rings()?.let { r -> if (r[17] == 1) pieceCentre = r[15] / 10.0 to r[16] / 10.0 }
@@ -551,7 +558,8 @@ class MainActivity : ComponentActivity() {
             track?.let { trackVel = (fix.x - it.x) to (fix.y - it.y) }
             track = fix
             trackMisses = 0
-        } else if (++trackMisses >= 3) {
+        } else if (++trackMisses >= 10) {
+            // A third of a second without the decoder or the dots: let go.
             track = null
             trackVel = 0.0 to 0.0
         }
