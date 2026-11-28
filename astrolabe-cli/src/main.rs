@@ -41,6 +41,8 @@ USAGE
                compare tracked decoding (with full-decode fallback) to full decoding
 
   astrolabe region <photo> <overlay.png> [--crop <px>] [--threshold <f>]
+  astrolabe puzzle <picture> <out.png> [--canvas <w>x<h>] [--pieces <c>x<r>] [--chart-cells <n>]
+                  [--seed <n>] [--cell <px>] [--origin <x>,<y>] [--strength <a>]
   astrolabe screen <picture> <out.png> [--cell <px>] [--origin <x>,<y>] [--strength <a>]
                   [--shift <f>] [--spot <f>] [--black <f>] [--canvas <w>x<h>]
                   [--fit contain|cover] [--anchor <0-1>]
@@ -68,6 +70,7 @@ fn main() -> ExitCode {
         "decode" => cmd_decode(&pos, &opts),
         "simulate" => cmd_simulate(&pos, &opts),
         "region" => cmd_region(&pos, &opts),
+        "puzzle" => cmd_puzzle(&pos, &opts),
         "bench" => cmd_bench(&opts),
         "codes" => cmd_codes(&pos, &opts),
         "screen" => cmd_screen(&pos, &opts),
@@ -444,6 +447,184 @@ fn cmd_region(pos: &[String], o: &Opts) -> Result<(), String> {
     println!("fix x {:.1} y {:.1} conf {:.1} cell {:.2} px", f.x, f.y, f.confidence, f.cell_px);
     println!("blocks measured {measured}, passing {passing}, region {} ({ms:.1} ms)", reg.count());
     println!("block scores p10 {:.2} p50 {:.2} p90 {:.2}", q(0.1), q(0.5), q(0.9));
+    Ok(())
+}
+
+/// A screen chart cut into jigsaw pieces and scattered on a table, for
+/// testing the app's map without printing and cutting. The picture becomes a
+/// --chart-cells square chart, cut into --pieces CxR pieces with tabs and
+/// blanks; each piece is placed at a random spot and angle on a --canvas
+/// screen (seed --seed). Every pixel is rendered from its chart coordinate
+/// (picture colour plus that cell's code spot, as in `screen`, 3 × 3
+/// supersampled), so rotated pieces keep crisp, exact dots. Writes the image
+/// and a .txt listing each piece's chart cells, centre and angle.
+fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
+    use astrolabe_core::encode::{dir_index, dir_sign};
+    let [input, out] = pos else { return Err(USAGE.into()) };
+    let codes = load_codes(o)?;
+    let cell: usize = opt(o, "cell", 6)?;
+    let strength: f64 = opt(o, "strength", 0.45)?;
+    let shift: f64 = opt(o, "shift", 0.15)?;
+    let spot: f64 = opt(o, "spot", 0.25)?;
+    let black: f64 = opt(o, "black", 0.04)?;
+    let n: usize = opt(o, "chart-cells", 240)?;
+    let seed: u64 = opt(o, "seed", 1)?;
+    let wh = |k: &str, d: (u32, u32)| -> Result<(u32, u32), String> {
+        match o.get(k) {
+            None => Ok(d),
+            Some(s) => {
+                let (a, b) = s.split_once('x').ok_or(format!("--{k} wants AxB"))?;
+                Ok((a.parse().map_err(|_| format!("bad --{k}"))?, b.parse().map_err(|_| format!("bad --{k}"))?))
+            }
+        }
+    };
+    let (cw, ch) = wh("canvas", (3840, 2160))?;
+    let (pc, pr) = wh("pieces", (3, 3))?;
+    let (pc, pr) = (pc.max(1) as usize, pr.max(1) as usize);
+    let origin = match o.get("origin") {
+        None => (0i64, 0i64),
+        Some(s) => {
+            let (a, b) = s.split_once(',').ok_or("--origin wants x,y")?;
+            (a.trim().parse().map_err(|_| "bad origin")?, b.trim().parse().map_err(|_| "bad origin")?)
+        }
+    };
+
+    // The picture as an n × n-cell chart (scaled to cover, centre crop).
+    let src = image::open(input).map_err(|e| format!("{input}: {e}"))?.to_rgb8();
+    let side = (n * cell) as u32;
+    let s = (side as f64 / src.width() as f64).max(side as f64 / src.height() as f64);
+    let big = fit_picture(&src, ((src.width() as f64 * s).ceil() as u32).div_ceil(cell as u32) * cell as u32,
+        ((src.height() as f64 * s).ceil() as u32).div_ceil(cell as u32) * cell as u32, cell);
+    let pic = image::imageops::crop_imm(&big, (big.width() - side) / 2, (big.height() - side) / 2, side, side).to_image();
+    let pic_at = |x: f64, y: f64| -> [f64; 3] {
+        let (x, y) = (x.clamp(0.0, side as f64 - 1.001), y.clamp(0.0, side as f64 - 1.001));
+        let (ix, iy) = (x as u32, y as u32);
+        let (fx, fy) = (x - ix as f64, y - iy as f64);
+        let p = |a: u32, b: u32| pic.get_pixel(a.min(side - 1), b.min(side - 1)).0;
+        let (a, b, c, d) = (p(ix, iy), p(ix + 1, iy), p(ix, iy + 1), p(ix + 1, iy + 1));
+        std::array::from_fn(|k| {
+            ((1.0 - fy) * ((1.0 - fx) * a[k] as f64 + fx * b[k] as f64) + fy * ((1.0 - fx) * c[k] as f64 + fx * d[k] as f64)) / 255.0
+        })
+    };
+    // Chart colour at continuous chart point (x, y), cells (cell centres at integers).
+    let g = |dx: f64, dy: f64| (-(dx * dx + dy * dy) / (2.0 * spot * spot)).exp();
+    let chart_at = |x: f64, y: f64| -> [f64; 3] {
+        let (i, j) = (x.round(), y.round());
+        let (u, v) = (x - i, y - j);
+        let (hb, vb) = codes.cell_bits(origin.0 + i as i64, origin.1 + j as i64);
+        let (sx, sy) = dir_sign(dir_index(hb, vb));
+        let dark = strength * g(u - sx * shift, v - sy * shift);
+        let c = pic_at((x + 0.5) * cell as f64 - 0.5, (y + 0.5) * cell as f64 - 0.5);
+        c.map(|c| (black + (1.0 - black) * c) * (1.0 - dark))
+    };
+
+    // Jigsaw cut: piece (a, b) covers cells [a·pw, (a+1)·pw) × [b·ph, (b+1)·ph).
+    // Each inner edge gets a knob: a circle centred just past the edge, owned
+    // by the piece it sticks out of (a tab there, a blank in the neighbour).
+    let (pw, ph) = (n as f64 / pc as f64, n as f64 / pr as f64);
+    let mut rng = Rng::new(seed);
+    struct Knob { x: f64, y: f64, r: f64, owner: (usize, usize) }
+    let mut knobs = Vec::new();
+    for b in 0..pr {
+        for a in 0..pc {
+            for (da, db) in [(1usize, 0usize), (0, 1)] {
+                let (na, nb) = (a + da, b + db);
+                if na >= pc || nb >= pr { continue; }
+                let size = if da == 1 { ph } else { pw };
+                let out = if rng.bit() == 1 { 1.0 } else { -1.0 }; // +1: tab from (a, b) into the neighbour
+                let along = 0.5 + 0.12 * (rng.f64() - 0.5);
+                let (ex, ey) = if da == 1 { ((a + 1) as f64 * pw, (b as f64 + along) * ph) } else { ((a as f64 + along) * pw, (b + 1) as f64 * ph) };
+                let off = 0.14 * size * out;
+                let (x, y) = if da == 1 { (ex + off, ey) } else { (ex, ey + off) };
+                knobs.push(Knob { x: x - 0.5, y: y - 0.5, r: 0.17 * size, owner: if out > 0.0 { (a, b) } else { (na, nb) } });
+            }
+        }
+    }
+    // Which piece chart point (x, y) belongs to (cells; cell edges at half-integers).
+    let owner = |x: f64, y: f64| -> Option<(usize, usize)> {
+        for k in &knobs {
+            if (x - k.x).powi(2) + (y - k.y).powi(2) <= k.r * k.r { return Some(k.owner); }
+        }
+        let (a, b) = (((x + 0.5) / pw).floor(), ((y + 0.5) / ph).floor());
+        (a >= 0.0 && b >= 0.0 && (a as usize) < pc && (b as usize) < pr).then(|| (a as usize, b as usize))
+    };
+
+    // Scatter: random centres at least ~1.2 piece widths apart, random angles.
+    let cellf = cell as f64;
+    let reach = 0.5 * pw.max(ph) * cellf * 1.45; // half-diagonal plus a knob, px
+    let mut places: Vec<(f64, f64, f64)> = Vec::new();
+    let order: Vec<(usize, usize)> = {
+        let mut v: Vec<_> = (0..pr).flat_map(|b| (0..pc).map(move |a| (a, b))).collect();
+        for i in (1..v.len()).rev() { v.swap(i, (rng.next_u64() % (i as u64 + 1)) as usize); }
+        v
+    };
+    for _ in &order {
+        let mut best = (0.0, 0.0, -1.0);
+        for _ in 0..400 {
+            let x = reach * 0.8 + rng.f64() * (cw as f64 - 1.6 * reach);
+            let y = reach * 0.8 + rng.f64() * (ch as f64 - 1.6 * reach);
+            let d = places.iter().map(|p| ((p.0 - x).powi(2) + (p.1 - y).powi(2)).sqrt()).fold(f64::INFINITY, f64::min);
+            if d > best.2 { best = (x, y, d); }
+        }
+        places.push((best.0, best.1, (rng.f64() * 360.0 - 180.0).to_radians()));
+    }
+
+    // Table: dark green felt with a little grain (no dot pattern).
+    let mut img = image::RgbImage::new(cw, ch);
+    for (x, y, p) in img.enumerate_pixels_mut() {
+        let h = (x.wrapping_mul(2654435761) ^ y.wrapping_mul(40503).rotate_left(13)).wrapping_mul(2246822519) >> 27;
+        let t = h as f64 / 31.0 - 0.5;
+        p.0 = [(22.0 + 6.0 * t) as u8, (40.0 + 8.0 * t) as u8, (34.0 + 6.0 * t) as u8];
+    }
+    let mut listing = String::new();
+    const SS: usize = 3;
+    for (k, &(a, b)) in order.iter().enumerate() {
+        let (px, py, ang) = places[k];
+        // Piece centre in chart cells, and canvas px → chart cells.
+        let (ccx, ccy) = ((a as f64 + 0.5) * pw - 0.5, (b as f64 + 0.5) * ph - 0.5);
+        let (cs, sn) = (ang.cos(), ang.sin());
+        let to_chart = |x: f64, y: f64| {
+            let (dx, dy) = (x - px, y - py);
+            (ccx + (cs * dx + sn * dy) / cellf, ccy + (-sn * dx + cs * dy) / cellf)
+        };
+        let (x0, x1) = ((px - reach).max(0.0) as u32, ((px + reach) as u32).min(cw - 1));
+        let (y0, y1) = ((py - reach).max(0.0) as u32, ((py + reach) as u32).min(ch - 1));
+        for y in y0..=y1 {
+            for x in x0..=x1 {
+                let (mut acc, mut hits) = ([0.0f64; 3], 0);
+                for sy in 0..SS {
+                    for sx in 0..SS {
+                        let (fx, fy) = (x as f64 + (sx as f64 + 0.5) / SS as f64 - 0.5, y as f64 + (sy as f64 + 0.5) / SS as f64 - 0.5);
+                        let (u, v) = to_chart(fx, fy);
+                        if owner(u, v) == Some((a, b)) {
+                            let c = chart_at(u, v);
+                            for q in 0..3 { acc[q] += c[q]; }
+                            hits += 1;
+                        }
+                    }
+                }
+                if hits == 0 { continue; }
+                // Edge pixels blend with what is underneath (antialiased cut).
+                let wgt = hits as f64 / (SS * SS) as f64;
+                let p = img.get_pixel_mut(x, y);
+                for q in 0..3 {
+                    let v = acc[q] / hits as f64 * 255.0;
+                    p.0[q] = (wgt * v + (1.0 - wgt) * p.0[q] as f64).round().clamp(0.0, 255.0) as u8;
+                }
+            }
+        }
+        let (i0, j0) = ((a as f64 * pw).round() as i64 + origin.0, (b as f64 * ph).round() as i64 + origin.1);
+        listing += &format!(
+            "piece {k}: chart cells x {i0}..{} y {j0}..{} (+ tabs), centre px ({px:.0}, {py:.0}), angle {:.1} deg, centre cell ({:.1}, {:.1})\n",
+            ((a + 1) as f64 * pw).round() as i64 + origin.0 - 1, ((b + 1) as f64 * ph).round() as i64 + origin.1 - 1,
+            ang.to_degrees(), ccx + origin.0 as f64, ccy + origin.1 as f64
+        );
+    }
+    img.save(out).map_err(|e| e.to_string())?;
+    let txt = std::path::Path::new(out).with_extension("txt");
+    std::fs::write(&txt, &listing).map_err(|e| e.to_string())?;
+    print!("{listing}");
+    println!("wrote {out} and {}", txt.display());
     Ok(())
 }
 

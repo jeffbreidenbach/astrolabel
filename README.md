@@ -251,6 +251,22 @@ carry a spot. At strength
 0.45, simulated camera views of a photograph decode with confidence 12–17,
 against about 11 for the halftone chart on the same screen.
 
+### A jigsaw puzzle on screen
+
+To test reassembly without printing and cutting, `astrolabe puzzle` cuts a
+screen chart into jigsaw pieces and scatters them, turned at random, on a
+dark table that fills the screen:
+
+```bash
+./target/release/astrolabe puzzle examples/pillars-of-creation.jpg screen/puzzle.png \
+    --canvas 3840x2160 --pieces 3x3 --chart-cells 240 --seed 1
+```
+
+Every pixel is rendered from its chart coordinate (3 × 3 supersampled), so
+turned pieces keep exact dots. `screen/puzzle.txt` lists each piece's chart
+cells, position and angle. Sweep the app over the screen: each piece is
+painted into its own place on the map, and the table is not.
+
 ### Android
 
 ```bash
