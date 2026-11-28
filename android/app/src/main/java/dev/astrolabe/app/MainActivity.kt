@@ -119,7 +119,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var hud: Hud
     private lateinit var cameraBox: FrameLayout
     private lateinit var chartView: ChartView
-    private lateinit var modeButton: android.widget.TextView
+    private lateinit var modeSwitch: Segmented
     private lateinit var clearButton: android.widget.TextView
     private val paintExecutor = Executors.newSingleThreadExecutor()
     private val paintBusy = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -160,7 +160,7 @@ class MainActivity : ComponentActivity() {
             addView(reticle)
         }
         val dp = resources.displayMetrics.density
-        modeButton = pill("Sight") { setMapMode(!mapMode) }
+        modeSwitch = Segmented(this, "Sight", "Chart") { right -> setMapMode(right) }
         // Clear is the one destructive control: it sits apart from Sight, in
         // the opposite corner, looks different (outlined, red, no fill), and
         // turns into Undo for a few seconds afterwards.
@@ -181,7 +181,7 @@ class MainActivity : ComponentActivity() {
             addView(hud)
             buttons = android.widget.LinearLayout(this@MainActivity).apply {
                 orientation = android.widget.LinearLayout.HORIZONTAL
-                addView(modeButton)
+                addView(modeSwitch)
             }
             addView(buttons)
             addView(clearButton)
@@ -285,7 +285,7 @@ class MainActivity : ComponentActivity() {
         mapMode = map
         chartView.visibility = if (map) View.VISIBLE else View.GONE
         clearButton.visibility = if (map) View.VISIBLE else View.GONE
-        modeButton.text = if (map) "Sight" else "Chart"
+        modeSwitch.select(map)
     }
 
     /** Pinch zooms the camera (so the decoder sees the zoomed frames too); a tap refocuses there. */
@@ -770,5 +770,64 @@ object Telemetry {
         w.write(text)
         w.write("\n")
         w.flush()
+    }
+}
+
+/**
+ * Two-way segmented control: both choices always shown, the current one
+ * highlighted. A tap on either side picks it; a finger can also slide across,
+ * and the side under it when lifted wins.
+ */
+@SuppressLint("ClickableViewAccessibility", "ViewConstructor")
+class Segmented(ctx: android.content.Context, left: String, right: String, private val onPick: (Boolean) -> Unit) :
+    android.widget.LinearLayout(ctx) {
+    private val dp = ctx.resources.displayMetrics.density
+    private fun seg(label: String) = android.widget.TextView(context).apply {
+        text = label
+        textSize = 14f
+        gravity = Gravity.CENTER
+        setPadding((16 * dp).toInt(), (7 * dp).toInt(), (16 * dp).toInt(), (7 * dp).toInt())
+    }
+    private val a = seg(left)
+    private val b = seg(right)
+    private var rightOn = false
+
+    init {
+        orientation = HORIZONTAL
+        val pad = (3 * dp).toInt()
+        setPadding(pad, pad, pad, pad)
+        background = android.graphics.drawable.GradientDrawable().apply {
+            cornerRadius = 20 * dp
+            setColor(Color.argb(170, 20, 28, 60))
+            setStroke((1 * dp).toInt(), Color.argb(120, 255, 255, 255))
+        }
+        addView(a); addView(b)
+        show(false)
+        setOnTouchListener { _, e ->
+            val r = e.x > width / 2f
+            when (e.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_MOVE -> show(r)
+                android.view.MotionEvent.ACTION_UP -> { show(r); if (r != rightOn) { rightOn = r; onPick(r) } }
+                android.view.MotionEvent.ACTION_CANCEL -> show(rightOn)
+            }
+            true
+        }
+    }
+
+    /** Shows [right] (or the left side) as the current choice, without calling back. */
+    fun select(right: Boolean) {
+        rightOn = right
+        show(right)
+    }
+
+    private fun show(right: Boolean) {
+        for ((v, on) in listOf(a to !right, b to right)) {
+            v.setTextColor(if (on) Color.rgb(16, 20, 40) else Color.argb(220, 255, 255, 255))
+            v.typeface = android.graphics.Typeface.create("sans-serif", if (on) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
+            v.background = if (on) android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = 17 * dp
+                setColor(Color.argb(235, 235, 240, 255))
+            } else null
+        }
     }
 }
