@@ -116,6 +116,15 @@ class MainActivity : ComponentActivity() {
     private lateinit var previewView: PreviewView
     private lateinit var reticle: Reticle
     private lateinit var hud: Hud
+    private lateinit var cameraBox: FrameLayout
+    private lateinit var chartView: ChartView
+    private lateinit var modeButton: android.widget.TextView
+    private lateinit var clearButton: android.widget.TextView
+    private val painter = ChartPainter()
+    /** Half-width (cells) of the square last painted; read on the UI thread. */
+    @Volatile private var paintR = 0.0
+    /** Map view (the chart rebuilt from what the camera saw) or the full camera view. */
+    private var mapMode = true
     private var camera: Camera? = null
     private val analysisExecutor = Executors.newSingleThreadExecutor()
 
@@ -128,16 +137,41 @@ class MainActivity : ComponentActivity() {
         previewView = PreviewView(this).apply { scaleType = PreviewView.ScaleType.FILL_CENTER }
         reticle = Reticle(this)
         hud = Hud(this).apply { searching("Point at a chart", HELP, versionLine) }
-        val root = FrameLayout(this).apply {
+        chartView = ChartView(this, painter)
+        cameraBox = FrameLayout(this).apply {
             addView(previewView)
             addView(reticle)
-            val m = (10 * resources.displayMetrics.density).toInt()
+        }
+        val dp = resources.displayMetrics.density
+        modeButton = pill("Camera") { setMapMode(!mapMode) }
+        clearButton = pill("Clear") { painter.requestClear() }
+        val root = FrameLayout(this).apply {
+            addView(chartView)
+            addView(cameraBox)
+            val m = (10 * dp).toInt()
             addView(hud, FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM).apply {
                 setMargins(m, m, m, 3 * m)
             })
+            val buttons = android.widget.LinearLayout(this@MainActivity).apply {
+                orientation = android.widget.LinearLayout.HORIZONTAL
+                addView(modeButton)
+                addView(clearButton, android.widget.LinearLayout.LayoutParams(
+                    android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
+                    android.widget.LinearLayout.LayoutParams.WRAP_CONTENT).apply { leftMargin = m })
+            }
+            addView(buttons, FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START).apply {
+                setMargins(m, (40 * dp).toInt(), m, m)
+            })
         }
         setContentView(root)
+        // Keep the map clear of the HUD at the bottom and the buttons at the top.
+        hud.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+            chartView.bottomInset = root.height - v.top
+        }
+        chartView.topInset = (84 * dp).toInt()
+        setMapMode(true)
         installGestures()
 
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
@@ -145,6 +179,46 @@ class MainActivity : ComponentActivity() {
         } else {
             permission.launch(Manifest.permission.CAMERA)
         }
+    }
+
+    private fun pill(label: String, onTap: () -> Unit) = android.widget.TextView(this).apply {
+        text = label
+        setTextColor(Color.WHITE)
+        textSize = 14f
+        val dp = resources.displayMetrics.density
+        setPadding((14 * dp).toInt(), (8 * dp).toInt(), (14 * dp).toInt(), (8 * dp).toInt())
+        background = android.graphics.drawable.GradientDrawable().apply {
+            cornerRadius = 18 * dp
+            setColor(Color.argb(170, 20, 28, 60))
+            setStroke((1 * dp).toInt(), Color.argb(120, 255, 255, 255))
+        }
+        setOnClickListener { onTap() }
+    }
+
+    /**
+     * Map mode: the rebuilt chart fills the screen and the camera shrinks to a
+     * corner inset. Camera mode: the camera fills the screen, as before.
+     */
+    private fun setMapMode(map: Boolean) {
+        mapMode = map
+        val dp = resources.displayMetrics.density
+        cameraBox.layoutParams = if (map) {
+            val w = (resources.displayMetrics.widthPixels * 0.34).toInt()
+            FrameLayout.LayoutParams(w, w * 4 / 3, Gravity.TOP or Gravity.END).apply {
+                setMargins(0, (40 * dp).toInt(), (10 * dp).toInt(), 0)
+            }
+        } else {
+            FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+        }
+        cameraBox.clipToOutline = map
+        cameraBox.outlineProvider = if (map) object : android.view.ViewOutlineProvider() {
+            override fun getOutline(view: View, outline: android.graphics.Outline) {
+                outline.setRoundRect(0, 0, view.width, view.height, 12 * dp)
+            }
+        } else android.view.ViewOutlineProvider.BACKGROUND
+        chartView.visibility = if (map) View.VISIBLE else View.GONE
+        clearButton.visibility = if (map) View.VISIBLE else View.GONE
+        modeButton.text = if (map) "Camera" else "Map"
     }
 
     /** Pinch zooms the camera (so the decoder sees the zoomed frames too); a tap refocuses there. */
@@ -168,6 +242,18 @@ class MainActivity : ComponentActivity() {
         previewView.setOnTouchListener { _, event ->
             scale.onTouchEvent(event)
             if (!scale.isInProgress) tap.onTouchEvent(event)
+            true
+        }
+        // On the map, pinch still zooms the camera and a tap refocuses the centre.
+        val mapTap = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
+            override fun onSingleTapUp(e: MotionEvent): Boolean {
+                focusAt(previewView.width / 2f, previewView.height / 2f)
+                return true
+            }
+        })
+        chartView.setOnTouchListener { _, event ->
+            scale.onTouchEvent(event)
+            if (!scale.isInProgress) mapTap.onTouchEvent(event)
             true
         }
     }
@@ -249,9 +335,18 @@ class MainActivity : ComponentActivity() {
                 val fPx = focalPerSensorWidth * sw * zoom
                 val prior = predictPrior()
                 val hadPrior = prior != null
+                var paintMs = 0.0
                 val (code, fix) = try {
                     // pitchMm = 1: the pose's distances come out in cells (only tilt is shown).
-                    AstrolabeDecoder.decode(image, crop = crop, outSide = outSide, fPx = fPx, pitchMm = 1.0, prior = prior)
+                    val result = AstrolabeDecoder.decode(image, crop = crop, outSide = outSide, fPx = fPx, pitchMm = 1.0, prior = prior)
+                    val f = result.second
+                    if (f != null && f.accepted && f.cellPx > 0) {
+                        // Paint the decoded square onto the map (it's where the homography is best).
+                        val p0 = SystemClock.elapsedRealtimeNanos()
+                        paintR = painter.paint(image, f, crop / (2.0 * f.cellPx))
+                        paintMs = (SystemClock.elapsedRealtimeNanos() - p0) / 1e6
+                    }
+                    result
                 } finally {
                     image.close()
                 }
@@ -269,10 +364,10 @@ class MainActivity : ComponentActivity() {
                 val ms = (SystemClock.elapsedRealtimeNanos() - t0) / 1e6
                 // One line per frame for offline analysis (adb logcat -s AstrolabeFrame).
                 android.util.Log.d("AstrolabeFrame", String.format(Locale.US,
-                    "code %d crop %d prior %d cellpx %.2f conf %.2f acc %d trk %d tilt %.0f x %.1f y %.1f ms %.1f exp %d iso %d zoom %.2f",
+                    "code %d crop %d prior %d cellpx %.2f conf %.2f acc %d trk %d tilt %.0f x %.1f y %.1f ms %.1f paint %.1f exp %d iso %d zoom %.2f",
                     code, crop, if (hadPrior) 1 else 0, fix?.cellPx ?: 0.0, fix?.confidence ?: 0.0,
                     if (fix?.accepted == true) 1 else 0, if (fix?.tracked == true) 1 else 0,
-                    fix?.pose?.tiltDeg ?: -1.0, fix?.x ?: 0.0, fix?.y ?: 0.0, ms, frameExposureNs, frameIso, zoom))
+                    fix?.pose?.tiltDeg ?: -1.0, fix?.x ?: 0.0, fix?.y ?: 0.0, ms, paintMs, frameExposureNs, frameIso, zoom))
                 runOnUiThread { onFrame(code, fix, ms, crop, Frame(sw, sh, rotation), zoom) }
             }
             provider.unbindAll()
@@ -319,6 +414,7 @@ class MainActivity : ComponentActivity() {
         }
         val held = lastLock?.takeIf { now - lastLockAt <= holdMs }
         reticle.update(frame, held, lastLockCrop)
+        if (mapMode) chartView.update(held ?: lastLock, held != null, paintR)
         val exp = if (frameExposureNs > 0) String.format(Locale.US, " · 1/%.0f s ISO %d", 1e9 / frameExposureNs, frameIso) else ""
         val path = when {
             fix?.accepted != true -> ""
