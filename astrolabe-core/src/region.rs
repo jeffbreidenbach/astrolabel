@@ -86,6 +86,41 @@ impl Region {
         self.index(i.div_euclid(self.block), j.div_euclid(self.block)).map_or(f32::NAN, |k| self.score[k])
     }
 
+    /// The cell mask grown by `r` cells (a square neighbourhood).
+    pub fn dilated_cells(&self, r: i64) -> Vec<bool> {
+        let cw = self.cols as i64 * self.block;
+        let ch = self.rows as i64 * self.block;
+        // Separable: rows, then columns.
+        let mut tmp = vec![false; self.cells.len()];
+        for y in 0..ch {
+            for x in 0..cw {
+                if self.cells[(y * cw + x) as usize] {
+                    for dx in (x - r).max(0)..=(x + r).min(cw - 1) {
+                        tmp[(y * cw + dx) as usize] = true;
+                    }
+                }
+            }
+        }
+        let mut out = vec![false; self.cells.len()];
+        for y in 0..ch {
+            for x in 0..cw {
+                if tmp[(y * cw + x) as usize] {
+                    for dy in (y - r).max(0)..=(y + r).min(ch - 1) {
+                        out[(dy * cw + x) as usize] = true;
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// Whether chart cell (i, j) is set in `mask` (laid out like `cells`).
+    pub fn mask_contains(&self, mask: &[bool], i: i64, j: i64) -> bool {
+        let (c, r) = (i - self.bx0 * self.block, j - self.by0 * self.block);
+        let cw = self.cols as i64 * self.block;
+        c >= 0 && r >= 0 && c < cw && r < self.rows as i64 * self.block && mask[(r * cw + c) as usize]
+    }
+
     /// Whether chart cell (i, j) is in the region.
     pub fn contains(&self, i: i64, j: i64) -> bool {
         let (c, r) = (i - self.bx0 * self.block, j - self.by0 * self.block);
