@@ -80,10 +80,12 @@ class Hud(ctx: Context) : LinearLayout(ctx) {
         diag.text = diagnostics
     }
 
+    /** The header says "Searching"; the large row stays empty (it keeps its
+     *  height, so nothing jumps) until there is a position to show. */
     fun searching(hint: String, help: String, diagnostics: String) {
         state("Searching", AMBER)
         unit.text = help
-        main.text = "Scanning the sky…"
+        main.text = ""
         detail.setTextColor(AMBER)
         detail.text = hint
         diag.text = diagnostics

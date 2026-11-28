@@ -14,7 +14,18 @@ astrolabe-core/     Rust library: code sequences, encoder, decoder, simulator (n
 astrolabe-cli/      `astrolabe` command: encode images, decode photos, benchmark
 astrolabe-android/  JNI bridge (cdylib) used by the Android app
 android/         Kotlin + CameraX reader app
+examples/        the example picture used throughout this README
 ```
+
+### The example picture
+
+The worked examples below use `examples/pillars-of-creation.jpg`, the
+Pillars of Creation in the Eagle Nebula as photographed by the James Webb
+Space Telescope (ESA/Webb release weic2216a).
+
+> **Image credit: NASA, ESA, CSA, STScI; J. DePasquale, A. Koekemoer, A. Pagan (STScI).**
+> Licensed [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+> Any chart made from it must show this credit; see `examples/README.md`.
 
 ## 1. The cell
 
@@ -172,7 +183,7 @@ phone timing still needs measuring.
 
 ```bash
 cargo build --release
-./target/release/astrolabe encode photo.jpg out/page1 --width-mm 180 --origin 0,0
+./target/release/astrolabe encode examples/pillars-of-creation.jpg out/pillars --width-mm 180 --origin 0,0
 ./target/release/astrolabe decode snapshot.png --pitch-mm 0.16933
 ./target/release/astrolabe bench --trials 100
 ```
@@ -205,7 +216,8 @@ nothing to change, provided the file reaches the engine unaltered:
    `--cell` or `--floor`.
 
 ```bash
-./target/release/astrolabe encode photo.png out/page --dpi 600 --cell 6 --width-mm 180 --origin 0,3000
+./target/release/astrolabe encode examples/pillars-of-creation.jpg out/pillars \
+    --dpi 600 --cell 6 --width-mm 150 --origin 0,3000
 ```
 
 For a commercial press, hand over the TIFF and ask for a 1-bit
@@ -218,16 +230,21 @@ need a halftone. `astrolabe screen` keeps the picture as it is and adds one
 soft dark spot per cell, nudged `--shift` cells (default 0.15) toward the
 cell's code direction:
 
-```
-# picture already sized to whole cells: here 2160×2160 px = 360×360 cells of 6 px
-./target/release/astrolabe screen picture.png screen/picture-chart.png \
+```bash
+# a 4K screen: the 1200 px picture is enlarged to 2160 px = 360×360 cells of 6 px
+./target/release/astrolabe screen examples/pillars-of-creation.jpg screen/pillars.png \
     --cell 6 --origin 0,1000 --strength 0.45 --canvas 3840x2160
 ```
+
+With `--canvas`, the picture is scaled (Lanczos, with a gentle unsharp mask
+when enlarging) to the largest whole-cell size that fits, and centred on
+black. Without it, the picture is used at its own size, trimmed to whole
+cells. Show the credit line next to the picture whenever the chart is shown.
 
 The spots are always dark, because the decoder centres each cell on its
 darkness. Light spots in shadows would put its grid half a cell off. Pure
 black is lifted to `--black` (default 0.04), so even the deepest shadows can
-carry a spot. `--canvas` centres the chart on a black screen. At strength
+carry a spot. At strength
 0.45, simulated camera views of a photograph decode with confidence 12–17,
 against about 11 for the halftone chart on the same screen.
 

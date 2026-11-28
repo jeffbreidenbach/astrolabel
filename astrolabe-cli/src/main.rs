@@ -46,9 +46,10 @@ USAGE
       tone, one cell per --cell screen pixels (default 6), each cell carrying
       its code as a soft dark spot --shift cells off-centre (default 0.15),
       darkening by up to --strength (default 0.4), radius --spot cells
-      (default 0.25); pure black is lifted to --black (default 0.04). The
-      picture should already be cols*cell x rows*cell px; --canvas centres it
-      on a black screen of that size.
+      (default 0.25); pure black is lifted to --black (default 0.04). With
+      --canvas the picture is scaled to the largest whole-cell size that fits
+      and centred on a black screen of that size; without it, it is trimmed
+      to whole cells.
 
   astrolabe codes <k> <d> <len1> <len2> [--seed <n>]   (lengths must be coprime)
 ";
@@ -144,7 +145,21 @@ fn cmd_screen(pos: &[String], o: &Opts) -> Result<(), String> {
             (a.trim().parse().map_err(|_| "bad origin")?, b.trim().parse().map_err(|_| "bad origin")?)
         }
     };
+    let canvas = match o.get("canvas") {
+        None => None,
+        Some(sz) => {
+            let (a, b) = sz.split_once('x').ok_or("--canvas wants WxH")?;
+            let wh: (u32, u32) = (a.parse().map_err(|_| "bad canvas")?, b.parse().map_err(|_| "bad canvas")?);
+            Some(wh)
+        }
+    };
     let src = image::open(input).map_err(|e| format!("{input}: {e}"))?.to_rgb8();
+    // With a canvas, fit the picture to the largest whole-cell size that fits
+    // (Lanczos), sharpening gently when enlarging so detail survives on screen.
+    let src = match canvas {
+        None => src,
+        Some((cw, ch)) => fit_picture(&src, cw, ch, cell),
+    };
     let (cols, rows) = (src.width() as usize / cell, src.height() as usize / cell);
     let (w, h) = (cols * cell, rows * cell);
     let mut img = image::RgbImage::new(w as u32, h as u32);
@@ -172,11 +187,9 @@ fn cmd_screen(pos: &[String], o: &Opts) -> Result<(), String> {
             }
         }
     }
-    let img = match o.get("canvas") {
+    let img = match canvas {
         None => img,
-        Some(sz) => {
-            let (a, b) = sz.split_once('x').ok_or("--canvas wants WxH")?;
-            let (cw, ch): (u32, u32) = (a.parse().map_err(|_| "bad canvas")?, b.parse().map_err(|_| "bad canvas")?);
+        Some((cw, ch)) => {
             let mut canvas = image::RgbImage::new(cw, ch);
             let (ox, oy) = ((cw.saturating_sub(w as u32)) / 2, (ch.saturating_sub(h as u32)) / 2);
             image::imageops::overlay(&mut canvas, &img, ox as i64, oy as i64);
@@ -186,6 +199,33 @@ fn cmd_screen(pos: &[String], o: &Opts) -> Result<(), String> {
     img.save(out).map_err(|e| e.to_string())?;
     println!("wrote {out}: {cols} x {rows} cells of {cell} px, origin {} {}", origin.0, origin.1);
     Ok(())
+}
+
+/// Scale `src` to the largest size that fits `cw` x `ch` in whole cells.
+/// Enlargements get an unsharp mask (sigma 2 px, 60 %, threshold 2 levels).
+fn fit_picture(src: &image::RgbImage, cw: u32, ch: u32, cell: usize) -> image::RgbImage {
+    let c = cell as u32;
+    let s = (cw as f64 / src.width() as f64).min(ch as f64 / src.height() as f64);
+    let w = ((src.width() as f64 * s) as u32 / c).max(1) * c;
+    let h = ((src.height() as f64 * s) as u32 / c).max(1) * c;
+    if (w, h) == src.dimensions() {
+        return src.clone();
+    }
+    let big = image::imageops::resize(src, w, h, image::imageops::FilterType::Lanczos3);
+    if s <= 1.0 {
+        return big;
+    }
+    let blur = image::imageops::blur(&big, 2.0);
+    let mut out = big.clone();
+    for (o, b) in out.pixels_mut().zip(blur.pixels()) {
+        for k in 0..3 {
+            let d = o.0[k] as f64 - b.0[k] as f64;
+            if d.abs() >= 2.0 {
+                o.0[k] = (o.0[k] as f64 + 0.6 * d).round().clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
+    out
 }
 
 fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
