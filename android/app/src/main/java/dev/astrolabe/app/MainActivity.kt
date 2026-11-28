@@ -454,13 +454,13 @@ class MainActivity : ComponentActivity() {
         val held = lastLock?.takeIf { now - lastLockAt <= holdMs }
         reticle.update(frame, held, lastLockCrop)
         if (mapMode) chartView.update(held ?: lastLock, held != null, paintR)
-        val exp = if (frameExposureNs > 0) String.format(Locale.US, " · 1/%.0f s ISO %d", 1e9 / frameExposureNs, frameIso) else ""
         val path = when {
             fix?.accepted != true -> ""
             fix.tracked -> " tracking"
             else -> " full search"
         }
-        val diagnostics = String.format(Locale.US, "%.1f× · %.0f ms%s%s · %s", zoom, msAvg, path, exp, versionLine)
+        // Camera settings (zoom, exposure, ISO) go to the telemetry log only.
+        val diagnostics = String.format(Locale.US, "%.0f ms%s · %s", msAvg, path, versionLine)
         if (held != null) {
             hud.locked(String.format(Locale.US, "(%.1f, %.1f)", held.x, held.y), detailLine(held), diagnostics)
             hintVotes.clear()
