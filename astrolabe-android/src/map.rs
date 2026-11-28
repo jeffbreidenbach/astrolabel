@@ -122,16 +122,23 @@ impl Map {
     /// `strict` is for a fix the decoder did not accept: it paints only if the
     /// dots around the fix and over a sizeable region confirm it.
     pub fn paint(&mut self, frame: &Frame, m: &[f64; 9], fx: f64, fy: f64, r_max: f64, strict: bool, codes: &CodeSet) -> usize {
-        if let Some(b) = self.bounds {
-            let out = (b[0] - fx).max(fx - b[2]).max(b[1] - fy).max(fy - b[3]);
-            if out > NEW_MAP_CELLS {
-                self.clear();
-            }
+        let far = self.bounds.is_some_and(|b| (b[0] - fx).max(fx - b[2]).max(b[1] - fy).max(fy - b[3]) > NEW_MAP_CELLS);
+        // A fix the decoder did not accept may only add to the map in place,
+        // never start a new one.
+        if far && strict {
+            return 0;
         }
         let darkness = |x: f64, y: f64| 255.0 - frame.luma(x, y);
         let params = RegionParams { max_cells: r_max, strict, ..Default::default() };
         let region = verified_region(frame.w, frame.h, darkness, m, codes, fx, fy, &params);
         let Some((rx0, ry0, rx1, ry1)) = region.cell_bounds() else { return 0 };
+        // Start a new map only once the dots confirm the far fix.
+        if far {
+            if region.count() < 12 {
+                return 0;
+            }
+            self.clear();
+        }
         // Chart region the frame covers: its corners traced back, clipped to r_max.
         let (mut x0, mut y0, mut x1, mut y1) = (rx0 as f64 - 0.5, ry0 as f64 - 0.5, rx1 as f64 + 0.5, ry1 as f64 + 0.5);
         if let Some(inv) = astrolabe_core::region::invert(m) {
