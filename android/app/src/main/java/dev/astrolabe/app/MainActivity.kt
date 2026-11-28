@@ -153,7 +153,15 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         previewView = PreviewView(this).apply { scaleType = PreviewView.ScaleType.FILL_CENTER }
         reticle = Reticle(this)
-        hud = Hud(this).apply { searching("Point at a chart", versionLine) }
+        hud = Hud(this).apply {
+            searching("Point at a chart", versionLine)
+            // For tuning: a long press saves the next 20 camera frames.
+            setOnLongClickListener {
+                captureLeft = 20; captureNext = 0L
+                android.widget.Toast.makeText(this@MainActivity, "Saving 20 frames…", android.widget.Toast.LENGTH_SHORT).show()
+                true
+            }
+        }
         chartView = ChartView(this)
         cameraBox = FrameLayout(this).apply {
             addView(previewView)
@@ -513,6 +521,7 @@ class MainActivity : ComponentActivity() {
                     }
                     result
                 } finally {
+                    maybeCapture(image, null)
                     image.close()
                 }
                 updateTrack(fix)
@@ -583,6 +592,40 @@ class MainActivity : ComponentActivity() {
     }
 
     private val trackOut = DoubleArray(3)
+
+    @Volatile private var captureLeft = 0
+    private var captureNext = 0L
+
+    /**
+     * Saves the frame as files/frames/frame-<time>.jpg while a capture is
+     * running (one every 200 ms). Read them back with
+     * `adb shell run-as dev.astrolabe.app tar c files/frames`.
+     */
+    @Suppress("UNUSED_PARAMETER")
+    private fun maybeCapture(image: androidx.camera.core.ImageProxy, result0: Any?) {
+        if (captureLeft <= 0) return
+        val now = SystemClock.elapsedRealtime()
+        if (now < captureNext) return
+        captureNext = now + 200
+        val (w, h) = image.width to image.height
+        val nv21 = ByteArray(w * h * 3 / 2)
+        val yp = image.planes[0]; val up = image.planes[1]; val vp = image.planes[2]
+        val yb = yp.buffer; val ub = up.buffer; val vb = vp.buffer
+        var o = 0
+        for (r in 0 until h) for (c in 0 until w) nv21[o++] = yb.get(r * yp.rowStride + c * yp.pixelStride)
+        for (r in 0 until h / 2) for (c in 0 until w / 2) {
+            nv21[o++] = vb.get(r * vp.rowStride + c * vp.pixelStride)
+            nv21[o++] = ub.get(r * up.rowStride + c * up.pixelStride)
+        }
+        val dir = java.io.File(filesDir, "frames").apply { mkdirs() }
+        java.io.FileOutputStream(java.io.File(dir, "frame-$now.jpg")).use { out ->
+            android.graphics.YuvImage(nv21, android.graphics.ImageFormat.NV21, w, h, null)
+                .compressToJpeg(android.graphics.Rect(0, 0, w, h), 97, out)
+        }
+        if (--captureLeft == 0) runOnUiThread {
+            android.widget.Toast.makeText(this, "Saved 20 frames", android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
 
     /**
      * Tracking by the dots themselves: the predicted homography [prior] is
