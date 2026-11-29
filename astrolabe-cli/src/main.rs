@@ -1270,8 +1270,11 @@ fn cmd_codes(pos: &[String], o: &Opts) -> Result<(), String> {
 /// Color: a DeviceCMYK image with 1 bit per component, no ICC profile and no
 /// interpolation. Every sample is 0 % or 100 %, so a printer that re-screens
 /// still reproduces it (a solid stays solid), provided nothing resamples it
-/// or converts its colors. Mono: a black /ImageMask, which renderers treat
-/// like text, at device resolution with no halftoning at all.
+/// or converts its colors. Mono: an /ImageMask filled with DeviceGray 0,
+/// which renderers treat like text, at device resolution with no halftoning
+/// at all. Gray 0, not CMYK (0, 0, 0, 1): driverless printers take sRGB or
+/// gray raster, and color management turns CMYK black into gray 32, which
+/// the printer would screen.
 ///
 /// The page is US Letter (or larger if the image doesn't fit), and the image
 /// sits on a whole number of device pixels so it lines up with the printer's
@@ -1314,7 +1317,7 @@ fn pdf_page(sep: &astrolabe_core::encode::Separations, dpi: u32, mono: bool, cre
     let (ox, oy) = (snap((page_w - img_w) / 2.0), snap((page_h - img_h) / 2.0));
 
     let mut content = if mono {
-        format!("q 0 0 0 1 k {img_w:.4} 0 0 {img_h:.4} {ox:.4} {oy:.4} cm /Im0 Do Q\n")
+        format!("q 0 g {img_w:.4} 0 0 {img_h:.4} {ox:.4} {oy:.4} cm /Im0 Do Q\n")
     } else {
         format!("q {img_w:.4} 0 0 {img_h:.4} {ox:.4} {oy:.4} cm /Im0 Do Q\n")
     };
@@ -1330,7 +1333,7 @@ fn pdf_page(sep: &astrolabe_core::encode::Separations, dpi: u32, mono: bool, cre
     };
     if let Some(c) = credit {
         // 7 pt, 9 pt below the image (the margin is at least 18 pt).
-        content += &format!("BT /F1 7 Tf 0 0 0 1 k {ox:.2} {:.2} Td ({}) Tj ET\n", oy - 9.0, lit(c));
+        content += &format!("BT /F1 7 Tf 0 g {ox:.2} {:.2} Td ({}) Tj ET\n", oy - 9.0, lit(c));
     }
     let image_dict = if mono {
         format!("<< /Type /XObject /Subtype /Image /Width {w} /Height {h} /ImageMask true /BitsPerComponent 1 /Decode [0 1] /Interpolate false /Filter /FlateDecode /Length {} >>", data.len())
