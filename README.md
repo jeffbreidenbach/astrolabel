@@ -9,12 +9,22 @@ Vocabulary: a printed pattern is a **chart**; positions on it are **chart
 coordinates**, in **cells**; one decoded reading is a **fix**. Every chart
 occupies its own region of a shared **address space**, set by its origin.
 
+![A chart rebuilt by the phone from a nine-piece jigsaw puzzle](docs/chart.png)
+
+*A chart rebuilt by the Android app. The picture was cut into a nine-piece
+jigsaw puzzle on a laptop screen, with the pieces moved and rotated out of
+order. The phone looked at one piece at a time, read where each piece belongs
+from its own dots, and painted it into place. The seams you can see are the
+cuts between pieces. Picture: NASA, ESA, CSA, STScI; J. DePasquale,
+A. Koekemoer, A. Pagan (STScI), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).*
+
 ```
 astrolabe-core/     Rust library: code sequences, encoder, decoder, simulator (no dependencies)
 astrolabe-cli/      `astrolabe` command: encode images, decode photos, benchmark
 astrolabe-android/  JNI bridge (cdylib) used by the Android app
 android/         Kotlin + CameraX reader app
 examples/        the example picture used throughout this README
+docs/            images for this README
 ```
 
 ### The example picture
