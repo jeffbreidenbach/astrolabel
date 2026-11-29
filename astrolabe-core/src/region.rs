@@ -640,6 +640,12 @@ pub fn verified_region(
     // scene, table cells reach 0.32 of it (noise) and chart cells never fall
     // below 0.74.
     const FLAT: f64 = 0.45;
+    // An enclosed gap of low contrast still joins the region if its dots
+    // agree with the code: over at least GAP_MIN_CELLS cells, by GAP_AGREE
+    // and by GAP_SIGMAS times what chance gives.
+    const GAP_MIN_CELLS: usize = 9;
+    const GAP_AGREE: f64 = 0.4;
+    const GAP_SIGMAS: f64 = 4.0;
     let mut cts: Vec<f64> = (0..crow * ccol).filter(|&k| region.inside[block_of(k / ccol, k % ccol)] && !mx[k].is_nan()).map(contrast).collect();
     let typical_contrast = *cts.select_nth_unstable_by(mid, |a, b| a.total_cmp(b)).1;
     // A block painted whole must also have the dots' contrast: in a socket
@@ -777,6 +783,13 @@ pub fn verified_region(
         } else {
             let mid = a.len() / 2;
             *a.select_nth_unstable_by(mid, |x, y| x.total_cmp(y)).1 < 0.7 * typical_contrast
+        };
+        // A light patch of picture (small floor dots amid darker ones) has
+        // little contrast too, but its dots still follow the code; table
+        // agrees only by chance, within about 1/√n over n cells.
+        let flat = flat && {
+            let (s, m) = corr(&mut comp.iter().copied(), ma, mb);
+            !(m >= GAP_MIN_CELLS && s >= GAP_AGREE.max(GAP_SIGMAS / (m as f64).sqrt()))
         };
         if flat {
             for k in comp {
