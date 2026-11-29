@@ -19,7 +19,7 @@ png = "0.18"
 
 [package.metadata.deb]
 name = "astrolabe"
-maintainer = "Jeff Breidenbach"
+maintainer = "Jeff Breidenbach <jab@debian.org>"
 copyright = "2026 Jeff Breidenbach"
 license-file = ["../debian/copyright", "0"]
 changelog = "../debian/changelog"
