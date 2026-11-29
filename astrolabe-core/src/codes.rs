@@ -72,7 +72,11 @@ pub fn search_sequence(len: usize, k: usize, d: usize, seed: u64, max_steps: u64
         for &f in &flips {
             for t in [w ^ f, (w ^ mask) ^ f] {
                 let c = &mut blocked[t as usize];
-                if add { *c += 1 } else { *c -= 1 }
+                if add {
+                    *c += 1
+                } else {
+                    *c -= 1
+                }
             }
         }
     };
@@ -116,10 +120,8 @@ pub fn search_sequence(len: usize, k: usize, d: usize, seed: u64, max_steps: u64
             }
         } else {
             let first = rng.bit();
-            let mut cand: Vec<u8> = [first, 1 - first]
-                .into_iter()
-                .filter(|&b| blocked[(((words[words.len() - 1] << 1) | b as u32) & mask) as usize] == 0)
-                .collect();
+            let mut cand: Vec<u8> =
+                [first, 1 - first].into_iter().filter(|&b| blocked[(((words[words.len() - 1] << 1) | b as u32) & mask) as usize] == 0).collect();
             if cand.len() == 2 {
                 // Lookahead: prefer the bit that leaves more open paths.
                 let last = words[words.len() - 1];
@@ -149,7 +151,7 @@ pub fn search_sequence(len: usize, k: usize, d: usize, seed: u64, max_steps: u64
         }
         // Backtrack.
         loop {
-            let Some(alts) = stack.last_mut() else { return None };
+            let alts = stack.last_mut()?;
             let old = words.pop().unwrap();
             seq.pop();
             place(&mut blocked, old, false);
@@ -298,7 +300,11 @@ pub fn rank1_fraction(a: &[f64], cols: usize, rows: usize, iters: usize) -> f64 
 }
 
 fn gcd(a: usize, b: usize) -> usize {
-    if b == 0 { a } else { gcd(b, a % b) }
+    if b == 0 {
+        a
+    } else {
+        gcd(b, a % b)
+    }
 }
 
 impl CodeSet {
@@ -438,6 +444,21 @@ impl CodeSet {
     }
 }
 
+/// Number of unblocked continuation paths of length `depth` from word `w`.
+fn count_paths(blocked: &[u16], w: u32, mask: u32, depth: u32) -> u32 {
+    if depth == 0 {
+        return 1;
+    }
+    let mut n = 0;
+    for b in 0..2u32 {
+        let v = ((w << 1) | b) & mask;
+        if blocked[v as usize] == 0 {
+            n += count_paths(blocked, v, mask, depth - 1);
+        }
+    }
+    n
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -460,19 +481,4 @@ mod tests {
         }
         assert_eq!(CodeSet::from_text(&c.to_text()).unwrap(), c);
     }
-}
-
-/// Number of unblocked continuation paths of length `depth` from word `w`.
-fn count_paths(blocked: &[u16], w: u32, mask: u32, depth: u32) -> u32 {
-    if depth == 0 {
-        return 1;
-    }
-    let mut n = 0;
-    for b in 0..2u32 {
-        let v = ((w << 1) | b) & mask;
-        if blocked[v as usize] == 0 {
-            n += count_paths(blocked, v, mask, depth - 1);
-        }
-    }
-    n
 }

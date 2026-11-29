@@ -216,10 +216,17 @@ pub extern "system" fn Java_dev_astrolabe_app_ChartPainter_nativePaint<'l>(
         let mut m = [0.0f64; 9];
         env.get_double_array_region(&hom, 0, &mut m).ok()?;
         let frame = map::Frame {
-            w: width as usize, h: height as usize,
-            y: plane(&y_buf)?, y_row: y_row as usize, y_pix: y_pix as usize,
-            u: plane(&u_buf)?, u_row: u_row as usize, u_pix: u_pix as usize,
-            v: plane(&v_buf)?, v_row: v_row as usize, v_pix: v_pix as usize,
+            w: width as usize,
+            h: height as usize,
+            y: plane(&y_buf)?,
+            y_row: y_row as usize,
+            y_pix: y_pix as usize,
+            u: plane(&u_buf)?,
+            u_row: u_row as usize,
+            u_pix: u_pix as usize,
+            v: plane(&v_buf)?,
+            v_row: v_row as usize,
+            v_pix: v_pix as usize,
         };
         let mut map = lock(the_map());
         let n = map.paint(&frame, &m, fx, fy, r_max, codes()) as jint;
@@ -262,11 +269,7 @@ pub extern "system" fn Java_dev_astrolabe_app_ChartPainter_nativeUndoClear<'l>(_
 /// empty) and returns the tiles as [tx, ty, version, …]; null while a paint
 /// holds the map.
 #[no_mangle]
-pub extern "system" fn Java_dev_astrolabe_app_ChartPainter_nativeState<'l>(
-    env: JNIEnv<'l>,
-    _class: JClass<'l>,
-    out: JDoubleArray<'l>,
-) -> jni::sys::jintArray {
+pub extern "system" fn Java_dev_astrolabe_app_ChartPainter_nativeState<'l>(env: JNIEnv<'l>, _class: JClass<'l>, out: JDoubleArray<'l>) -> jni::sys::jintArray {
     let (info, list) = {
         // Never wait for a paint in progress: the caller keeps its last state.
         let Some(m) = try_lock(the_map()) else { return std::ptr::null_mut() };
@@ -287,13 +290,7 @@ pub extern "system" fn Java_dev_astrolabe_app_ChartPainter_nativeState<'l>(
 /// Copies tile (tx, ty)'s ARGB pixels into `out` (TILE²); returns its
 /// version, or −1 if there is no such tile or a paint holds the map.
 #[no_mangle]
-pub extern "system" fn Java_dev_astrolabe_app_ChartPainter_nativeTile<'l>(
-    env: JNIEnv<'l>,
-    _class: JClass<'l>,
-    tx: jint,
-    ty: jint,
-    out: JIntArray<'l>,
-) -> jint {
+pub extern "system" fn Java_dev_astrolabe_app_ChartPainter_nativeTile<'l>(env: JNIEnv<'l>, _class: JClass<'l>, tx: jint, ty: jint, out: JIntArray<'l>) -> jint {
     let Some(m) = try_lock(the_map()) else { return -1 };
     let Some(t) = m.tiles.get(&(tx, ty)) else { return -1 };
     // SAFETY: u32 and i32 have the same layout.

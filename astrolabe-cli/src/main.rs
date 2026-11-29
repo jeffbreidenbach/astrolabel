@@ -171,10 +171,13 @@ fn print_view_hint(out: &str, credit: Option<&str>) {
     match credit {
         Some(c) => {
             println!("credit: {c}");
-            let enc: String = c.bytes().map(|b| match b {
-                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' => (b as char).to_string(),
-                _ => format!("%{b:02X}"),
-            }).collect();
+            let enc: String = c
+                .bytes()
+                .map(|b| match b {
+                    b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' => (b as char).to_string(),
+                    _ => format!("%{b:02X}"),
+                })
+                .collect();
             println!("show 1:1 with screen/view.html?img={name}&credit={enc}");
         }
         None => println!("show 1:1 with screen/view.html?img={name}"),
@@ -352,11 +355,7 @@ fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
                 }
             }
             let [r, g, b] = acc.map(|v| (v / n) as f32);
-            tones.push(if mono {
-                [0.0, 0.0, 0.0, 1.0 - (0.299 * r + 0.587 * g + 0.114 * b)]
-            } else {
-                rgb_to_cmyk(r, g, b, 0.7)
-            });
+            tones.push(if mono { [0.0, 0.0, 0.0, 1.0 - (0.299 * r + 0.587 * g + 0.114 * b)] } else { rgb_to_cmyk(r, g, b, 0.7) });
         }
     }
     let screen = Screen::new(params.clone());
@@ -393,12 +392,8 @@ fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
     let prev_path = format!("{prefix}-preview.png");
     save_png(&prev, &prev_path, credit.as_deref())?;
 
-    let coverage: Vec<String> = sep
-        .planes
-        .iter()
-        .zip(CHANNELS)
-        .map(|(p, n)| format!("{n} {:.1}%", 100.0 * p.iter().map(|&v| v as f64).sum::<f64>() / p.len() as f64))
-        .collect();
+    let coverage: Vec<String> =
+        sep.planes.iter().zip(CHANNELS).map(|(p, n)| format!("{n} {:.1}%", 100.0 * p.iter().map(|&v| v as f64).sum::<f64>() / p.len() as f64)).collect();
     let meta = format!(
         "cells {cells_w} x {cells_h}\norigin {} {}\ncell_px {cell_px}\ndpi {dpi}\npitch_mm {pitch_mm:.5}\nsize_mm {:.2} x {:.2}\nshift {}\nfloor {}\ncoverage {}\n{}",
         origin.0,
@@ -485,7 +480,11 @@ fn cmd_region(pos: &[String], o: &Opts) -> Result<(), String> {
         let k = 1.0 + drift;
         let a = [k, 0.0, f.x * (1.0 - k), 0.0, k, f.y * (1.0 - k), 0.0, 0.0, 1.0];
         let mut r = [0.0; 9];
-        for i in 0..3 { for j in 0..3 { r[3 * i + j] = (0..3).map(|t| hf[3 * i + t] * a[3 * t + j]).sum(); } }
+        for i in 0..3 {
+            for j in 0..3 {
+                r[3 * i + j] = (0..3).map(|t| hf[3 * i + t] * a[3 * t + j]).sum();
+            }
+        }
         r
     };
     let p = RegionParams { threshold: opt(o, "threshold", RegionParams::default().threshold)?, ..Default::default() };
@@ -498,14 +497,26 @@ fn cmd_region(pos: &[String], o: &Opts) -> Result<(), String> {
     for (px, py, pix) in ov.enumerate_pixels_mut() {
         let (x, y) = (px as f64, py as f64);
         let ww = inv[6] * x + inv[7] * y + inv[8];
-        if ww <= 0.0 { continue; }
+        if ww <= 0.0 {
+            continue;
+        }
         let (ci, cj) = (((inv[0] * x + inv[1] * y + inv[2]) / ww).round() as i64, ((inv[3] * x + inv[4] * y + inv[5]) / ww).round() as i64);
         let (bx, by) = (ci.div_euclid(reg.block) - reg.bx0, cj.div_euclid(reg.block) - reg.by0);
-        if bx < 0 || by < 0 || bx as usize >= reg.cols || by as usize >= reg.rows { continue; }
+        if bx < 0 || by < 0 || bx as usize >= reg.cols || by as usize >= reg.rows {
+            continue;
+        }
         let k = by as usize * reg.cols + bx as usize;
-        let tint = if reg.contains(ci, cj) { Some([40u8, 220, 90]) } else if reg.score[k].is_finite() { Some([230, 50, 40]) } else { None };
+        let tint = if reg.contains(ci, cj) {
+            Some([40u8, 220, 90])
+        } else if reg.score[k].is_finite() {
+            Some([230, 50, 40])
+        } else {
+            None
+        };
         if let Some(c) = tint {
-            for ch in 0..3 { pix.0[ch] = ((pix.0[ch] as u16 * 3 + c[ch] as u16 * 2) / 5) as u8; }
+            for ch in 0..3 {
+                pix.0[ch] = ((pix.0[ch] as u16 * 3 + c[ch] as u16 * 2) / 5) as u8;
+            }
         }
     }
     ov.save(out).map_err(|e| e.to_string())?;
@@ -518,9 +529,11 @@ fn cmd_region(pos: &[String], o: &Opts) -> Result<(), String> {
     println!("blocks measured {measured}, passing {passing}, region {} ({ms:.1} ms), cells {}", reg.count(), reg.cells.iter().filter(|&&c| c).count());
     // Cells and their extent (chart cells), for tracing strays.
     let cwc = reg.cols as i64 * reg.block;
-    let on: Vec<(i64, i64)> = reg.cells.iter().enumerate().filter(|(_, &c)| c)
-        .map(|(k, _)| (reg.bx0 * reg.block + k as i64 % cwc, reg.by0 * reg.block + k as i64 / cwc)).collect();
-    if let (Some(x0), Some(y0), Some(x1), Some(y1)) = (on.iter().map(|c| c.0).min(), on.iter().map(|c| c.1).min(), on.iter().map(|c| c.0).max(), on.iter().map(|c| c.1).max()) {
+    let on: Vec<(i64, i64)> =
+        reg.cells.iter().enumerate().filter(|(_, &c)| c).map(|(k, _)| (reg.bx0 * reg.block + k as i64 % cwc, reg.by0 * reg.block + k as i64 / cwc)).collect();
+    if let (Some(x0), Some(y0), Some(x1), Some(y1)) =
+        (on.iter().map(|c| c.0).min(), on.iter().map(|c| c.1).min(), on.iter().map(|c| c.0).max(), on.iter().map(|c| c.1).max())
+    {
         println!("cell extent {x0},{y0}..{x1},{y1}");
     }
     if let Some(lim) = o.get("report-below") {
@@ -575,8 +588,12 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
     let src = image::open(input).map_err(|e| format!("{input}: {e}"))?.to_rgb8();
     let side = (n * cell) as u32;
     let s = (side as f64 / src.width() as f64).max(side as f64 / src.height() as f64);
-    let big = fit_picture(&src, ((src.width() as f64 * s).ceil() as u32).div_ceil(cell as u32) * cell as u32,
-        ((src.height() as f64 * s).ceil() as u32).div_ceil(cell as u32) * cell as u32, cell);
+    let big = fit_picture(
+        &src,
+        ((src.width() as f64 * s).ceil() as u32).div_ceil(cell as u32) * cell as u32,
+        ((src.height() as f64 * s).ceil() as u32).div_ceil(cell as u32) * cell as u32,
+        cell,
+    );
     let pic = image::imageops::crop_imm(&big, (big.width() - side) / 2, (big.height() - side) / 2, side, side).to_image();
     let pic_at = |x: f64, y: f64| -> [f64; 3] {
         let (x, y) = (x.clamp(0.0, side as f64 - 1.001), y.clamp(0.0, side as f64 - 1.001));
@@ -584,9 +601,7 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
         let (fx, fy) = (x - ix as f64, y - iy as f64);
         let p = |a: u32, b: u32| pic.get_pixel(a.min(side - 1), b.min(side - 1)).0;
         let (a, b, c, d) = (p(ix, iy), p(ix + 1, iy), p(ix, iy + 1), p(ix + 1, iy + 1));
-        std::array::from_fn(|k| {
-            ((1.0 - fy) * ((1.0 - fx) * a[k] as f64 + fx * b[k] as f64) + fy * ((1.0 - fx) * c[k] as f64 + fx * d[k] as f64)) / 255.0
-        })
+        std::array::from_fn(|k| ((1.0 - fy) * ((1.0 - fx) * a[k] as f64 + fx * b[k] as f64) + fy * ((1.0 - fx) * c[k] as f64 + fx * d[k] as f64)) / 255.0)
     };
     // Chart colour at continuous chart point (x, y), cells (cell centres at integers).
     let g = |dx: f64, dy: f64| (-(dx * dx + dy * dy) / (2.0 * spot * spot)).exp();
@@ -608,7 +623,11 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
     let mut rng = Rng::new(seed);
     let corner = |a: usize, b: usize| (a as f64 * pw - 0.5, b as f64 * ph - 0.5);
     let mut edge = |rng: &mut Rng, p: (f64, f64), q: (f64, f64), inner: bool| {
-        if inner { jigsaw_edge(rng, p, q) } else { vec![p, q] }
+        if inner {
+            jigsaw_edge(rng, p, q)
+        } else {
+            vec![p, q]
+        }
     };
     let mut hedge = HashMap::new(); // (a, b): top edge of row b at column a, left → right
     let mut vedge = HashMap::new(); // (a, b): left edge of column a at row b, top → bottom
@@ -632,7 +651,9 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
             let mut poly: Vec<(f64, f64)> = Vec::new();
             let mut push = |v: &[(f64, f64)], rev: bool| {
                 let mut v = v.to_vec();
-                if rev { v.reverse(); }
+                if rev {
+                    v.reverse();
+                }
                 v.pop();
                 poly.extend(v);
             };
@@ -656,7 +677,9 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
                 }
                 xs.sort_by(|u, v| u.total_cmp(v));
                 for pair in xs.chunks(2) {
-                    if pair.len() < 2 { break; }
+                    if pair.len() < 2 {
+                        break;
+                    }
                     let c0 = to_l(pair[0]).ceil().max(0.0) as usize;
                     let c1 = (to_l(pair[1]).floor() as i64).min(lsize as i64 - 1);
                     for c in c0 as i64..=c1 {
@@ -670,7 +693,9 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
     // Which piece chart point (x, y) belongs to.
     let owner = |x: f64, y: f64| -> Option<(usize, usize)> {
         let (c, r) = (((x + 0.5) * LR as f64).floor(), ((y + 0.5) * LR as f64).floor());
-        if c < 0.0 || r < 0.0 || c >= lsize as f64 || r >= lsize as f64 { return None; }
+        if c < 0.0 || r < 0.0 || c >= lsize as f64 || r >= lsize as f64 {
+            return None;
+        }
         let id = label[r as usize * lsize + c as usize];
         (id != u8::MAX).then(|| (id as usize % pc, id as usize / pc))
     };
@@ -681,7 +706,9 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
     let mut places: Vec<(f64, f64, f64)> = Vec::new();
     let order: Vec<(usize, usize)> = {
         let mut v: Vec<_> = (0..pr).flat_map(|b| (0..pc).map(move |a| (a, b))).collect();
-        for i in (1..v.len()).rev() { v.swap(i, (rng.next_u64() % (i as u64 + 1)) as usize); }
+        for i in (1..v.len()).rev() {
+            v.swap(i, (rng.next_u64() % (i as u64 + 1)) as usize);
+        }
         v
     };
     for _ in &order {
@@ -690,7 +717,9 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
             let x = reach * 0.8 + rng.f64() * (cw as f64 - 1.6 * reach);
             let y = reach * 0.8 + rng.f64() * (ch as f64 - 1.6 * reach);
             let d = places.iter().map(|p| ((p.0 - x).powi(2) + (p.1 - y).powi(2)).sqrt()).fold(f64::INFINITY, f64::min);
-            if d > best.2 { best = (x, y, d); }
+            if d > best.2 {
+                best = (x, y, d);
+            }
         }
         places.push((best.0, best.1, (rng.f64() * 360.0 - 180.0).to_radians()));
     }
@@ -707,7 +736,8 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
                 // Grain running along x: slow waves plus fine streaks.
                 let (x, y) = (x as f64, y as f64);
                 let warp = 18.0 * (x / 410.0).sin() + 9.0 * (x / 137.0 + y / 300.0).sin();
-                let g = ((y + warp) / 7.3).sin() * 0.5 + ((y + 0.6 * warp) / 2.1).sin() * 0.25
+                let g = ((y + warp) / 7.3).sin() * 0.5
+                    + ((y + 0.6 * warp) / 2.1).sin() * 0.25
                     + (((x * 12.9898 + y * 78.233).sin() * 43758.5453).fract() - 0.5) * 0.3;
                 let k = 1.0 + 0.12 * g;
                 [(168.0 * k) as u8, (118.0 * k) as u8, (72.0 * k) as u8]
@@ -743,12 +773,16 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
                         let (u, v) = to_chart(fx, fy);
                         if owner(u, v) == Some((a, b)) {
                             let c = chart_at(u, v);
-                            for q in 0..3 { acc[q] += c[q]; }
+                            for q in 0..3 {
+                                acc[q] += c[q];
+                            }
                             hits += 1;
                         }
                     }
                 }
-                if hits == 0 { continue; }
+                if hits == 0 {
+                    continue;
+                }
                 // Edge pixels blend with what is underneath (antialiased cut).
                 let wgt = hits as f64 / (SS * SS) as f64;
                 let p = img.get_pixel_mut(x, y);
@@ -761,8 +795,11 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
         let (i0, j0) = ((a as f64 * pw).round() as i64 + origin.0, (b as f64 * ph).round() as i64 + origin.1);
         listing += &format!(
             "piece {k}: chart cells x {i0}..{} y {j0}..{} (+ tabs), centre px ({px:.0}, {py:.0}), angle {:.1} deg, centre cell ({:.1}, {:.1})\n",
-            ((a + 1) as f64 * pw).round() as i64 + origin.0 - 1, ((b + 1) as f64 * ph).round() as i64 + origin.1 - 1,
-            ang.to_degrees(), ccx + origin.0 as f64, ccy + origin.1 as f64
+            ((a + 1) as f64 * pw).round() as i64 + origin.0 - 1,
+            ((b + 1) as f64 * ph).round() as i64 + origin.1 - 1,
+            ang.to_degrees(),
+            ccx + origin.0 as f64,
+            ccy + origin.1 as f64
         );
     }
     let credit = credit_for(input, o)?;
@@ -791,9 +828,16 @@ fn jigsaw_edge(rng: &mut Rng, p: (f64, f64), q: (f64, f64)) -> Vec<(f64, f64)> {
     let (nx, ny) = (-dy * side, dx * side);
     let pt = |l: f64, w: f64| (p.0 + dx * l + nx * w, p.1 + dy * l + ny * w);
     let k = [
-        pt(0.0, 0.0), pt(0.2, a), pt(0.5 + b + d, -t + c), pt(0.5 - t + b, t + c),
-        pt(0.5 - 2.0 * t + b - d, 3.0 * t + c), pt(0.5 + 2.0 * t + b - d, 3.0 * t + c), pt(0.5 + t + b, t + c),
-        pt(0.5 + b + d, -t + c), pt(0.8, e), pt(1.0, 0.0),
+        pt(0.0, 0.0),
+        pt(0.2, a),
+        pt(0.5 + b + d, -t + c),
+        pt(0.5 - t + b, t + c),
+        pt(0.5 - 2.0 * t + b - d, 3.0 * t + c),
+        pt(0.5 + 2.0 * t + b - d, 3.0 * t + c),
+        pt(0.5 + t + b, t + c),
+        pt(0.5 + b + d, -t + c),
+        pt(0.8, e),
+        pt(1.0, 0.0),
     ];
     let mut out = Vec::new();
     for seg in 0..3 {
@@ -831,10 +875,7 @@ fn cmd_simulate(pos: &[String], o: &Opts) -> Result<(), String> {
     let mut rng = Rng::new(opt(o, "seed", 1)?);
     let screen = Screen::new(ScreenParams::default());
     let shot = shoot(&codes, &screen, &tone, center, &PrintModel::default(), &cam, &mut rng);
-    image::RgbImage::from_raw(shot.width as u32, shot.height as u32, shot.rgb)
-        .ok_or("bad buffer")?
-        .save(out)
-        .map_err(|e| e.to_string())?;
+    image::RgbImage::from_raw(shot.width as u32, shot.height as u32, shot.rgb).ok_or("bad buffer")?.save(out).map_err(|e| e.to_string())?;
     println!("wrote {out}: centre at x {:.2} y {:.2}", shot.x, shot.y);
     Ok(())
 }
@@ -896,7 +937,11 @@ fn cmd_bench(o: &Opts) -> Result<(), String> {
                         wrong_strengths.push(((f.x - shot.x).hypot(f.y - shot.y), f.strength, f.confidence));
                     }
                     if accept {
-                        if right { ok += 1 } else { bad += 1 }
+                        if right {
+                            ok += 1
+                        } else {
+                            bad += 1
+                        }
                     } else {
                         rej += 1
                     }
@@ -997,7 +1042,11 @@ fn cmd_bench_tilt(o: &Opts) -> Result<(), String> {
             println!(
                 "{tilt:5} {:4} | {:6.1}% {:5.1}% {:8.1}% {:10.1}% | {med:>18} {err:>6} | {:6.1}",
                 if dir == 0.0 { "axis" } else { "diag" },
-                pc(ok), pc(bad), pc(rej), pc(nolat), times[times.len() / 2]
+                pc(ok),
+                pc(bad),
+                pc(rej),
+                pc(nolat),
+                times[times.len() / 2]
             );
         }
     }
@@ -1086,7 +1135,11 @@ fn cmd_bench_track(o: &Opts) -> Result<(), String> {
         let n = (seqs * (frames - 1)) as f64;
         let med = |v: &mut Vec<f64>| {
             v.sort_by(|a, b| a.total_cmp(b));
-            if v.is_empty() { f64::NAN } else { v[v.len() / 2] }
+            if v.is_empty() {
+                f64::NAN
+            } else {
+                v[v.len() / 2]
+            }
         };
         println!(
             "{speed:5} | {:7.1}%  {:8.1}%  {:4.1}% | {:13.1}% | {:17.1}  {:11.1}",
@@ -1166,10 +1219,13 @@ fn pdf_page(sep: &astrolabe_core::encode::Separations, dpi: u32, mono: bool, cre
     };
     // PDF literal string: keep printable ASCII, escape the delimiters.
     let lit = |t: &str| -> String {
-        t.chars().filter(|c| c.is_ascii() && !c.is_ascii_control()).flat_map(|c| match c {
-            '(' | ')' | '\\' => vec!['\\', c],
-            _ => vec![c],
-        }).collect()
+        t.chars()
+            .filter(|c| c.is_ascii() && !c.is_ascii_control())
+            .flat_map(|c| match c {
+                '(' | ')' | '\\' => vec!['\\', c],
+                _ => vec![c],
+            })
+            .collect()
     };
     if let Some(c) = credit {
         // 7 pt, 9 pt below the image (the margin is at least 18 pt).

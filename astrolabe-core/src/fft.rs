@@ -68,9 +68,7 @@ mod tests {
     #[test]
     fn single_tone() {
         let n = 64;
-        let mut b: Vec<C32> = (0..n)
-            .map(|i| C32 { re: (std::f32::consts::TAU * 5.0 * i as f32 / n as f32).cos(), im: 0.0 })
-            .collect();
+        let mut b: Vec<C32> = (0..n).map(|i| C32 { re: (std::f32::consts::TAU * 5.0 * i as f32 / n as f32).cos(), im: 0.0 }).collect();
         fft(&mut b);
         assert!((b[5].re - 32.0).abs() < 1e-3);
         assert!((b[59].re - 32.0).abs() < 1e-3);

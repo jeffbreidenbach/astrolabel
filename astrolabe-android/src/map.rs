@@ -55,7 +55,13 @@ fn table_test(region: &astrolabe_core::region::Region, frame: &Frame, m: &[f64; 
     let (mut t, mut p): (Vec<[f64; 3]>, Vec<[f64; 3]>) = (Vec::new(), Vec::new());
     for (k, (&f, &n)) in far.iter().zip(&near).enumerate() {
         let (i, j) = (ci0 + k as i64 % cw, cj0 + k as i64 / cw);
-        let into = if region.cells[k] { &mut p } else if f && !n { &mut t } else { continue };
+        let into = if region.cells[k] {
+            &mut p
+        } else if f && !n {
+            &mut t
+        } else {
+            continue;
+        };
         if let Some((x, y)) = region.to_image(m, i as f64, j as f64) {
             if x >= 0.0 && y >= 0.0 && x < frame.w as f64 - 1.0 && y < frame.h as f64 - 1.0 {
                 into.push(frame.rgb_f(x, y));
@@ -89,7 +95,11 @@ fn table_test(region: &astrolabe_core::region::Region, frame: &Frame, m: &[f64; 
 /// Weight of one view of a block from its dot correlation `s`.
 fn score_weight(s: f32) -> f64 {
     // Filled-in gaps (unmeasured) count a little; 0.3 → 0.25, ≥ 0.8 → 1.
-    if !s.is_finite() { 0.15 } else { ((s as f64 - 0.3) / 0.5 * 0.75 + 0.25).clamp(0.1, 1.0) }
+    if !s.is_finite() {
+        0.15
+    } else {
+        ((s as f64 - 0.3) / 0.5 * 0.75 + 0.25).clamp(0.1, 1.0)
+    }
 }
 
 /// Per block of the region: the weight one view gives it (None outside).
@@ -99,9 +109,7 @@ fn score_weight(s: f32) -> f64 {
 /// region neighbours' mean, instead of staying faint as a dark square.
 fn block_weights(region: &astrolabe_core::region::Region) -> Vec<Option<f64>> {
     let (cols, rows) = (region.cols as i64, region.rows as i64);
-    let own: Vec<Option<f64>> = (0..region.inside.len())
-        .map(|k| region.inside[k].then(|| score_weight(region.score[k])))
-        .collect();
+    let own: Vec<Option<f64>> = (0..region.inside.len()).map(|k| region.inside[k].then(|| score_weight(region.score[k]))).collect();
     (0..rows * cols)
         .map(|k| {
             let w = own[k as usize]?;
@@ -197,8 +205,7 @@ impl Frame<'_> {
     fn luma(&self, x: f64, y: f64) -> f64 {
         let (ix, iy) = (x.max(0.0) as usize, y.max(0.0) as usize);
         let (ax, ay) = (x - ix as f64, y - iy as f64);
-        (1.0 - ay) * ((1.0 - ax) * self.lum(ix, iy) + ax * self.lum(ix + 1, iy))
-            + ay * ((1.0 - ax) * self.lum(ix, iy + 1) + ax * self.lum(ix + 1, iy + 1))
+        (1.0 - ay) * ((1.0 - ax) * self.lum(ix, iy) + ax * self.lum(ix + 1, iy)) + ay * ((1.0 - ax) * self.lum(ix, iy + 1) + ax * self.lum(ix + 1, iy + 1))
     }
 
     fn lum(&self, x: usize, y: usize) -> f64 {
@@ -225,8 +232,8 @@ impl Frame<'_> {
     fn rgb(&self, sx: f64, sy: f64) -> u32 {
         let (ix, iy) = (sx as usize, sy as usize);
         let (ax, ay) = (sx - ix as f64, sy - iy as f64);
-        let yy = (1.0 - ay) * ((1.0 - ax) * self.lum(ix, iy) + ax * self.lum(ix + 1, iy))
-            + ay * ((1.0 - ax) * self.lum(ix, iy + 1) + ax * self.lum(ix + 1, iy + 1));
+        let yy =
+            (1.0 - ay) * ((1.0 - ax) * self.lum(ix, iy) + ax * self.lum(ix + 1, iy)) + ay * ((1.0 - ax) * self.lum(ix, iy + 1) + ax * self.lum(ix + 1, iy + 1));
         let (cx, cy) = (ix / 2, iy / 2);
         let u = self.u.get(cy * self.u_row + cx * self.u_pix).copied().unwrap_or(128) as f64 - 128.0;
         let v = self.v.get(cy * self.v_row + cx * self.v_pix).copied().unwrap_or(128) as f64 - 128.0;
@@ -235,7 +242,6 @@ impl Frame<'_> {
         0xff00_0000 | c(yy + 1.402 * v) << 16 | c(yy - 0.344136 * u - 0.714136 * v) << 8 | c(yy + 1.772 * u)
     }
 }
-
 
 impl Map {
     pub fn clear(&mut self) {
@@ -349,9 +355,7 @@ impl Map {
             let own = (cx.round() as i64).div_euclid(b) - region.bx0;
             let own_r = (cy.round() as i64).div_euclid(b) - region.by0;
             let get = |c: i64, r: i64| -> Option<f64> {
-                (c >= 0 && r >= 0 && (c as usize) < region.cols && (r as usize) < region.rows)
-                    .then(|| block_w[r as usize * region.cols + c as usize])
-                    .flatten()
+                (c >= 0 && r >= 0 && (c as usize) < region.cols && (r as usize) < region.rows).then(|| block_w[r as usize * region.cols + c as usize]).flatten()
             };
             let fallback = get(own, own_r).unwrap_or(score_weight(f32::NAN));
             let (c0, r0) = (x0 as i64, y0 as i64);

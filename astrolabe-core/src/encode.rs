@@ -230,20 +230,11 @@ mod tests {
         // Light, mixed tones: diffusion would otherwise round many cells to blank.
         let mut rng = crate::codes::Rng::new(5);
         let (cw, ch) = (64, 64);
-        let tones = (0..cw * ch)
-            .map(|_| [0, 1, 2, 3].map(|_| (rng.next_u64() % 1000) as f32 / 1000.0 * 0.12))
-            .collect();
+        let tones = (0..cw * ch).map(|_| [0, 1, 2, 3].map(|_| (rng.next_u64() % 1000) as f32 / 1000.0 * 0.12)).collect();
         let sep = encode(&ToneImage { width: cw, height: ch, tones }, (0, 0), &codes, &screen);
         for j in 0..ch {
             for i in 0..cw {
-                let best = (0..4)
-                    .map(|c| {
-                        (0..n * n)
-                            .filter(|k| sep.planes[c][(j * n + k / n) * sep.width + i * n + k % n] == 1)
-                            .count()
-                    })
-                    .max()
-                    .unwrap();
+                let best = (0..4).map(|c| (0..n * n).filter(|k| sep.planes[c][(j * n + k / n) * sep.width + i * n + k % n] == 1).count()).max().unwrap();
                 assert!(best >= need, "cell ({i},{j}) has only {best} px of its largest ink");
             }
         }

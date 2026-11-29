@@ -138,8 +138,7 @@ pub fn shoot(
 ) -> Shot {
     let n = screen.params.cell_px;
     let scale = cam.px_per_cell / n as f64; // camera px per device px
-    let tilt_margin = (1.0 + 2.0 * (cam.tilt[0].abs() + cam.tilt[1].abs()))
-        / cam.tilt_deg.to_radians().cos().max(0.2).powi(2);
+    let tilt_margin = (1.0 + 2.0 * (cam.tilt[0].abs() + cam.tilt[1].abs())) / cam.tilt_deg.to_radians().cos().max(0.2).powi(2);
     let radius_cells = ((cam.width * cam.width + cam.height * cam.height) as f64).sqrt() / 2.0 / cam.px_per_cell * tilt_margin + 4.0;
     let r = radius_cells.ceil() as i64;
     let (ci, cj) = (center.0.floor() as i64, center.1.floor() as i64);

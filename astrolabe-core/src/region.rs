@@ -47,7 +47,16 @@ pub struct RegionParams {
 
 impl Default for RegionParams {
     fn default() -> Self {
-        RegionParams { block: 4, threshold: 0.3, weak_threshold: 0.12, max_cells: 200.0, min_cells: 10, edge_threshold: 0.5, cell_threshold: 0.3, seed_search: 0.25 }
+        RegionParams {
+            block: 4,
+            threshold: 0.3,
+            weak_threshold: 0.12,
+            max_cells: 200.0,
+            min_cells: 10,
+            edge_threshold: 0.5,
+            cell_threshold: 0.3,
+            seed_search: 0.25,
+        }
     }
 }
 
@@ -187,15 +196,22 @@ pub fn invert(m: &[f64; 9]) -> Option<[f64; 9]> {
         return None;
     }
     Some([
-        ca / det, -(b * i - c * h) / det, (b * f - c * e) / det,
-        cb / det, (a * i - c * g) / det, -(a * f - c * d) / det,
-        cc / det, -(a * h - b * g) / det, (a * e - b * d) / det,
+        ca / det,
+        -(b * i - c * h) / det,
+        (b * f - c * e) / det,
+        cb / det,
+        (a * i - c * g) / det,
+        -(a * f - c * d) / det,
+        cc / det,
+        -(a * h - b * g) / det,
+        (a * e - b * d) / det,
     ])
 }
 
 /// Finds the region of a `width × height` image where the homography `h`
 /// (chart cells → image pixels) of a fix at chart (fx, fy) holds.
 /// `rgb(x, y)` samples the image's red, green and blue (0–255) at pixel (x, y).
+#[allow(clippy::too_many_arguments)] // the image, the fix and the parameters
 pub fn verified_region(
     width: usize,
     height: usize,
@@ -242,9 +258,7 @@ pub fn verified_region(
     const S: usize = 4;
     const SIGMA: f64 = 0.15;
     let offs: [f64; S] = std::array::from_fn(|k| (k as f64 + 0.5) / S as f64 - 0.5);
-    let wts: [[f64; S]; S] = std::array::from_fn(|v| std::array::from_fn(|u| {
-        (-(offs[u] * offs[u] + offs[v] * offs[v]) / (2.0 * SIGMA * SIGMA)).exp()
-    }));
+    let wts: [[f64; S]; S] = std::array::from_fn(|v| std::array::from_fn(|u| (-(offs[u] * offs[u] + offs[v] * offs[v]) / (2.0 * SIGMA * SIGMA)).exp()));
     // Also returns the cell's contrast: the spread of its samples relative to
     // their mean, channels weighted alike. Every chart cell has its dark
     // spot; flat table has only noise.
@@ -341,7 +355,17 @@ pub fn verified_region(
         best
     };
 
-    let mut region = Region { block: bs, bx0, by0, cols, rows, inside: vec![false; cols * rows], score: vec![], cells: vec![false; ncell], offset: vec![(0.0, 0.0); cols * rows] };
+    let mut region = Region {
+        block: bs,
+        bx0,
+        by0,
+        cols,
+        rows,
+        inside: vec![false; cols * rows],
+        score: vec![],
+        cells: vec![false; ncell],
+        offset: vec![(0.0, 0.0); cols * rows],
+    };
     let start = (fx.round() as i64).div_euclid(bs);
     let start_y = (fy.round() as i64).div_euclid(bs);
     let mut done = vec![false; cols * rows];
@@ -416,7 +440,7 @@ pub fn verified_region(
                         continue;
                     }
                     let kk = rr as usize * cols + cc as usize;
-                    if region.inside[kk] || !done[kk] || !(score[kk] as f64 >= p.weak_threshold) {
+                    if region.inside[kk] || !done[kk] || (score[kk] as f64) < p.weak_threshold || score[kk].is_nan() {
                         continue;
                     }
                     let n = [(-1i64, 0i64), (1, 0), (0, -1), (0, 1)]
@@ -617,15 +641,15 @@ pub fn verified_region(
     // A block painted whole must also have the dots' contrast: in a socket
     // (piece on three sides) a block of table can reach the weak threshold
     // by chance, but it stays as flat as the table beyond the cut.
-    for bk in 0..cols * rows {
-        if !interior[bk] {
+    for (bk, whole) in interior.iter_mut().enumerate() {
+        if !*whole {
             continue;
         }
         let (br, bc) = (bk / cols * b, bk % cols * b);
         let mut a: Vec<f64> = (0..b * b).map(|t| (br + t / b) * ccol + bc + t % b).filter(|&k| !mx[k].is_nan()).map(contrast).collect();
         if a.len() >= b * b / 2 {
             let mid = a.len() / 2;
-            interior[bk] = *a.select_nth_unstable_by(mid, |x, y| x.total_cmp(y)).1 >= 0.7 * typical_contrast;
+            *whole = *a.select_nth_unstable_by(mid, |x, y| x.total_cmp(y)).1 >= 0.7 * typical_contrast;
         }
     }
     let mut on = vec![false; crow * ccol];
@@ -798,9 +822,7 @@ mod tests {
         let inv = invert(&hom).unwrap();
         let table = [0.42f32, 0.30, 0.18];
         // Colour of the picture under chart point (u, v): smooth, saturated.
-        let picture = |u: f64, v: f64| {
-            [0.55 + 0.35 * (u * 0.11).sin(), 0.45 + 0.3 * (v * 0.09).cos(), 0.6 + 0.3 * ((u + v) * 0.07).sin()]
-        };
+        let picture = |u: f64, v: f64| [0.55 + 0.35 * (u * 0.11).sin(), 0.45 + 0.3 * (v * 0.09).cos(), 0.6 + 0.3 * ((u + v) * 0.07).sin()];
         // One screen-chart pixel: the picture darkened by the cell's spot.
         let chart = |u: f64, v: f64, du: i64, dv: i64| {
             let (i, j) = (u.round(), v.round());
@@ -883,7 +905,11 @@ mod tests {
                 // More than two cells off this piece: table, or the neighbour.
                 let off = !(-2.5..61.5).contains(&u) || !(-2.5..61.5).contains(&v);
                 if off && inside {
-                    if on_neighbour(u, v) { stray += 1 } else { table += 1 }
+                    if on_neighbour(u, v) {
+                        stray += 1
+                    } else {
+                        table += 1
+                    }
                 }
             }
         }

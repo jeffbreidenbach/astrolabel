@@ -30,7 +30,7 @@ impl Image {
     /// Darkness from 8-bit interleaved RGB: the sum of per-channel absorption.
     /// All inks shift the same way, so every channel's evidence adds up.
     pub fn darkness_from_rgb8(width: usize, height: usize, rgb: &[u8]) -> Self {
-        let data = rgb.chunks_exact(3).map(|p| 765.0 - (p[0] as f32 + p[1] as f32 + p[2] as f32)).collect();
+        let data = rgb.as_chunks::<3>().0.iter().map(|p| 765.0 - (p[0] as f32 + p[1] as f32 + p[2] as f32)).collect();
         Image { width, height, data }
     }
 
@@ -69,10 +69,8 @@ impl Image {
                 let (x0, y0) = (fx.floor().max(0.0), fy.floor().max(0.0));
                 let (tx, ty) = ((fx - x0).clamp(0.0, 1.0), (fy - y0).clamp(0.0, 1.0));
                 let (x0, y0) = (x0 as usize, y0 as usize);
-                let v = cb(x0, y0) * (1.0 - tx) * (1.0 - ty)
-                    + cb(x0 + 1, y0) * tx * (1.0 - ty)
-                    + cb(x0, y0 + 1) * (1.0 - tx) * ty
-                    + cb(x0 + 1, y0 + 1) * tx * ty;
+                let v =
+                    cb(x0, y0) * (1.0 - tx) * (1.0 - ty) + cb(x0 + 1, y0) * tx * (1.0 - ty) + cb(x0, y0 + 1) * (1.0 - tx) * ty + cb(x0 + 1, y0 + 1) * tx * ty;
                 let blue = yy + 1.772 * v;
                 data.push((255.0 - yy) + blue_weight * (255.0 - blue));
             }
@@ -158,7 +156,16 @@ pub struct DecodeParams {
 
 impl Default for DecodeParams {
     fn default() -> Self {
-        DecodeParams { fft_size: 256, min_cell_px: 2.5, max_cell_px: 48.0, samples: 6, min_peak_ratio: 4.5, track_cells: 16, min_confidence: 1.5, min_strength: 6.0 }
+        DecodeParams {
+            fft_size: 256,
+            min_cell_px: 2.5,
+            max_cell_px: 48.0,
+            samples: 6,
+            min_peak_ratio: 4.5,
+            track_cells: 16,
+            min_confidence: 1.5,
+            min_strength: 6.0,
+        }
     }
 }
 
@@ -232,14 +239,20 @@ pub fn pose_from_homography(h: &[f64; 9], f_px: f64, cx: f64, cy: f64) -> Option
     let tr = p + r;
     let disc = ((p - r) * (p - r) + 4.0 * q * q).sqrt();
     let (l1, l2) = ((tr + disc) / 2.0, ((tr - disc) / 2.0).max(0.0));
-    if !(l1 > 0.0) {
+    if l1.is_nan() || l1 <= 0.0 {
         return None;
     }
     let (s1, s2) = (l1.sqrt(), l2.sqrt());
     let tilt = (s2 / s1).clamp(0.0, 1.0).acos();
     // Right singular vector for s2 (page direction that is foreshortened),
     // and its image direction.
-    let v2 = if q.abs() > 1e-12 { [q, l2 - p] } else if p <= r { [1.0, 0.0] } else { [0.0, 1.0] };
+    let v2 = if q.abs() > 1e-12 {
+        [q, l2 - p]
+    } else if p <= r {
+        [1.0, 0.0]
+    } else {
+        [0.0, 1.0]
+    };
     let nv = (v2[0] * v2[0] + v2[1] * v2[1]).sqrt();
     let v2 = [v2[0] / nv, v2[1] / nv];
     let u2 = [a * v2[0] + b * v2[1], c * v2[0] + d * v2[1]];
@@ -267,6 +280,9 @@ pub enum DecodeError {
     TooFewCells { cols: usize, rows: usize, need: usize },
     LowConfidence(Fix),
 }
+
+/// A candidate pair of basis vectors, and the phase shifts to try with it.
+type Candidate<'a> = ([f64; 2], [f64; 2], &'a [(f64, f64)]);
 
 /// Projective map between lattice coordinates q = (m, n) and pixels p
 /// (cell centres at integer q). Starts affine, refined to a homography so it
@@ -319,10 +335,10 @@ impl Lattice {
         let w = h[6] * x + h[7] * y + h[8];
         [(h[0] * x + h[1] * y + h[2]) / w, (h[3] * x + h[4] * y + h[5]) / w]
     }
-    fn to_px(&self, m: f64, n: f64) -> [f64; 2] {
+    fn to_px(self, m: f64, n: f64) -> [f64; 2] {
         Self::apply(&self.h, m, n)
     }
-    fn to_lattice(&self, p: [f64; 2]) -> [f64; 2] {
+    fn to_lattice(self, p: [f64; 2]) -> [f64; 2] {
         Self::apply(&self.inv, p[0], p[1])
     }
     /// Local lattice axes (pixels per cell step) at lattice point (m, n).
@@ -394,11 +410,7 @@ fn fit_lattice(pts: &[(f64, f64, f64, f64)], projective: bool) -> Option<Lattice
         }
     }
     let x = solve(ata, atb)?;
-    let hn = if projective {
-        [x[0], x[1], x[2], x[3], x[4], x[5], x[6], x[7], 1.0]
-    } else {
-        [x[0], x[1], x[2], x[3], x[4], x[5], 0.0, 0.0, 1.0]
-    };
+    let hn = if projective { [x[0], x[1], x[2], x[3], x[4], x[5], x[6], x[7], 1.0] } else { [x[0], x[1], x[2], x[3], x[4], x[5], 0.0, 0.0, 1.0] };
     Lattice::from_h(mul3(&tp_inv, &mul3(&hn, &tq)))
 }
 
@@ -464,16 +476,18 @@ fn find_lattice(img: &Image, p: &DecodeParams) -> Option<Lattice> {
             }
         }
     }
-    let Some(&(top, tx, ty)) = peaks.iter().max_by(|a, b| a.0.total_cmp(&b.0)) else {
-        return None;
-    };
+    let &(top, tx, ty) = peaks.iter().max_by(|a, b| a.0.total_cmp(&b.0))?;
     // Significance: a dot lattice towers over the spectrum's typical level;
     // in noise or plain picture content the strongest peak is just the
     // largest of many similar ones.
     let typical = {
         let mut v: Vec<f32> = peaks.iter().map(|p| p.0).collect();
         let k = v.len() / 2;
-        if v.is_empty() { 0.0 } else { *v.select_nth_unstable_by(k, |a, b| a.total_cmp(b)).1 }
+        if v.is_empty() {
+            0.0
+        } else {
+            *v.select_nth_unstable_by(k, |a, b| a.total_cmp(b)).1
+        }
     };
     if std::env::var("ASTROLABE_DEBUG").is_ok() {
         eprintln!("lattice peak / median local max = {:.1}", top / typical.max(1e-12));
@@ -509,7 +523,11 @@ fn find_lattice(img: &Image, p: &DecodeParams) -> Option<Lattice> {
         let l = |dx: isize, dy: isize| (at(kx + dx, ky + dy) as f64).max(1e-9).ln();
         let off = |m: f64, c: f64, pl: f64| {
             let den = m - 2.0 * c + pl;
-            if den.abs() < 1e-12 { 0.0 } else { (0.5 * (m - pl) / den).clamp(-0.5, 0.5) }
+            if den.abs() < 1e-12 {
+                0.0
+            } else {
+                (0.5 * (m - pl) / den).clamp(-0.5, 0.5)
+            }
         };
         [(kx as f64 + off(l(-1, 0), l(0, 0), l(1, 0))) / s as f64, (ky as f64 + off(l(0, -1), l(0, 0), l(0, 1))) / s as f64]
     };
@@ -548,7 +566,7 @@ fn find_lattice(img: &Image, p: &DecodeParams) -> Option<Lattice> {
     // half-cell shift), so it is rejected.
     for _ in 0..3 {
         let mut adopted = false;
-        let cands: [([f64; 2], [f64; 2], &[(f64, f64)]); 2] = [
+        let cands: [Candidate; 2] = [
             ([0.5 * (g1[0] + g2[0]), 0.5 * (g1[1] + g2[1])], [0.5 * (g1[0] - g2[0]), 0.5 * (g1[1] - g2[1])], &[(0.5, 0.5)]),
             ([0.5 * g1[0], 0.5 * g1[1]], [0.5 * g2[0], 0.5 * g2[1]], &[(0.5, 0.0), (0.0, 0.5)]),
         ];
@@ -658,7 +676,11 @@ fn fold_self_similarity(img: &Image, crop: (usize, usize, usize), a1: [f64; 2], 
             den += a * a;
         }
     }
-    if den <= 0.0 { 0.0 } else { num / den }
+    if den <= 0.0 {
+        0.0
+    } else {
+        num / den
+    }
 }
 
 struct CellGrid {
@@ -792,7 +814,7 @@ fn correct_phase(img: &Image, lat: &Lattice, radius: f64) -> Lattice {
     }
     let du = -su.atan2(cu) / tau;
     let dv = -sv.atan2(cv) / tau;
-    Lattice::from_h(mat3_mul(&lat.h, &[1.0, 0.0, du, 0.0, 1.0, dv, 0.0, 0.0, 1.0])).unwrap_or(lat.clone())
+    Lattice::from_h(mat3_mul(&lat.h, &[1.0, 0.0, du, 0.0, 1.0, dv, 0.0, 0.0, 1.0])).unwrap_or(*lat)
 }
 
 /// Measure every cell in the image, or with `half` only those within `half`
@@ -1058,16 +1080,7 @@ pub fn decode_tracked(img: &Image, codes: &CodeSet, p: &DecodeParams, prior: &[f
     if dbg {
         eprintln!("timing: tracked total {:?}", t0.elapsed());
     }
-    let fix = Fix {
-        x: ci + ox,
-        y: cj + oy,
-        angle,
-        cell_px,
-        confidence,
-        strength,
-        cells: used.len(),
-        h: chart_homography(&lat, rot, ox, oy),
-    };
+    let fix = Fix { x: ci + ox, y: cj + oy, angle, cell_px, confidence, strength, cells: used.len(), h: chart_homography(&lat, rot, ox, oy) };
     if fix.confidence < p.min_confidence || fix.strength < p.min_strength {
         return Err(DecodeError::LowConfidence(fix));
     }
@@ -1397,8 +1410,7 @@ pub fn decode(img: &Image, codes: &CodeSet, p: &DecodeParams) -> Result<Fix, Dec
         let mut screen = vec![0.0f64; mside * mside];
         pair_agreement(&hm, cols, rows, &codes.mh, mside, &mut screen);
         pair_agreement(&vm, cols, rows, &codes.mv, mside, &mut screen);
-        let mut screened: Vec<(f64, usize, usize)> =
-            (0..mside * mside).map(|k| (screen[k], k % mside, k / mside)).collect();
+        let mut screened: Vec<(f64, usize, usize)> = (0..mside * mside).map(|k| (screen[k], k % mside, k / mside)).collect();
         screened.sort_by(|x, y| y.0.total_cmp(&x.0));
         t_screen += ts.elapsed();
         stage1.push(Screened { rot, hm, vm, cols, rows, imin, jmin, screened });
@@ -1515,7 +1527,7 @@ mod tests {
         let codes = CodeSet::builtin();
         let screen = Screen::new(ScreenParams::default());
         let mut rng = Rng::new(seed);
-        let cam = CameraModel { angle: rng.f64() * 6.28, ..Default::default() };
+        let cam = CameraModel { angle: rng.f64() * std::f64::consts::TAU, ..Default::default() };
         let c = (rng.f64() * 100_000.0, rng.f64() * 100_000.0);
         shoot(&codes, &screen, &synthetic_tone(seed), c, &PrintModel::default(), &cam, &mut rng)
     }
@@ -1537,7 +1549,7 @@ mod tests {
         let screen = Screen::new(ScreenParams::default());
         for seed in 1..4 {
             let mut rng = Rng::new(seed);
-            let cam = CameraModel { width: 512, height: 512, px_per_cell: 14.0, blur_px: 2.0, angle: rng.f64() * 6.28, ..Default::default() };
+            let cam = CameraModel { width: 512, height: 512, px_per_cell: 14.0, blur_px: 2.0, angle: rng.f64() * std::f64::consts::TAU, ..Default::default() };
             let c = (rng.f64() * 100_000.0, rng.f64() * 100_000.0);
             let s = shoot(&codes, &screen, &synthetic_tone(seed), c, &PrintModel::default(), &cam, &mut rng);
             let img = Image::darkness_from_rgb8(s.width, s.height, &s.rgb).downsample(176, 176);
@@ -1553,7 +1565,7 @@ mod tests {
         let screen = Screen::new(ScreenParams::default());
         for seed in 1..5 {
             let mut rng = Rng::new(seed);
-            let cam = CameraModel { width: 160, height: 160, px_per_cell: 5.0, angle: rng.f64() * 6.28, ..Default::default() };
+            let cam = CameraModel { width: 160, height: 160, px_per_cell: 5.0, angle: rng.f64() * std::f64::consts::TAU, ..Default::default() };
             let c = (rng.f64() * 100_000.0, rng.f64() * 100_000.0);
             let s = shoot(&codes, &screen, &synthetic_tone(seed), c, &PrintModel::default(), &cam, &mut rng);
             let f = decode(&Image::darkness_from_rgb8(s.width, s.height, &s.rgb), &codes, &DecodeParams::default())
@@ -1579,7 +1591,7 @@ mod tests {
         let mut follow = 0;
         for seed in 1..9 {
             let mut rng = Rng::new(seed);
-            let angle = rng.f64() * 6.28;
+            let angle = rng.f64() * std::f64::consts::TAU;
             let c = (rng.f64() * 100_000.0, rng.f64() * 100_000.0);
             let tone = synthetic_tone(seed);
             let cam_a = CameraModel { width: 176, height: 176, angle, ..Default::default() };
