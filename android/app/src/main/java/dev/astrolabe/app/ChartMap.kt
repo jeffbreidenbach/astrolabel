@@ -206,10 +206,6 @@ class ChartView(ctx: Context) : View(ctx) {
     private class Glow(val bx: Int, val by: Int, val at: Long)
     private val glows = ArrayDeque<Glow>()
     private val glowMs = 600L
-    private val emptyText = Paint().apply {
-        color = Color.argb(150, 200, 210, 235); textSize = 16f * density; isAntiAlias = true
-        textAlign = Paint.Align.CENTER
-    }
 
     private var fix: Fix? = null
     private var locked = false
@@ -250,10 +246,7 @@ class ChartView(ctx: Context) : View(ctx) {
         val midX = (left + right) / 2f
         val midY = (top + bottom) / 2f
         val b = doubleArrayOf(info[1], info[2], info[3], info[4])
-        if (b[0].isNaN()) {
-            canvas.drawText("Point the camera at any piece of a chart", midX, midY, emptyText)
-            return
-        }
+        if (b[0].isNaN()) return
 
         // Fit the painted extent (at least 60 cells, plus a margin) into the free area.
         val margin = 6.0

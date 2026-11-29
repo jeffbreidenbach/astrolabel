@@ -151,6 +151,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Telemetry.version = versionLine
         previewView = PreviewView(this).apply { scaleType = PreviewView.ScaleType.FILL_CENTER }
         reticle = Reticle(this)
         hud = Hud(this).apply {
@@ -265,16 +266,19 @@ class MainActivity : ComponentActivity() {
     }
 
     private var hudBottomWatch: (() -> Unit)? = null
-    private var undoUntil = 0L
-    private val endUndo = Runnable { clearButton.text = "Clear"; undoUntil = 0L }
+    private var undoPending = false
 
-    /** Clears the chart, offering Undo for 5 s; a tap during that restores it. */
+    /** Undo is offered until the chart is left (nothing changes it meanwhile). */
+    private fun endUndo() {
+        undoPending = false
+        clearButton.text = "Clear"
+    }
+
+    /** Clears the chart; the button then offers Undo until Sight is chosen. */
     private fun onClearTapped() {
-        val now = SystemClock.elapsedRealtime()
-        clearButton.removeCallbacks(endUndo)
-        if (now < undoUntil) {
+        if (undoPending) {
             paintExecutor.execute { ChartPainter.undoClear(); runOnUiThread(::redrawChart) }
-            endUndo.run()
+            endUndo()
         } else {
             // The chart view redraws on camera frames, and the camera is off in
             // Chart: redraw once the clear has happened.
@@ -283,8 +287,7 @@ class MainActivity : ComponentActivity() {
             lockedOnce = false
             if (exposureFrozen) { exposureFrozen = false; applyCaptureOptions() }
             clearButton.text = "Undo"
-            undoUntil = now + 5000
-            clearButton.postDelayed(endUndo, 5000)
+            undoPending = true
         }
     }
     private var strayDumps = 0
@@ -343,6 +346,7 @@ class MainActivity : ComponentActivity() {
         chartThumb.visibility = if (map) View.GONE else View.VISIBLE
         sightButton.visibility = if (map) View.VISIBLE else View.GONE
         clearButton.visibility = if (map) View.VISIBLE else View.GONE
+        if (!map) endUndo()
         backToSight.isEnabled = map
         // The readout is about what the camera sees: Sight only.
         hud.visibility = if (map) View.GONE else View.VISIBLE
@@ -935,9 +939,21 @@ class MainActivity : ComponentActivity() {
 object Telemetry {
     private var out: java.io.Writer? = null
 
+    var version = ""
+
+    /** Kept across launches; rotated to telemetry.old.log past this size. */
+    private const val MAX_BYTES = 40L shl 20
+
     @Synchronized fun line(dir: java.io.File, text: String) {
         android.util.Log.d("AstrolabeFrame", text)
-        val w = out ?: java.io.File(dir, "telemetry.log").bufferedWriter().also { out = it }
+        val w = out ?: run {
+            val f = java.io.File(dir, "telemetry.log")
+            if (f.length() > MAX_BYTES) f.renameTo(java.io.File(dir, "telemetry.old.log"))
+            java.io.FileWriter(f, true).buffered().also {
+                it.write("${java.time.LocalDateTime.now()} launch $version\n")
+                out = it
+            }
+        }
         w.write(java.time.LocalTime.now().toString())
         w.write(" ")
         w.write(text)
