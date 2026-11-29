@@ -176,9 +176,11 @@ class MainActivity : ComponentActivity() {
         // the chart; the chart has a plain way back (button or Back).
         chartThumb = ChartThumb(this).apply { setOnClickListener { setMapMode(true) } }
         sightButton = SightTile(this).apply { setOnClickListener { setMapMode(false) } }
-        // Clear is the one destructive control: it sits apart from Sight, in
-        // the opposite corner, looks different (outlined, red, no fill), and
-        // turns into Undo for a few seconds afterwards.
+        // Clear is the one destructive control. It lives in the chart, where
+        // what it erases is in view (Sight is for aiming, and aiming at a
+        // different chart starts a new one anyway), in the corner opposite
+        // the way back, looks different (outlined, red, no fill), and turns
+        // into Undo for a few seconds afterwards.
         clearButton = pill("Clear") { onClearTapped() }.apply {
             setTextColor(CLEAR_RED)
             background = android.graphics.drawable.GradientDrawable().apply {
@@ -271,10 +273,12 @@ class MainActivity : ComponentActivity() {
         val now = SystemClock.elapsedRealtime()
         clearButton.removeCallbacks(endUndo)
         if (now < undoUntil) {
-            paintExecutor.execute { ChartPainter.undoClear() }
+            paintExecutor.execute { ChartPainter.undoClear(); runOnUiThread(::redrawChart) }
             endUndo.run()
         } else {
-            paintExecutor.execute { ChartPainter.clear() }
+            // The chart view redraws on camera frames, and the camera is off in
+            // Chart: redraw once the clear has happened.
+            paintExecutor.execute { ChartPainter.clear(); runOnUiThread(::redrawChart) }
             // A fresh chart may be under other light: let exposure settle again.
             lockedOnce = false
             if (exposureFrozen) { exposureFrozen = false; applyCaptureOptions() }
@@ -283,6 +287,11 @@ class MainActivity : ComponentActivity() {
             clearButton.postDelayed(endUndo, 5000)
         }
     }
+    private fun redrawChart() {
+        chartView.invalidate()
+        chartThumb.invalidate()
+    }
+
     private lateinit var buttons: android.widget.LinearLayout
 
     private val CLEAR_RED = Color.rgb(255, 110, 100)
@@ -310,6 +319,7 @@ class MainActivity : ComponentActivity() {
         chartView.visibility = if (map) View.VISIBLE else View.GONE
         chartThumb.visibility = if (map) View.GONE else View.VISIBLE
         sightButton.visibility = if (map) View.VISIBLE else View.GONE
+        clearButton.visibility = if (map) View.VISIBLE else View.GONE
         backToSight.isEnabled = map
         // The readout is about what the camera sees: Sight only.
         hud.visibility = if (map) View.GONE else View.VISIBLE
