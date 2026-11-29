@@ -602,6 +602,20 @@ pub fn verified_region(
     let mut amps: Vec<f64> = (0..crow * ccol).filter(|&k| region.inside[block_of(k / ccol, k % ccol)] && !mx[k].is_nan()).map(amp).collect();
     let mid = amps.len() / 2;
     let typical = *amps.select_nth_unstable_by(mid, |a, b| a.total_cmp(b)).1;
+    // A block painted whole must also have the dots' contrast: in a socket
+    // (piece on three sides) a block of table can reach the weak threshold
+    // by chance, but it stays as flat as the table beyond the cut.
+    for bk in 0..cols * rows {
+        if !interior[bk] {
+            continue;
+        }
+        let (br, bc) = (bk / cols * b, bk % cols * b);
+        let mut a: Vec<f64> = (0..b * b).map(|t| (br + t / b) * ccol + bc + t % b).filter(|&k| !mx[k].is_nan()).map(amp).collect();
+        if a.len() >= b * b / 2 {
+            let mid = a.len() / 2;
+            interior[bk] = *a.select_nth_unstable_by(mid, |x, y| x.total_cmp(y)).1 >= 0.7 * typical;
+        }
+    }
     let mut on = vec![false; crow * ccol];
     for r in 0..crow {
         for c in 0..ccol {
@@ -619,7 +633,14 @@ pub fn verified_region(
             // Felt or table next to the piece has little contrast: it would
             // borrow agreement from the chart cells beside it.
             let a = ks.iter().map(|&k| amp(k)).sum::<f64>() / ks.len().max(1) as f64;
-            let own = !mx[r * ccol + c].is_nan() && amp(r * ccol + c) >= 0.3 * typical;
+            // The cell's own dot must have contrast and lean the code's way:
+            // table beside a cut agrees only by chance, half the time, so
+            // borrowed agreement cannot carry it (the smoothing below fills
+            // the odd chart cell this drops).
+            let kc = r * ccol + c;
+            let own = !mx[kc].is_nan()
+                && amp(kc) >= 0.3 * typical
+                && (mx[kc] - ma) * sg[kc].0 + (my[kc] - mb) * sg[kc].1 > 0.0;
             on[r * ccol + c] = m >= 5 && s >= p.cell_threshold && a >= 0.5 * typical && own;
         }
     }
@@ -680,6 +701,39 @@ pub fn verified_region(
             if !keep[kk] && !out[kk] {
                 out[kk] = true;
                 stack.push(kk);
+            }
+        }
+    }
+    // Enclosed gaps join only if they look like chart: a gap inside a piece
+    // (a star, glare) still has dot contrast, while a socket whose neck
+    // closed holds table, as flat as the table beyond the cut.
+    let mut seen = vec![false; crow * ccol];
+    for k0 in 0..crow * ccol {
+        if out[k0] || keep[k0] || seen[k0] {
+            continue;
+        }
+        let mut comp = vec![k0];
+        seen[k0] = true;
+        let mut i = 0;
+        while i < comp.len() {
+            for kk in step(comp[i]) {
+                if !out[kk] && !keep[kk] && !seen[kk] {
+                    seen[kk] = true;
+                    comp.push(kk);
+                }
+            }
+            i += 1;
+        }
+        let mut a: Vec<f64> = comp.iter().filter(|&&k| !mx[k].is_nan()).map(|&k| amp(k)).collect();
+        let flat = if a.is_empty() {
+            true
+        } else {
+            let mid = a.len() / 2;
+            *a.select_nth_unstable_by(mid, |x, y| x.total_cmp(y)).1 < 0.7 * typical
+        };
+        if flat {
+            for k in comp {
+                out[k] = true;
             }
         }
     }
