@@ -417,22 +417,29 @@ fn fit_lattice(pts: &[(f64, f64, f64, f64)], projective: bool) -> Option<Lattice
 /// Finds the cell lattice from the spectrum. Returns reciprocal vectors
 /// (cycles/pixel) and the lattice.
 fn find_lattice(img: &Image, p: &DecodeParams) -> Option<Lattice> {
-    let mut s = p.fft_size;
-    while s > img.width.min(img.height) {
-        s /= 2;
-    }
-    if s < 32 {
+    // The middle n × n of the frame, windowed and zero-padded to the FFT size
+    // s (a power of two): padding keeps the frequency scale and lets a small
+    // frame use all of its cells, not just the largest power of two inside it.
+    // When the largest power of two inside already covers 70 % of the side,
+    // use it unpadded (cheaper; the phone's 176 px search crops use 128).
+    let mut n = img.width.min(img.height).min(p.fft_size);
+    if n < 32 {
         return None;
     }
-    let (x0, y0) = ((img.width - s) / 2, (img.height - s) / 2);
-    let mean: f64 = (0..s * s).map(|k| img.get(x0 + k % s, y0 + k / s) as f64).sum::<f64>() / (s * s) as f64;
-    let hann: Vec<f32> = (0..s).map(|i| (0.5 - 0.5 * (std::f64::consts::TAU * i as f64 / s as f64).cos()) as f32).collect();
-    let mut buf: Vec<C32> = (0..s * s)
-        .map(|k| {
-            let (x, y) = (k % s, k / s);
-            C32 { re: (img.get(x0 + x, y0 + y) - mean as f32) * hann[x] * hann[y], im: 0.0 }
-        })
-        .collect();
+    let below = 1usize << (usize::BITS - 1 - n.leading_zeros());
+    if below * 10 >= n * 7 {
+        n = below;
+    }
+    let s = n.next_power_of_two().min(p.fft_size);
+    let (x0, y0) = ((img.width - n) / 2, (img.height - n) / 2);
+    let mean: f64 = (0..n * n).map(|k| img.get(x0 + k % n, y0 + k / n) as f64).sum::<f64>() / (n * n) as f64;
+    let hann: Vec<f32> = (0..n).map(|i| (0.5 - 0.5 * (std::f64::consts::TAU * (i as f64 + 0.5) / n as f64).cos()) as f32).collect();
+    let mut buf = vec![C32 { re: 0.0, im: 0.0 }; s * s];
+    for y in 0..n {
+        for x in 0..n {
+            buf[y * s + x].re = (img.get(x0 + x, y0 + y) - mean as f32) * hann[x] * hann[y];
+        }
+    }
     fft2(&mut buf, s);
     // Weight by radial frequency: picture content falls off roughly as 1/f,
     // the dot lattice does not, so this whitens the image away from the peaks.
@@ -557,7 +564,7 @@ fn find_lattice(img: &Image, p: &DecodeParams) -> Option<Lattice> {
         Some(&(_, kx, ky)) => refine(kx, ky),
         None => snap([-g1[1], g1[0]], 0.15)?,
     };
-    let crop = (x0, y0, s);
+    let crop = (x0, y0, n);
 
     // The strongest peak may be a harmonic of a coarser lattice — or the
     // coarser "lattice" may be a mirage made by the data-carrying shifts.
@@ -612,11 +619,11 @@ fn find_lattice(img: &Image, p: &DecodeParams) -> Option<Lattice> {
     let g1 = [a2[1] / det, -a2[0] / det];
     let g2 = [-a1[1] / det, a1[0] / det];
     // Phase at each fundamental, referenced to the crop center.
-    let c = [x0 as f64 + sf / 2.0, y0 as f64 + sf / 2.0];
+    let c = [x0 as f64 + n as f64 / 2.0, y0 as f64 + n as f64 / 2.0];
     let phase = |g: [f64; 2]| {
         let (mut re, mut im) = (0.0f64, 0.0f64);
-        for y in 0..s {
-            for x in 0..s {
+        for y in 0..n {
+            for x in 0..n {
                 let w = (hann[x] * hann[y]) as f64;
                 let v = (img.get(x0 + x, y0 + y) as f64 - mean) * w;
                 let t = -std::f64::consts::TAU * (g[0] * (x as f64 + x0 as f64 - c[0]) + g[1] * (y as f64 + y0 as f64 - c[1]));

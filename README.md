@@ -82,11 +82,11 @@ pixels per cell (150 lpi at 1200 dpi, pitch 0.169 mm).
 
 ## 2. The position code
 
-Four cyclic binary sequences plus two 8×8 masks:
+Four cyclic binary sequences plus two 32×32 masks:
 
 ```
-h(i, j) = hx[i] XOR hy[j] XOR mh[i mod 8][j mod 8]     (x-shift of the dot in column i, row j)
-v(i, j) = vx[i] XOR vy[j] XOR mv[i mod 8][j mod 8]     (y-shift)
+h(i, j) = hx[i] XOR hy[j] XOR mh[i mod 32][j mod 32]   (x-shift of the dot in column i, row j)
+v(i, j) = vx[i] XOR vy[j] XOR mv[i mod 32][j mod 32]   (y-shift)
 ```
 
 * `len(hx) = 331` and `len(vx) = 330` are coprime, so the column index is
@@ -99,14 +99,15 @@ v(i, j) = vx[i] XOR vy[j] XOR mv[i mod 8][j mod 8]     (y-shift)
   bit is repeated, with known signs, in every visible row.
 * Without the masks, that same structure makes neighboring dots pair up the
   same way along whole rows and columns, which prints as a visible plaid. The
-  8×8 pseudo-random masks break it up, so the print shows only fine random
+  32×32 pseudo-random masks break it up, so the print shows only fine random
   jitter. Each mask is chosen so that no shifted copy of it differs from it
   by a separable pattern.
-* The decoder finds the mask phase by trying all 64. Only the right phase
-  restores the column × row structure, which shows up as a dominant singular
-  value. A wrong rotation leaves no phase that does, so the same test also
-  picks the rotation. The decoded address, mod 8, must then match the phase
-  found, which rejects 63 of 64 accidental alignments.
+* The decoder screens all 1,024 mask phases at once: at the right phase,
+  the products of neighboring cells are constant along each row pair and
+  column pair (the column or row bit cancels). A wrong rotation leaves no
+  phase that does, so the same screen also ranks the rotations. The decoded
+  address, mod 32, must then match the phase found, which rejects 1,023 of
+  1,024 accidental alignments.
 
 Once the mask is removed, the decoder searches over every (x, y) offset with
 a bilinear correlation. For each of the 331 × 331 offsets it computes
@@ -147,7 +148,7 @@ it has a unique address. Larger spaces cost a slightly bigger window
 1. **Darkness image**: for RGB input, the sum of the three channels'
    absorption. On Android it's Y plus the blue channel recovered from Cb, so
    the yellow floor dots are visible.
-2. **Lattice from the spectrum**: Hann-windowed FFT, weighted by frequency to
+2. **Lattice from the spectrum**: Hann-windowed FFT (zero-padded to a power of two, so a small frame uses all its cells), weighted by frequency to
    whiten the picture content, then the strongest peak and its 90° partner.
    The dot shifts put real energy at half-lattice frequencies, which can look
    like a coarser lattice. Candidates are therefore checked by folding the
@@ -161,14 +162,14 @@ it has a unique address. Larger spaces cost a slightly bigger window
    leaks darkness from neighbors in proportion to their tone difference. Bits
    are independent of tone, so the leak coefficient is regressed out using the
    frame itself.
-5. **Rotation and mask phase**: 4 rotations × 64 phases, scored by the
-   rank-1 energy fraction (power iteration).
+5. **Rotation and mask phase**: 4 rotations × 1,024 phases, screened by
+   neighbor-pair agreement.
 6. **Alignment**: maximum-likelihood search for the best rotation (and a close
    runner-up), then the CRT, then the position of the frame center.
 7. **Acceptance**: all of these must hold:
    * per channel, the margin over the runner-up is at least 1.5σ;
    * per channel, the best score is at least 6σ;
-   * the decoded address mod 8 equals the mask phase.
+   * the decoded address mod 32 equals the mask phase.
 
 ## 4. Simulated performance
 
