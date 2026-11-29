@@ -45,5 +45,18 @@ gs -q -dSAFER -dNOPAUSE -dBATCH -sDEVICE=pwgraster -r600 \
     -dDEVICEWIDTHPOINTS="$w" -dDEVICEHEIGHTPOINTS="$h" -dFIXEDMEDIA \
     -sOutputFile="$tmp/page.pwg" \
     -c "<</PageOffset [-$m -$m]>> setpagedevice" -f "$pdf" 2>&1 | grep -v '^INFO' || true
-ipptool -tv -f "$tmp/page.pwg" -d filetype=image/pwg-raster "$uri" print-job.test |
-    grep -E 'status-code|job-id|\[(PASS|FAIL)\]'
+# A printer still busy with the last job refuses new ones for a while:
+# try again every 15 s, up to 5 minutes.
+for try in $(seq 20); do
+    out=$(ipptool -tv -f "$tmp/page.pwg" -d filetype=image/pwg-raster "$uri" print-job.test 2>&1 || true)
+    if printf '%s\n' "$out" | grep -q 'server-error-busy'; then
+        echo "printer busy; trying again in 15 s"
+        sleep 15
+        continue
+    fi
+    printf '%s\n' "$out" | grep -E 'status-code|job-id|\[(PASS|FAIL)\]'
+    printf '%s\n' "$out" | grep -q 'job-id' && exit 0
+    exit 1
+done
+echo "printer still busy after 5 minutes" >&2
+exit 1
