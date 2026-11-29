@@ -14,17 +14,23 @@ const USAGE: &str = "\
 astrolabe — self-locating halftone charts
 
 USAGE
-  astrolabe encode <input-image> <out-prefix> [options]
-      --width-mm <mm>       printed width (default: one input pixel per cell)
+  astrolabe encode [<input-image>] <out-prefix> [options]
+      --width-mm <mm>       printed width (default: one input pixel per cell;
+                            without a picture, 180)
+      --height-mm <mm>      without a picture: printed height (default 240)
+      --gray <f>            without a picture: black toner coverage (default 0.70,
+                            the most robust to decode; looks a uniform dark gray)
       --dpi <n>             device resolution (default 1200)
       --cell <px>           cell size in device pixels (default 8 → 150 lpi at 1200 dpi)
       --shift <f>           dot displacement, fraction of a cell (default 0.18)
       --floor <f>           minimum minority coverage (default 0.08)
       --origin <x>,<y>      global address of the top-left cell (default 0,0)
-      --mono                black toner only (floor uses black instead of yellow)
+      --mono                black toner only (floor uses black instead of yellow);
+                            always on without a picture
       --no-diffusion        disable cell-level error diffusion
       --codes <file>        code set (default: built-in)
       --credit <text>       picture credit (default: <input stem>.credit.txt, if present)
+    without <input-image>, makes a flat gray chart: no picture, just the code.
     writes <out-prefix>.tif (1-bit-valued CMYK, tagged with the dpi),
            <out-prefix>.pdf (the same pixels as a 1-bit image on a Letter page, or
            larger if needed; with --mono a 1-bit image mask, which printers
@@ -44,6 +50,8 @@ USAGE
                along a chart axis and a diagonal, with a failure breakdown
       --track  instead, simulate frame sequences moving at 0-12 cells/frame and
                compare tracked decoding (with full-decode fallback) to full decoding
+      --gray   instead, sweep the coverage and dot shift of a flat black chart
+               (no picture) under hard camera conditions
 
   astrolabe region <photo> <overlay.png> [--crop <px>] [--threshold <f>]
   astrolabe puzzle <picture> <out.png> [--canvas <w>x<h>] [--pieces <c>x<r>] [--chart-cells <n>]
@@ -310,11 +318,16 @@ fn fit_picture(src: &image::RgbImage, cw: u32, ch: u32, cell: usize) -> image::R
 }
 
 fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
-    let [input, prefix] = pos else { return Err(USAGE.into()) };
+    // Without a picture: a flat gray chart in black toner (see GRAY_DEFAULT).
+    let (input, prefix) = match pos {
+        [input, prefix] => (Some(input.as_str()), prefix),
+        [prefix] => (None, prefix),
+        _ => return Err(USAGE.into()),
+    };
     let codes = load_codes(o)?;
     let dpi: u32 = opt(o, "dpi", 1200)?;
     let cell_px: usize = opt(o, "cell", 8)?;
-    let mono = o.contains_key("mono");
+    let mono = o.contains_key("mono") || input.is_none();
     let params = ScreenParams {
         cell_px,
         shift: opt(o, "shift", 0.18)?,
@@ -329,36 +342,24 @@ fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
             (a.trim().parse().map_err(|_| "bad origin")?, b.trim().parse().map_err(|_| "bad origin")?)
         }
     };
-    let src = image::open(input).map_err(|e| format!("{input}: {e}"))?.to_rgb8();
     let pitch_mm = cell_px as f64 / dpi as f64 * 25.4;
-    let cells_w = match o.get("width-mm") {
-        Some(_) => (opt::<f64>(o, "width-mm", 0.0)? / pitch_mm).round() as usize,
-        None => src.width() as usize,
+    let (cells_w, cells_h, tones) = match input {
+        Some(input) => {
+            let src = image::open(input).map_err(|e| format!("{input}: {e}"))?.to_rgb8();
+            picture_tones(&src, o, pitch_mm, mono)?
+        }
+        None => {
+            let gray: f32 = opt(o, "gray", GRAY_DEFAULT)?;
+            if !(0.0..=1.0).contains(&gray) {
+                return Err("--gray wants a coverage from 0 to 1".into());
+            }
+            let w = (opt::<f64>(o, "width-mm", 180.0)? / pitch_mm).round() as usize;
+            let h = (opt::<f64>(o, "height-mm", 240.0)? / pitch_mm).round() as usize;
+            (w, h, vec![[0.0, 0.0, 0.0, gray]; w * h])
+        }
     };
-    let cells_h = ((cells_w as f64) * src.height() as f64 / src.width() as f64).round() as usize;
     if cells_w == 0 || cells_h == 0 {
         return Err("output would be empty".into());
-    }
-    // Box-filter the picture down (or up) to one tone per cell.
-    let (sw, sh) = (src.width() as f64, src.height() as f64);
-    let mut tones = Vec::with_capacity(cells_w * cells_h);
-    for j in 0..cells_h {
-        for i in 0..cells_w {
-            let (x0, x1) = (i as f64 * sw / cells_w as f64, (i + 1) as f64 * sw / cells_w as f64);
-            let (y0, y1) = (j as f64 * sh / cells_h as f64, (j + 1) as f64 * sh / cells_h as f64);
-            let (mut acc, mut n) = ([0.0f64; 3], 0.0);
-            for y in (y0 as u32)..(y1.ceil() as u32).min(src.height()).max(y0 as u32 + 1) {
-                for x in (x0 as u32)..(x1.ceil() as u32).min(src.width()).max(x0 as u32 + 1) {
-                    let p = src.get_pixel(x.min(src.width() - 1), y.min(src.height() - 1));
-                    for c in 0..3 {
-                        acc[c] += p[c] as f64 / 255.0;
-                    }
-                    n += 1.0;
-                }
-            }
-            let [r, g, b] = acc.map(|v| (v / n) as f32);
-            tones.push(if mono { [0.0, 0.0, 0.0, 1.0 - (0.299 * r + 0.587 * g + 0.114 * b)] } else { rgb_to_cmyk(r, g, b, 0.7) });
-        }
     }
     let screen = Screen::new(params.clone());
     let sep = encode(&ToneImage { width: cells_w, height: cells_h, tones }, origin, &codes, &screen);
@@ -376,7 +377,10 @@ fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
     let mut enc = tiff::encoder::TiffEncoder::new(std::io::BufWriter::new(f)).map_err(|e| e.to_string())?;
     let mut img = enc.new_image::<tiff::encoder::colortype::CMYK8>(w as u32, h as u32).map_err(|e| e.to_string())?;
     img.resolution(tiff::tags::ResolutionUnit::Inch, tiff::encoder::Rational { n: dpi, d: 1 });
-    let credit = credit_for(input, o)?;
+    let credit = match input {
+        Some(i) => credit_for(i, o)?,
+        None => o.get("credit").cloned(),
+    };
     if let Some(c) = &credit {
         img.encoder().write_tag(tiff::tags::Tag::Copyright, c.as_str()).map_err(|e| e.to_string())?;
     }
@@ -410,6 +414,44 @@ fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
     std::fs::write(format!("{prefix}.txt"), &meta).map_err(|e| e.to_string())?;
     print!("wrote {tif_path}, {pdf_path}, {prev_path}\n{meta}");
     Ok(())
+}
+
+/// Black-toner coverage of a chart made without a picture. Measured with
+/// `astrolabe bench --gray` (6 px cells, small blurred noisy frames): 70–80 %
+/// decodes best, far better than a picture; above 80 % it drops sharply, so
+/// the default sits at the light end, leaving room for the printer's dot gain.
+const GRAY_DEFAULT: f32 = 0.70;
+
+/// One CMYK tone per cell from `src`, at --width-mm (default one pixel per cell).
+type Tones = (usize, usize, Vec<[f32; 4]>);
+fn picture_tones(src: &image::RgbImage, o: &Opts, pitch_mm: f64, mono: bool) -> Result<Tones, String> {
+    let cells_w = match o.get("width-mm") {
+        Some(_) => (opt::<f64>(o, "width-mm", 0.0)? / pitch_mm).round() as usize,
+        None => src.width() as usize,
+    };
+    let cells_h = ((cells_w as f64) * src.height() as f64 / src.width() as f64).round() as usize;
+    // Box-filter the picture down (or up) to one tone per cell.
+    let (sw, sh) = (src.width() as f64, src.height() as f64);
+    let mut tones = Vec::with_capacity(cells_w * cells_h);
+    for j in 0..cells_h {
+        for i in 0..cells_w {
+            let (x0, x1) = (i as f64 * sw / cells_w as f64, (i + 1) as f64 * sw / cells_w as f64);
+            let (y0, y1) = (j as f64 * sh / cells_h as f64, (j + 1) as f64 * sh / cells_h as f64);
+            let (mut acc, mut n) = ([0.0f64; 3], 0.0);
+            for y in (y0 as u32)..(y1.ceil() as u32).min(src.height()).max(y0 as u32 + 1) {
+                for x in (x0 as u32)..(x1.ceil() as u32).min(src.width()).max(x0 as u32 + 1) {
+                    let p = src.get_pixel(x.min(src.width() - 1), y.min(src.height() - 1));
+                    for c in 0..3 {
+                        acc[c] += p[c] as f64 / 255.0;
+                    }
+                    n += 1.0;
+                }
+            }
+            let [r, g, b] = acc.map(|v| (v / n) as f32);
+            tones.push(if mono { [0.0, 0.0, 0.0, 1.0 - (0.299 * r + 0.587 * g + 0.114 * b)] } else { rgb_to_cmyk(r, g, b, 0.7) });
+        }
+    }
+    Ok((cells_w, cells_h, tones))
 }
 
 fn cmd_decode(pos: &[String], o: &Opts) -> Result<(), String> {
@@ -889,6 +931,9 @@ fn cmd_bench(o: &Opts) -> Result<(), String> {
     if o.contains_key("track") {
         return cmd_bench_track(o);
     }
+    if o.contains_key("gray") {
+        return cmd_bench_gray(o);
+    }
     let trials: usize = opt(o, "trials", 100)?;
     let codes = load_codes(o)?;
     let screen = Screen::new(ScreenParams::default());
@@ -971,6 +1016,60 @@ fn cmd_bench(o: &Opts) -> Result<(), String> {
 
 /// Physical tilt sweep. Columns: correct / wrong accepted / rejected with a
 /// lattice found / no lattice; and how well the pose recovers the tilt.
+/// Flat charts (no picture): decoding under hard conditions for a sweep of
+/// black-toner coverage and dot shift, at the laser's 6 px cells.
+fn cmd_bench_gray(o: &Opts) -> Result<(), String> {
+    let trials: usize = opt(o, "trials", 100)?;
+    let codes = load_codes(o)?;
+    let cell_px: usize = opt(o, "cell", 6)?;
+    let mut rng = Rng::new(opt(o, "seed", 7)?);
+    let dp = DecodeParams { min_confidence: f64::NEG_INFINITY, ..Default::default() };
+    let defaults = DecodeParams::default();
+    // Small frames, few px per cell, blur and noise: where decoding starts to fail.
+    let cases: &[(usize, f64, f64, f64)] = &[(80, 4.0, 1.0, 8.0), (112, 4.0, 1.4, 10.0), (128, 3.0, 0.9, 10.0)];
+    println!("coverage shift | {} | mean confidence", cases.iter().map(|c| format!("{}px {}ppc b{} n{}", c.0, c.1, c.2, c.3)).collect::<Vec<_>>().join(" | "));
+    let picture = synthetic_tone(rng.next_u64());
+    // Coverage −1: the synthetic color picture, for reference.
+    for shift in [0.18, 0.22] {
+        for cov in [-1.0f32, 0.3, 0.5, 0.6, 0.7, 0.75, 0.8, 0.85, 0.9] {
+            if cov < 0.0 && shift != 0.18 {
+                continue;
+            }
+            let screen = Screen::new(ScreenParams { cell_px, shift, floor: 0.08, error_diffusion: true, floor_ink: if cov < 0.0 { 2 } else { 3 } });
+            let tone = |i: i64, j: i64| if cov < 0.0 { picture(i, j) } else { [0.0, 0.0, 0.0, cov] };
+            let mut cols = Vec::new();
+            let mut conf = 0.0;
+            for &(size, ppc, blur, noise) in cases {
+                let mut ok = 0;
+                for _ in 0..trials {
+                    let cam = CameraModel {
+                        width: size,
+                        height: size,
+                        px_per_cell: ppc,
+                        angle: rng.f64() * std::f64::consts::TAU,
+                        blur_px: blur,
+                        noise,
+                        shading: 0.2,
+                        ..Default::default()
+                    };
+                    let c = (rng.f64() * codes.period_x() as f64, rng.f64() * codes.period_y() as f64);
+                    let shot = shoot(&codes, &screen, &tone, c, &PrintModel::default(), &cam, &mut rng);
+                    let img = Image::darkness_from_rgb8(shot.width, shot.height, &shot.rgb);
+                    if let Ok(f) = decode(&img, &codes, &dp) {
+                        conf += f.confidence;
+                        if (f.x - shot.x).hypot(f.y - shot.y) < 0.5 && f.confidence >= defaults.min_confidence && f.strength >= defaults.min_strength {
+                            ok += 1;
+                        }
+                    }
+                }
+                cols.push(format!("{:5.1}%", 100.0 * ok as f64 / trials as f64));
+            }
+            println!("{cov:8.2} {shift:5.2} | {} | {:.1}", cols.join(" | "), conf / (trials * cases.len()) as f64);
+        }
+    }
+    Ok(())
+}
+
 fn cmd_bench_tilt(o: &Opts) -> Result<(), String> {
     use astrolabe_core::decode::{mat3_mul, pose_from_homography};
     let trials: usize = opt(o, "trials", 100)?;
