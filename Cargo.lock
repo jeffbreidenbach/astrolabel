@@ -23,6 +23,7 @@ dependencies = [
  "astrolabe-core",
  "flate2",
  "image",
+ "png",
  "tiff",
 ]
 

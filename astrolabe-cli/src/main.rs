@@ -22,11 +22,14 @@ USAGE
       --mono                black ink only (floor uses black instead of yellow)
       --no-diffusion        disable cell-level error diffusion
       --codes <file>        code set (default: built-in)
+      --credit <text>       picture credit (default: <input stem>.credit.txt, if present)
     writes <out-prefix>.tif (1-bit-valued CMYK, tagged with the dpi),
            <out-prefix>.pdf (the same pixels as a 1-bit image on a Letter page, or
            larger if needed; with --mono a 1-bit image mask, which printers
            render as solid black and never re-screen),
-           <out-prefix>-preview.png (simulated print) and <out-prefix>.txt (metadata)
+           <out-prefix>-preview.png (simulated print) and <out-prefix>.txt (metadata).
+    A picture credit is never drawn on the picture: it goes in the TIFF, PNG and
+    PDF metadata and as a small caption in the PDF margin under the image.
 
   astrolabe decode <photo> [--codes <file>] [--pitch-mm <mm>] [--min-confidence <z>]
 
@@ -43,6 +46,7 @@ USAGE
   astrolabe region <photo> <overlay.png> [--crop <px>] [--threshold <f>]
   astrolabe puzzle <picture> <out.png> [--canvas <w>x<h>] [--pieces <c>x<r>] [--chart-cells <n>]
                   [--seed <n>] [--cell <px>] [--origin <x>,<y>] [--strength <a>]
+                  [--table black|white|wood|RRGGBB] [--credit <text>]
   astrolabe screen <picture> <out.png> [--cell <px>] [--origin <x>,<y>] [--strength <a>]
                   [--shift <f>] [--spot <f>] [--black <f>] [--canvas <w>x<h>]
                   [--fit contain|cover] [--anchor <0-1>]
@@ -54,6 +58,8 @@ USAGE
       --canvas the picture is scaled to the largest whole-cell size that fits
       and centred on a black screen of that size; without it, it is trimmed
       to whole cells.
+  puzzle and screen take --credit too, store it in the PNG's Copyright field and
+  print how to show the chart with screen/view.html, which captions it.
 
   astrolabe codes <k> <d> <len1> <len2> [--seed <n>]   (lengths must be coprime)
 ";
@@ -125,6 +131,53 @@ fn load_codes(o: &Opts) -> Result<CodeSet, String> {
     match o.get("codes") {
         None => Ok(CodeSet::builtin()),
         Some(p) => CodeSet::from_text(&std::fs::read_to_string(p).map_err(|e| e.to_string())?),
+    }
+}
+
+/// Credit line for a chart made from `input`: --credit, or else the first
+/// line of `<input stem>.credit.txt` beside the picture. The credit travels
+/// with the chart as metadata and captions, never drawn into the picture.
+fn credit_for(input: &str, o: &Opts) -> Result<Option<String>, String> {
+    if let Some(c) = o.get("credit") {
+        return Ok(Some(c.clone()));
+    }
+    let side = std::path::Path::new(input).with_extension("credit.txt");
+    match std::fs::read_to_string(&side) {
+        Ok(t) => Ok(t.lines().map(str::trim).find(|l| !l.is_empty()).map(String::from)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("{}: {e}", side.display())),
+    }
+}
+
+/// PNG with the credit, if any, in its standard text fields (Copyright and
+/// Source), where viewers and image tools show it.
+fn save_png(img: &image::RgbImage, out: &str, credit: Option<&str>) -> Result<(), String> {
+    let f = std::fs::File::create(out).map_err(|e| format!("{out}: {e}"))?;
+    let mut enc = png::Encoder::new(std::io::BufWriter::new(f), img.width(), img.height());
+    enc.set_color(png::ColorType::Rgb);
+    enc.set_depth(png::BitDepth::Eight);
+    if let Some(c) = credit {
+        enc.add_itxt_chunk("Copyright".into(), c.into()).map_err(|e| e.to_string())?;
+        enc.add_itxt_chunk("Software".into(), "astrolabe".into()).map_err(|e| e.to_string())?;
+    }
+    let mut w = enc.write_header().map_err(|e| e.to_string())?;
+    w.write_image_data(img.as_raw()).map_err(|e| e.to_string())?;
+    w.finish().map_err(|e| e.to_string())
+}
+
+/// Tell the user how to show a screen chart, with its credit.
+fn print_view_hint(out: &str, credit: Option<&str>) {
+    let name = std::path::Path::new(out).file_name().map_or(out.into(), |n| n.to_string_lossy());
+    match credit {
+        Some(c) => {
+            println!("credit: {c}");
+            let enc: String = c.bytes().map(|b| match b {
+                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' => (b as char).to_string(),
+                _ => format!("%{b:02X}"),
+            }).collect();
+            println!("show 1:1 with screen/view.html?img={name}&credit={enc}");
+        }
+        None => println!("show 1:1 with screen/view.html?img={name}"),
     }
 }
 
@@ -217,8 +270,10 @@ fn cmd_screen(pos: &[String], o: &Opts) -> Result<(), String> {
             canvas
         }
     };
-    img.save(out).map_err(|e| e.to_string())?;
+    let credit = credit_for(input, o)?;
+    save_png(&img, out, credit.as_deref())?;
     println!("wrote {out}: {cols} x {rows} cells of {cell} px, origin {} {}", origin.0, origin.1);
+    print_view_hint(out, credit.as_deref());
     Ok(())
 }
 
@@ -320,10 +375,14 @@ fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
     let mut enc = tiff::encoder::TiffEncoder::new(std::io::BufWriter::new(f)).map_err(|e| e.to_string())?;
     let mut img = enc.new_image::<tiff::encoder::colortype::CMYK8>(w as u32, h as u32).map_err(|e| e.to_string())?;
     img.resolution(tiff::tags::ResolutionUnit::Inch, tiff::encoder::Rational { n: dpi, d: 1 });
+    let credit = credit_for(input, o)?;
+    if let Some(c) = &credit {
+        img.encoder().write_tag(tiff::tags::Tag::Copyright, c.as_str()).map_err(|e| e.to_string())?;
+    }
     img.write_data(&cmyk).map_err(|e| e.to_string())?;
 
     let pdf_path = format!("{prefix}.pdf");
-    std::fs::write(&pdf_path, pdf_page(&sep, dpi, mono)).map_err(|e| e.to_string())?;
+    std::fs::write(&pdf_path, pdf_page(&sep, dpi, mono, credit.as_deref())).map_err(|e| e.to_string())?;
 
     // Simulated print preview.
     let refl = render_print(&sep, 0.7);
@@ -332,7 +391,7 @@ fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
         *px = image::Rgb([0, 1, 2].map(|c| (refl[c][k] * 255.0).round() as u8));
     }
     let prev_path = format!("{prefix}-preview.png");
-    prev.save(&prev_path).map_err(|e| e.to_string())?;
+    save_png(&prev, &prev_path, credit.as_deref())?;
 
     let coverage: Vec<String> = sep
         .planes
@@ -341,14 +400,15 @@ fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
         .map(|(p, n)| format!("{n} {:.1}%", 100.0 * p.iter().map(|&v| v as f64).sum::<f64>() / p.len() as f64))
         .collect();
     let meta = format!(
-        "cells {cells_w} x {cells_h}\norigin {} {}\ncell_px {cell_px}\ndpi {dpi}\npitch_mm {pitch_mm:.5}\nsize_mm {:.2} x {:.2}\nshift {}\nfloor {}\ncoverage {}\n",
+        "cells {cells_w} x {cells_h}\norigin {} {}\ncell_px {cell_px}\ndpi {dpi}\npitch_mm {pitch_mm:.5}\nsize_mm {:.2} x {:.2}\nshift {}\nfloor {}\ncoverage {}\n{}",
         origin.0,
         origin.1,
         cells_w as f64 * pitch_mm,
         cells_h as f64 * pitch_mm,
         params.shift,
         params.floor,
-        coverage.join(", ")
+        coverage.join(", "),
+        credit.as_ref().map_or(String::new(), |c| format!("credit {c}\n"))
     );
     std::fs::write(format!("{prefix}.txt"), &meta).map_err(|e| e.to_string())?;
     print!("wrote {tif_path}, {pdf_path}, {prev_path}\n{meta}");
@@ -705,11 +765,16 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
             ang.to_degrees(), ccx + origin.0 as f64, ccy + origin.1 as f64
         );
     }
-    img.save(out).map_err(|e| e.to_string())?;
+    let credit = credit_for(input, o)?;
+    save_png(&img, out, credit.as_deref())?;
+    if let Some(c) = &credit {
+        listing += &format!("credit: {c}\n");
+    }
     let txt = std::path::Path::new(out).with_extension("txt");
     std::fs::write(&txt, &listing).map_err(|e| e.to_string())?;
     print!("{listing}");
     println!("wrote {out} and {}", txt.display());
+    print_view_hint(out, credit.as_deref());
     Ok(())
 }
 
@@ -1057,7 +1122,9 @@ fn cmd_codes(pos: &[String], o: &Opts) -> Result<(), String> {
 /// The page is US Letter (or larger if the image doesn't fit), and the image
 /// sits on a whole number of device pixels so it lines up with the printer's
 /// grid when printed at actual size.
-fn pdf_page(sep: &astrolabe_core::encode::Separations, dpi: u32, mono: bool) -> Vec<u8> {
+/// One page holding the separations at `dpi`. A credit goes in the document
+/// info and as a small caption in the margin under the image, not on it.
+fn pdf_page(sep: &astrolabe_core::encode::Separations, dpi: u32, mono: bool, credit: Option<&str>) -> Vec<u8> {
     use std::io::Write;
     let (w, h) = (sep.width, sep.height);
     let row_bits = if mono { w } else { 4 * w };
@@ -1092,11 +1159,22 @@ fn pdf_page(sep: &astrolabe_core::encode::Separations, dpi: u32, mono: bool) -> 
     let snap = |v: f64| pt((v * dpi as f64 / 72.0).round());
     let (ox, oy) = (snap((page_w - img_w) / 2.0), snap((page_h - img_h) / 2.0));
 
-    let content = if mono {
+    let mut content = if mono {
         format!("q 0 0 0 1 k {img_w:.4} 0 0 {img_h:.4} {ox:.4} {oy:.4} cm /Im0 Do Q\n")
     } else {
         format!("q {img_w:.4} 0 0 {img_h:.4} {ox:.4} {oy:.4} cm /Im0 Do Q\n")
     };
+    // PDF literal string: keep printable ASCII, escape the delimiters.
+    let lit = |t: &str| -> String {
+        t.chars().filter(|c| c.is_ascii() && !c.is_ascii_control()).flat_map(|c| match c {
+            '(' | ')' | '\\' => vec!['\\', c],
+            _ => vec![c],
+        }).collect()
+    };
+    if let Some(c) = credit {
+        // 7 pt, 9 pt below the image (the margin is at least 18 pt).
+        content += &format!("BT /F1 7 Tf 0 0 0 1 k {ox:.2} {:.2} Td ({}) Tj ET\n", oy - 9.0, lit(c));
+    }
     let image_dict = if mono {
         format!("<< /Type /XObject /Subtype /Image /Width {w} /Height {h} /ImageMask true /BitsPerComponent 1 /Decode [0 1] /Interpolate false /Filter /FlateDecode /Length {} >>", data.len())
     } else {
@@ -1114,18 +1192,24 @@ fn pdf_page(sep: &astrolabe_core::encode::Separations, dpi: u32, mono: bool) -> 
     obj(&mut out, b"<< /Type /Catalog /Pages 2 0 R >>");
     obj(&mut out, b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
     obj(&mut out, format!(
-        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {page_w:.2} {page_h:.2}] /Resources << /XObject << /Im0 5 0 R >> >> /Contents 4 0 R >>"
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {page_w:.2} {page_h:.2}] /Resources << /XObject << /Im0 5 0 R >> /Font << /F1 6 0 R >> >> /Contents 4 0 R >>"
     ).as_bytes());
     obj(&mut out, format!("<< /Length {} >>\nstream\n{content}endstream", content.len()).as_bytes());
     let mut img = format!("{image_dict}\nstream\n").into_bytes();
     img.extend_from_slice(&data);
     img.extend_from_slice(b"\nendstream");
     obj(&mut out, &img);
+    obj(&mut out, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>");
+    let info = match credit {
+        Some(c) => format!("<< /Producer (astrolabe) /Copyright ({0}) /Subject (Picture credit: {0}) >>", lit(c)),
+        None => "<< /Producer (astrolabe) >>".into(),
+    };
+    obj(&mut out, info.as_bytes());
     let xref = out.len();
     out.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", offsets.len() + 1).as_bytes());
     for o in &offsets {
         out.extend_from_slice(format!("{o:010} 00000 n \n").as_bytes());
     }
-    out.extend_from_slice(format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", offsets.len() + 1).as_bytes());
+    out.extend_from_slice(format!("trailer\n<< /Size {} /Root 1 0 R /Info 7 0 R >>\nstartxref\n{xref}\n%%EOF\n", offsets.len() + 1).as_bytes());
     out
 }
