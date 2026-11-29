@@ -480,3 +480,70 @@ class ChartOverlay(ctx: Context) : View(ctx) {
         }
     }
 }
+
+/**
+ * A small live picture of the chart, shown over Sight: it fills in as pieces
+ * are charted, and a tap opens the full chart. Empty chart: draws nothing
+ * and takes no taps (there is nothing to open yet).
+ */
+class ChartThumb(ctx: Context) : View(ctx) {
+    private val dp = ctx.resources.displayMetrics.density
+    private val box = android.graphics.RectF()
+    private val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(200, 6, 9, 22) }
+    private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE; strokeWidth = 1 * dp; color = Color.argb(140, 255, 255, 255)
+    }
+    private val band = Paint().apply { color = Color.argb(170, 0, 0, 0) }
+    private val label = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE; textSize = 12 * dp; typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+    }
+    private val bitmapPaint = Paint().apply { isFilterBitmap = true }
+    private val clip = Path()
+    var empty = true
+        private set
+    private val tick = object : Runnable {
+        override fun run() { invalidate(); postDelayed(this, 400) }
+    }
+
+    override fun onAttachedToWindow() { super.onAttachedToWindow(); post(tick) }
+    override fun onDetachedFromWindow() { removeCallbacks(tick); super.onDetachedFromWindow() }
+
+    override fun onDraw(canvas: Canvas) {
+        val list = TileCache.sync()
+        val info = TileCache.info
+        empty = info[1].isNaN() || list.isEmpty()
+        isClickable = !empty
+        contentDescription = if (empty) null else "Open chart"
+        if (empty) return
+        val r = 10 * dp
+        box.set(0f, 0f, width.toFloat(), height.toFloat())
+        canvas.drawRoundRect(box, r, r, bg)
+        canvas.save()
+        clip.reset(); clip.addRoundRect(box, r, r, Path.Direction.CW)
+        canvas.clipPath(clip)
+        // Fit the painted extent (cells, plus a small margin) into the box.
+        val m = 4.0
+        val spanX = max(info[3] - info[1] + 2 * m, 40.0)
+        val spanY = max(info[4] - info[2] + 2 * m, 40.0)
+        val scale = min(width / spanX, height / spanY)
+        val cx = (info[1] + info[3]) / 2
+        val cy = (info[2] + info[4]) / 2
+        val ppc = ChartPainter.PPC
+        for (i in 0 until list.size / 3) {
+            val tx = list[3 * i]; val ty = list[3 * i + 1]
+            val bmp = TileCache.bitmap(tx, ty, list[3 * i + 2]) ?: continue
+            val x0 = tx * ChartPainter.TILE_CELLS - 0.5
+            val y0 = ty * ChartPainter.TILE_CELLS - 0.5
+            canvas.save()
+            canvas.translate((width / 2.0 + (x0 - cx) * scale).toFloat(), (height / 2.0 + (y0 - cy) * scale).toFloat())
+            canvas.scale((scale / ppc).toFloat(), (scale / ppc).toFloat())
+            canvas.drawBitmap(bmp, 0f, 0f, bitmapPaint)
+            canvas.restore()
+        }
+        val bh = 20 * dp
+        canvas.drawRect(0f, height - bh, width.toFloat(), height.toFloat(), band)
+        canvas.drawText("Chart  ›", 8 * dp, height - 6 * dp, label)
+        canvas.restore()
+        canvas.drawRoundRect(box, r, r, edge)
+    }
+}

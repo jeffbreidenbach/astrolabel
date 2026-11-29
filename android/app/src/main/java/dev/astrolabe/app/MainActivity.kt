@@ -119,7 +119,8 @@ class MainActivity : ComponentActivity() {
     private lateinit var hud: Hud
     private lateinit var cameraBox: FrameLayout
     private lateinit var chartView: ChartView
-    private lateinit var modeSwitch: Segmented
+    private lateinit var chartThumb: ChartThumb
+    private lateinit var sightButton: android.widget.TextView
     private lateinit var chartOverlay: ChartOverlay
     private lateinit var clearButton: android.widget.TextView
     private val paintExecutor = Executors.newSingleThreadExecutor()
@@ -169,7 +170,12 @@ class MainActivity : ComponentActivity() {
             addView(reticle)
         }
         val dp = resources.displayMetrics.density
-        modeSwitch = Segmented(this, "Sight", "Chart") { right -> setMapMode(right) }
+        // Most of the time is spent in Sight, putting pieces together; the
+        // chart is what you look at afterwards. So Sight carries a small live
+        // picture of the chart (progress at a glance), and a tap on it opens
+        // the chart; the chart has a plain way back (button or Back).
+        chartThumb = ChartThumb(this).apply { setOnClickListener { setMapMode(true) } }
+        sightButton = pill("‹  Sight") { setMapMode(false) }
         // Clear is the one destructive control: it sits apart from Sight, in
         // the opposite corner, looks different (outlined, red, no fill), and
         // turns into Undo for a few seconds afterwards.
@@ -190,7 +196,8 @@ class MainActivity : ComponentActivity() {
             addView(hud)
             buttons = android.widget.LinearLayout(this@MainActivity).apply {
                 orientation = android.widget.LinearLayout.HORIZONTAL
-                addView(modeSwitch)
+                addView(chartThumb, android.widget.LinearLayout.LayoutParams((104 * dp).toInt(), (104 * dp).toInt()))
+                addView(sightButton)
             }
             addView(buttons)
             addView(clearButton)
@@ -204,6 +211,7 @@ class MainActivity : ComponentActivity() {
             insets
         }
         arrange(0, (30 * dp).toInt(), 0, 0)
+        onBackPressedDispatcher.addCallback(this, backToSight)
         setMapMode(savedInstanceState?.getBoolean("mapMode") ?: false)
         hud.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> hudBottomWatch?.invoke() }
         installGestures()
@@ -213,6 +221,10 @@ class MainActivity : ComponentActivity() {
         } else {
             permission.launch(Manifest.permission.CAMERA)
         }
+    }
+
+    private val backToSight = object : androidx.activity.OnBackPressedCallback(false) {
+        override fun handleOnBackPressed() = setMapMode(false)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -296,7 +308,9 @@ class MainActivity : ComponentActivity() {
     private fun setMapMode(map: Boolean) {
         mapMode = map
         chartView.visibility = if (map) View.VISIBLE else View.GONE
-        modeSwitch.select(map)
+        chartThumb.visibility = if (map) View.GONE else View.VISIBLE
+        sightButton.visibility = if (map) View.VISIBLE else View.GONE
+        backToSight.isEnabled = map
         // The readout is about what the camera sees: Sight only.
         hud.visibility = if (map) View.GONE else View.VISIBLE
         if (map) {
@@ -892,61 +906,3 @@ object Telemetry {
     }
 }
 
-/**
- * Two-way segmented control: both choices always shown, the current one
- * highlighted. A tap on either side picks it; a finger can also slide across,
- * and the side under it when lifted wins.
- */
-@SuppressLint("ClickableViewAccessibility", "ViewConstructor")
-class Segmented(ctx: android.content.Context, left: String, right: String, private val onPick: (Boolean) -> Unit) :
-    android.widget.LinearLayout(ctx) {
-    private val dp = ctx.resources.displayMetrics.density
-    private fun seg(label: String) = android.widget.TextView(context).apply {
-        text = label
-        textSize = 14f
-        gravity = Gravity.CENTER
-        setPadding((16 * dp).toInt(), (7 * dp).toInt(), (16 * dp).toInt(), (7 * dp).toInt())
-    }
-    private val a = seg(left)
-    private val b = seg(right)
-    private var rightOn = false
-
-    init {
-        orientation = HORIZONTAL
-        val pad = (3 * dp).toInt()
-        setPadding(pad, pad, pad, pad)
-        background = android.graphics.drawable.GradientDrawable().apply {
-            cornerRadius = 20 * dp
-            setColor(Color.argb(170, 20, 28, 60))
-            setStroke((1 * dp).toInt(), Color.argb(120, 255, 255, 255))
-        }
-        addView(a); addView(b)
-        show(false)
-        setOnTouchListener { _, e ->
-            val r = e.x > width / 2f
-            when (e.actionMasked) {
-                android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_MOVE -> show(r)
-                android.view.MotionEvent.ACTION_UP -> { show(r); if (r != rightOn) { rightOn = r; onPick(r) } }
-                android.view.MotionEvent.ACTION_CANCEL -> show(rightOn)
-            }
-            true
-        }
-    }
-
-    /** Shows [right] (or the left side) as the current choice, without calling back. */
-    fun select(right: Boolean) {
-        rightOn = right
-        show(right)
-    }
-
-    private fun show(right: Boolean) {
-        for ((v, on) in listOf(a to !right, b to right)) {
-            v.setTextColor(if (on) Color.rgb(16, 20, 40) else Color.argb(220, 255, 255, 255))
-            v.typeface = android.graphics.Typeface.create("sans-serif", if (on) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
-            v.background = if (on) android.graphics.drawable.GradientDrawable().apply {
-                cornerRadius = 17 * dp
-                setColor(Color.argb(235, 235, 240, 255))
-            } else null
-        }
-    }
-}
