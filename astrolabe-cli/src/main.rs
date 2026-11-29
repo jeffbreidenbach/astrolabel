@@ -456,6 +456,18 @@ fn cmd_region(pos: &[String], o: &Opts) -> Result<(), String> {
     let q = |f: f64| sc.get(((sc.len() as f64 - 1.0) * f) as usize).copied().unwrap_or(f32::NAN);
     println!("fix x {:.1} y {:.1} conf {:.1} cell {:.2} px", f.x, f.y, f.confidence, f.cell_px);
     println!("blocks measured {measured}, passing {passing}, region {} ({ms:.1} ms), cells {}", reg.count(), reg.cells.iter().filter(|&&c| c).count());
+    // Cells and their extent (chart cells), for tracing strays.
+    let cwc = reg.cols as i64 * reg.block;
+    let on: Vec<(i64, i64)> = reg.cells.iter().enumerate().filter(|(_, &c)| c)
+        .map(|(k, _)| (reg.bx0 * reg.block + k as i64 % cwc, reg.by0 * reg.block + k as i64 / cwc)).collect();
+    if let (Some(x0), Some(y0), Some(x1), Some(y1)) = (on.iter().map(|c| c.0).min(), on.iter().map(|c| c.1).min(), on.iter().map(|c| c.0).max(), on.iter().map(|c| c.1).max()) {
+        println!("cell extent {x0},{y0}..{x1},{y1}");
+    }
+    if let Some(lim) = o.get("report-below") {
+        let lim: i64 = lim.parse().map_err(|_| "bad --report-below")?;
+        let few: Vec<_> = on.iter().filter(|c| c.1 < lim).collect();
+        println!("cells with y < {lim}: {} {:?}", few.len(), &few[..few.len().min(20)]);
+    }
     println!("block scores p10 {:.2} p50 {:.2} p90 {:.2}", q(0.1), q(0.5), q(0.9));
     Ok(())
 }
