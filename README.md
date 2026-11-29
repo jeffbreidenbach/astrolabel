@@ -264,8 +264,16 @@ black table that fills the screen:
 
 Every pixel is rendered from its chart coordinate (3 × 3 supersampled), so
 turned pieces keep exact dots. `screen/puzzle.txt` lists each piece's chart
-cells, position and angle. Sweep the app over the screen: each piece is
-painted into its own place on the map, and the table is not.
+cells, position and angle. Show it with one image pixel per screen pixel —
+image viewers and browsers fitting it to a window resample the dots, which
+costs most of the code's signal:
+
+```bash
+google-chrome "file://$PWD/screen/view.html?img=puzzle.png"   # click once for fullscreen
+```
+
+Then aim the app at each piece in Sight: it is charted into its own place,
+and the table is not.
 
 ### Android
 
