@@ -197,8 +197,14 @@ pub fn min_window_distance(seq: &[u8], k: usize) -> usize {
 pub struct CodeSet {
     /// Minimum decodable window, in cells, along each axis.
     pub k: usize,
-    /// Guaranteed minimum Hamming distance between k-bit windows.
+    /// Guaranteed minimum Hamming distance between windows (k symbols).
     pub d: usize,
+    /// Interleave: each sequence position is a symbol of `il` bits. Column i
+    /// uses bit (j mod il) of its symbol in row j, and row j uses bit
+    /// (i mod il) of its symbol in column i, so an il-bit symbol is read by
+    /// every il-th row (column). il = 1 is the plain column × row code.
+    /// Stored symbol-major: bit r of symbol t is `hx[t·il + r]`.
+    pub il: usize,
     pub hx: Vec<u8>,
     pub hy: Vec<u8>,
     pub vx: Vec<u8>,
@@ -299,7 +305,39 @@ pub fn rank1_fraction(a: &[f64], cols: usize, rows: usize, iters: usize) -> f64 
     sigma2 / fro
 }
 
-fn gcd(a: usize, b: usize) -> usize {
+/// Energy fraction captured by the best rank-1 fit of each of the il×il
+/// interleave subgrids (rows ≡ ρr, columns ≡ ρc mod il) of a rows×cols
+/// matrix; il = 1 is [`rank1_fraction`].
+pub fn rank1_fraction_il(a: &[f64], cols: usize, rows: usize, il: usize, iters: usize) -> f64 {
+    if il == 1 {
+        return rank1_fraction(a, cols, rows, iters);
+    }
+    let fro: f64 = a.iter().map(|v| v * v).sum();
+    if fro <= 0.0 {
+        return 0.0;
+    }
+    let mut sub = Vec::new();
+    let mut captured = 0.0;
+    for pr in 0..il {
+        for pc in 0..il {
+            let (sc, sr) = ((cols + il - 1 - pc) / il, (rows + il - 1 - pr) / il);
+            sub.clear();
+            for r in 0..sr {
+                for c in 0..sc {
+                    sub.push(a[(pr + r * il) * cols + pc + c * il]);
+                }
+            }
+            let e: f64 = sub.iter().map(|v| v * v).sum();
+            captured += e * rank1_fraction(&sub, sc, sr, iters);
+        }
+    }
+    captured / fro
+}
+
+/// Largest supported interleave factor.
+pub const MAX_IL: usize = 4;
+
+pub(crate) fn gcd(a: usize, b: usize) -> usize {
     if b == 0 {
         a
     } else {
@@ -308,23 +346,36 @@ fn gcd(a: usize, b: usize) -> usize {
 }
 
 impl CodeSet {
+    /// Length of a sequence in symbols.
+    #[inline]
+    pub fn len_of(&self, s: &[u8]) -> usize {
+        s.len() / self.il
+    }
+
     /// Number of distinct columns before the x address repeats.
     pub fn period_x(&self) -> usize {
-        self.hx.len() * self.vx.len()
+        self.len_of(&self.hx) * self.len_of(&self.vx)
     }
     pub fn period_y(&self) -> usize {
-        self.hy.len() * self.vy.len()
+        self.len_of(&self.hy) * self.len_of(&self.vy)
+    }
+
+    /// Bit `r` of symbol `t` of sequence `s` (t taken cyclically).
+    #[inline]
+    pub fn bit(&self, s: &[u8], t: i64, r: usize) -> u8 {
+        s[t.rem_euclid(self.len_of(s) as i64) as usize * self.il + r]
     }
 
     /// The 2-bit symbol of cell (i, j): (h, v), each 0 or 1.
     #[inline]
     pub fn cell_bits(&self, i: i64, j: i64) -> (u8, u8) {
-        let ix = |s: &Vec<u8>, t: i64| s[t.rem_euclid(s.len() as i64) as usize];
         let mk = self.mask_index(i, j);
-        (ix(&self.hx, i) ^ ix(&self.hy, j) ^ self.mh[mk], ix(&self.vx, i) ^ ix(&self.vy, j) ^ self.mv[mk])
+        let ri = (i.rem_euclid(self.period_x() as i64) % self.il as i64) as usize;
+        let rj = (j.rem_euclid(self.period_y() as i64) % self.il as i64) as usize;
+        (self.bit(&self.hx, i, rj) ^ self.bit(&self.hy, j, ri) ^ self.mh[mk], self.bit(&self.vx, i, rj) ^ self.bit(&self.vy, j, ri) ^ self.mv[mk])
     }
 
-    /// Mask index of cell (i, j): absolute address modulo 8 on each axis.
+    /// Mask index of cell (i, j): absolute address modulo m on each axis.
     #[inline]
     pub fn mask_index(&self, i: i64, j: i64) -> usize {
         let a = (i.rem_euclid(self.period_x() as i64) % self.m as i64) as usize;
@@ -356,6 +407,7 @@ impl CodeSet {
         Some(CodeSet {
             k,
             d,
+            il: 1,
             hx: it.next()?,
             hy: it.next()?,
             vx: it.next()?,
@@ -372,6 +424,9 @@ impl CodeSet {
         writeln!(s, "# astrolabe code set v1").unwrap();
         writeln!(s, "k {}", self.k).unwrap();
         writeln!(s, "d {}", self.d).unwrap();
+        if self.il > 1 {
+            writeln!(s, "il {}", self.il).unwrap();
+        }
         for (n, v) in [("hx", &self.hx), ("hy", &self.hy), ("vx", &self.vx), ("vy", &self.vy)] {
             writeln!(s, "{} {}", n, bits(v)).unwrap();
         }
@@ -385,6 +440,7 @@ impl CodeSet {
         let mut k = None;
         let mut d = None;
         let mut m: Option<usize> = None;
+        let mut il = 1usize;
         let mut seqs: [Option<Vec<u8>>; 6] = Default::default();
         for line in t.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
             let (key, val) = line.split_once(' ').ok_or("bad line")?;
@@ -402,6 +458,12 @@ impl CodeSet {
                 "k" => k = Some(val.trim().parse::<usize>().map_err(|e| e.to_string())?),
                 "d" => d = Some(val.trim().parse::<usize>().map_err(|e| e.to_string())?),
                 "m" => m = Some(val.trim().parse::<usize>().map_err(|e| e.to_string())?),
+                "il" => {
+                    il = val.trim().parse::<usize>().map_err(|e| e.to_string())?;
+                    if !(1..=MAX_IL).contains(&il) {
+                        return Err(format!("il {il} out of range 1..={MAX_IL}"));
+                    }
+                }
                 "hx" => seqs[0] = Some(parse_bits()?),
                 "hy" => seqs[1] = Some(parse_bits()?),
                 "vx" => seqs[2] = Some(parse_bits()?),
@@ -424,6 +486,7 @@ impl CodeSet {
         let cs = CodeSet {
             k: k.ok_or("missing k")?,
             d: d.ok_or("missing d")?,
+            il,
             hx: hx.ok_or("missing hx")?,
             hy: hy.ok_or("missing hy")?,
             vx: vx.ok_or("missing vx")?,
@@ -432,7 +495,14 @@ impl CodeSet {
             mh: mask(mh, "mh")?,
             mv: mask(mv, "mv")?,
         };
-        if gcd(cs.hx.len(), cs.vx.len()) != 1 || gcd(cs.hy.len(), cs.vy.len()) != 1 {
+        if il == 0 || !side.is_multiple_of(il) {
+            return Err("il must divide the mask side".into());
+        }
+        if [&cs.hx, &cs.hy, &cs.vx, &cs.vy].iter().any(|v| v.len() % il != 0) {
+            return Err("sequence lengths must be whole symbols".into());
+        }
+        let l = |v: &Vec<u8>| v.len() / il;
+        if gcd(l(&cs.hx), l(&cs.vx)) != 1 || gcd(l(&cs.hy), l(&cs.vy)) != 1 {
             return Err("sequence lengths are not coprime".into());
         }
         Ok(cs)
@@ -440,7 +510,57 @@ impl CodeSet {
 
     /// The code set compiled into the library.
     pub fn builtin() -> Self {
-        Self::from_text(include_str!("default_codes.txt")).expect("built-in code set is valid")
+        Self::from_text(include_str!("interleaved_codes.txt")).expect("built-in code set is valid")
+    }
+
+    /// The earlier, non-interleaved code set (il = 1, 13-cell windows), for
+    /// charts printed with it.
+    pub fn classic() -> Self {
+        Self::from_text(include_str!("default_codes.txt")).expect("classic code set is valid")
+    }
+}
+
+/// A cyclic sequence of `len` symbols of `il` bits (symbol-major) in which
+/// every window of `k` symbols, and the complement of every window, differ
+/// from every other window in at least `d` bits. Starts random and repairs
+/// conflicts by flipping bits; None if it doesn't settle in `max_rounds`.
+pub fn search_interleaved(len: usize, il: usize, k: usize, d: usize, seed: u64, max_rounds: usize) -> Option<Vec<u8>> {
+    let bits = k * il;
+    assert!(bits <= 64 && len > k && il >= 1);
+    let mut rng = Rng::new(seed);
+    let mut seq: Vec<u8> = (0..len * il).map(|_| rng.bit()).collect();
+    let mask = if bits == 64 { u64::MAX } else { (1u64 << bits) - 1 };
+    let window = |seq: &[u8], t: usize| (0..bits).fold(0u64, |w, b| (w << 1) | seq[(t * il + b) % (len * il)] as u64);
+    for _ in 0..max_rounds {
+        let ws: Vec<u64> = (0..len).map(|t| window(&seq, t)).collect();
+        // First conflict: a window too close to another window, or to any
+        // window's complement (itself included).
+        let mut bad = None;
+        'scan: for a in 0..len {
+            for b in 0..len {
+                let near = |x: u64| ((x ^ ws[b]) & mask).count_ones() < d as u32;
+                if (a != b && near(ws[a])) || near(!ws[a]) {
+                    bad = Some(if rng.bit() == 1 { a } else { b });
+                    break 'scan;
+                }
+            }
+        }
+        let Some(t) = bad else { return Some(seq) };
+        let at = (t * il + rng.next_u64() as usize % bits) % (len * il);
+        seq[at] ^= 1;
+    }
+    None
+}
+
+impl CodeSet {
+    /// An interleaved code set (see [`CodeSet::il`]) with sequence lengths
+    /// (h, v) per axis, coprime, and the masks of `masks`.
+    pub fn search_interleaved(il: usize, k: usize, d: usize, lx: (usize, usize), ly: (usize, usize), seed: u64, masks: &CodeSet) -> Option<Self> {
+        assert_eq!(gcd(lx.0, lx.1), 1, "x lengths must be coprime");
+        assert_eq!(gcd(ly.0, ly.1), 1, "y lengths must be coprime");
+        let mut it =
+            [lx.0, ly.0, lx.1, ly.1].into_iter().enumerate().map(|(n, len)| search_interleaved(len, il, k, d, seed.wrapping_add(n as u64 * 7919), 2_000_000));
+        Some(CodeSet { k, d, il, hx: it.next()??, hy: it.next()??, vx: it.next()??, vy: it.next()??, m: masks.m, mh: masks.mh.clone(), mv: masks.mv.clone() })
     }
 }
 
@@ -472,13 +592,36 @@ mod tests {
 
     #[test]
     fn builtin_codes_valid() {
-        let c = CodeSet::builtin();
-        for s in [&c.hx, &c.hy, &c.vx, &c.vy] {
-            assert!(min_window_distance(s, c.k) >= c.d);
+        for c in [CodeSet::builtin(), CodeSet::classic()] {
+            for s in [&c.hx, &c.hy, &c.vx, &c.vy] {
+                if c.il == 1 {
+                    assert!(min_window_distance(s, c.k) >= c.d);
+                } else {
+                    assert!(symbol_window_distance(s, c.il, c.k) >= c.d);
+                }
+            }
+            for m in [&c.mh, &c.mv] {
+                assert!(mask_worst_rank1(m, c.m) < 0.5, "mask phases must be distinguishable");
+            }
+            assert_eq!(CodeSet::from_text(&c.to_text()).unwrap(), c);
         }
-        for m in [&c.mh, &c.mv] {
-            assert!(mask_worst_rank1(m, c.m) < 0.5, "mask phases must be distinguishable");
+    }
+
+    /// Least distance between windows of k symbols (il bits each), or between
+    /// a window and any window's complement.
+    fn symbol_window_distance(s: &[u8], il: usize, k: usize) -> usize {
+        let len = s.len() / il;
+        let ws: Vec<Vec<u8>> = (0..len).map(|t| (0..k * il).map(|b| s[(t * il + b) % s.len()]).collect()).collect();
+        let mut best = usize::MAX;
+        for a in 0..len {
+            for b in 0..len {
+                let diff = ws[a].iter().zip(&ws[b]).filter(|(x, y)| x != y).count();
+                if a != b {
+                    best = best.min(diff);
+                }
+                best = best.min(k * il - diff);
+            }
         }
-        assert_eq!(CodeSet::from_text(&c.to_text()).unwrap(), c);
+        best
     }
 }

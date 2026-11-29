@@ -11,7 +11,7 @@
 //!    best rotation;
 //! 5. combine the h- and v-channel residues with the Chinese remainder theorem.
 
-use crate::codes::{rank1_fraction, CodeSet};
+use crate::codes::{rank1_fraction_il, CodeSet, MAX_IL};
 use crate::fft::{fft2, C32};
 
 /// Single-channel image where larger values mean *more toner*.
@@ -909,37 +909,45 @@ fn measure(img: &Image, lat: &Lattice, samples: usize, half: Option<f64>) -> Cel
 }
 
 /// Maximum-likelihood alignment of a soft matrix `s[row][col]` (0 = unknown)
-/// against `s ≈ −γ · α[i0 + col] · β[j0 + row]`, where α = 1 − 2·xs, β = 1 − 2·ys.
-/// Returns (i0, j0, best score, runner-up score).
-fn align(s: &[f64], cols: usize, rows: usize, xs: &[u8], ys: &[u8]) -> (usize, usize, f64, f64) {
-    let (lx, ly) = (xs.len(), ys.len());
-    // Sequences unrolled twice (and then some) so windows never wrap: the
-    // inner loops become contiguous dot products / axpys the compiler vectorises.
-    let unroll = |v: &[u8], need: usize| -> Vec<f64> { (0..need).map(|t| 1.0 - 2.0 * v[t % v.len()] as f64).collect() };
-    let alpha = unroll(xs, lx + cols);
-    let beta = unroll(ys, ly + rows);
-    // z[row][i0] = Σ_col s[row][col] α[i0 + col]
-    let mut z = vec![0.0f64; rows * lx];
+/// against `s ≈ −γ · α(i0 + col, bit (ry + row) mod il) · β(j0 + row, bit (rx + col) mod il)`,
+/// where α, β are the ±1 forms of the symbol-major sequences `xs`, `ys` and
+/// (rx, ry) are the window corner's interleave residues, known from the mask
+/// phase. Returns (i0, j0, best score, runner-up score) in symbols.
+#[allow(clippy::too_many_arguments)]
+fn align(s: &[f64], cols: usize, rows: usize, xs: &[u8], ys: &[u8], il: usize, rx: usize, ry: usize) -> (usize, usize, f64, f64) {
+    let (lx, ly) = (xs.len() / il, ys.len() / il);
+    // Each bit plane of the sequences unrolled (and then some) so windows
+    // never wrap: the inner loops become contiguous dot products / axpys the
+    // compiler vectorises.
+    let unroll = |v: &[u8], len: usize, b: usize, need: usize| -> Vec<f64> { (0..need).map(|t| 1.0 - 2.0 * v[(t % len) * il + b] as f64).collect() };
+    let alpha: Vec<Vec<f64>> = (0..il).map(|b| unroll(xs, lx, b, lx + cols)).collect();
+    let beta: Vec<Vec<f64>> = (0..il).map(|b| unroll(ys, ly, b, ly + rows)).collect();
+    // z[ρ][row][i0] = Σ_{col: (rx+col) mod il = ρ} s[row][col] α(i0 + col, (ry+row) mod il)
+    let mut z = vec![0.0f64; il * rows * lx];
     for r in 0..rows {
+        let al = &alpha[(ry + r) % il];
         let srow = &s[r * cols..(r + 1) * cols];
-        let zrow = &mut z[r * lx..(r + 1) * lx];
         for (c, &v) in srow.iter().enumerate() {
             if v != 0.0 {
-                for (zi, a) in zrow.iter_mut().zip(&alpha[c..c + lx]) {
+                let rho = (rx + c) % il;
+                let zrow = &mut z[(rho * rows + r) * lx..(rho * rows + r + 1) * lx];
+                for (zi, a) in zrow.iter_mut().zip(&al[c..c + lx]) {
                     *zi += v * a;
                 }
             }
         }
     }
-    // score[j0][i0] = −Σ_row z[row][i0] β[j0 + row]
+    // score[j0][i0] = −Σ_ρ Σ_row z[ρ][row][i0] β(j0 + row, ρ)
     let (mut best, mut second, mut arg) = (f64::NEG_INFINITY, f64::NEG_INFINITY, (0, 0));
     let mut acc = vec![0.0f64; lx];
     for j0 in 0..ly {
         acc.iter_mut().for_each(|v| *v = 0.0);
-        for r in 0..rows {
-            let b = beta[j0 + r];
-            for (a, zv) in acc.iter_mut().zip(&z[r * lx..(r + 1) * lx]) {
-                *a -= b * zv;
+        for (rho, be) in beta.iter().enumerate() {
+            for r in 0..rows {
+                let b = be[j0 + r];
+                for (a, zv) in acc.iter_mut().zip(&z[(rho * rows + r) * lx..(rho * rows + r + 1) * lx]) {
+                    *a -= b * zv;
+                }
             }
         }
         for (i0, &score) in acc.iter().enumerate() {
@@ -1034,24 +1042,25 @@ pub fn decode_tracked(img: &Image, codes: &CodeSet, p: &DecodeParams, prior: &[f
     let m = codes.m;
     let sg = |b: u8| if b == 1 { 1.0f64 } else { -1.0 };
     let (px, py) = (codes.period_x() as i64, codes.period_y() as i64);
-    // For column offset index dx: per local column, (sign hx, sign vx, mask column).
-    let col_tab = |dx: usize| -> Vec<(f64, f64, usize)> {
-        let ox = oxp + dx as i64 - radius;
-        (0..ncol)
-            .map(|c| {
-                let x = (imin + c as i64 + ox).rem_euclid(px);
-                (sg(codes.hx[(x % codes.hx.len() as i64) as usize]), sg(codes.vx[(x % codes.vx.len() as i64) as usize]), (x % m as i64) as usize)
-            })
-            .collect()
+    let il = codes.il;
+    // Per local column for column offset index dx: (signs of the hx / vx
+    // symbol's bits, mask column, interleave residue); rows likewise.
+    type Tab = ([f64; MAX_IL], [f64; MAX_IL], usize, usize);
+    let tab = |x: i64, sh: &[u8], sv: &[u8]| -> Tab {
+        let (mut a, mut b) = ([0.0; MAX_IL], [0.0; MAX_IL]);
+        for r in 0..il {
+            a[r] = sg(codes.bit(sh, x, r));
+            b[r] = sg(codes.bit(sv, x, r));
+        }
+        (a, b, (x % m as i64) as usize, (x % il as i64) as usize)
     };
-    let row_tab = |dy: usize| -> Vec<(f64, f64, usize)> {
+    let col_tab = |dx: usize| -> Vec<Tab> {
+        let ox = oxp + dx as i64 - radius;
+        (0..ncol).map(|c| tab((imin + c as i64 + ox).rem_euclid(px), &codes.hx, &codes.vx)).collect()
+    };
+    let row_tab = |dy: usize| -> Vec<Tab> {
         let oy = oyp + dy as i64 - radius;
-        (0..nrow)
-            .map(|r| {
-                let y = (jmin + r as i64 + oy).rem_euclid(py);
-                (sg(codes.hy[(y % codes.hy.len() as i64) as usize]), sg(codes.vy[(y % codes.vy.len() as i64) as usize]), (y % m as i64) as usize)
-            })
-            .collect()
+        (0..nrow).map(|r| tab((jmin + r as i64 + oy).rem_euclid(py), &codes.hy, &codes.vy)).collect()
     };
     let cols_t: Vec<_> = (0..side).map(col_tab).collect();
     let rows_t: Vec<_> = (0..side).map(row_tab).collect();
@@ -1065,11 +1074,11 @@ pub fn decode_tracked(img: &Image, codes: &CodeSet, p: &DecodeParams, prior: &[f
             let ct = &cols_t[dx];
             let (mut a, mut b) = (0.0, 0.0);
             for &(c, r, h, v) in &local {
-                let (ch, cv, cm) = ct[c];
-                let (rh, rv, rm) = rt[r];
+                let (ch, cv, cm, cr) = &ct[c];
+                let (rh, rv, rm, rr) = &rt[r];
                 let k = rm * m + cm;
-                a += h * ch * rh * mh[k];
-                b += v * cv * rv * mv[k];
+                a += h * ch[*rr] * rh[*cr] * mh[k];
+                b += v * cv[*rr] * rv[*cr] * mv[k];
             }
             sh[dy * side + dx] = a;
             sv[dy * side + dx] = b;
@@ -1094,26 +1103,29 @@ pub fn decode_tracked(img: &Image, codes: &CodeSet, p: &DecodeParams, prior: &[f
     Ok(fix)
 }
 
-/// Adds, for every mask phase (a, b), the squared agreement of neighboring
-/// cells after unmasking: Σ over row pairs of (Σ_c D[r][c]·D[r+1][c]·M'[..])²
-/// plus the same over column pairs, where M' is the mask's own neighbor
-/// product. Folding the data modulo the mask side first makes this
-/// O((rows + cols)·m³) for all m² phases, instead of O(rows·cols) each.
-/// `acc` is indexed b·m + a.
-fn pair_agreement(d: &[f64], cols: usize, rows: usize, mask: &[u8], m: usize, acc: &mut [f64]) {
+/// Adds, for every mask phase (a, b), the squared agreement of cells `il`
+/// apart after unmasking: Σ over row pairs (r, r+il) and column residues ρ
+/// of (Σ_{c ≡ ρ} D[r][c]·D[r+il][c]·M'[..])², plus the same over column
+/// pairs, where M' is the mask's own product at that distance. With an
+/// interleaved code the column symbol's bit is the same il rows apart, and
+/// the row symbol's bit depends on the column's residue, hence the classes.
+/// Folding the data modulo the mask side first makes this O((rows + cols)·m³)
+/// for all m² phases, instead of O(rows·cols) each. `acc` is indexed b·m + a.
+fn pair_agreement(d: &[f64], cols: usize, rows: usize, mask: &[u8], m: usize, il: usize, acc: &mut [f64]) {
     let sg = |x: u8| if x == 1 { -1.0f32 } else { 1.0 };
-    // krow[R][t] = s(M[R][t])·s(M[R+1][t]); kcol[C][t] = s(M[t][C])·s(M[t][C+1]).
+    // krow[R][t] = s(M[R][t])·s(M[R+il][t]); kcol[C][t] = s(M[t][C])·s(M[t][C+il]).
     // Stored twice over (length 2m) so phase offsets need no modulo.
     let mut krow = vec![0.0f32; m * 2 * m];
     let mut kcol = vec![0.0f32; m * 2 * m];
     for r in 0..m {
         for t in 0..2 * m {
             let tt = t % m;
-            krow[r * 2 * m + t] = sg(mask[r * m + tt]) * sg(mask[((r + 1) % m) * m + tt]);
-            kcol[r * 2 * m + t] = sg(mask[tt * m + r]) * sg(mask[tt * m + (r + 1) % m]);
+            krow[r * 2 * m + t] = sg(mask[r * m + tt]) * sg(mask[((r + il) % m) * m + tt]);
+            kcol[r * 2 * m + t] = sg(mask[tt * m + r]) * sg(mask[tt * m + (r + il) % m]);
         }
     }
     let mut g = vec![0.0f32; m];
+    let mut gr = vec![0.0f32; m];
     let mut s = vec![0.0f32; m];
     // For one pair of lines (folded mod m into g) and one kernel row k, the
     // agreement at every phase a is the circular correlation
@@ -1132,27 +1144,40 @@ fn pair_agreement(d: &[f64], cols: usize, rows: usize, mask: &[u8], m: usize, ac
             }
         }
     };
-    for rr in 0..rows.saturating_sub(1) {
+    // One residue class of the folded line: m is a multiple of il, so the
+    // class of folded index t is t mod il.
+    let class = |g: &[f32], gr: &mut [f32], rho: usize| {
+        for (t, (o, &x)) in gr.iter_mut().zip(g).enumerate() {
+            *o = if il == 1 || t % il == rho { x } else { 0.0 };
+        }
+    };
+    for rr in 0..rows.saturating_sub(il) {
         g.iter_mut().for_each(|x| *x = 0.0);
         for cc in 0..cols {
-            g[cc % m] += (d[rr * cols + cc] * d[(rr + 1) * cols + cc]) as f32;
+            g[cc % m] += (d[rr * cols + cc] * d[(rr + il) * cols + cc]) as f32;
         }
-        for b in 0..m {
-            corr(&g, &krow[((b + rr) % m) * 2 * m..], &mut s);
-            for (o, &x) in acc[b * m..(b + 1) * m].iter_mut().zip(&s) {
-                *o += (x * x) as f64;
+        for rho in 0..il {
+            class(&g, &mut gr, rho);
+            for b in 0..m {
+                corr(&gr, &krow[((b + rr) % m) * 2 * m..], &mut s);
+                for (o, &x) in acc[b * m..(b + 1) * m].iter_mut().zip(&s) {
+                    *o += (x * x) as f64;
+                }
             }
         }
     }
-    for cc in 0..cols.saturating_sub(1) {
+    for cc in 0..cols.saturating_sub(il) {
         g.iter_mut().for_each(|x| *x = 0.0);
         for rr in 0..rows {
-            g[rr % m] += (d[rr * cols + cc] * d[rr * cols + cc + 1]) as f32;
+            g[rr % m] += (d[rr * cols + cc] * d[rr * cols + cc + il]) as f32;
         }
-        for a in 0..m {
-            corr(&g, &kcol[((a + cc) % m) * 2 * m..], &mut s);
-            for (b, &x) in s.iter().enumerate() {
-                acc[b * m + a] += (x * x) as f64;
+        for rho in 0..il {
+            class(&g, &mut gr, rho);
+            for a in 0..m {
+                corr(&gr, &kcol[((a + cc) % m) * 2 * m..], &mut s);
+                for (b, &x) in s.iter().enumerate() {
+                    acc[b * m + a] += (x * x) as f64;
+                }
             }
         }
     }
@@ -1191,7 +1216,7 @@ fn corr_fixed<const M: usize>(g: &[f32], k: &[f32], s: &mut [f32]) {
 
 /// The straightforward form of [`pair_agreement`], kept to test it against.
 #[cfg(test)]
-fn pair_agreement_ref(d: &[f64], cols: usize, rows: usize, mask: &[u8], m: usize, acc: &mut [f64]) {
+fn pair_agreement_ref(d: &[f64], cols: usize, rows: usize, mask: &[u8], m: usize, il: usize, acc: &mut [f64]) {
     let sg = |x: u8| if x == 1 { -1.0 } else { 1.0 };
     // krow[R][t] = s(M[R][t])·s(M[R+1][t]); kcol[C][t] = s(M[t][C])·s(M[t][C+1]).
     // Stored twice over (length 2m) so phase offsets need no modulo.
@@ -1200,34 +1225,29 @@ fn pair_agreement_ref(d: &[f64], cols: usize, rows: usize, mask: &[u8], m: usize
     for r in 0..m {
         for t in 0..2 * m {
             let tt = t % m;
-            krow[r * 2 * m + t] = sg(mask[r * m + tt]) * sg(mask[((r + 1) % m) * m + tt]);
-            kcol[r * 2 * m + t] = sg(mask[tt * m + r]) * sg(mask[tt * m + (r + 1) % m]);
+            krow[r * 2 * m + t] = sg(mask[r * m + tt]) * sg(mask[((r + il) % m) * m + tt]);
+            kcol[r * 2 * m + t] = sg(mask[tt * m + r]) * sg(mask[tt * m + (r + il) % m]);
         }
     }
-    let mut g = vec![0.0f64; m];
-    for rr in 0..rows.saturating_sub(1) {
-        g.iter_mut().for_each(|x| *x = 0.0);
-        for cc in 0..cols {
-            g[cc % m] += d[rr * cols + cc] * d[(rr + 1) * cols + cc];
-        }
-        for b in 0..m {
-            let k = &krow[((b + rr) % m) * 2 * m..];
-            for a in 0..m {
-                let s: f64 = g.iter().zip(&k[a..a + m]).map(|(x, y)| x * y).sum();
-                acc[b * m + a] += s * s;
+    for rr in 0..rows.saturating_sub(il) {
+        for rho in 0..il {
+            for b in 0..m {
+                let k = &krow[((b + rr) % m) * 2 * m..];
+                for a in 0..m {
+                    let s: f64 = (rho..cols).step_by(il).map(|cc| d[rr * cols + cc] * d[(rr + il) * cols + cc] * k[a + cc % m]).sum();
+                    acc[b * m + a] += s * s;
+                }
             }
         }
     }
-    for cc in 0..cols.saturating_sub(1) {
-        g.iter_mut().for_each(|x| *x = 0.0);
-        for rr in 0..rows {
-            g[rr % m] += d[rr * cols + cc] * d[rr * cols + cc + 1];
-        }
-        for a in 0..m {
-            let k = &kcol[((a + cc) % m) * 2 * m..];
-            for b in 0..m {
-                let s: f64 = g.iter().zip(&k[b..b + m]).map(|(x, y)| x * y).sum();
-                acc[b * m + a] += s * s;
+    for cc in 0..cols.saturating_sub(il) {
+        for rho in 0..il {
+            for a in 0..m {
+                let k = &kcol[((a + cc) % m) * 2 * m..];
+                for b in 0..m {
+                    let s: f64 = (rho..rows).step_by(il).map(|rr| d[rr * cols + cc] * d[rr * cols + cc + il] * k[b + rr % m]).sum();
+                    acc[b * m + a] += s * s;
+                }
             }
         }
     }
@@ -1415,8 +1435,8 @@ pub fn decode(img: &Image, codes: &CodeSet, p: &DecodeParams) -> Result<Fix, Dec
         let ts = std::time::Instant::now();
         let mside = codes.m;
         let mut screen = vec![0.0f64; mside * mside];
-        pair_agreement(&hm, cols, rows, &codes.mh, mside, &mut screen);
-        pair_agreement(&vm, cols, rows, &codes.mv, mside, &mut screen);
+        pair_agreement(&hm, cols, rows, &codes.mh, mside, codes.il, &mut screen);
+        pair_agreement(&vm, cols, rows, &codes.mv, mside, codes.il, &mut screen);
         let mut screened: Vec<(f64, usize, usize)> = (0..mside * mside).map(|k| (screen[k], k % mside, k / mside)).collect();
         screened.sort_by(|x, y| y.0.total_cmp(&x.0));
         t_screen += ts.elapsed();
@@ -1443,7 +1463,7 @@ pub fn decode(img: &Image, codes: &CodeSet, p: &DecodeParams) -> Result<Fix, Dec
         let mut score_phase = |a: usize, b: usize, iters: usize| {
             unmask_into(&mut bh, &hm, cols, rows, &codes.mh, codes.m, a, b);
             unmask_into(&mut bv, &vm, cols, rows, &codes.mv, codes.m, a, b);
-            rank1_fraction(&bh, cols, rows, iters) + rank1_fraction(&bv, cols, rows, iters)
+            rank1_fraction_il(&bh, cols, rows, codes.il, iters) + rank1_fraction_il(&bv, cols, rows, codes.il, iters)
         };
         let (mut phase, mut phase_score) = ((0, 0), f64::NEG_INFINITY);
         for &(_, a, b) in screened.iter().take(16) {
@@ -1473,15 +1493,16 @@ pub fn decode(img: &Image, codes: &CodeSet, p: &DecodeParams) -> Result<Fix, Dec
     for c in cands.iter().take(keep) {
         let Cand { rot, phase, ref hm, ref vm, cols, rows, imin, jmin, .. } = *c;
         let r = |a: f64, b: f64| rotate(rot, a, b);
-        let (hi, hj, hb, hs) = align(hm, cols, rows, &codes.hx, &codes.hy);
-        let (vi, vj, vb, vs) = align(vm, cols, rows, &codes.vx, &codes.vy);
+        let (il, rx, ry) = (codes.il, phase.0 % codes.il, phase.1 % codes.il);
+        let (hi, hj, hb, hs) = align(hm, cols, rows, &codes.hx, &codes.hy, il, rx, ry);
+        let (vi, vj, vb, vs) = align(vm, cols, rows, &codes.vx, &codes.vy, il, rx, ry);
         let noise = |m: &[f64]| m.iter().map(|x| x * x).sum::<f64>().sqrt().max(1e-12);
         let mut conf = ((hb - hs) / noise(hm)).min((vb - vs) / noise(vm));
         let strength = (hb / noise(hm)).min(vb / noise(vm));
         let total = hb / noise(hm) + vb / noise(vm);
 
-        let gi = crt(hi, codes.hx.len(), vi, codes.vx.len());
-        let gj = crt(hj, codes.hy.len(), vj, codes.vy.len());
+        let gi = crt(hi, codes.len_of(&codes.hx), vi, codes.len_of(&codes.vx));
+        let gj = crt(hj, codes.len_of(&codes.hy), vj, codes.len_of(&codes.vy));
         // The decoded corner address must agree with the mask phase found
         // independently; a chance alignment passes this with p = 1/m².
         if gi % codes.m != phase.0 || gj % codes.m != phase.1 {
@@ -1683,10 +1704,14 @@ mod tests {
             .collect();
         let m = codes.m;
         let (mut a, mut b) = (vec![0.0; m * m], vec![0.0; m * m]);
-        pair_agreement(&d, cols, rows, &codes.mh, m, &mut a);
-        pair_agreement_ref(&d, cols, rows, &codes.mh, m, &mut b);
-        for k in 0..m * m {
-            assert!((a[k] - b[k]).abs() <= 1e-4 * (1.0 + b[k].abs()), "phase {k}: {} vs {}", a[k], b[k]);
+        for il in [1, 2, 4] {
+            a.iter_mut().for_each(|x| *x = 0.0);
+            b.iter_mut().for_each(|x| *x = 0.0);
+            pair_agreement(&d, cols, rows, &codes.mh, m, il, &mut a);
+            pair_agreement_ref(&d, cols, rows, &codes.mh, m, il, &mut b);
+            for k in 0..m * m {
+                assert!((a[k] - b[k]).abs() <= 1e-4 * (1.0 + b[k].abs()), "il {il} phase {k}: {} vs {}", a[k], b[k]);
+            }
         }
     }
 }

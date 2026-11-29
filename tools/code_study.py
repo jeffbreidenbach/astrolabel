@@ -80,12 +80,14 @@ def study(m, w, mu, trials=TRIALS):
 
 
 if __name__ == "__main__":
-    for mu in (0.71, 1.0):
+    import os
+    ms = [int(x) for x in os.environ.get("MS", "1,2,3").split(",")]
+    for mu in [float(x) for x in os.environ.get("MUS", "0.71,1.0").split(",")]:
         print(f"\nper-cell signal/noise {mu}  ({100 * (0.5 + 0.5 * __import__('math').erf(mu / 2 ** 0.5)):.0f} % of cells agree)")
-        print("window |  m=1 (today)      |  m=2              |  m=3")
+        print("window | " + " | ".join(f"m={m}{' (today)' if m == 1 else ''}" for m in ms))
         for w in (7, 8, 9, 10, 11, 12, 13, 15):
             cols = []
-            for m in (1, 2, 3):
+            for m in ms:
                 p, mg = study(m, w, mu)
                 cols.append(f"{100 * p:5.1f}% margin {mg:4.2f}")
             print(f"{w:4}   | " + " | ".join(cols))

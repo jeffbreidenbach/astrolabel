@@ -81,64 +81,70 @@ pixels per cell (150 lpi at 1200 dpi, pitch 0.169 mm).
 
 ## 2. The position code
 
-Four cyclic binary sequences plus two 32×32 masks:
+Four cyclic sequences of 2-bit symbols, interleaved, plus two 32×32 masks:
 
 ```
-h(i, j) = hx[i] XOR hy[j] XOR mh[i mod 32][j mod 32]   (x-shift of the dot in column i, row j)
-v(i, j) = vx[i] XOR vy[j] XOR mv[i mod 32][j mod 32]   (y-shift)
+h(i, j) = hx[i][j mod 2] XOR hy[j][i mod 2] XOR mh[i mod 32][j mod 32]   (x-shift of the dot in column i, row j)
+v(i, j) = vx[i][j mod 2] XOR vy[j][i mod 2] XOR mv[i mod 32][j mod 32]   (y-shift)
 ```
+
+Each column carries a 2-bit symbol: even rows show one bit, odd rows the
+other (and likewise for rows). A window of the code therefore holds twice as
+many distinct code bits per cell of width, each repeated half as often, so a
+smaller patch suffices. Compared with one bit per column (`CodeSet::classic`,
+13-cell windows), it needs about two cells less per axis.
 
 * `len(hx) = 331` and `len(vx) = 330` are coprime, so the column index is
   known modulo 331 · 330 = 109,230 (Chinese remainder theorem). The same holds
   for rows with `hy` and `vy`.
-* Each sequence is searched so that every 13-bit window *and the complement of
-  every window* are pairwise at Hamming distance ≥ 2. The complement rule is
+* Each sequence is searched so that every window of 10 symbols (20 bits)
+  *and the complement of every window* are pairwise at Hamming distance ≥ 2
+  (≥ 4 over 11 symbols). The complement rule is
   needed because a column-times-row code is only known up to a shared sign.
-* Column code XOR row code gives the decoder a lot of redundancy: one column
-  bit is repeated, with known signs, in every visible row.
+* Column code XOR row code gives the decoder redundancy: each column bit is
+  repeated, with known signs, in every other visible row.
 * Without the masks, that same structure makes neighboring dots pair up the
   same way along whole rows and columns, which prints as a visible plaid. The
   32×32 pseudo-random masks break it up, so the print shows only fine random
   jitter. Each mask is chosen so that no shifted copy of it differs from it
   by a separable pattern.
 * The decoder screens all 1,024 mask phases at once: at the right phase,
-  the products of neighboring cells are constant along each row pair and
-  column pair (the column or row bit cancels). A wrong rotation leaves no
+  the products of cells two apart are constant along each row pair and
+  column pair, within each residue class of the other axis (the column or
+  row bit cancels). A wrong rotation leaves no
   phase that does, so the same screen also ranks the rotations. The decoded
   address, mod 32, must then match the phase found, which rejects 1,023 of
   1,024 accidental alignments.
 
 Once the mask is removed, the decoder searches over every (x, y) offset with
-a bilinear correlation. For each of the 331 × 331 offsets it computes
-Σ score · α[i] · β[j] per channel. This is an exact maximum-likelihood
+a bilinear correlation. The mask phase also gives each axis's position mod 2,
+so for each of the 331 × 331 offsets it computes
+Σ score · α[i][j mod 2] · β[j][i mod 2] per channel. This is an exact maximum-likelihood
 alignment, written as contiguous dot products so it vectorises.
 
 ### Address space
 
-| | default (k = 13) |
+| | default |
 |---|---|
 | unique columns × rows | 109,230 × 109,230 ≈ 1.19 × 10¹⁰ cells (33.5 bits) |
 | span at 150 lpi (0.169 mm) | 18.5 m × 18.5 m ≈ 342 m² ≈ 5,700 US-letter pages |
 | span at 100 lpi (0.254 mm) | 27.7 m × 27.7 m ≈ 768 m² |
-| minimum code window | 13 × 13 cells = 2.2 mm square at 150 lpi |
+| minimum code window | 10 × 10 cells = 1.7 mm square at 150 lpi |
 
 Each page is printed with its own `--origin`, so every page and every spot on
-it has a unique address. Larger spaces cost a slightly bigger window
-(`astrolabe codes`):
-
-| window k | achievable lengths | span per axis | at 150 lpi |
-|---|---|---|---|
-| 12 | ~190 / 189 | ~36,000 cells | 6.1 m |
-| 13 | 331 / 330 | 109,230 cells | 18.5 m |
-| 14 | ~580 / 579 | ~336,000 cells | 57 m |
+it has a unique address.
 
 ### How small a region identifies a location
 
-* By construction, the code needs 13 consecutive cells along each chart axis.
-* At an arbitrary rotation, the camera must see a 13 × 13 square somewhere,
-  which means a disc about 13√2 ≈ 19 cells (3.1 mm) across.
-* In simulation (see §4), a frame 16 cells across (2.7 mm) decodes 99% of
-  the time and 25 cells (4.2 mm) decodes every time.
+* The decoder asks for at least 10 consecutive cells along each chart axis.
+* In simulation (5 px per cell, random rotation, `examples/smallframes.rs`),
+  a square frame decodes this often:
+
+  | cells across | 11 | 12 | 13 | 14 |
+  |---|---|---|---|---|
+  | interleaved (default) | 72% | 93% | 100% | 99% |
+  | classic | 0% | 13% | 54% | 91% |
+
 * The decoder reports the position of the frame center to within about
   0.15 cell (25 µm), plus rotation and scale.
 
@@ -178,21 +184,21 @@ counts as correct when the position is within 0.5 cell. Results:
 
 | frame px | px/cell | blur σ px | noise | tilt | correct | wrong accepted | rejected | median ms |
 |---|---|---|---|---|---|---|---|---|
-| 128 | 5 | 0.8 | 4 | 0 | 100.0% | 0.0% | 0.0% | 54.8 |
-| 96 | 5 | 0.8 | 4 | 0 | 94.0% | 0.0% | 6.0% | 30.2 |
-| 80 | 5 | 0.8 | 4 | 0 | 99.0% | 0.0% | 1.0% | 23.6 |
-| 128 | 3 | 0.7 | 4 | 0 | 100.0% | 0.0% | 0.0% | 122.0 |
-| 128 | 8 | 1.5 | 4 | 0 | 100.0% | 0.0% | 0.0% | 40.0 |
-| 128 | 5 | 1.5 | 4 | 0 | 96.0% | 0.0% | 4.0% | 71.4 |
-| 128 | 5 | 0.8 | 12 | 0 | 100.0% | 0.0% | 0.0% | 64.5 |
-| 128 | 5 | 0.8 | 4 | 0.15 | 99.0% | 0.0% | 1.0% | 61.7 |
-| 256 | 5 | 1 | 6 | 0.2 | 97.0% | 0.0% | 3.0% | 215.7 |
-| 256 | 8 | 1.2 | 6 | 0.3 | 71.0% | 1.0% | 28.0% | 117.3 |
+| 128 | 5 | 0.8 | 4 | 0 | 100.0% | 0.0% | 0.0% | 70.6 |
+| 96 | 5 | 0.8 | 4 | 0 | 100.0% | 0.0% | 0.0% | 49.7 |
+| 80 | 5 | 0.8 | 4 | 0 | 99.0% | 0.0% | 1.0% | 37.4 |
+| 128 | 3 | 0.7 | 4 | 0 | 100.0% | 0.0% | 0.0% | 127.4 |
+| 128 | 8 | 1.5 | 4 | 0 | 100.0% | 0.0% | 0.0% | 48.2 |
+| 128 | 5 | 1.5 | 4 | 0 | 97.0% | 0.0% | 3.0% | 80.0 |
+| 128 | 5 | 0.8 | 12 | 0 | 100.0% | 0.0% | 0.0% | 71.9 |
+| 128 | 5 | 0.8 | 4 | 0.15 | 100.0% | 0.0% | 0.0% | 72.4 |
+| 256 | 5 | 1 | 6 | 0.2 | 97.0% | 0.0% | 3.0% | 199.0 |
+| 256 | 8 | 1.2 | 6 | 0.3 | 86.0% | 0.0% | 14.0% | 146.9 |
 
-Default thresholds, 100 trials per row, laptop under load (ms are inflated).
-The one wrong answer accepted happened at an extreme tilt (0.3 across the
-frame) and sat just above the thresholds (strength 6.8, confidence 1.76).
-Raising `min_confidence` to 2 would have rejected it.
+Default thresholds, 100 trials per row; two benches ran side by side, so the
+ms are inflated. Against the classic code in the same run, the interleaved
+code was within one trial of it on every row and much better on the last
+(86% against 68%), and about 35% slower; neither accepted a wrong answer.
 
 Rough guide for a phone: keep 3–8 px per cell and blur below about 0.25 cell.
 A 1920×1080 stream at 6–8 cm gives about 4–6 px per cell at 150 lpi. The app

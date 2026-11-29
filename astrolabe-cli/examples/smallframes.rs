@@ -1,16 +1,20 @@
 // Failure reasons of the real decoder as frames shrink (5 px per cell).
+// Usage: smallframes [CODE_FILE]   (default: the builtin code)
 use astrolabe_core::codes::{CodeSet, Rng};
 use astrolabe_core::decode::{decode, DecodeError, DecodeParams, Image};
 use astrolabe_core::encode::{Screen, ScreenParams};
 use astrolabe_core::sim::{shoot, synthetic_tone, CameraModel, PrintModel};
 fn main() {
-    let codes = CodeSet::builtin();
+    let codes = match std::env::args().nth(1) {
+        Some(f) => CodeSet::from_text(&std::fs::read_to_string(f).unwrap()).unwrap(),
+        None => CodeSet::builtin(),
+    };
     let screen = Screen::new(ScreenParams::default());
     let mut rng = Rng::new(11);
     let tone = synthetic_tone(3);
     let dp = DecodeParams::default();
     println!("cells across | ok | wrong | no lattice | too few cells | low confidence");
-    for cells in [10usize, 11, 12, 13, 14, 15, 16, 18, 20] {
+    for cells in [8usize, 9, 10, 11, 12, 13, 14, 15, 16, 18, 20] {
         let (mut ok, mut wrong, mut nolat, mut few, mut low) = (0, 0, 0, 0, 0);
         for _ in 0..100 {
             let cam = CameraModel {

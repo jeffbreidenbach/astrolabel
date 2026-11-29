@@ -636,6 +636,10 @@ pub fn verified_region(
     // nudge at all, but less the region's mean nudge (blur and picture
     // gradient) it can look nearly as strong as the dots.
     let contrast = |k: usize| ct[k];
+    // Below this share of the typical contrast a cell is flat. On the test
+    // scene, table cells reach 0.32 of it (noise) and chart cells never fall
+    // below 0.74.
+    const FLAT: f64 = 0.45;
     let mut cts: Vec<f64> = (0..crow * ccol).filter(|&k| region.inside[block_of(k / ccol, k % ccol)] && !mx[k].is_nan()).map(contrast).collect();
     let typical_contrast = *cts.select_nth_unstable_by(mid, |a, b| a.total_cmp(b)).1;
     // A block painted whole must also have the dots' contrast: in a socket
@@ -660,7 +664,7 @@ pub fn verified_region(
                 // Whole, but for flat cells: a cut can pass through a block
                 // whose neighbors are all in the region (a socket's rim).
                 let k = r * ccol + c;
-                on[k] = mx[k].is_nan() || contrast(k) >= 0.3 * typical_contrast;
+                on[k] = mx[k].is_nan() || contrast(k) >= FLAT * typical_contrast;
                 continue;
             }
             if !near[bk] {
@@ -679,7 +683,7 @@ pub fn verified_region(
             let kc = r * ccol + c;
             let own = !mx[kc].is_nan()
                 && amp(kc) >= 0.3 * typical
-                && contrast(kc) >= 0.3 * typical_contrast
+                && contrast(kc) >= FLAT * typical_contrast
                 && (mx[kc] - ma) * sg[kc].0 + (my[kc] - mb) * sg[kc].1 > 0.0;
             on[r * ccol + c] = m >= 5 && s >= p.cell_threshold && a >= 0.5 * typical && own;
         }
@@ -704,7 +708,7 @@ pub fn verified_region(
                 // Only cells with contrast: a concave cut (a socket's rim)
                 // would otherwise be rounded off into the table.
                 let k = r * ccol + c;
-                on[k] = cnt >= 5 && !mx[k].is_nan() && contrast(k) >= 0.3 * typical_contrast;
+                on[k] = cnt >= 5 && !mx[k].is_nan() && contrast(k) >= FLAT * typical_contrast;
             }
         }
     }
