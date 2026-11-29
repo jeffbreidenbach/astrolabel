@@ -16,8 +16,9 @@ astrolabe — self-locating halftone charts
 USAGE
   astrolabe encode [<input-image>] <out-prefix> [options]
       --width-mm <mm>       printed width, keeping the picture's shape (default:
-                            207 x 262 mm, which fills US Letter, the picture
-                            cropped to that shape; without a picture, 215.9)
+                            the whole US Letter sheet, edge to edge, the
+                            picture cropped to fill it; with a credit,
+                            207 x 262 mm with the caption under it)
       --anchor <0-1>        where the crop to fill keeps the picture: 0 = top
                             (left), 1 = bottom (right), default 0.5
       --height-mm <mm>      without a picture: printed height (default 279.4: the
@@ -31,6 +32,9 @@ USAGE
       --origin <x>,<y>      global address of the top-left cell (default 0,0)
       --mono                black toner only (floor uses black instead of yellow);
                             always on without a picture
+      --toner <f>           with a picture: scale all toner coverage by f (0-1;
+                            default 1); 0.5 prints a lighter picture with half
+                            the toner
       --rgb                 PDF as pure RGB solids (each pixel one of the eight
                             toner overlaps) instead of CMYK, for printers that
                             take only RGB or gray raster (driverless / AirPrint)
@@ -353,7 +357,18 @@ fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
     let (cells_w, cells_h, tones) = match input {
         Some(input) => {
             let src = image::open(input).map_err(|e| format!("{input}: {e}"))?.to_rgb8();
-            picture_tones(&src, o, pitch_mm, mono)?
+            // A picture with a credit leaves room for the caption; without
+            // one it fills the sheet edge to edge, like the gray chart.
+            let fill = if credit_for(input, o)?.is_some() { FILL_MM } else { FILL_GRAY_MM };
+            let (w, h, mut t) = picture_tones(&src, o, pitch_mm, mono, fill)?;
+            // --toner scales every toner's coverage: a lighter print that
+            // uses less toner, the picture still recognizable.
+            let k: f32 = opt(o, "toner", 1.0)?;
+            if !(0.0..=1.0).contains(&k) {
+                return Err("--toner wants a factor from 0 to 1".into());
+            }
+            t.iter_mut().for_each(|c| c.iter_mut().for_each(|v| *v *= k));
+            (w, h, t)
         }
         None => {
             let gray: f32 = opt(o, "gray", GRAY_DEFAULT)?;
@@ -449,7 +464,7 @@ const FILL_GRAY_MM: (f64, f64) = (215.9, 279.4);
 
 /// One CMYK tone per cell from `src`, at --width-mm (default one pixel per cell).
 type Tones = (usize, usize, Vec<[f32; 4]>);
-fn picture_tones(src: &image::RgbImage, o: &Opts, pitch_mm: f64, mono: bool) -> Result<Tones, String> {
+fn picture_tones(src: &image::RgbImage, o: &Opts, pitch_mm: f64, mono: bool, fill: (f64, f64)) -> Result<Tones, String> {
     let (cells_w, cells_h, src) = match o.get("width-mm") {
         Some(_) => {
             let w = (opt::<f64>(o, "width-mm", 0.0)? / pitch_mm).round() as usize;
@@ -457,7 +472,7 @@ fn picture_tones(src: &image::RgbImage, o: &Opts, pitch_mm: f64, mono: bool) -> 
         }
         // Fill FILL_MM, cropping the picture to its shape at --anchor.
         None => {
-            let (w, h) = ((FILL_MM.0 / pitch_mm).floor() as usize, (FILL_MM.1 / pitch_mm).floor() as usize);
+            let (w, h) = ((fill.0 / pitch_mm).floor() as usize, (fill.1 / pitch_mm).floor() as usize);
             (w, h, crop_to(src, w as f64 / h as f64, opt(o, "anchor", 0.5)?))
         }
     };
