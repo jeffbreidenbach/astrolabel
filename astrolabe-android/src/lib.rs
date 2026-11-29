@@ -174,7 +174,7 @@ pub extern "system" fn Java_dev_astrolabe_app_AstrolabeDecoder_nativeDecode<'l>(
     }
 }
 
-mod map;
+pub mod map;
 
 fn the_map() -> &'static Mutex<map::Map> {
     static MAP: OnceLock<Mutex<map::Map>> = OnceLock::new();

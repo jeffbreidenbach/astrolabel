@@ -47,7 +47,7 @@ const TABLE_MARGIN: f64 = 0.3;
 /// rather than the table beside it (0–1), for this frame. The table is
 /// whatever lies 2–4 cells outside the region: black, white or wood, it is
 /// told apart by color distance, not by being darker or lighter.
-fn table_test(region: &astrolabe_core::region::Region, frame: &Frame, m: &[f64; 9]) -> impl Fn([f64; 3]) -> f64 {
+fn table_test(region: &astrolabe_core::region::Region, frame: &RgbFrame, m: &[f64; 9]) -> impl Fn([f64; 3]) -> f64 {
     let near = region.dilated_cells(2);
     let far = region.dilated_cells(4);
     let cw = region.cols as i64 * region.block;
@@ -64,7 +64,7 @@ fn table_test(region: &astrolabe_core::region::Region, frame: &Frame, m: &[f64; 
         };
         if let Some((x, y)) = region.to_image(m, i as f64, j as f64) {
             if x >= 0.0 && y >= 0.0 && x < frame.w as f64 - 1.0 && y < frame.h as f64 - 1.0 {
-                into.push(frame.rgb_f(x, y));
+                into.push(frame.at(x, y));
             }
         }
     }
@@ -154,17 +154,67 @@ fn edge_cells(region: &astrolabe_core::region::Region, r: i64) -> Vec<bool> {
 }
 
 pub struct Tile {
-    /// 0xAARRGGBB as shown (opaque once painted with any real weight).
-    pub px: Vec<u32>,
-    /// Blended color (0–255) and accumulated weight (0 = never painted).
-    rgb: Vec<[f32; 3]>,
-    w: Vec<f32>,
+    /// Blended color, 0–255 in units of 1/256, and accumulated weight in
+    /// units of 1/W_UNIT (0 = never painted): 14 bytes a pixel in all.
+    rgb: Vec<[u16; 3]>,
+    w: Vec<u16>,
     /// The view that contributed most to each pixel (0 = none) and its weight,
     /// so pieces can be outlined where neighboring pixels came from different
     /// pieces.
     own: Vec<u32>,
-    own_w: Vec<f32>,
+    own_w: Vec<u16>,
     pub version: u32,
+}
+
+/// Weights are stored as u16 counts of 1/W_UNIT (CAP fits).
+const W_UNIT: f32 = 16000.0;
+
+impl Tile {
+    /// Pixel k as shown, 0xAARRGGBB (opaque once painted with any real weight).
+    fn shown(&self, k: usize) -> u32 {
+        let w = self.w[k] as f32 / W_UNIT;
+        if w == 0.0 {
+            return 0;
+        }
+        let a = (255.0 * (w / OPAQUE).min(1.0)) as u32;
+        let c = self.rgb[k].map(|v| (v as u32 + 128) >> 8);
+        a << 24 | c[0].min(255) << 16 | c[1].min(255) << 8 | c[2].min(255)
+    }
+}
+
+/// A frame converted to RGB once (planar f32), for the many samples the
+/// region check and the painting take.
+pub struct RgbFrame {
+    pub w: usize,
+    pub h: usize,
+    px: Vec<[f32; 3]>,
+}
+
+impl RgbFrame {
+    pub fn from(frame: &Frame, reuse: Vec<[f32; 3]>) -> Self {
+        let (w, h) = (frame.w, frame.h);
+        let mut px = reuse;
+        px.clear();
+        px.reserve(w * h);
+        for y in 0..h {
+            for x in 0..w {
+                // Pixel centers: chroma by bilinear interpolation, as rgb_f.
+                let c = frame.rgb_f(x as f64, y as f64);
+                px.push([c[0] as f32, c[1] as f32, c[2] as f32]);
+            }
+        }
+        RgbFrame { w, h, px }
+    }
+
+    /// Bilinear RGB (0–255) at (x, y); x, y within [0, w − 1] × [0, h − 1].
+    pub fn at(&self, x: f64, y: f64) -> [f64; 3] {
+        let (x, y) = (x.clamp(0.0, self.w as f64 - 1.001), y.clamp(0.0, self.h as f64 - 1.001));
+        let (ix, iy) = (x as usize, y as usize);
+        let (ax, ay) = ((x - ix as f64) as f32, (y - iy as f64) as f32);
+        let k = iy * self.w + ix;
+        let (a, b, c, d) = (self.px[k], self.px[k + 1], self.px[k + self.w], self.px[k + self.w + 1]);
+        std::array::from_fn(|ch| ((1.0 - ay) * ((1.0 - ax) * a[ch] + ax * b[ch]) + ay * ((1.0 - ax) * c[ch] + ax * d[ch])) as f64)
+    }
 }
 
 #[derive(Default)]
@@ -180,6 +230,10 @@ pub struct Map {
     /// another's interior: then they show the same piece. Views of two pieces
     /// meet only along the cut, at their edges, so they stay apart.
     pub parent: Vec<u32>,
+    /// The frame as RGB, kept between paints to reuse its allocation.
+    rgb_buf: Vec<[f32; 3]>,
+    /// When the last full paint ran, and how solid it left its view.
+    last_full: Option<(std::time::Instant, f64)>,
     /// Telemetry from the last paint: for rings 0–20, 20–40, 40–60, 60–80,
     /// 80+ cells from the fix, blocks measured, passing, and in the region.
     /// Then the centroid of the last painted region, cells × 10, and 1 if any.
@@ -192,6 +246,20 @@ pub struct Map {
 /// A view joins the piece of an earlier view when at least this fraction of
 /// its interior pixels repaints that view's.
 const SAME_PIECE: f64 = 0.2;
+
+/// A view whose chart is nearly all painted solid repaints at most this
+/// often: still often enough that a sharper view replaces a poor one, but
+/// steady scanning over a finished chart stops costing a paint per fix.
+const RESOLID_SECS: f64 = 2.0;
+/// "Solid": a pixel already holds at least this many times the weight this
+/// view could add there (so the view would move it by a third at most).
+const SOLID_RATIO: f32 = 2.0;
+/// A view counts as already painted when it is solid in at least this much
+/// of the fraction the last full paint left solid (parts of a view that no
+/// paint fills, such as the table around a piece, are never solid).
+const SOLID_KEEP: f64 = 0.97;
+/// … and that paint left at least this fraction of its view solid.
+const SOLID_MIN: f64 = 0.5;
 
 /// One YUV_420_888 frame.
 pub struct Frame<'a> {
@@ -235,20 +303,6 @@ impl Frame<'_> {
         let (u, v) = (bil(self.u, self.u_row, self.u_pix), bil(self.v, self.v_row, self.v_pix));
         [yy + 1.402 * v, yy - 0.344136 * u - 0.714136 * v, yy + 1.772 * u].map(|c| c.clamp(0.0, 255.0))
     }
-
-    /// Bilinear luma and nearest chroma at (sx, sy), as 0xffRRGGBB.
-    fn rgb(&self, sx: f64, sy: f64) -> u32 {
-        let (ix, iy) = (sx as usize, sy as usize);
-        let (ax, ay) = (sx - ix as f64, sy - iy as f64);
-        let yy =
-            (1.0 - ay) * ((1.0 - ax) * self.lum(ix, iy) + ax * self.lum(ix + 1, iy)) + ay * ((1.0 - ax) * self.lum(ix, iy + 1) + ax * self.lum(ix + 1, iy + 1));
-        let (cx, cy) = (ix / 2, iy / 2);
-        let u = self.u.get(cy * self.u_row + cx * self.u_pix).copied().unwrap_or(128) as f64 - 128.0;
-        let v = self.v.get(cy * self.v_row + cx * self.v_pix).copied().unwrap_or(128) as f64 - 128.0;
-        // Full-range BT.601, as camera YUV is.
-        let c = |x: f64| x.round().clamp(0.0, 255.0) as u32;
-        0xff00_0000 | c(yy + 1.402 * v) << 16 | c(yy - 0.344136 * u - 0.714136 * v) << 8 | c(yy + 1.772 * u)
-    }
 }
 
 impl Map {
@@ -265,9 +319,57 @@ impl Map {
     /// astrolabe_core::region): the piece of chart the fix was read from, not
     /// the table, other pieces, or areas where the homography has drifted.
     /// Returns the number of map pixels written.
+    /// Fraction of the view within reach of a paint (sampled on a 16 × 12
+    /// grid of the frame, through the inverse homography) already painted
+    /// solid: this view would change it little.
+    fn solid_fraction(&self, frame: &Frame, m: &[f64; 9], fx: f64, fy: f64, r_max: f64) -> f64 {
+        let Some(inv) = invert3(m) else { return 0.0 };
+        let (mut n, mut solid) = (0usize, 0usize);
+        for j in 0..12 {
+            for i in 0..16 {
+                let (x, y) = ((i as f64 + 0.5) / 16.0 * frame.w as f64, (j as f64 + 0.5) / 12.0 * frame.h as f64);
+                let z = inv[6] * x + inv[7] * y + inv[8];
+                if z.abs() < 1e-12 {
+                    continue;
+                }
+                let (cx, cy) = ((inv[0] * x + inv[1] * y + inv[2]) / z, (inv[3] * x + inv[4] * y + inv[5]) / z);
+                if (cx - fx).abs().max((cy - fy).abs()) > r_max {
+                    continue; // beyond what a paint writes
+                }
+                let d2 = (cx - fx).powi(2) + (cy - fy).powi(2);
+                let (gx, gy) = (((cx + 0.5) * PPC).floor() as i64, ((cy + 0.5) * PPC).floor() as i64);
+                let t = TILE as i64;
+                let key = (gx.div_euclid(t) as i32, gy.div_euclid(t) as i32);
+                n += 1;
+                if let Some(tl) = self.tiles.get(&key) {
+                    let k = (gy.rem_euclid(t) * t + gx.rem_euclid(t)) as usize;
+                    // The most this view adds here (as the paint's falloff).
+                    let most = 1.0 / (1.0 + d2 / (HALF_CELLS * HALF_CELLS));
+                    if tl.w[k] as f32 / W_UNIT >= SOLID_RATIO * most as f32 {
+                        solid += 1;
+                    }
+                }
+            }
+        }
+        if n == 0 { 0.0 } else { solid as f64 / n as f64 }
+    }
+
     pub fn paint(&mut self, frame: &Frame, m: &[f64; 9], fx: f64, fy: f64, r_max: f64, codes: &CodeSet) -> usize {
         let far = self.bounds.is_some_and(|b| (b[0] - fx).max(fx - b[2]).max(b[1] - fy).max(fy - b[3]) > NEW_MAP_CELLS);
-        let sample = |x: f64, y: f64| frame.rgb_f(x, y);
+        let now = std::time::Instant::now();
+        if let Some((t, after)) = self.last_full {
+            if !far
+                && after >= SOLID_MIN
+                && now.duration_since(t).as_secs_f64() < RESOLID_SECS
+                && self.solid_fraction(frame, m, fx, fy, r_max) >= SOLID_KEEP * after
+            {
+                self.last_blocks = 0;
+                self.last_bounds = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
+                return 0;
+            }
+        }
+        let rgb = RgbFrame::from(frame, std::mem::take(&mut self.rgb_buf));
+        let sample = |x: f64, y: f64| rgb.at(x, y);
         let params = RegionParams { max_cells: r_max, seed_search: 0.25, ..Default::default() };
         let region = verified_region(frame.w, frame.h, sample, m, codes, fx, fy, &params);
         self.last_blocks = region.count();
@@ -329,7 +431,7 @@ impl Map {
         // not painted into the neighboring piece's place.
         let grown = region.dilated_cells(GROW_CELLS);
         let (rx0, ry0, rx1, ry1) = (rx0 - GROW_CELLS, ry0 - GROW_CELLS, rx1 + GROW_CELLS, ry1 + GROW_CELLS);
-        let chart_like = table_test(&region, frame, m);
+        let chart_like = table_test(&region, &rgb, m);
         // Chart region the frame covers: its corners traced back, clipped to r_max.
         let (mut x0, mut y0, mut x1, mut y1) = (rx0 as f64 - 0.5, ry0 as f64 - 0.5, rx1 as f64 + 0.5, ry1 as f64 + 0.5);
         if let Some(inv) = astrolabe_core::region::invert(m) {
@@ -411,14 +513,13 @@ impl Map {
                             continue;
                         }
                         let tl = tile.get_or_insert_with(|| Tile {
-                            px: vec![0; TILE * TILE],
-                            rgb: vec![[0.0; 3]; TILE * TILE],
-                            w: vec![0.0; TILE * TILE],
+                            rgb: vec![[0; 3]; TILE * TILE],
+                            w: vec![0; TILE * TILE],
                             own: vec![0; TILE * TILE],
-                            own_w: vec![0.0; TILE * TILE],
+                            own_w: vec![0; TILE * TILE],
                             version: 0,
                         });
-                        let wv = if near_edge { wv * chart_like(frame.rgb_f(sx, sy)) as f32 } else { wv };
+                        let wv = if near_edge { wv * chart_like(rgb.at(sx, sy)) as f32 } else { wv };
                         if wv <= 0.0 {
                             continue;
                         }
@@ -428,21 +529,21 @@ impl Map {
                                 *overlap.entry(root(&self.parent, tl.own[idx])).or_default() += 1;
                             }
                         }
-                        if wv >= tl.own_w[idx] {
+                        let wq = (wv * W_UNIT).round().min(u16::MAX as f32) as u16;
+                        if wq >= tl.own_w[idx] {
                             tl.own[idx] = id;
-                            tl.own_w[idx] = wv;
+                            tl.own_w[idx] = wq;
                         }
-                        let c = frame.rgb(sx, sy);
-                        let s = [(c >> 16 & 255) as f32, (c >> 8 & 255) as f32, (c & 255) as f32];
-                        let wt = tl.w[idx] + wv;
+                        let s = rgb.at(sx, sy);
+                        let w0 = tl.w[idx] as f32 / W_UNIT;
+                        let wt = w0 + wv;
                         let k = wv / wt;
                         let o = &mut tl.rgb[idx];
                         for ch in 0..3 {
-                            o[ch] += (s[ch] - o[ch]) * k;
+                            let v = o[ch] as f32 + (s[ch] as f32 * 256.0 - o[ch] as f32) * k;
+                            o[ch] = v.round().clamp(0.0, 65535.0) as u16;
                         }
-                        tl.w[idx] = wt.min(CAP);
-                        let a = (255.0 * (tl.w[idx] / OPAQUE).min(1.0)) as u32;
-                        tl.px[idx] = a << 24 | (o[0] as u32) << 16 | (o[1] as u32) << 8 | o[2] as u32;
+                        tl.w[idx] = (wt.min(CAP) * W_UNIT).round() as u16;
                         changed = true;
                         written += 1;
                         pb = [pb[0].min(cx), pb[1].min(cy), pb[2].max(cx), pb[3].max(cy)];
@@ -485,6 +586,8 @@ impl Map {
                 }
             }
         }
+        self.rgb_buf = rgb.px;
+        self.last_full = Some((now, self.solid_fraction(frame, m, fx, fy, r_max)));
         self.last_bounds = pb;
         if written > 0 {
             self.bounds = Some(match self.bounds {
@@ -529,7 +632,7 @@ impl Map {
                 .collect()
         };
         let (l, r, u, d) = (edge(-1, 0, &mut piece), edge(1, 0, &mut piece), edge(0, -1, &mut piece), edge(0, 1, &mut piece));
-        let mut out = t.px.clone();
+        let mut out: Vec<u32> = (0..n * n).map(|k| t.shown(k)).collect();
         for y in 0..n {
             for x in 0..n {
                 let k = y * n + x;
@@ -560,4 +663,21 @@ fn root(parent: &[u32], mut id: u32) -> u32 {
         id = parent[id as usize];
     }
     id
+}
+
+/// Inverse of a 3 × 3 matrix (row-major), or None if singular.
+fn invert3(m: &[f64; 9]) -> Option<[f64; 9]> {
+    let c = [
+        m[4] * m[8] - m[5] * m[7],
+        m[2] * m[7] - m[1] * m[8],
+        m[1] * m[5] - m[2] * m[4],
+        m[5] * m[6] - m[3] * m[8],
+        m[0] * m[8] - m[2] * m[6],
+        m[2] * m[3] - m[0] * m[5],
+        m[3] * m[7] - m[4] * m[6],
+        m[1] * m[6] - m[0] * m[7],
+        m[0] * m[4] - m[1] * m[3],
+    ];
+    let det = m[0] * c[0] + m[1] * c[3] + m[2] * c[6];
+    (det.abs() > 1e-300).then(|| c.map(|v| v / det))
 }
