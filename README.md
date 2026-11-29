@@ -364,6 +364,28 @@ it, `view.html` reads the credit from the PNG when served over http. Then aim
 the phone at each piece: it is charted into its own place, and the
 table is not.
 
+### A jigsaw puzzle on paper
+
+`--print` lays the pieces out on a sheet for a printer instead: each piece
+carries a halftone chart (toner dots, as `encode` makes), turned with the
+piece, and the paper between pieces gets no toner. The sheet fills what the
+printer can reach, or the area above the caption for a picture with a
+credit:
+
+```bash
+./target/release/astrolabe puzzle examples/pillars-of-creation.jpg out/pillars-puzzle \
+    --print --rgb --anchor 0.36 --origin 0,21000
+tools/ipp-print.sh out/pillars-puzzle.pdf 'ipp://PRINTER.local./ipp/print' color
+```
+
+It writes `out/pillars-puzzle.pdf`, a preview PNG and a listing like the
+screen puzzle's. The defaults are 12 px cells at 600 dpi and a 210-cell chart
+in 3 × 3 pieces (each about 36 mm square); `--mono` prints black toner only.
+Each piece gets the nearest chart pixel, so the dots stay 1-bit; turned, their
+edges are a pixel rougher, and every piece still decodes in simulation. Give
+each sheet its own `--origin`, so its pieces don't overlap other charts in the
+app's map.
+
 ### Android
 
 The app has two views.

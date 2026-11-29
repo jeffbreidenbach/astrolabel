@@ -66,6 +66,7 @@ USAGE
 
   astrolabe region <photo> <overlay.png> [--crop <px>] [--threshold <f>]
   astrolabe puzzle <picture> <out.png> [--canvas <w>x<h>] [--pieces <c>x<r>] [--chart-cells <n>]
+  astrolabe puzzle <picture> <out-prefix> --print [--cell <px>] [--dpi <n>] [--mono] [--rgb]
                   [--seed <n>] [--cell <px>] [--origin <x>,<y>] [--strength <a>]
                   [--table black|white|wood|RRGGBB] [--anchor <0-1>] [--credit <text>]
   astrolabe screen <picture> <out.png> [--cell <px>] [--origin <x>,<y>] [--strength <a>]
@@ -122,7 +123,7 @@ fn parse(args: &[String]) -> (Vec<String>, Opts) {
             // `--tilt` is a switch for `bench` but takes a number for `simulate`.
             let numeric_next = args.get(i + 1).is_some_and(|v| v.parse::<f64>().is_ok());
             let takes_value = match name {
-                "mono" | "rgb" | "no-diffusion" | "track" => false,
+                "mono" | "rgb" | "no-diffusion" | "track" | "print" => false,
                 "tilt" => numeric_next,
                 _ => true,
             };
@@ -648,12 +649,17 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
     use astrolabe_core::encode::{dir_index, dir_sign};
     let [input, out] = pos else { return Err(USAGE.into()) };
     let codes = load_codes(o)?;
-    let cell: usize = opt(o, "cell", 6)?;
+    // --print: pieces of a halftone chart (toner dots, as encode makes) on
+    // white paper, for a printer, instead of a screen chart on a table.
+    let print = o.contains_key("print");
+    let dpi: u32 = opt(o, "dpi", 600)?;
+    let mono = o.contains_key("mono");
+    let cell: usize = opt(o, "cell", if print { 12 } else { 6 })?;
     let strength: f64 = opt(o, "strength", 0.45)?;
     let shift: f64 = opt(o, "shift", 0.15)?;
     let spot: f64 = opt(o, "spot", 0.25)?;
     let black: f64 = opt(o, "black", 0.04)?;
-    let n: usize = opt(o, "chart-cells", 240)?;
+    let n: usize = opt(o, "chart-cells", if print { 210 } else { 240 })?;
     let seed: u64 = opt(o, "seed", 1)?;
     let wh = |k: &str, d: (u32, u32)| -> Result<(u32, u32), String> {
         match o.get(k) {
@@ -664,7 +670,17 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
             }
         }
     };
-    let (cw, ch) = wh("canvas", (3840, 2160))?;
+    // Printed: the canvas is what the printer can reach (or, with a credit,
+    // the area above its caption), as encode fills the sheet.
+    let print_canvas = {
+        let mm = |v: f64| (v / 25.4 * dpi as f64).round() as u32;
+        if credit_for(input, o)?.is_some() {
+            (mm(FILL_MM.0), mm(FILL_MM.1))
+        } else {
+            (mm(FILL_GRAY_MM.0 - 10.0), mm(FILL_GRAY_MM.1 - 10.0))
+        }
+    };
+    let (cw, ch) = wh("canvas", if print { print_canvas } else { (3840, 2160) })?;
     let (pc, pr) = wh("pieces", (3, 3))?;
     let (pc, pr) = (pc.max(1) as usize, pr.max(1) as usize);
     let origin = match o.get("origin") {
@@ -706,6 +722,43 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
         let c = pic_at((x + 0.5) * cell as f64 - 0.5, (y + 0.5) * cell as f64 - 0.5);
         c.map(|c| (black + (1.0 - black) * c) * (1.0 - dark))
     };
+
+    // Printed: the chart as toner dots, one tone per cell (box filter).
+    let chart_sep = if print {
+        let k: f32 = opt(o, "toner", 1.0)?;
+        let mut tones = Vec::with_capacity(n * n);
+        for j in 0..n {
+            for i in 0..n {
+                let mut acc = [0.0f64; 3];
+                for y in j * cell..(j + 1) * cell {
+                    for x in i * cell..(i + 1) * cell {
+                        let p = pic.get_pixel(x as u32, y as u32).0;
+                        for q in 0..3 {
+                            acc[q] += p[q] as f64 / 255.0;
+                        }
+                    }
+                }
+                let [r, g, b] = acc.map(|v| (v / (cell * cell) as f64) as f32);
+                let t = if mono { [0.0, 0.0, 0.0, 1.0 - (0.299 * r + 0.587 * g + 0.114 * b)] } else { rgb_to_cmyk(r, g, b, 0.7) };
+                tones.push(t.map(|v| v * k));
+            }
+        }
+        let params = ScreenParams {
+            cell_px: cell,
+            shift: opt(o, "shift", 0.18)?,
+            floor: opt(o, "floor", 0.08)?,
+            error_diffusion: !o.contains_key("no-diffusion"),
+            floor_ink: if mono { 3 } else { 2 },
+        };
+        Some(encode(&ToneImage { width: n, height: n, tones }, origin, &codes, &Screen::new(params)))
+    } else {
+        None
+    };
+    let mut sheet = chart_sep.as_ref().map(|_| astrolabe_core::encode::Separations {
+        width: cw as usize,
+        height: ch as usize,
+        planes: std::array::from_fn(|_| vec![0u8; cw as usize * ch as usize]),
+    });
 
     // Jigsaw cut: piece (a, b) covers cells [a·pw, (a+1)·pw) × [b·ph, (b+1)·ph)
     // of the chart, with classic tabs on inner edges (see jigsaw_edge). Pieces
@@ -818,8 +871,8 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
 
     // Table (--table): black (default), white, wood, or a hex color RRGGBB.
     let table = o.get("table").map(String::as_str).unwrap_or("black").to_string();
-    let mut img = image::RgbImage::new(cw, ch);
-    {
+    let mut img = if print { image::RgbImage::new(1, 1) } else { image::RgbImage::new(cw, ch) };
+    if !print {
         let solid = |c: [u8; 3]| move |_: u32, _: u32| c;
         let paint: Box<dyn Fn(u32, u32) -> [u8; 3]> = match table.as_str() {
             "black" => Box::new(solid([0, 0, 0])),
@@ -858,6 +911,22 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
         let (y0, y1) = ((py - reach).max(0.0) as u32, ((py + reach) as u32).min(ch - 1));
         for y in y0..=y1 {
             for x in x0..=x1 {
+                if let (Some(sheet), Some(sep)) = (sheet.as_mut(), chart_sep.as_ref()) {
+                    // Printed: the nearest chart pixel (dots stay 1-bit).
+                    let (u, v) = to_chart(x as f64, y as f64);
+                    if owner(u, v) != Some((a, b)) {
+                        continue;
+                    }
+                    let (sx, sy) = (((u + 0.5) * cellf).floor(), ((v + 0.5) * cellf).floor());
+                    if sx < 0.0 || sy < 0.0 || sx >= sep.width as f64 || sy >= sep.height as f64 {
+                        continue;
+                    }
+                    let (si, di) = (sy as usize * sep.width + sx as usize, y as usize * cw as usize + x as usize);
+                    for q in 0..4 {
+                        sheet.planes[q][di] = sep.planes[q][si];
+                    }
+                    continue;
+                }
                 let (mut acc, mut hits) = ([0.0f64; 3], 0);
                 for sy in 0..SS {
                     for sx in 0..SS {
@@ -895,10 +964,34 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
         );
     }
     let credit = credit_for(input, o)?;
-    save_png(&img, out, credit.as_deref())?;
     if let Some(c) = &credit {
         listing += &format!("credit: {c}\n");
     }
+    if let Some(sheet) = &sheet {
+        // out is a prefix: out.pdf, out-preview.png, out.txt.
+        let pdf_path = format!("{out}.pdf");
+        std::fs::write(&pdf_path, pdf_page(sheet, dpi, mono, o.contains_key("rgb"), credit.as_deref())).map_err(|e| e.to_string())?;
+        let refl = render_print(sheet, 0.7);
+        let mut prev = image::RgbImage::new(cw, ch);
+        for (k, px) in prev.pixels_mut().enumerate() {
+            *px = image::Rgb([0, 1, 2].map(|c| (refl[c][k] * 255.0).round() as u8));
+        }
+        let prev_path = format!("{out}-preview.png");
+        save_png(&prev, &prev_path, credit.as_deref())?;
+        let coverage: Vec<String> = sheet
+            .planes
+            .iter()
+            .zip(CHANNELS)
+            .map(|(p, n)| format!("{n} {:.1}%", 100.0 * p.iter().map(|&v| v as f64).sum::<f64>() / p.len() as f64))
+            .collect();
+        listing += &format!("cell_px {cell}\ndpi {dpi}\ncoverage {}\n", coverage.join(", "));
+        let txt = format!("{out}.txt");
+        std::fs::write(&txt, &listing).map_err(|e| e.to_string())?;
+        print!("{listing}");
+        println!("wrote {pdf_path}, {prev_path} and {txt}");
+        return Ok(());
+    }
+    save_png(&img, out, credit.as_deref())?;
     let txt = std::path::Path::new(out).with_extension("txt");
     std::fs::write(&txt, &listing).map_err(|e| e.to_string())?;
     print!("{listing}");
