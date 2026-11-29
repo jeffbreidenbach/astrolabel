@@ -7,7 +7,22 @@ use astrolabe_core::decode::{decode, decode_tracked, mat3_mul, pose_from_homogra
 use jni::objects::{JByteBuffer, JClass, JDoubleArray, JIntArray};
 use jni::sys::{jdouble, jint};
 use jni::JNIEnv;
-use std::sync::OnceLock;
+use std::sync::{Mutex, MutexGuard, OnceLock, TryLockError};
+
+// A panic while painting (caught at the JNI boundary) poisons the lock; the
+// map is still usable pixels, so take it anyway rather than fail forever.
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// None only if another thread holds the lock.
+fn try_lock<T>(m: &Mutex<T>) -> Option<MutexGuard<'_, T>> {
+    match m.try_lock() {
+        Ok(g) => Some(g),
+        Err(TryLockError::Poisoned(e)) => Some(e.into_inner()),
+        Err(TryLockError::WouldBlock) => None,
+    }
+}
 
 fn codes() -> &'static CodeSet {
     static CODES: OnceLock<CodeSet> = OnceLock::new();
@@ -161,8 +176,8 @@ pub extern "system" fn Java_dev_astrolabe_app_AstrolabeDecoder_nativeDecode<'l>(
 
 mod map;
 
-fn the_map() -> &'static std::sync::Mutex<map::Map> {
-    static MAP: OnceLock<std::sync::Mutex<map::Map>> = OnceLock::new();
+fn the_map() -> &'static Mutex<map::Map> {
+    static MAP: OnceLock<Mutex<map::Map>> = OnceLock::new();
     MAP.get_or_init(Default::default)
 }
 
@@ -207,7 +222,7 @@ pub extern "system" fn Java_dev_astrolabe_app_ChartPainter_nativePaint<'l>(
             u: plane(&u_buf)?, u_row: u_row as usize, u_pix: u_pix as usize,
             v: plane(&v_buf)?, v_row: v_row as usize, v_pix: v_pix as usize,
         };
-        let mut map = the_map().lock().ok()?;
+        let mut map = lock(the_map());
         let n = map.paint(&frame, &m, fx, fy, r_max, strict != 0, codes()) as jint;
         // out: region blocks, the correction (cells) at (fx, fy), and the
         // extent this paint wrote (minX, minY, maxX, maxY; ±inf if none).
@@ -220,19 +235,16 @@ pub extern "system" fn Java_dev_astrolabe_app_ChartPainter_nativePaint<'l>(
 
 #[no_mangle]
 pub extern "system" fn Java_dev_astrolabe_app_ChartPainter_nativeClear<'l>(_env: JNIEnv<'l>, _class: JClass<'l>) {
-    if let Ok(mut m) = the_map().lock() {
-        // Keep the old map so the clear can be undone.
-        let generation = m.generation.wrapping_add(1);
-        let old = std::mem::take(&mut *m);
-        m.generation = generation;
-        if let Ok(mut u) = undo_slot().lock() {
-            *u = Some(old);
-        }
-    }
+    let mut m = lock(the_map());
+    // Keep the old map so the clear can be undone.
+    let generation = m.generation.wrapping_add(1);
+    let old = std::mem::take(&mut *m);
+    m.generation = generation;
+    *lock(undo_slot()) = Some(old);
 }
 
-fn undo_slot() -> &'static std::sync::Mutex<Option<map::Map>> {
-    static UNDO: OnceLock<std::sync::Mutex<Option<map::Map>>> = OnceLock::new();
+fn undo_slot() -> &'static Mutex<Option<map::Map>> {
+    static UNDO: OnceLock<Mutex<Option<map::Map>>> = OnceLock::new();
     UNDO.get_or_init(Default::default)
 }
 
@@ -240,13 +252,11 @@ fn undo_slot() -> &'static std::sync::Mutex<Option<map::Map>> {
 /// dropped). Returns false if there is nothing to restore.
 #[no_mangle]
 pub extern "system" fn Java_dev_astrolabe_app_ChartPainter_nativeUndoClear<'l>(_env: JNIEnv<'l>, _class: JClass<'l>) -> jni::sys::jboolean {
-    let Some(mut old) = undo_slot().lock().ok().and_then(|mut u| u.take()) else { return 0 };
-    if let Ok(mut m) = the_map().lock() {
-        old.generation = m.generation.wrapping_add(1);
-        *m = old;
-        return 1;
-    }
-    0
+    let Some(mut old) = lock(undo_slot()).take() else { return 0 };
+    let mut m = lock(the_map());
+    old.generation = m.generation.wrapping_add(1);
+    *m = old;
+    1
 }
 
 /// Fills `out` (length ≥ 5) with generation, minX, minY, maxX, maxY (NaN when
@@ -260,7 +270,7 @@ pub extern "system" fn Java_dev_astrolabe_app_ChartPainter_nativeState<'l>(
 ) -> jni::sys::jintArray {
     let (info, list) = {
         // Never wait for a paint in progress: the caller keeps its last state.
-        let Ok(m) = the_map().try_lock() else { return std::ptr::null_mut() };
+        let Some(m) = try_lock(the_map()) else { return std::ptr::null_mut() };
         let b = m.bounds.unwrap_or([f64::NAN; 4]);
         let list: Vec<jint> = m.tiles.iter().flat_map(|(&(x, y), t)| [x, y, t.version as jint]).collect();
         ([m.generation as f64, b[0], b[1], b[2], b[3]], list)
@@ -285,7 +295,7 @@ pub extern "system" fn Java_dev_astrolabe_app_ChartPainter_nativeTile<'l>(
     ty: jint,
     out: JIntArray<'l>,
 ) -> jint {
-    let Ok(m) = the_map().try_lock() else { return -1 };
+    let Some(m) = try_lock(the_map()) else { return -1 };
     let Some(t) = m.tiles.get(&(tx, ty)) else { return -1 };
     // SAFETY: u32 and i32 have the same layout.
     let px: &[i32] = unsafe { std::slice::from_raw_parts(t.px.as_ptr() as *const i32, t.px.len()) };
@@ -300,7 +310,7 @@ pub extern "system" fn Java_dev_astrolabe_app_ChartPainter_nativeTile<'l>(
 #[no_mangle]
 pub extern "system" fn Java_dev_astrolabe_app_ChartPainter_nativeHighlight<'l>(env: JNIEnv<'l>, _class: JClass<'l>) -> jni::sys::jfloatArray {
     let q = {
-        let Ok(m) = the_map().try_lock() else { return std::ptr::null_mut() };
+        let Some(m) = try_lock(the_map()) else { return std::ptr::null_mut() };
         m.highlight.clone()
     };
     match env.new_float_array(q.len() as i32) {
@@ -316,7 +326,7 @@ pub extern "system" fn Java_dev_astrolabe_app_ChartPainter_nativeHighlight<'l>(e
 #[no_mangle]
 pub extern "system" fn Java_dev_astrolabe_app_ChartPainter_nativeRings<'l>(env: JNIEnv<'l>, _class: JClass<'l>) -> jni::sys::jintArray {
     let rings = {
-        let Ok(m) = the_map().try_lock() else { return std::ptr::null_mut() };
+        let Some(m) = try_lock(the_map()) else { return std::ptr::null_mut() };
         m.rings
     };
     match env.new_int_array(rings.len() as i32) {
@@ -333,7 +343,7 @@ pub extern "system" fn Java_dev_astrolabe_app_ChartPainter_nativeRings<'l>(env: 
 #[no_mangle]
 pub extern "system" fn Java_dev_astrolabe_app_ChartPainter_nativeTakeFresh<'l>(env: JNIEnv<'l>, _class: JClass<'l>) -> jni::sys::jintArray {
     let list: Vec<jint> = {
-        let Ok(mut m) = the_map().try_lock() else { return std::ptr::null_mut() };
+        let Some(mut m) = try_lock(the_map()) else { return std::ptr::null_mut() };
         m.fresh.drain().flat_map(|(x, y)| [x, y]).collect()
     };
     match env.new_int_array(list.len() as i32) {

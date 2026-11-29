@@ -512,7 +512,7 @@ fn cmd_region(pos: &[String], o: &Opts) -> Result<(), String> {
     let measured = reg.score.iter().filter(|s| s.is_finite()).count();
     let passing = reg.score.iter().filter(|s| s.is_finite() && **s as f64 >= p.threshold).count();
     let mut sc: Vec<f32> = reg.score.iter().copied().filter(|s| s.is_finite()).collect();
-    sc.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    sc.sort_by(|a, b| a.total_cmp(b));
     let q = |f: f64| sc.get(((sc.len() as f64 - 1.0) * f) as usize).copied().unwrap_or(f32::NAN);
     println!("fix x {:.1} y {:.1} conf {:.1} cell {:.2} px", f.x, f.y, f.confidence, f.cell_px);
     println!("blocks measured {measured}, passing {passing}, region {} ({ms:.1} ms), cells {}", reg.count(), reg.cells.iter().filter(|&&c| c).count());
@@ -654,7 +654,7 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
                         xs.push(p.0 + (y - p.1) / (q.1 - p.1) * (q.0 - p.0));
                     }
                 }
-                xs.sort_by(|u, v| u.partial_cmp(v).unwrap());
+                xs.sort_by(|u, v| u.total_cmp(v));
                 for pair in xs.chunks(2) {
                     if pair.len() < 2 { break; }
                     let c0 = to_l(pair[0]).ceil().max(0.0) as usize;
@@ -904,7 +904,7 @@ fn cmd_bench(o: &Opts) -> Result<(), String> {
                 _ => rej += 1,
             }
         }
-        times.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        times.sort_by(|a, b| a.total_cmp(b));
         println!(
             "{size:5}  {ppc:7}  {blur:4}  {noise:5}  {tilt:4} |  {:6.1}%  {:13.1}%  {:7.1}% | {:6.1}",
             100.0 * ok as f64 / trials as f64,
@@ -983,14 +983,14 @@ fn cmd_bench_tilt(o: &Opts) -> Result<(), String> {
                     Err(_) => rej += 1,
                 }
             }
-            times.sort_by(|a, b| a.partial_cmp(b).unwrap());
-            seen.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            times.sort_by(|a, b| a.total_cmp(b));
+            seen.sort_by(|a, b| a.total_cmp(b));
             let (med, err) = if seen.is_empty() {
                 ("-".to_string(), "-".to_string())
             } else {
                 let m = seen[seen.len() / 2];
                 let mut e: Vec<f64> = seen.iter().map(|s| (s - tilt).abs()).collect();
-                e.sort_by(|a, b| a.partial_cmp(b).unwrap());
+                e.sort_by(|a, b| a.total_cmp(b));
                 (format!("{m:.1}"), format!("{:.1}", e[e.len() / 2]))
             };
             let pc = |n: usize| 100.0 * n as f64 / trials as f64;
@@ -1085,7 +1085,7 @@ fn cmd_bench_track(o: &Opts) -> Result<(), String> {
         }
         let n = (seqs * (frames - 1)) as f64;
         let med = |v: &mut Vec<f64>| {
-            v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            v.sort_by(|a, b| a.total_cmp(b));
             if v.is_empty() { f64::NAN } else { v[v.len() / 2] }
         };
         println!(

@@ -339,7 +339,7 @@ impl Lattice {
 fn solve(mut a: Vec<Vec<f64>>, mut b: Vec<f64>) -> Option<Vec<f64>> {
     let n = b.len();
     for col in 0..n {
-        let piv = (col..n).max_by(|&i, &j| a[i][col].abs().partial_cmp(&a[j][col].abs()).unwrap())?;
+        let piv = (col..n).max_by(|&i, &j| a[i][col].abs().total_cmp(&a[j][col].abs()))?;
         if a[piv][col].abs() < 1e-12 {
             return None;
         }
@@ -464,7 +464,7 @@ fn find_lattice(img: &Image, p: &DecodeParams) -> Option<Lattice> {
             }
         }
     }
-    let Some(&(top, tx, ty)) = peaks.iter().max_by(|a, b| a.0.partial_cmp(&b.0).unwrap()) else {
+    let Some(&(top, tx, ty)) = peaks.iter().max_by(|a, b| a.0.total_cmp(&b.0)) else {
         return None;
     };
     // Significance: a dot lattice towers over the spectrum's typical level;
@@ -473,7 +473,7 @@ fn find_lattice(img: &Image, p: &DecodeParams) -> Option<Lattice> {
     let typical = {
         let mut v: Vec<f32> = peaks.iter().map(|p| p.0).collect();
         let k = v.len() / 2;
-        if v.is_empty() { 0.0 } else { *v.select_nth_unstable_by(k, |a, b| a.partial_cmp(b).unwrap()).1 }
+        if v.is_empty() { 0.0 } else { *v.select_nth_unstable_by(k, |a, b| a.total_cmp(b)).1 }
     };
     if std::env::var("ASTROLABE_DEBUG").is_ok() {
         eprintln!("lattice peak / median local max = {:.1}", top / typical.max(1e-12));
@@ -534,7 +534,7 @@ fn find_lattice(img: &Image, p: &DecodeParams) -> Option<Lattice> {
             let cos = (kx * tx + ky * ty) as f64 / (r * r1);
             v >= 0.15 * top && cos.abs() < 0.71 && (0.5..2.0).contains(&(r / r1))
         })
-        .max_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+        .max_by(|a, b| a.0.total_cmp(&b.0));
     let mut g2 = match partner {
         Some(&(_, kx, ky)) => refine(kx, ky),
         None => snap([-g1[1], g1[0]], 0.15)?,
@@ -1046,7 +1046,7 @@ pub fn decode_tracked(img: &Image, codes: &CodeSet, p: &DecodeParams, prior: &[f
             sv[dy * side + dx] = b;
         }
     }
-    let best = (0..side * side).max_by(|&x, &y| (sh[x] / nh + sv[x] / nv).partial_cmp(&(sh[y] / nh + sv[y] / nv)).unwrap()).unwrap();
+    let best = (0..side * side).max_by(|&x, &y| (sh[x] / nh + sv[x] / nv).total_cmp(&(sh[y] / nh + sv[y] / nv))).unwrap();
     let second = |s: &[f64]| s.iter().enumerate().filter(|&(k, _)| k != best).map(|(_, &v)| v).fold(f64::NEG_INFINITY, f64::max);
     let strength = (sh[best] / nh).min(sv[best] / nv);
     let (bx, by) = ((best % side) as i64, (best / side) as i64);
@@ -1302,7 +1302,7 @@ fn observe(img: &Image, p: &DecodeParams, dbg: bool, t0: std::time::Instant, see
         if mags.is_empty() {
             return vec![0.0; v.len()];
         }
-        mags.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        mags.sort_by(|a, b| a.total_cmp(b));
         let lim = 3.0 * mags[mags.len() / 2].max(1e-12);
         v.iter().map(|&x| if x.is_finite() { x.clamp(-lim, lim) } else { 0.0 }).collect()
     };
@@ -1399,7 +1399,7 @@ pub fn decode(img: &Image, codes: &CodeSet, p: &DecodeParams) -> Result<Fix, Dec
         pair_agreement(&vm, cols, rows, &codes.mv, mside, &mut screen);
         let mut screened: Vec<(f64, usize, usize)> =
             (0..mside * mside).map(|k| (screen[k], k % mside, k / mside)).collect();
-        screened.sort_by(|x, y| y.0.partial_cmp(&x.0).unwrap());
+        screened.sort_by(|x, y| y.0.total_cmp(&x.0));
         t_screen += ts.elapsed();
         stage1.push(Screened { rot, hm, vm, cols, rows, imin, jmin, screened });
     }
@@ -1445,7 +1445,7 @@ pub fn decode(img: &Image, codes: &CodeSet, p: &DecodeParams) -> Result<Fix, Dec
         eprintln!("timing: through rotation/phase search {:?}", t0.elapsed());
     }
     // Stage 2: full alignment for the best rotation (and a close runner-up).
-    cands.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap());
+    cands.sort_by(|a, b| b.score.total_cmp(&a.score));
     let keep = match cands.as_slice() {
         [a, b, ..] if b.score >= 0.85 * a.score => 2,
         _ => 1,

@@ -71,7 +71,7 @@ impl Screen {
                     (key, idx as u16)
                 })
                 .collect();
-            px.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+            px.sort_by(|a, b| a.0.total_cmp(&b.0));
             px.into_iter().map(|p| p.1).collect::<Vec<u16>>()
         };
         Screen { order: [mk(0), mk(1), mk(2), mk(3)], params }
