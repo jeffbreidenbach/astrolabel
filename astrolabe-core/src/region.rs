@@ -245,7 +245,10 @@ pub fn verified_region(
     let wts: [[f64; S]; S] = std::array::from_fn(|v| std::array::from_fn(|u| {
         (-(offs[u] * offs[u] + offs[v] * offs[v]) / (2.0 * SIGMA * SIGMA)).exp()
     }));
-    let measure = |i: i64, j: i64, du: f64, dv: f64| -> Option<(f64, f64)> {
+    // Also returns the cell's contrast: the spread of its samples relative to
+    // their mean, channels weighted alike. Every chart cell has its dark
+    // spot; flat table has only noise.
+    let measure = |i: i64, j: i64, du: f64, dv: f64| -> Option<(f64, f64, f64)> {
         let (fi, fj) = (i as f64 + du, j as f64 + dv);
         let (cc, ex, ey) = (apply(h, fi, fj)?, apply(h, fi + 0.5, fj)?, apply(h, fi, fj + 0.5)?);
         let (ax, ay) = (2.0 * (ex.0 - cc.0), 2.0 * (ex.1 - cc.1));
@@ -254,7 +257,7 @@ pub fn verified_region(
         if cc.0 < reach || cc.1 < reach || cc.0 > w - 1.0 - reach || cc.1 > ht - 1.0 - reach {
             return None;
         }
-        let (mut sx, mut sy, mut mean) = ([0.0; 3], [0.0; 3], [0.0; 3]);
+        let (mut sx, mut sy, mut mean, mut sq) = ([0.0; 3], [0.0; 3], [0.0; 3], [0.0; 3]);
         for (vi, &v) in offs.iter().enumerate() {
             for (ui, &u) in offs.iter().enumerate() {
                 let c = rgb(cc.0 + u * ax + v * bx, cc.1 + u * ay + v * by);
@@ -264,13 +267,17 @@ pub fn verified_region(
                     sx[k] -= c[k] * u * g;
                     sy[k] -= c[k] * v * g;
                     mean[k] += c[k];
+                    sq[k] += c[k] * c[k];
                 }
             }
         }
         let wk = mean.map(|m| m * m);
         let wsum = wk.iter().sum::<f64>().max(1e-9);
         let comb = |s: [f64; 3]| (0..3).map(|k| s[k] * wk[k]).sum::<f64>() / wsum;
-        Some((comb(sx), comb(sy)))
+        let n = (S * S) as f64;
+        let var = comb(std::array::from_fn(|k| (sq[k] / n - (mean[k] / n).powi(2)).max(0.0)));
+        let lvl = comb(mean.map(|m| m / n)).max(1.0);
+        Some((comb(sx), comb(sy), var.sqrt() / lvl))
     };
     // The code's nudge direction per cell, computed on first use.
     let signs: Vec<std::cell::Cell<(f32, f32)>> = vec![std::cell::Cell::new((f32::NAN, 0.0)); ncell];
@@ -292,7 +299,7 @@ pub fn verified_region(
         for dj in 0..bs {
             for di in 0..bs {
                 let (i, j) = ((bx0 + c as i64) * bs + di, (by0 + r as i64) * bs + dj);
-                if let Some((a, b)) = measure(i, j, du, dv) {
+                if let Some((a, b, _)) = measure(i, j, du, dv) {
                     if len < v.len() {
                         v[len] = (a, b, sign(i, j));
                         len += 1;
@@ -519,6 +526,7 @@ pub fn verified_region(
     let mut mx = vec![f64::NAN; ncell];
     let mut my = vec![0.0; ncell];
     let mut sg = vec![(0.0, 0.0); ncell];
+    let mut ct = vec![0.0; ncell];
     {
         let b = bs as usize;
         for r in 0..rows {
@@ -536,10 +544,11 @@ pub fn verified_region(
                     for dc in 0..b {
                         let (i, j) = (ci0 + (c * b + dc) as i64, cj0 + (r * b + dr) as i64);
                         let (du, dv) = region.offset_at(i as f64, j as f64);
-                        if let Some((a, bb)) = measure(i, j, du, dv) {
+                        if let Some((a, bb, con)) = measure(i, j, du, dv) {
                             let k = (r * b + dr) * cw + c * b + dc;
                             mx[k] = a;
                             my[k] = bb;
+                            ct[k] = con;
                             sg[k] = sign(i, j);
                         }
                     }
@@ -599,6 +608,12 @@ pub fn verified_region(
     let mut amps: Vec<f64> = (0..crow * ccol).filter(|&k| region.inside[block_of(k / ccol, k % ccol)] && !mx[k].is_nan()).map(amp).collect();
     let mid = amps.len() / 2;
     let typical = *amps.select_nth_unstable_by(mid, |a, b| a.total_cmp(b)).1;
+    // Flatness is judged on contrast, not on the nudge: flat table has no
+    // nudge at all, but less the region's mean nudge (blur and picture
+    // gradient) it can look nearly as strong as the dots.
+    let contrast = |k: usize| ct[k];
+    let mut cts: Vec<f64> = (0..crow * ccol).filter(|&k| region.inside[block_of(k / ccol, k % ccol)] && !mx[k].is_nan()).map(contrast).collect();
+    let typical_contrast = *cts.select_nth_unstable_by(mid, |a, b| a.total_cmp(b)).1;
     // A block painted whole must also have the dots' contrast: in a socket
     // (piece on three sides) a block of table can reach the weak threshold
     // by chance, but it stays as flat as the table beyond the cut.
@@ -607,10 +622,10 @@ pub fn verified_region(
             continue;
         }
         let (br, bc) = (bk / cols * b, bk % cols * b);
-        let mut a: Vec<f64> = (0..b * b).map(|t| (br + t / b) * ccol + bc + t % b).filter(|&k| !mx[k].is_nan()).map(amp).collect();
+        let mut a: Vec<f64> = (0..b * b).map(|t| (br + t / b) * ccol + bc + t % b).filter(|&k| !mx[k].is_nan()).map(contrast).collect();
         if a.len() >= b * b / 2 {
             let mid = a.len() / 2;
-            interior[bk] = *a.select_nth_unstable_by(mid, |x, y| x.total_cmp(y)).1 >= 0.7 * typical;
+            interior[bk] = *a.select_nth_unstable_by(mid, |x, y| x.total_cmp(y)).1 >= 0.7 * typical_contrast;
         }
     }
     let mut on = vec![false; crow * ccol];
@@ -618,7 +633,10 @@ pub fn verified_region(
         for c in 0..ccol {
             let bk = block_of(r, c);
             if interior[bk] {
-                on[r * ccol + c] = true;
+                // Whole, but for flat cells: a cut can pass through a block
+                // whose neighbours are all in the region (a socket's rim).
+                let k = r * ccol + c;
+                on[k] = mx[k].is_nan() || contrast(k) >= 0.3 * typical_contrast;
                 continue;
             }
             if !near[bk] {
@@ -637,6 +655,7 @@ pub fn verified_region(
             let kc = r * ccol + c;
             let own = !mx[kc].is_nan()
                 && amp(kc) >= 0.3 * typical
+                && contrast(kc) >= 0.3 * typical_contrast
                 && (mx[kc] - ma) * sg[kc].0 + (my[kc] - mb) * sg[kc].1 > 0.0;
             on[r * ccol + c] = m >= 5 && s >= p.cell_threshold && a >= 0.5 * typical && own;
         }
@@ -658,7 +677,10 @@ pub fn verified_region(
                         }
                     }
                 }
-                on[r * ccol + c] = cnt >= 5;
+                // Only cells with contrast: a concave cut (a socket's rim)
+                // would otherwise be rounded off into the table.
+                let k = r * ccol + c;
+                on[k] = cnt >= 5 && !mx[k].is_nan() && contrast(k) >= 0.3 * typical_contrast;
             }
         }
     }
@@ -721,12 +743,12 @@ pub fn verified_region(
             }
             i += 1;
         }
-        let mut a: Vec<f64> = comp.iter().filter(|&&k| !mx[k].is_nan()).map(|&k| amp(k)).collect();
+        let mut a: Vec<f64> = comp.iter().filter(|&&k| !mx[k].is_nan()).map(|&k| contrast(k)).collect();
         let flat = if a.is_empty() {
             true
         } else {
             let mid = a.len() / 2;
-            *a.select_nth_unstable_by(mid, |x, y| x.total_cmp(y)).1 < 0.7 * typical
+            *a.select_nth_unstable_by(mid, |x, y| x.total_cmp(y)).1 < 0.7 * typical_contrast
         };
         if flat {
             for k in comp {
@@ -738,4 +760,139 @@ pub fn verified_region(
         region.cells[k] = !out[k];
     }
     region
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::encode::{dir_index, dir_sign};
+
+    /// A screen chart as the phone sees one jigsaw piece: chart cells 0..60
+    /// square, with a round socket (radius 6 cells, centre (54, 30)) cut out of
+    /// its right side, so the table shows through. To the left lies a
+    /// neighbouring piece whose dots belong elsewhere on the chart; everything
+    /// else is table. 6 px per cell, rotated 12°, blurred and noisy.
+    struct Scene {
+        w: usize,
+        h: usize,
+        px: Vec<[f32; 3]>,
+        hom: [f64; 9],
+    }
+
+    const SOCKET: (f64, f64, f64) = (54.0, 30.0, 6.0);
+
+    fn on_piece(u: f64, v: f64) -> bool {
+        let (sx, sy, r) = SOCKET;
+        (-0.5..59.5).contains(&u) && (-0.5..59.5).contains(&v) && (u - sx).hypot(v - sy) > r
+    }
+
+    fn on_neighbour(u: f64, v: f64) -> bool {
+        (-40.0..-2.5).contains(&u) && (-0.5..59.5).contains(&v)
+    }
+
+    fn scene(codes: &CodeSet) -> Scene {
+        let (w, h) = (640usize, 560usize);
+        let (s, a) = (6.0f64, 12f64.to_radians());
+        let (c, sn) = (s * a.cos(), s * a.sin());
+        let hom = [c, -sn, 260.0, sn, c, 30.0, 0.0, 0.0, 1.0];
+        let inv = invert(&hom).unwrap();
+        let table = [0.42f32, 0.30, 0.18];
+        // Colour of the picture under chart point (u, v): smooth, saturated.
+        let picture = |u: f64, v: f64| {
+            [0.55 + 0.35 * (u * 0.11).sin(), 0.45 + 0.3 * (v * 0.09).cos(), 0.6 + 0.3 * ((u + v) * 0.07).sin()]
+        };
+        // One screen-chart pixel: the picture darkened by the cell's spot.
+        let chart = |u: f64, v: f64, du: i64, dv: i64| {
+            let (i, j) = (u.round(), v.round());
+            let (hb, vb) = codes.cell_bits(i as i64 + du, j as i64 + dv);
+            let (sx, sy) = dir_sign(dir_index(hb, vb));
+            let (x, y) = (u - i - 0.15 * sx, v - j - 0.15 * sy);
+            let dark = 0.4 * (-(x * x + y * y) / (2.0 * 0.25 * 0.25)).exp();
+            picture(u, v).map(|p| (p * (1.0 - dark)) as f32)
+        };
+        let mut px = vec![[0f32; 3]; w * h];
+        for y in 0..h {
+            for x in 0..w {
+                // 3 × 3 supersampling: pieces have antialiased cut edges.
+                let mut acc = [0f32; 3];
+                for sy in 0..3 {
+                    for sx in 0..3 {
+                        let (u, v) = apply(&inv, x as f64 + (sx as f64 - 1.0) / 3.0, y as f64 + (sy as f64 - 1.0) / 3.0).unwrap();
+                        let p = if on_piece(u, v) {
+                            chart(u, v, 0, 0)
+                        } else if on_neighbour(u, v) {
+                            chart(u, v, 517, 311)
+                        } else {
+                            table
+                        };
+                        (0..3).for_each(|k| acc[k] += p[k] / 9.0);
+                    }
+                }
+                px[y * w + x] = acc;
+            }
+        }
+        // Camera blur and sensor noise.
+        let mut planes: Vec<Vec<f32>> = (0..3).map(|k| px.iter().map(|p| p[k]).collect()).collect();
+        let mut seed = 12345u64;
+        for plane in planes.iter_mut() {
+            crate::sim::gaussian_blur(plane, w, h, 0.8);
+            for v in plane.iter_mut() {
+                seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                *v += ((seed >> 40) as f32 / (1u64 << 24) as f32 - 0.5) * 0.04;
+            }
+        }
+        let px = (0..w * h).map(|i| [planes[0][i], planes[1][i], planes[2][i]]).collect();
+        Scene { w, h, px, hom }
+    }
+
+    #[test]
+    fn region_follows_the_piece() {
+        let codes = CodeSet::builtin();
+        let sc = scene(&codes);
+        // Bilinear, as the app samples camera frames.
+        let rgb = |x: f64, y: f64| {
+            let (x, y) = (x.clamp(0.0, sc.w as f64 - 1.001), y.clamp(0.0, sc.h as f64 - 1.001));
+            let (x0, y0) = (x.floor() as usize, y.floor() as usize);
+            let (fx, fy) = (x - x0 as f64, y - y0 as f64);
+            let p = |xx: usize, yy: usize| sc.px[yy * sc.w + xx];
+            let (a, b, c, d) = (p(x0, y0), p(x0 + 1, y0), p(x0, y0 + 1), p(x0 + 1, y0 + 1));
+            std::array::from_fn(|k| {
+                let top = a[k] as f64 * (1.0 - fx) + b[k] as f64 * fx;
+                let bot = c[k] as f64 * (1.0 - fx) + d[k] as f64 * fx;
+                255.0 * (top * (1.0 - fy) + bot * fy)
+            })
+        };
+        let region = verified_region(sc.w, sc.h, rgb, &sc.hom, &codes, 30.0, 30.0, &RegionParams::default());
+
+        let (sx, sy, r) = SOCKET;
+        let (mut interior, mut got, mut socket, mut table, mut stray) = (0, 0, 0, 0, 0);
+        for j in -50i64..110 {
+            for i in -50i64..110 {
+                let (u, v) = (i as f64, j as f64);
+                let inside = region.contains(i, j);
+                let d = (u - sx).hypot(v - sy);
+                // Well inside the piece (2 cells from any edge): should be found.
+                if (2.0..58.0).contains(&u) && (2.0..58.0).contains(&v) && d > r + 2.0 {
+                    interior += 1;
+                    got += inside as usize;
+                }
+                // Socket, a cell or more from its rim: table, never claimed.
+                if d < r - 1.0 && inside {
+                    socket += 1;
+                }
+                // More than two cells off this piece: table, or the neighbour.
+                let off = !(-2.5..61.5).contains(&u) || !(-2.5..61.5).contains(&v);
+                if off && inside {
+                    if on_neighbour(u, v) { stray += 1 } else { table += 1 }
+                }
+            }
+        }
+        let coverage = got as f64 / interior as f64;
+        assert!(coverage > 0.98, "piece interior coverage {coverage:.3}");
+        assert_eq!(socket, 0, "socket cells claimed");
+        assert_eq!(table, 0, "table cells claimed");
+        // A neighbouring piece's dots near the shared cut can pass now and
+        // then in small clumps (as on the phone: harmless strays). Keep it rare.
+        assert!(stray <= 30, "{stray} neighbour cells claimed");
+    }
 }
