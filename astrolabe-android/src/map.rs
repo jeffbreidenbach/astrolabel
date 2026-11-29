@@ -45,6 +45,37 @@ fn score_weight(s: f32) -> f64 {
     if !s.is_finite() { 0.15 } else { ((s as f64 - 0.3) / 0.5 * 0.75 + 0.25).clamp(0.1, 1.0) }
 }
 
+/// Per block of the region: the weight one view gives it (None outside).
+/// A block inside a verified region is registered by its neighbours, so weak
+/// dots there (dark or saturated picture, a filled gap) mean little was
+/// readable, not that the geometry is wrong: it takes at least 0.8 × its
+/// region neighbours' mean, instead of staying faint as a dark square.
+fn block_weights(region: &astrolabe_core::region::Region) -> Vec<Option<f64>> {
+    let (cols, rows) = (region.cols as i64, region.rows as i64);
+    let own: Vec<Option<f64>> = (0..region.inside.len())
+        .map(|k| region.inside[k].then(|| score_weight(region.score[k])))
+        .collect();
+    (0..rows * cols)
+        .map(|k| {
+            let w = own[k as usize]?;
+            let (c, r) = (k % cols, k / cols);
+            let (mut sum, mut n) = (0.0, 0);
+            for dr in -1..=1 {
+                for dc in -1..=1 {
+                    let (cc, rr) = (c + dc, r + dr);
+                    if (dc, dr) != (0, 0) && cc >= 0 && rr >= 0 && cc < cols && rr < rows {
+                        if let Some(v) = own[(rr * cols + cc) as usize] {
+                            sum += v;
+                            n += 1;
+                        }
+                    }
+                }
+            }
+            Some(if n > 0 { w.max(0.8 * sum / n as f64) } else { w })
+        })
+        .collect()
+}
+
 pub struct Tile {
     /// 0xAARRGGBB as shown: alpha from the weight.
     pub px: Vec<u32>,
@@ -257,6 +288,29 @@ impl Map {
             return 0;
         }
         let view_w = if strict { STRICT_WEIGHT } else { 1.0 };
+        let block_w = block_weights(&region);
+        let b = region.block;
+        // Bilinear between block centres, so weight has no block-shaped steps.
+        let weight_at = |cx: f64, cy: f64| -> f64 {
+            let gx = (cx - (b as f64 - 1.0) / 2.0) / b as f64 - region.bx0 as f64;
+            let gy = (cy - (b as f64 - 1.0) / 2.0) / b as f64 - region.by0 as f64;
+            let (x0, y0) = (gx.floor(), gy.floor());
+            let (fx_, fy_) = (gx - x0, gy - y0);
+            let own = (cx.round() as i64).div_euclid(b) - region.bx0;
+            let own_r = (cy.round() as i64).div_euclid(b) - region.by0;
+            let get = |c: i64, r: i64| -> Option<f64> {
+                (c >= 0 && r >= 0 && (c as usize) < region.cols && (r as usize) < region.rows)
+                    .then(|| block_w[r as usize * region.cols + c as usize])
+                    .flatten()
+            };
+            let fallback = get(own, own_r).unwrap_or(score_weight(f32::NAN));
+            let (c0, r0) = (x0 as i64, y0 as i64);
+            let w00 = get(c0, r0).unwrap_or(fallback);
+            let w10 = get(c0 + 1, r0).unwrap_or(fallback);
+            let w01 = get(c0, r0 + 1).unwrap_or(fallback);
+            let w11 = get(c0 + 1, r0 + 1).unwrap_or(fallback);
+            (w00 * (1.0 - fx_) + w10 * fx_) * (1.0 - fy_) + (w01 * (1.0 - fx_) + w11 * fx_) * fy_
+        };
         let t = TILE as i64;
         let (wmax, hmax) = (frame.w as f64 - 1.0, frame.h as f64 - 1.0);
         let mut written = 0;
@@ -279,7 +333,7 @@ impl Map {
                         let d2 = (cx - fx).powi(2) + (cy - fy).powi(2);
                         let idx = row + (gx - tx * t) as usize;
                         let wv = if core {
-                            (score_weight(region.block_score(ci, cj)) * view_w / (1.0 + d2 / (HALF_CELLS * HALF_CELLS))) as f32
+                            (weight_at(cx, cy) * view_w / (1.0 + d2 / (HALF_CELLS * HALF_CELLS))) as f32
                         } else {
                             // Fringe: only where the map has (almost) nothing yet.
                             if tile.as_ref().is_some_and(|tl| tl.w[idx] > FRINGE_MAX) {
