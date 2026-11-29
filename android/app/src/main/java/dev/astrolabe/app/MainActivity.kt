@@ -120,7 +120,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var cameraBox: FrameLayout
     private lateinit var chartView: ChartView
     private lateinit var chartThumb: ChartThumb
-    private lateinit var sightButton: android.widget.TextView
+    private lateinit var sightButton: SightTile
     private lateinit var chartOverlay: ChartOverlay
     private lateinit var clearButton: android.widget.TextView
     private val paintExecutor = Executors.newSingleThreadExecutor()
@@ -175,7 +175,7 @@ class MainActivity : ComponentActivity() {
         // picture of the chart (progress at a glance), and a tap on it opens
         // the chart; the chart has a plain way back (button or Back).
         chartThumb = ChartThumb(this).apply { setOnClickListener { setMapMode(true) } }
-        sightButton = pill("‹  Sight") { setMapMode(false) }
+        sightButton = SightTile(this).apply { setOnClickListener { setMapMode(false) } }
         // Clear is the one destructive control: it sits apart from Sight, in
         // the opposite corner, looks different (outlined, red, no fill), and
         // turns into Undo for a few seconds afterwards.
@@ -197,7 +197,7 @@ class MainActivity : ComponentActivity() {
             buttons = android.widget.LinearLayout(this@MainActivity).apply {
                 orientation = android.widget.LinearLayout.HORIZONTAL
                 addView(chartThumb, android.widget.LinearLayout.LayoutParams((104 * dp).toInt(), (104 * dp).toInt()))
-                addView(sightButton)
+                addView(sightButton, android.widget.LinearLayout.LayoutParams((104 * dp).toInt(), (104 * dp).toInt()))
             }
             addView(buttons)
             addView(clearButton)

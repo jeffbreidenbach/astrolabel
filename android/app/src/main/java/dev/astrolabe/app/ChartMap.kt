@@ -547,3 +547,53 @@ class ChartThumb(ctx: Context) : View(ctx) {
         canvas.drawRoundRect(box, r, r, edge)
     }
 }
+
+/**
+ * The way back to Sight from the chart: the app's astrolabe on a tile the
+ * size of the chart thumbnail (which leads the other way), so the two
+ * corners read as a pair.
+ */
+class SightTile(ctx: Context) : View(ctx) {
+    private val dp = ctx.resources.displayMetrics.density
+    private val bg = androidx.core.content.ContextCompat.getDrawable(ctx, R.drawable.ic_bg)!!
+    private val fg = androidx.core.content.ContextCompat.getDrawable(ctx, R.drawable.ic_fg)!!
+    private val box = android.graphics.RectF()
+    private val clip = Path()
+    private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE; strokeWidth = 1 * dp; color = Color.argb(140, 255, 255, 255)
+    }
+    private val band = Paint().apply { color = Color.argb(170, 0, 0, 0) }
+    private val label = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE; textSize = 12 * dp; typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+    }
+
+    init {
+        isClickable = true
+        contentDescription = "Back to Sight"
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val r = 10 * dp
+        box.set(0f, 0f, width.toFloat(), height.toFloat())
+        canvas.save()
+        clip.reset(); clip.addRoundRect(box, r, r, Path.Direction.CW)
+        canvas.clipPath(clip)
+        bg.setBounds(0, 0, width, height)
+        bg.draw(canvas)
+        // The icon's art fills the middle ~55% of its 108-unit canvas: enlarge
+        // it so the astrolabe fills the tile above the label band.
+        val bh = 20 * dp
+        // Art spans y 21–83 (centre 52) and x 28–80 of the 108 units: fit
+        // its height into the space above the band, with a small margin.
+        val free = height - bh - 8 * dp
+        val s = (free * 108f / 62f).toInt()
+        val cx = width / 2
+        val top = (4 * dp + (21f + 31f) * s / 108f - 52f * s / 108f).toInt() - (21f * s / 108f).toInt()
+        fg.setBounds(cx - s / 2, top, cx + s / 2, top + s)
+        fg.draw(canvas)
+        canvas.drawRect(0f, height - bh, width.toFloat(), height.toFloat(), band)
+        canvas.drawText("‹  Sight", 8 * dp, height - 6 * dp, label)
+        canvas.restore()
+        canvas.drawRoundRect(box, r, r, edge)
+    }
+}

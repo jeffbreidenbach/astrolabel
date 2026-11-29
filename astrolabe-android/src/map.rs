@@ -35,6 +35,39 @@ const CAP: f32 = 4.0;
 /// neighbouring piece's own (confident) view covers the same spot, it wins.
 const EDGE_CELLS: i64 = 2;
 const EDGE_WEIGHT: f64 = 0.3;
+/// The region grows by this many cells for painting (edge pixels only).
+const GROW_CELLS: i64 = 1;
+/// Near an edge, a pixel counts fully once it is this fraction of the way
+/// from the table's brightness to the piece's (and not at all at the table's).
+const TABLE_MARGIN: f64 = 0.3;
+
+/// Typical luma (median) of the table just outside the region (2–4 cells
+/// beyond it) and of the piece inside, in this frame.
+fn levels(region: &astrolabe_core::region::Region, frame: &Frame, m: &[f64; 9]) -> (f64, f64) {
+    let near = region.dilated_cells(2);
+    let far = region.dilated_cells(4);
+    let cw = region.cols as i64 * region.block;
+    let (ci0, cj0) = (region.bx0 * region.block, region.by0 * region.block);
+    let (mut t, mut p) = (Vec::new(), Vec::new());
+    for (k, (&f, &n)) in far.iter().zip(&near).enumerate() {
+        let (i, j) = (ci0 + k as i64 % cw, cj0 + k as i64 / cw);
+        let into = if region.cells[k] { &mut p } else if f && !n { &mut t } else { continue };
+        if let Some((x, y)) = region.to_image(m, i as f64, j as f64) {
+            if x >= 0.0 && y >= 0.0 && x < frame.w as f64 - 1.0 && y < frame.h as f64 - 1.0 {
+                into.push(frame.luma(x, y));
+            }
+        }
+    }
+    let med = |v: &mut Vec<f64>, d: f64| {
+        if v.is_empty() { return d; }
+        let k = v.len() / 2;
+        *v.select_nth_unstable_by(k, |a, b| a.total_cmp(b)).1
+    };
+    let table = med(&mut t, 0.0);
+    // No table seen (the frame is all chart): nothing near an edge is table.
+    let table = if t.len() < 20 { 0.0 } else { table };
+    (table, med(&mut p, 255.0))
+}
 
 /// Weight of a view from a fix the decoder did not accept.
 const STRICT_WEIGHT: f64 = 0.5;
@@ -294,6 +327,14 @@ impl Map {
             self.clear();
         }
         let edge = edge_cells(&region, EDGE_CELLS);
+        // Painted: the region grown by GROW cells, so a cut edge's last
+        // partial cells are not lost; but near the edge only pixels clearly
+        // brighter than the table count, so the gap and table along a cut are
+        // not painted into the neighbouring piece's place.
+        let grown = region.dilated_cells(GROW_CELLS);
+        let (rx0, ry0, rx1, ry1) = (rx0 - GROW_CELLS, ry0 - GROW_CELLS, rx1 + GROW_CELLS, ry1 + GROW_CELLS);
+        let (table, piece) = levels(&region, frame, m);
+        let lift = |l: f64| ((l - table) / (TABLE_MARGIN * (piece - table).max(8.0))).clamp(0.0, 1.0);
         // Chart region the frame covers: its corners traced back, clipped to r_max.
         let (mut x0, mut y0, mut x1, mut y1) = (rx0 as f64 - 0.5, ry0 as f64 - 0.5, rx1 as f64 + 0.5, ry1 as f64 + 0.5);
         if let Some(inv) = astrolabe_core::region::invert(m) {
@@ -363,10 +404,11 @@ impl Map {
                     for gx in g0x.max(tx * t)..=g1x.min(tx * t + t - 1) {
                         let cx = (gx as f64 + 0.5) / PPC - 0.5;
                         let (ci, cj) = (cx.round() as i64, cy.round() as i64);
-                        if !region.contains(ci, cj) {
+                        let inside = region.contains(ci, cj);
+                        if !inside && !region.mask_contains(&grown, ci, cj) {
                             continue;
                         }
-                        let near_edge = region.mask_contains(&edge, ci, cj);
+                        let near_edge = !inside || region.mask_contains(&edge, ci, cj);
                         let d2 = (cx - fx).powi(2) + (cy - fy).powi(2);
                         let idx = row + (gx - tx * t) as usize;
                         let edge_k = if near_edge { EDGE_WEIGHT } else { 1.0 };
@@ -384,6 +426,10 @@ impl Map {
                         });
                         if tl.w[idx] == 0.0 {
                             self.fresh.insert((ci.div_euclid(FRESH_BLOCK) as i32, cj.div_euclid(FRESH_BLOCK) as i32));
+                        }
+                        let wv = if near_edge { wv * lift(frame.luma(sx, sy)) as f32 } else { wv };
+                        if wv <= 0.0 {
+                            continue;
                         }
                         let c = frame.rgb(sx, sy);
                         let s = [(c >> 16 & 255) as f32, (c >> 8 & 255) as f32, (c & 255) as f32];
