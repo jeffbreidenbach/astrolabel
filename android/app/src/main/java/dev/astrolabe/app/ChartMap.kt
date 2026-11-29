@@ -64,10 +64,6 @@ object ChartPainter {
         h, x, y, rMax, strict, out,
     )
 
-    /** The image's own planes, valid until it is closed (no copy). */
-    fun planesOf(image: ImageProxy) = Planes(image.width, image.height,
-        Array(3) { image.planes[it].buffer }, IntArray(3) { image.planes[it].rowStride }, IntArray(3) { image.planes[it].pixelStride })
-
     fun clear() = nativeClear()
     /** Restores the map from before the last [clear]. */
     fun undoClear(): Boolean = nativeUndoClear()
@@ -306,49 +302,8 @@ class ChartView(ctx: Context) : View(ctx) {
         drawGlows(canvas, ::sx, ::sy)
         drawGrid(canvas, top, bottom, ::sx, ::sy)
 
-        drawWindow(canvas, ::sx, ::sy)
     }
 
-    /**
-     * The camera's window onto the chart: the frame's own shape (so it is
-     * phone-shaped and turns as the phone turns), shrunk about its centre to
-     * the decoded area and traced back onto the chart through the fix. While
-     * locked the rest of the map is dimmed, so the window reads as a spotlight;
-     * after the lock is lost both fade away.
-     */
-    private fun drawWindow(canvas: Canvas, sx: (Double) -> Float, sy: (Double) -> Float) {
-        val f = fix ?: return
-        if (fade <= 0f || fw <= 0 || cropPx <= 0) return
-        val inv = invert(f.h) ?: return
-        val k = cropPx.toDouble() / min(fw, fh)
-        val (hx, hy) = fw * k / 2 to fh * k / 2
-        val path = Path()
-        var i = 0
-        for ((px, py) in listOf(-hx to -hy, hx to -hy, hx to hy, -hx to hy)) {
-            val (x, y) = fw / 2.0 + px to fh / 2.0 + py
-            val w = inv[6] * x + inv[7] * y + inv[8]
-            if (w <= 0) return
-            val cxw = sx((inv[0] * x + inv[1] * y + inv[2]) / w)
-            val cyw = sy((inv[3] * x + inv[4] * y + inv[5]) / w)
-            if (i++ == 0) path.moveTo(cxw, cyw) else path.lineTo(cxw, cyw)
-        }
-        path.close()
-        // Spotlight: everything outside the window is dimmed.
-        val outside = Path().apply {
-            fillType = Path.FillType.EVEN_ODD
-            addRect(0f, 0f, width.toFloat(), height.toFloat(), Path.Direction.CW)
-            addPath(path)
-        }
-        shade.alpha = (95 * fade).toInt()
-        canvas.drawPath(outside, shade)
-        windowShadow.alpha = (170 * fade).toInt()
-        canvas.drawPath(path, windowShadow)
-        windowLine.color = if (locked) Hud.GREEN else Hud.AMBER
-        windowLine.alpha = (255 * fade).toInt()
-        canvas.drawPath(path, windowLine)
-    }
-
-    /** Briefly brightens blocks the map has just painted for the first time. */
     private fun drawGlows(canvas: Canvas, sx: (Double) -> Float, sy: (Double) -> Float) {
         val now = android.os.SystemClock.elapsedRealtime()
         ChartPainter.takeFresh()?.let { fresh ->

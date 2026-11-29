@@ -262,6 +262,9 @@ class MainActivity : ComponentActivity() {
             endUndo.run()
         } else {
             paintExecutor.execute { ChartPainter.clear() }
+            // A fresh chart may be under other light: let exposure settle again.
+            lockedOnce = false
+            if (exposureFrozen) { exposureFrozen = false; applyCaptureOptions() }
             clearButton.text = "Undo clear"
             undoUntil = now + 5000
             clearButton.postDelayed(endUndo, 5000)
@@ -270,8 +273,6 @@ class MainActivity : ComponentActivity() {
     private lateinit var buttons: android.widget.LinearLayout
 
     private val CLEAR_RED = Color.rgb(255, 110, 100)
-    /** Telemetry code for a frame held by region tracking (decoder codes are 0–4). */
-    private val REGION_TRACKED = 5
 
     private fun pill(label: String, onTap: () -> Unit) = android.widget.TextView(this).apply {
         text = label
@@ -363,6 +364,8 @@ class MainActivity : ComponentActivity() {
     private var shutterNs = 8_000_000L
     private var isoRange = 100..3200
     @Volatile private var manualIso: Int? = null
+    @Volatile private var lockedOnce = false
+    @Volatile private var exposureFrozen = false
     private var aeFrames = 0
     private var lastAeAt = 0L
 
@@ -380,6 +383,14 @@ class MainActivity : ComponentActivity() {
             val start = (frameIso.toDouble() * frameExposureNs / shutterNs).roundToInt().coerceIn(isoRange.first, minOf(isoRange.last, MAX_ISO))
             manualIso = start
             lastAeAt = now
+            runOnUiThread { applyCaptureOptions() }
+            return
+        }
+        // Once a piece is charted, exposure and white balance stay fixed, so
+        // every piece is painted under the same settings (until Clear).
+        if (exposureFrozen) return
+        if (lockedOnce) {
+            exposureFrozen = true
             runOnUiThread { applyCaptureOptions() }
             return
         }
@@ -410,6 +421,7 @@ class MainActivity : ComponentActivity() {
                 .setCaptureRequestOption(CaptureRequest.SENSOR_SENSITIVITY, iso)
                 .setCaptureRequestOption(CaptureRequest.SENSOR_FRAME_DURATION, 33_333_333L)
         }
+        if (exposureFrozen) b.setCaptureRequestOption(CaptureRequest.CONTROL_AWB_LOCK, true)
         Camera2CameraControl.from(cam.cameraControl).setCaptureRequestOptions(b.build())
     }
 
@@ -497,7 +509,7 @@ class MainActivity : ComponentActivity() {
                 var paintMs = 0.0
                 val (code, fix) = try {
                     // pitchMm = 1: the pose's distances come out in cells (only tilt is shown).
-                    var result = AstrolabeDecoder.decode(image, crop = crop, cx = centre.first, cy = centre.second, outSide = outSide, fPx = fPx, pitchMm = 1.0, prior = prior)
+                    val result = AstrolabeDecoder.decode(image, crop = crop, cx = centre.first, cy = centre.second, outSide = outSide, fPx = fPx, pitchMm = 1.0, prior = prior)
                     val f = result.second
                     // Only accepted fixes paint: rejected ones are nearly all
                     // garbage and would hold the paint thread from good frames.
@@ -522,12 +534,6 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                         paintMs = (SystemClock.elapsedRealtimeNanos() - p0) / 1e6
-                    } else if (prior != null) {
-                        // The decoder lost it, but the piece may still be in view:
-                        // check the dots where motion says it is.
-                        val p0 = SystemClock.elapsedRealtimeNanos()
-                        regionTrack(image, prior, sw, sh)?.let { result = REGION_TRACKED to it }
-                        paintMs = (SystemClock.elapsedRealtimeNanos() - p0) / 1e6
                     }
                     result
                 } finally {
@@ -536,7 +542,7 @@ class MainActivity : ComponentActivity() {
                 }
                 updateTrack(fix)
                 stats.add("auto", code, fix, frameExposureNs, frameIso)
-                if (fix != null && fix.accepted) lastFixCentre = centre
+                if (fix != null && fix.accepted) { lastFixCentre = centre; lockedOnce = true }
                 if (fix != null && fix.accepted && fix.cellPx in 2.0..200.0) {
                     val recent = good != null && sinceGood < holdSizeNs
                     goodCellPx = if (recent) 0.5 * good!! + 0.5 * fix.cellPx else fix.cellPx
@@ -618,7 +624,6 @@ class MainActivity : ComponentActivity() {
         )
     }
 
-    private val trackOut = DoubleArray(3)
 
     @Volatile private var captureLeft = 0
     private var captureNext = 0L
@@ -654,51 +659,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /**
-     * Tracking by the dots themselves: the predicted homography [prior] is
-     * checked against the code from the middle of the piece last painted (or
-     * the point nearest it well inside the frame), wherever the crosshair is.
-     * If a sizeable region agrees, that region is painted and a fix through
-     * the corrected homography is returned.
-     */
-    private fun regionTrack(image: androidx.camera.core.ImageProxy, prior: DoubleArray, sw: Int, sh: Int): Fix? {
-        val t = track ?: return null
-        val pc = pieceCentre?.takeIf { abs(it.first - t.x) + abs(it.second - t.y) < 150.0 } ?: (t.x to t.y)
-        val (px, py) = project(prior, pc.first, pc.second) ?: return null
-        val inv = invert3(prior) ?: return null
-        val (sx, sy) = project(inv, px.coerceIn(0.2 * sw, 0.8 * sw), py.coerceIn(0.2 * sh, 0.8 * sh)) ?: return null
-        // Wait for a background paint of an earlier frame to finish (≤ ~40 ms).
-        var waited = 0
-        while (!paintBusy.compareAndSet(false, true)) {
-            if (waited >= 50) return null
-            Thread.sleep(2); waited += 2
-        }
-        try {
-            lastPaintPx = ChartPainter.paint(ChartPainter.planesOf(image), prior, sx, sy, fullPaintCells, true, trackOut)
-            ChartPainter.rings()?.let { r -> if (r[17] == 1) pieceCentre = r[15] / 10.0 to r[16] / 10.0 }
-            ChartPainter.highlight()?.let { h -> highlight = h; highlightAt = SystemClock.elapsedRealtime() }
-        } finally {
-            paintBusy.set(false)
-        }
-        if (trackOut[0] < 12) return null
-        // Corrected homography: h(x, y) = prior(x + du, y + dv).
-        val (du, dv) = trackOut[1] to trackOut[2]
-        val h = prior.copyOf()
-        for (r in 0..2) h[3 * r + 2] = prior[3 * r] * du + prior[3 * r + 1] * dv + prior[3 * r + 2]
-        val (x, y) = invert3(h)?.let { project(it, (sw - 1) / 2.0, (sh - 1) / 2.0) } ?: return null
-        val (ax, ay) = project(h, x, y) ?: return null
-        val (bx, by) = project(h, x + 1, y) ?: return null
-        return Fix(x, y, kotlin.math.atan2(by - ay, bx - ax), kotlin.math.hypot(bx - ax, by - ay),
-            t.confidence, (trackOut[0] * 16).toInt(), true, h, null, true)
-    }
-
     private fun updateTrack(fix: Fix?) {
         if (fix != null && fix.accepted) {
             track?.let { trackVel = (fix.x - it.x) to (fix.y - it.y) }
             track = fix
             trackMisses = 0
-        } else if (++trackMisses >= 10) {
-            // A third of a second without the decoder or the dots: let go.
+        } else if (++trackMisses >= 3) {
             track = null
             trackVel = 0.0 to 0.0
         }
