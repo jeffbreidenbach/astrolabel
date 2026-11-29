@@ -160,6 +160,22 @@ impl Frame<'_> {
         self.y.get(y * self.y_row + x * self.y_pix).copied().unwrap_or(0) as f64
     }
 
+    /// Bilinear luma and chroma at (x, y), as red, green, blue (0–255).
+    fn rgb_f(&self, x: f64, y: f64) -> [f64; 3] {
+        let yy = self.luma(x, y);
+        // Chroma is half resolution: sample centres at (2c + 0.5, 2r + 0.5).
+        let (hx, hy) = (((x - 0.5) / 2.0).max(0.0), ((y - 0.5) / 2.0).max(0.0));
+        let (cx, cy) = (hx as usize, hy as usize);
+        let (ax, ay) = (hx - cx as f64, hy - cy as f64);
+        let ch = |p: &[u8], row: usize, pix: usize, c: usize, r: usize| p.get(r * row + c * pix).copied().unwrap_or(128) as f64 - 128.0;
+        let bil = |p: &[u8], row: usize, pix: usize| {
+            (1.0 - ay) * ((1.0 - ax) * ch(p, row, pix, cx, cy) + ax * ch(p, row, pix, cx + 1, cy))
+                + ay * ((1.0 - ax) * ch(p, row, pix, cx, cy + 1) + ax * ch(p, row, pix, cx + 1, cy + 1))
+        };
+        let (u, v) = (bil(self.u, self.u_row, self.u_pix), bil(self.v, self.v_row, self.v_pix));
+        [yy + 1.402 * v, yy - 0.344136 * u - 0.714136 * v, yy + 1.772 * u].map(|c| c.clamp(0.0, 255.0))
+    }
+
     /// Bilinear luma and nearest chroma at (sx, sy), as 0xffRRGGBB.
     fn rgb(&self, sx: f64, sy: f64) -> u32 {
         let (ix, iy) = (sx as usize, sy as usize);
@@ -200,10 +216,10 @@ impl Map {
             self.last_blocks = 0;
             return 0;
         }
-        let darkness = |x: f64, y: f64| 255.0 - frame.luma(x, y);
+        let sample = |x: f64, y: f64| frame.rgb_f(x, y);
         // A strict (predicted) fix may be off by a cell or two: look wider.
         let params = RegionParams { max_cells: r_max, strict, seed_search: if strict { 3.0 } else { 0.25 }, ..Default::default() };
-        let region = verified_region(frame.w, frame.h, darkness, m, codes, fx, fy, &params);
+        let region = verified_region(frame.w, frame.h, sample, m, codes, fx, fy, &params);
         self.last_blocks = region.count();
         self.last_seed = region.offset_at(fx, fy);
         self.rings = [0; 18];

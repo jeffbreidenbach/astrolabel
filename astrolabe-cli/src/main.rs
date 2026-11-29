@@ -411,13 +411,14 @@ fn cmd_region(pos: &[String], o: &Opts) -> Result<(), String> {
     let m = f.h;
     let (dx, dy) = (ox as f64, oy as f64);
     let hf = [m[0] + dx * m[6], m[1] + dx * m[7], m[2] + dx * m[8], m[3] + dy * m[6], m[4] + dy * m[7], m[5] + dy * m[8], m[6], m[7], m[8]];
-    let full = Image::darkness_from_rgb8(w as usize, h as usize, src.as_raw());
-    let dark = |x: f64, y: f64| -> f64 {
-        let (x0, y0) = (x.floor() as usize, y.floor() as usize);
+    let sample = |x: f64, y: f64| -> [f64; 3] {
+        let (x0, y0) = (x.floor().max(0.0) as u32, y.floor().max(0.0) as u32);
         let (tx, ty) = (x - x0 as f64, y - y0 as f64);
-        let g = |xx: usize, yy: usize| full.data[yy.min(h as usize - 1) * w as usize + xx.min(w as usize - 1)] as f64;
-        (g(x0, y0) * (1.0 - tx) + g(x0 + 1, y0) * tx) * (1.0 - ty) + (g(x0, y0 + 1) * (1.0 - tx) + g(x0 + 1, y0 + 1) * tx) * ty
+        let g = |xx: u32, yy: u32| src.get_pixel(xx.min(w - 1), yy.min(h - 1)).0;
+        let (a, b, c, d) = (g(x0, y0), g(x0 + 1, y0), g(x0, y0 + 1), g(x0 + 1, y0 + 1));
+        std::array::from_fn(|k| (a[k] as f64 * (1.0 - tx) + b[k] as f64 * tx) * (1.0 - ty) + (c[k] as f64 * (1.0 - tx) + d[k] as f64 * tx) * ty)
     };
+
     // --drift s: test error, scaling the homography by 1 + s about the fix.
     let drift: f64 = opt(o, "drift", 0.0)?;
     let hf = {
@@ -429,7 +430,7 @@ fn cmd_region(pos: &[String], o: &Opts) -> Result<(), String> {
     };
     let p = RegionParams { threshold: opt(o, "threshold", RegionParams::default().threshold)?, ..Default::default() };
     let t = std::time::Instant::now();
-    let reg = verified_region(w as usize, h as usize, dark, &hf, &codes, f.x, f.y, &p);
+    let reg = verified_region(w as usize, h as usize, sample, &hf, &codes, f.x, f.y, &p);
     let ms = t.elapsed().as_secs_f64() * 1e3;
     // Overlay: tint each photo pixel by the block its chart cell falls in.
     let inv = astrolabe_core::region::invert(&hf).ok_or("singular homography")?;
