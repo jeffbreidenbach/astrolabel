@@ -388,17 +388,24 @@ object TileCache {
  * [opacity] 0 hides it.
  */
 class ChartOverlay(ctx: Context) : View(ctx) {
-    var opacity = 0f
-        set(v) { field = v; invalidate() }
+    /** Opacity while the phone is steady. */
+    var opacity = 0.55f
     private var fix: Fix? = null
+    private var vel = 0.0 to 0.0
+    private var shown = 0f
     private var frame: MainActivity.Frame? = null
     private val paint = Paint().apply { isFilterBitmap = true }
     private val matrix = android.graphics.Matrix()
     private val vals = FloatArray(9)
 
-    fun update(f: Fix?, fr: MainActivity.Frame) {
-        fix = f; frame = fr
-        if (opacity > 0f) invalidate()
+    /** [v]: chart motion per frame (cells) under the frame centre. */
+    fun update(f: Fix?, fr: MainActivity.Frame, v: Pair<Double, Double>) {
+        fix = f; frame = fr; vel = v
+        // Full opacity below 1 cell/frame of motion, gone by 4 (it would trail).
+        val speed = kotlin.math.hypot(v.first, v.second)
+        val target = if (f == null) 0f else opacity * (1f - ((speed - 1.0) / 3.0).toFloat().coerceIn(0f, 1f))
+        shown += 0.5f * (target - shown)
+        invalidate()
     }
 
     private fun mul(a: DoubleArray, b: DoubleArray) = DoubleArray(9) { k ->
@@ -409,7 +416,7 @@ class ChartOverlay(ctx: Context) : View(ctx) {
     override fun onDraw(canvas: Canvas) {
         val f = fix ?: return
         val fr = frame ?: return
-        if (opacity <= 0f) return
+        if (shown < 0.02f) return
         val list = TileCache.sync()
         // Upright frame → view (FILL_CENTER, as the preview), sensor frame → upright.
         val s = max(width.toDouble() / fr.displayW, height.toDouble() / fr.displayH)
@@ -421,10 +428,13 @@ class ChartOverlay(ctx: Context) : View(ctx) {
             270 -> doubleArrayOf(0.0, 1.0, 0.0, -1.0, 0.0, w1, 0.0, 0.0, 1.0)
             else -> doubleArrayOf(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)
         }
-        val vrh = mul(mul(v, r), f.h)
+        // One frame ahead: H · T(−v), as the tracker predicts.
+        val (vx, vy) = vel
+        val hp = mul(f.h, doubleArrayOf(1.0, 0.0, -vx, 0.0, 1.0, -vy, 0.0, 0.0, 1.0))
+        val vrh = mul(mul(v, r), hp)
         val ppc = ChartPainter.PPC.toDouble()
         val t = ChartPainter.TILE
-        paint.alpha = (255 * opacity).toInt().coerceIn(0, 255)
+        paint.alpha = (255 * shown).toInt().coerceIn(0, 255)
         for (i in 0 until list.size / 3) {
             val tx = list[3 * i]; val ty = list[3 * i + 1]
             // Tile pixel (u, v) → chart cell ((tx·T + u + 0.5) / PPC − 0.5, …).
@@ -445,67 +455,5 @@ class ChartOverlay(ctx: Context) : View(ctx) {
             matrix.setValues(vals)
             canvas.drawBitmap(bmp, matrix, paint)
         }
-    }
-}
-
-/**
- * Slider from Sight (camera) to Chart (the flat chart, camera off). In
- * between, the chart is drawn over the camera image with that opacity. It
- * snaps to the ends when released near them.
- */
-@android.annotation.SuppressLint("ViewConstructor")
-class BlendSlider(ctx: Context, private val onChange: (Float) -> Unit) : View(ctx) {
-    var value = 0f
-        private set
-    private val dp = ctx.resources.displayMetrics.density
-    private val track = Paint().apply { color = Color.argb(170, 20, 28, 60); isAntiAlias = true }
-    private val edge = Paint().apply { color = Color.argb(120, 255, 255, 255); style = Paint.Style.STROKE; strokeWidth = 1 * dp; isAntiAlias = true }
-    private val fill = Paint().apply { color = Color.argb(90, 120, 170, 255); isAntiAlias = true }
-    private val knob = Paint().apply { color = Color.rgb(235, 240, 255); isAntiAlias = true; setShadowLayer(3 * dp, 0f, 1 * dp, Color.argb(160, 0, 0, 0)) }
-    private fun text(bold: Boolean) = Paint().apply {
-        textSize = 13f * dp; isAntiAlias = true
-        typeface = Typeface.create("sans-serif", if (bold) Typeface.BOLD else Typeface.NORMAL)
-    }
-    private val label = text(false)
-    private val labelOn = text(true)
-
-    init { setLayerType(LAYER_TYPE_SOFTWARE, null) }
-
-    override fun onMeasure(wSpec: Int, hSpec: Int) = setMeasuredDimension((210 * dp).toInt(), (40 * dp).toInt())
-
-    fun set(v: Float) { value = v.coerceIn(0f, 1f); invalidate() }
-
-    private val pad get() = height / 2f
-
-    override fun onDraw(canvas: Canvas) {
-        val h = height.toFloat(); val w = width.toFloat(); val r = h / 2f
-        canvas.drawRoundRect(1f, 1f, w - 1f, h - 1f, r, r, track)
-        val kx = pad + value * (w - 2 * pad)
-        canvas.drawRoundRect(1f, 1f, kx + r - 3 * dp, h - 1f, r, r, fill)
-        canvas.drawRoundRect(1f, 1f, w - 1f, h - 1f, r, r, edge)
-        val base = h / 2f + 4.5f * dp
-        val sight = if (value < 0.5f) labelOn else label
-        val chart = if (value >= 0.5f) labelOn else label
-        sight.color = Color.WHITE; chart.color = Color.WHITE
-        sight.alpha = (255 * (1f - 0.45f * value)).toInt(); chart.alpha = (255 * (0.55f + 0.45f * value)).toInt()
-        canvas.drawText("Sight", 2 * r + 4 * dp, base, sight)
-        canvas.drawText("Chart", w - 2 * r - 4 * dp - chart.measureText("Chart"), base, chart)
-        canvas.drawCircle(kx, h / 2f, r - 5 * dp, knob)
-    }
-
-    @android.annotation.SuppressLint("ClickableViewAccessibility")
-    override fun onTouchEvent(e: android.view.MotionEvent): Boolean {
-        var v = ((e.x - pad) / (width - 2 * pad)).coerceIn(0f, 1f)
-        when (e.actionMasked) {
-            android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_MOVE -> {
-                parent?.requestDisallowInterceptTouchEvent(true)
-                if (v != value) { value = v; invalidate(); onChange(v) }
-            }
-            android.view.MotionEvent.ACTION_UP -> {
-                if (v < 0.08f) v = 0f else if (v > 0.92f) v = 1f
-                value = v; invalidate(); onChange(v)
-            }
-        }
-        return true
     }
 }
