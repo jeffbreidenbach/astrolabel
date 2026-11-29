@@ -27,6 +27,9 @@ USAGE
       --origin <x>,<y>      global address of the top-left cell (default 0,0)
       --mono                black toner only (floor uses black instead of yellow);
                             always on without a picture
+      --rgb                 PDF as pure RGB solids (each pixel one of the eight
+                            toner overlaps) instead of CMYK, for printers that
+                            take only RGB or gray raster (driverless / AirPrint)
       --no-diffusion        disable cell-level error diffusion
       --codes <file>        code set (default: built-in)
       --credit <text>       picture credit (default: <input stem>.credit.txt, if present)
@@ -111,7 +114,7 @@ fn parse(args: &[String]) -> (Vec<String>, Opts) {
             // `--tilt` is a switch for `bench` but takes a number for `simulate`.
             let numeric_next = args.get(i + 1).is_some_and(|v| v.parse::<f64>().is_ok());
             let takes_value = match name {
-                "mono" | "no-diffusion" | "track" => false,
+                "mono" | "rgb" | "no-diffusion" | "track" => false,
                 "tilt" => numeric_next,
                 _ => true,
             };
@@ -387,7 +390,7 @@ fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
     img.write_data(&cmyk).map_err(|e| e.to_string())?;
 
     let pdf_path = format!("{prefix}.pdf");
-    std::fs::write(&pdf_path, pdf_page(&sep, dpi, mono, credit.as_deref())).map_err(|e| e.to_string())?;
+    std::fs::write(&pdf_path, pdf_page(&sep, dpi, mono, o.contains_key("rgb"), credit.as_deref())).map_err(|e| e.to_string())?;
 
     // Simulated print preview.
     let refl = render_print(&sep, 0.7);
@@ -1281,24 +1284,37 @@ fn cmd_codes(pos: &[String], o: &Opts) -> Result<(), String> {
 /// grid when printed at actual size.
 /// One page holding the separations at `dpi`. A credit goes in the document
 /// info and as a small caption in the margin under the image, not on it.
-fn pdf_page(sep: &astrolabe_core::encode::Separations, dpi: u32, mono: bool, credit: Option<&str>) -> Vec<u8> {
+fn pdf_page(sep: &astrolabe_core::encode::Separations, dpi: u32, mono: bool, rgb: bool, credit: Option<&str>) -> Vec<u8> {
     use std::io::Write;
     let (w, h) = (sep.width, sep.height);
-    let row_bits = if mono { w } else { 4 * w };
+    let rgb = rgb && !mono;
+    let comps = if mono {
+        1
+    } else if rgb {
+        3
+    } else {
+        4
+    };
+    let row_bits = comps * w;
     let row_bytes = row_bits.div_ceil(8);
     let mut raw = vec![0u8; row_bytes * h];
     for y in 0..h {
         for x in 0..w {
             let k = y * w + x;
+            let p = |c: usize| sep.planes[c][k];
             let samples: &[u8] = if mono {
                 // ImageMask: sample 0 paints (Decode [0 1]).
-                &[1 - sep.planes[3][k]]
+                &[1 - p(3)]
+            } else if rgb {
+                // The overlap of the toners present, as an RGB solid; black
+                // covers everything under it.
+                &[1 - (p(0) | p(3)), 1 - (p(1) | p(3)), 1 - (p(2) | p(3))]
             } else {
                 &[sep.planes[0][k], sep.planes[1][k], sep.planes[2][k], sep.planes[3][k]]
             };
             for (c, &v) in samples.iter().enumerate() {
                 if v != 0 {
-                    let bit = if mono { x } else { 4 * x + c };
+                    let bit = comps * x + c;
                     raw[y * row_bytes + bit / 8] |= 0x80 >> (bit % 8);
                 }
             }
@@ -1337,6 +1353,8 @@ fn pdf_page(sep: &astrolabe_core::encode::Separations, dpi: u32, mono: bool, cre
     }
     let image_dict = if mono {
         format!("<< /Type /XObject /Subtype /Image /Width {w} /Height {h} /ImageMask true /BitsPerComponent 1 /Decode [0 1] /Interpolate false /Filter /FlateDecode /Length {} >>", data.len())
+    } else if rgb {
+        format!("<< /Type /XObject /Subtype /Image /Width {w} /Height {h} /ColorSpace /DeviceRGB /BitsPerComponent 1 /Interpolate false /Filter /FlateDecode /Length {} >>", data.len())
     } else {
         format!("<< /Type /XObject /Subtype /Image /Width {w} /Height {h} /ColorSpace /DeviceCMYK /BitsPerComponent 1 /Interpolate false /Intent /RelativeColorimetric /Filter /FlateDecode /Length {} >>", data.len())
     };
