@@ -139,6 +139,8 @@ class MainActivity : ComponentActivity() {
     private val fullPaintCells = 160.0
     /** Map view (the chart rebuilt from what the camera saw) or the full camera view. */
     @Volatile private var mapMode = true
+    /** The chart cell last under the crosshair while locked (for the chart view's marker). */
+    private var lastMark: Pair<Double, Double>? = null
     /** Region last painted (frame-pixel quads) and when, for the Sight view. */
     private var camera: Camera? = null
     private val analysisExecutor = Executors.newSingleThreadExecutor()
@@ -311,8 +313,8 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * Map mode: the rebuilt chart covers the screen (the camera keeps running
-     * underneath). Camera mode: the camera view, as before.
+     * Map mode: the rebuilt chart covers the screen, and the camera is off
+     * (see [bindCamera]). Camera mode: the camera view, as before.
      */
     private fun setMapMode(map: Boolean) {
         mapMode = map
@@ -325,6 +327,7 @@ class MainActivity : ComponentActivity() {
         // The readout is about what the camera sees: Sight only.
         hud.visibility = if (map) View.GONE else View.VISIBLE
         if (map) {
+            chartView.last = lastMark
             lastLock = null
             chartView.update(null, false, 0, 0, 0, Long.MAX_VALUE / 2)
         }
@@ -607,6 +610,7 @@ class MainActivity : ComponentActivity() {
         // preview runs a frame or so ahead of decoding); fast moves fade it.
         chartOverlay.update(held, frame, trackVel.takeIf { track != null } ?: (0.0 to 0.0))
         chartThumb.mark(held?.x, held?.y)
+        if (held != null) lastMark = held.x to held.y
         if (mapMode) chartView.update(held ?: lastLock, held != null, lastLockCrop, frame.w, frame.h, now - lastLockAt - holdMs)
         // Camera settings, tracking mode, px/cell and tilt go to the telemetry log only.
         val diagnostics = String.format(Locale.US, "%.0f ms · %s", msAvg, versionLine)
