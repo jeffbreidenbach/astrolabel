@@ -179,7 +179,7 @@ class MainActivity : ComponentActivity() {
         // Clear is the one destructive control: it sits apart from Sight, in
         // the opposite corner, looks different (outlined, red, no fill), and
         // turns into Undo for a few seconds afterwards.
-        clearButton = pill("Clear chart") { onClearTapped() }.apply {
+        clearButton = pill("Clear") { onClearTapped() }.apply {
             setTextColor(CLEAR_RED)
             background = android.graphics.drawable.GradientDrawable().apply {
                 cornerRadius = 18 * dp
@@ -264,7 +264,7 @@ class MainActivity : ComponentActivity() {
 
     private var hudBottomWatch: (() -> Unit)? = null
     private var undoUntil = 0L
-    private val endUndo = Runnable { clearButton.text = "Clear chart"; undoUntil = 0L }
+    private val endUndo = Runnable { clearButton.text = "Clear"; undoUntil = 0L }
 
     /** Clears the chart, offering Undo for 5 s; a tap during that restores it. */
     private fun onClearTapped() {
@@ -278,7 +278,7 @@ class MainActivity : ComponentActivity() {
             // A fresh chart may be under other light: let exposure settle again.
             lockedOnce = false
             if (exposureFrozen) { exposureFrozen = false; applyCaptureOptions() }
-            clearButton.text = "Undo clear"
+            clearButton.text = "Undo"
             undoUntil = now + 5000
             clearButton.postDelayed(endUndo, 5000)
         }
