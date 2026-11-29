@@ -373,8 +373,16 @@ class MainActivity : ComponentActivity() {
     /** ISO ceiling: beyond this the noise costs more than the light gains. */
     private val MAX_ISO = 3200
 
+    /**
+     * Whether the app overrides the camera (short shutter, steered ISO, then
+     * exposure and white balance frozen; sharpening and noise reduction off).
+     * Off: the camera runs fully automatic, which gives a cleaner picture.
+     */
+    private val manualCamera = false
+
     /** Called per frame with the 90th-percentile luma (0–255) of the frame's middle. */
     private fun autoExposure(meanLuma: Double) {
+        if (!manualCamera) return
         val now = SystemClock.elapsedRealtime()
         val iso = manualIso
         if (iso == null) {
@@ -412,6 +420,10 @@ class MainActivity : ComponentActivity() {
     @androidx.annotation.OptIn(markerClass = [ExperimentalCamera2Interop::class])
     private fun applyCaptureOptions() {
         val cam = camera ?: return
+        if (!manualCamera) {
+            Camera2CameraControl.from(cam.cameraControl).clearCaptureRequestOptions()
+            return
+        }
         val b = CaptureRequestOptions.Builder()
             .setCaptureRequestOption(CaptureRequest.EDGE_MODE, CaptureRequest.EDGE_MODE_OFF)
             .setCaptureRequestOption(CaptureRequest.NOISE_REDUCTION_MODE, CaptureRequest.NOISE_REDUCTION_MODE_OFF)
