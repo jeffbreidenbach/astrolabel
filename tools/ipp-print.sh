@@ -36,7 +36,7 @@ set -- $(pdfinfo "$pdf" | sed -n 's/^Page size: *\([0-9.]*\) x \([0-9.]*\) pts.*
 m=$(echo "$margin" | awk '{ printf "%.4f", $1 / 2540 * 72 }')
 w=$(echo "$1 $m" | awk '{ printf "%.4f", $1 - 2 * $2 }')
 h=$(echo "$2 $m" | awk '{ printf "%.4f", $1 - 2 * $2 }')
-echo "printable area ${w} x ${h} pt (margins ${margin} / 100 mm)"
+echo "printable area ${w} x ${h} pt (margins $(echo "$margin" | awk '{ printf "%.2f", $1 / 100 }') mm)"
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
