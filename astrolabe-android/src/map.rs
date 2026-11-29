@@ -25,16 +25,16 @@ const NEW_MAP_CELLS: f64 = 400.0;
 
 /// Distance from the fix (cells) at which a view's weight halves.
 const HALF_CELLS: f64 = 60.0;
-/// Weight a pixel needs to be drawn opaque.
-const OPAQUE: f32 = 1.5;
+/// Weight a pixel needs to be drawn opaque: about one good view. Below it
+/// the pixel is drawn translucent, i.e. darker over the black background.
+const OPAQUE: f32 = 0.6;
 /// Weight cap: past it, new views still blend in at w / CAP.
 const CAP: f32 = 4.0;
-/// Cells painted beyond the confirmed region, so a piece's cut edge shows as
-/// the photo has it (the table beyond is dark, like the map's background).
-const FRINGE_CELLS: i64 = 2;
-/// Fringe weight, and the most a pixel may already have for the fringe to touch it.
-const FRINGE_WEIGHT: f32 = 0.12;
-const FRINGE_MAX: f32 = 0.4;
+/// Cells within this distance of a region's edge are judged one by one, so
+/// some are table; they count EDGE_WEIGHT of a view, and where a
+/// neighbouring piece's own (confident) view covers the same spot, it wins.
+const EDGE_CELLS: i64 = 2;
+const EDGE_WEIGHT: f64 = 0.3;
 
 /// Weight of a view from a fix the decoder did not accept.
 const STRICT_WEIGHT: f64 = 0.5;
@@ -74,6 +74,28 @@ fn block_weights(region: &astrolabe_core::region::Region) -> Vec<Option<f64>> {
             Some(if n > 0 { w.max(0.8 * sum / n as f64) } else { w })
         })
         .collect()
+}
+
+/// Cells of the region within `r` cells (square) of a cell outside it.
+fn edge_cells(region: &astrolabe_core::region::Region, r: i64) -> Vec<bool> {
+    let cw = region.cols as i64 * region.block;
+    let ch = region.rows as i64 * region.block;
+    let at = |x: i64, y: i64| x < 0 || y < 0 || x >= cw || y >= ch || !region.cells[(y * cw + x) as usize];
+    // Separable dilation of the outside, then intersect with the region.
+    let mut tmp = vec![false; region.cells.len()];
+    for y in 0..ch {
+        for x in 0..cw {
+            tmp[(y * cw + x) as usize] = (x - r..=x + r).any(|xx| at(xx, y));
+        }
+    }
+    let mut out = vec![false; region.cells.len()];
+    for y in 0..ch {
+        for x in 0..cw {
+            let k = (y * cw + x) as usize;
+            out[k] = region.cells[k] && (y - r..=y + r).any(|yy| yy >= 0 && yy < ch && tmp[(yy * cw + x) as usize] || yy < 0 || yy >= ch);
+        }
+    }
+    out
 }
 
 pub struct Tile {
@@ -255,8 +277,7 @@ impl Map {
             }
             self.clear();
         }
-        let (rx0, ry0, rx1, ry1) = (rx0 - FRINGE_CELLS, ry0 - FRINGE_CELLS, rx1 + FRINGE_CELLS, ry1 + FRINGE_CELLS);
-        let fringe = region.dilated_cells(FRINGE_CELLS);
+        let edge = edge_cells(&region, EDGE_CELLS);
         // Chart region the frame covers: its corners traced back, clipped to r_max.
         let (mut x0, mut y0, mut x1, mut y1) = (rx0 as f64 - 0.5, ry0 as f64 - 0.5, rx1 as f64 + 0.5, ry1 as f64 + 0.5);
         if let Some(inv) = astrolabe_core::region::invert(m) {
@@ -325,22 +346,15 @@ impl Map {
                     let row = ((gy - ty * t) * t) as usize;
                     for gx in g0x.max(tx * t)..=g1x.min(tx * t + t - 1) {
                         let cx = (gx as f64 + 0.5) / PPC - 0.5;
-                        let core = region.contains(cx.round() as i64, cy.round() as i64);
-                        if !core && !region.mask_contains(&fringe, cx.round() as i64, cy.round() as i64) {
+                        let (ci, cj) = (cx.round() as i64, cy.round() as i64);
+                        if !region.contains(ci, cj) {
                             continue;
                         }
-                        let (ci, cj) = (cx.round() as i64, cy.round() as i64);
+                        let near_edge = region.mask_contains(&edge, ci, cj);
                         let d2 = (cx - fx).powi(2) + (cy - fy).powi(2);
                         let idx = row + (gx - tx * t) as usize;
-                        let wv = if core {
-                            (weight_at(cx, cy) * view_w / (1.0 + d2 / (HALF_CELLS * HALF_CELLS))) as f32
-                        } else {
-                            // Fringe: only where the map has (almost) nothing yet.
-                            if tile.as_ref().is_some_and(|tl| tl.w[idx] > FRINGE_MAX) {
-                                continue;
-                            }
-                            FRINGE_WEIGHT
-                        };
+                        let edge_k = if near_edge { EDGE_WEIGHT } else { 1.0 };
+                        let wv = (weight_at(cx, cy) * edge_k * view_w / (1.0 + d2 / (HALF_CELLS * HALF_CELLS))) as f32;
                         // Through the region's drift correction, not the bare homography.
                         let Some((sx, sy)) = region.to_image(m, cx, cy) else { continue };
                         if !(sx >= 0.0 && sy >= 0.0 && sx < wmax && sy < hmax) {
@@ -352,7 +366,7 @@ impl Map {
                             w: vec![0.0; TILE * TILE],
                             version: 0,
                         });
-                        if tl.w[idx] == 0.0 && core {
+                        if tl.w[idx] == 0.0 {
                             self.fresh.insert((ci.div_euclid(FRESH_BLOCK) as i32, cj.div_euclid(FRESH_BLOCK) as i32));
                         }
                         let c = frame.rgb(sx, sy);
