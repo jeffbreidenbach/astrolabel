@@ -606,6 +606,7 @@ class MainActivity : ComponentActivity() {
         // The overlay shows the last fix moved on by the phone's motion (the
         // preview runs a frame or so ahead of decoding); fast moves fade it.
         chartOverlay.update(held, frame, trackVel.takeIf { track != null } ?: (0.0 to 0.0))
+        chartThumb.mark(held?.x, held?.y)
         if (mapMode) chartView.update(held ?: lastLock, held != null, lastLockCrop, frame.w, frame.h, now - lastLockAt - holdMs)
         // Camera settings, tracking mode, px/cell and tilt go to the telemetry log only.
         val diagnostics = String.format(Locale.US, "%.0f ms · %s", msAvg, versionLine)

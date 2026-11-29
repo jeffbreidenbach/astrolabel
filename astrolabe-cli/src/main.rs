@@ -15,10 +15,13 @@ astrolabe — self-locating halftone charts
 
 USAGE
   astrolabe encode [<input-image>] <out-prefix> [options]
-      --width-mm <mm>       printed width (default: as large as fits 200 x 258 mm,
-                            which fills US Letter, keeping the picture's shape;
-                            without a picture, 200)
-      --height-mm <mm>      without a picture: printed height (default 258)
+      --width-mm <mm>       printed width, keeping the picture's shape (default:
+                            207 x 262 mm, which fills US Letter, the picture
+                            cropped to that shape; without a picture, 215.9)
+      --anchor <0-1>        where the crop to fill keeps the picture: 0 = top
+                            (left), 1 = bottom (right), default 0.5
+      --height-mm <mm>      without a picture: printed height (default 279.4: the
+                            whole Letter sheet, edge to edge)
       --gray <f>            without a picture: black toner coverage (default 0.45;
                             darker decodes better in simulation but costs toner)
       --dpi <n>             device resolution (default 1200)
@@ -60,7 +63,7 @@ USAGE
   astrolabe region <photo> <overlay.png> [--crop <px>] [--threshold <f>]
   astrolabe puzzle <picture> <out.png> [--canvas <w>x<h>] [--pieces <c>x<r>] [--chart-cells <n>]
                   [--seed <n>] [--cell <px>] [--origin <x>,<y>] [--strength <a>]
-                  [--table black|white|wood|RRGGBB] [--credit <text>]
+                  [--table black|white|wood|RRGGBB] [--anchor <0-1>] [--credit <text>]
   astrolabe screen <picture> <out.png> [--cell <px>] [--origin <x>,<y>] [--strength <a>]
                   [--shift <f>] [--spot <f>] [--black <f>] [--canvas <w>x<h>]
                   [--fit contain|cover] [--anchor <0-1>]
@@ -357,8 +360,8 @@ fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
             if !(0.0..=1.0).contains(&gray) {
                 return Err("--gray wants a coverage from 0 to 1".into());
             }
-            let w = (opt::<f64>(o, "width-mm", FILL_MM.0)? / pitch_mm).floor() as usize;
-            let h = (opt::<f64>(o, "height-mm", FILL_MM.1)? / pitch_mm).floor() as usize;
+            let w = (opt::<f64>(o, "width-mm", FILL_GRAY_MM.0)? / pitch_mm).floor() as usize;
+            let h = (opt::<f64>(o, "height-mm", FILL_GRAY_MM.1)? / pitch_mm).floor() as usize;
             (w, h, vec![[0.0, 0.0, 0.0, gray]; w * h])
         }
     };
@@ -426,22 +429,39 @@ fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
 /// the default sits at the light end, leaving room for the printer's dot gain.
 const GRAY_DEFAULT: f32 = 0.45;
 
-/// Default printed size (mm): fills US Letter (215.9 × 279.4 mm), leaving
-/// margins the printer can reach and room for the credit caption.
-const FILL_MM: (f64, f64) = (200.0, 258.0);
+/// The largest part of `src` with aspect `aspect` (width / height), placed
+/// at `anchor` (0 = top or left, 1 = bottom or right) along the axis cut.
+fn crop_to(src: &image::RgbImage, aspect: f64, anchor: f64) -> image::RgbImage {
+    let (w, h) = (src.width() as f64, src.height() as f64);
+    let a = anchor.clamp(0.0, 1.0);
+    let (cw, ch) = if w / h > aspect { ((h * aspect).round(), h) } else { (w, (w / aspect).round()) };
+    let (x0, y0) = (((w - cw) * a).round() as u32, ((h - ch) * a).round() as u32);
+    image::imageops::crop_imm(src, x0, y0, cw as u32, ch as u32).to_image()
+}
+
+/// Default printed size (mm) of a picture: US Letter (215.9 × 279.4 mm) to
+/// within 4.3 mm of each edge (what color lasers commonly reach), less room
+/// at the bottom for the credit caption.
+const FILL_MM: (f64, f64) = (207.0, 262.0);
+/// Default printed size (mm) of a chart without a picture: the whole US
+/// Letter sheet, edge to edge; the printer leaves off what it can't reach.
+const FILL_GRAY_MM: (f64, f64) = (215.9, 279.4);
 
 /// One CMYK tone per cell from `src`, at --width-mm (default one pixel per cell).
 type Tones = (usize, usize, Vec<[f32; 4]>);
 fn picture_tones(src: &image::RgbImage, o: &Opts, pitch_mm: f64, mono: bool) -> Result<Tones, String> {
-    let cells_w = match o.get("width-mm") {
-        Some(_) => (opt::<f64>(o, "width-mm", 0.0)? / pitch_mm).round() as usize,
-        // As large as fits FILL_MM with the picture's shape.
+    let (cells_w, cells_h, src) = match o.get("width-mm") {
+        Some(_) => {
+            let w = (opt::<f64>(o, "width-mm", 0.0)? / pitch_mm).round() as usize;
+            (w, ((w as f64) * src.height() as f64 / src.width() as f64).round() as usize, src.clone())
+        }
+        // Fill FILL_MM, cropping the picture to its shape at --anchor.
         None => {
-            let (w, h) = (FILL_MM.0 / pitch_mm, FILL_MM.1 / pitch_mm);
-            (w.min(h * src.width() as f64 / src.height() as f64)).floor() as usize
+            let (w, h) = ((FILL_MM.0 / pitch_mm).floor() as usize, (FILL_MM.1 / pitch_mm).floor() as usize);
+            (w, h, crop_to(src, w as f64 / h as f64, opt(o, "anchor", 0.5)?))
         }
     };
-    let cells_h = ((cells_w as f64) * src.height() as f64 / src.width() as f64).round() as usize;
+    let src = &src;
     // Box-filter the picture down (or up) to one tone per cell.
     let (sw, sh) = (src.width() as f64, src.height() as f64);
     let mut tones = Vec::with_capacity(cells_w * cells_h);
@@ -640,8 +660,9 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
         }
     };
 
-    // The picture as an n × n-cell chart (scaled to cover, center crop).
+    // The picture as an n × n-cell chart (cropped square at --anchor, scaled).
     let src = image::open(input).map_err(|e| format!("{input}: {e}"))?.to_rgb8();
+    let src = crop_to(&src, 1.0, opt(o, "anchor", 0.5)?);
     let side = (n * cell) as u32;
     let s = (side as f64 / src.width() as f64).max(side as f64 / src.height() as f64);
     let big = fit_picture(
@@ -1042,8 +1063,8 @@ fn cmd_bench_gray(o: &Opts) -> Result<(), String> {
     println!("coverage shift | {} | mean confidence", cases.iter().map(|c| format!("{}px {}ppc b{} n{}", c.0, c.1, c.2, c.3)).collect::<Vec<_>>().join(" | "));
     let picture = synthetic_tone(rng.next_u64());
     // Coverage −1: the synthetic color picture, for reference.
-    for shift in [0.18, 0.22] {
-        for cov in [-1.0f32, 0.2, 0.25, 0.3, 0.35, 0.4, 0.45, 0.5, 0.6, 0.7] {
+    for shift in [0.18] {
+        for cov in [-1.0f32, 0.1, 0.15, 0.2, 0.25, 0.3, 0.45] {
             if cov < 0.0 && shift != 0.18 {
                 continue;
             }
@@ -1335,11 +1356,15 @@ fn pdf_page(sep: &astrolabe_core::encode::Separations, dpi: u32, mono: bool, rgb
 
     let pt = |px: f64| px * 72.0 / dpi as f64;
     let (img_w, img_h) = (pt(w as f64), pt(h as f64));
-    let page_w = 612f64.max(img_w + 36.0);
-    let page_h = 792f64.max(img_h + 36.0);
-    // Center on the page, snapped to device pixels.
+    // A margin only for the caption; a chart without one may fill the page.
+    let pad = if credit.is_some() { 24.0 } else { 0.0 };
+    let page_w = 612f64.max(img_w + pad);
+    let page_h = 792f64.max(img_h + pad);
+    // Centered on the page, snapped to device pixels; with a credit, the
+    // image sits higher, leaving room for the caption under it.
     let snap = |v: f64| pt((v * dpi as f64 / 72.0).round());
-    let (ox, oy) = (snap((page_w - img_w) / 2.0), snap((page_h - img_h) / 2.0));
+    let lift = if credit.is_some() { 6.0 } else { 0.0 };
+    let (ox, oy) = (snap((page_w - img_w) / 2.0), snap((page_h - img_h) / 2.0 + lift));
 
     let mut content = if mono {
         format!("q 0 g {img_w:.4} 0 0 {img_h:.4} {ox:.4} {oy:.4} cm /Im0 Do Q\n")
@@ -1357,8 +1382,8 @@ fn pdf_page(sep: &astrolabe_core::encode::Separations, dpi: u32, mono: bool, rgb
             .collect()
     };
     if let Some(c) = credit {
-        // 7 pt, 9 pt below the image (the margin is at least 18 pt).
-        content += &format!("BT /F1 7 Tf 0 g {ox:.2} {:.2} Td ({}) Tj ET\n", oy - 9.0, lit(c));
+        // 6 pt, its baseline 8 pt below the image.
+        content += &format!("BT /F1 6 Tf 0 g {ox:.2} {:.2} Td ({}) Tj ET\n", oy - 8.0, lit(c));
     }
     let image_dict = if mono {
         format!("<< /Type /XObject /Subtype /Image /Width {w} /Height {h} /ImageMask true /BitsPerComponent 1 /Decode [0 1] /Interpolate false /Filter /FlateDecode /Length {} >>", data.len())

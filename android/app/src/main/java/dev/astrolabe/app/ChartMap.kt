@@ -444,6 +444,25 @@ class ChartThumb(ctx: Context) : View(ctx) {
     private val clip = Path()
     var empty = true
         private set
+
+    /*
+     * Where the crosshair is on the chart: a green dot while locked, and
+     * after the lock is lost a hollow ring where it last was, so the piece
+     * just charted can be found.
+     */
+    private var markX = Double.NaN
+    private var markY = Double.NaN
+    private var markLive = false
+    private val markFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Hud.GREEN; style = Paint.Style.FILL }
+    private val markRing = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; style = Paint.Style.STROKE; strokeWidth = 1.5f * dp }
+    private val markEdge = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK; style = Paint.Style.STROKE; strokeWidth = 3.5f * dp }
+
+    /** The chart cell under the crosshair while locked, or null (keeps the last one, hollow). */
+    fun mark(x: Double?, y: Double?) {
+        val live = x != null && y != null
+        if (live) { markX = x!!; markY = y!! }
+        if (live != markLive || live) { markLive = live; invalidate() }
+    }
     private val tick = object : Runnable {
         override fun run() { invalidate(); postDelayed(this, 400) }
     }
@@ -482,6 +501,13 @@ class ChartThumb(ctx: Context) : View(ctx) {
             canvas.scale((scale / ppc).toFloat(), (scale / ppc).toFloat())
             canvas.drawBitmap(bmp, 0f, 0f, bitmapPaint)
             canvas.restore()
+        }
+        if (!markX.isNaN()) {
+            val mx = (width / 2.0 + (markX - cx) * scale).toFloat()
+            val my = (height / 2.0 + (markY - cy) * scale).toFloat()
+            val rad = 3.5f * dp
+            canvas.drawCircle(mx, my, rad, markEdge)
+            if (markLive) canvas.drawCircle(mx, my, rad, markFill) else canvas.drawCircle(mx, my, rad, markRing)
         }
         canvas.restore()
         canvas.drawRoundRect(box, r, r, edge)
