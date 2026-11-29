@@ -6,9 +6,10 @@
 //! running weight, and every view adds its colour in proportion to how sure
 //! it is there — how strongly the dots in that block agree with the code,
 //! less with distance from the fix (where the homography drifts), and less
-//! again for a fix the decoder did not accept. A pixel's alpha shows its
-//! accumulated weight, so a piece fades in as evidence builds rather than
-//! flickering between single noisy frames.
+//! again for a fix the decoder did not accept. Where views disagree, the
+//! more confident one dominates the blend; but a painted pixel is drawn
+//! opaque however little weight it has, since with nothing competing a
+//! translucent pixel only shows good picture darker.
 //!
 //! Pixels live in tiles of TILE × TILE map pixels (TILE_CELLS cells at PPC
 //! pixels per cell), created when first painted.
@@ -25,9 +26,9 @@ const NEW_MAP_CELLS: f64 = 400.0;
 
 /// Distance from the fix (cells) at which a view's weight halves.
 const HALF_CELLS: f64 = 60.0;
-/// Weight a pixel needs to be drawn opaque: about one good view. Below it
-/// the pixel is drawn translucent, i.e. darker over the black background.
-const OPAQUE: f32 = 0.6;
+/// Weight below which a pixel is drawn translucent: only pixels near a cut
+/// that barely differ from the table get so little.
+const OPAQUE: f32 = 0.05;
 /// Weight cap: past it, new views still blend in at w / CAP.
 const CAP: f32 = 4.0;
 /// Cells within this distance of a region's edge are judged one by one, so
@@ -148,7 +149,7 @@ fn edge_cells(region: &astrolabe_core::region::Region, r: i64) -> Vec<bool> {
 }
 
 pub struct Tile {
-    /// 0xAARRGGBB as shown: alpha from the weight.
+    /// 0xAARRGGBB as shown (opaque once painted with any real weight).
     pub px: Vec<u32>,
     /// Blended colour (0–255) and accumulated weight (0 = never painted).
     rgb: Vec<[f32; 3]>,
@@ -455,7 +456,7 @@ impl Map {
                             o[ch] += (s[ch] - o[ch]) * k;
                         }
                         tl.w[idx] = wt.min(CAP);
-                        let a = (40.0 + 215.0 * (tl.w[idx] / OPAQUE).min(1.0)) as u32;
+                        let a = (255.0 * (tl.w[idx] / OPAQUE).min(1.0)) as u32;
                         tl.px[idx] = a << 24 | (o[0] as u32) << 16 | (o[1] as u32) << 8 | o[2] as u32;
                         changed = true;
                         written += 1;
