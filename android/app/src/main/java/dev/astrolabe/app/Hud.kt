@@ -17,7 +17,7 @@ import android.widget.TextView
  *   ● Searching  No dot grid seen       18 ms · v0.32
  *
  * The state and its dot are green when locked and amber while searching; the
- * trailing grey text is for checking the build and speed. Digits are tabular,
+ * trailing gray text is for checking the build and speed. Digits are tabular,
  * so numbers don't shift sideways as they change.
  */
 class Hud(ctx: Context) : LinearLayout(ctx) {
@@ -34,7 +34,7 @@ class Hud(ctx: Context) : LinearLayout(ctx) {
         ellipsize = TextUtils.TruncateAt.END
     }
 
-    private val stateText = label(14f, GREY, bold = true)
+    private val stateText = label(14f, GRAY, bold = true)
     private val main = label(17f, Color.WHITE, bold = true)
     private val bars = label(13f, GREEN)
     private val diag = label(11f, DIM)
@@ -79,7 +79,7 @@ class Hud(ctx: Context) : LinearLayout(ctx) {
     }
 
     fun message(title: String, body: String) {
-        state(title, GREY)
+        state(title, GRAY)
         main.setTextColor(Color.WHITE)
         main.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
         main.text = body
@@ -90,7 +90,7 @@ class Hud(ctx: Context) : LinearLayout(ctx) {
     companion object {
         val GREEN = Color.rgb(80, 220, 120)
         val AMBER = Color.rgb(255, 196, 70)
-        val GREY = Color.rgb(170, 170, 170)
+        val GRAY = Color.rgb(170, 170, 170)
         val SOFT = Color.rgb(200, 200, 200)
         val DIM = Color.rgb(130, 130, 130)
 

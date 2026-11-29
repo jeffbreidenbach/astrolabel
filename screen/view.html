@@ -53,7 +53,7 @@ function place() {
   // CSS size such that one image pixel covers exactly one device pixel.
   const w = im.naturalWidth / dpr, h = im.naturalHeight / dpr;
   im.style.width = w + 'px'; im.style.height = h + 'px';
-  // Centre on whole device pixels.
+  // Center on whole device pixels.
   im.style.left = Math.round((innerWidth - w) / 2 * dpr) / dpr + 'px';
   im.style.top = Math.round((innerHeight - h) / 2 * dpr) / dpr + 'px';
   const full = document.fullscreenElement ? '' : ' · click for fullscreen';

@@ -21,7 +21,7 @@ USAGE
       --shift <f>           dot displacement, fraction of a cell (default 0.18)
       --floor <f>           minimum minority coverage (default 0.08)
       --origin <x>,<y>      global address of the top-left cell (default 0,0)
-      --mono                black ink only (floor uses black instead of yellow)
+      --mono                black toner only (floor uses black instead of yellow)
       --no-diffusion        disable cell-level error diffusion
       --codes <file>        code set (default: built-in)
       --credit <text>       picture credit (default: <input stem>.credit.txt, if present)
@@ -54,11 +54,11 @@ USAGE
                   [--fit contain|cover] [--anchor <0-1>]
       a chart for display on a screen (no halftone): the picture in continuous
       tone, one cell per --cell screen pixels (default 6), each cell carrying
-      its code as a soft dark spot --shift cells off-centre (default 0.15),
+      its code as a soft dark spot --shift cells off-center (default 0.15),
       darkening by up to --strength (default 0.4), radius --spot cells
       (default 0.25); pure black is lifted to --black (default 0.04). With
       --canvas the picture is scaled to the largest whole-cell size that fits
-      and centred on a black screen of that size; without it, it is trimmed
+      and centered on a black screen of that size; without it, it is trimmed
       to whole cells.
   puzzle and screen take --credit too, store it in the PNG's Copyright field and
   print how to show the chart with screen/view.html, which captions it.
@@ -187,11 +187,11 @@ fn print_view_hint(out: &str, credit: Option<&str>) {
 }
 
 /// Screen chart: the picture itself, untouched except for one soft dark spot
-/// per cell, --shift cells off-centre toward the cell's code direction.
-/// Every cell having a spot gives the decoder its grid (it centres cells on
+/// per cell, --shift cells off-center toward the cell's code direction.
+/// Every cell having a spot gives the decoder its grid (it centers cells on
 /// darkness, so the spots must be dark, never light); where the spot sits
 /// gives the bits. Darkening is proportional to the pixel's value, so the
-/// colour stays the picture's own; --black lifts pure black slightly so the
+/// color stays the picture's own; --black lifts pure black slightly so the
 /// deepest shadows can still carry a spot.
 fn cmd_screen(pos: &[String], o: &Opts) -> Result<(), String> {
     use astrolabe_core::encode::{dir_index, dir_sign};
@@ -250,7 +250,7 @@ fn cmd_screen(pos: &[String], o: &Opts) -> Result<(), String> {
             let (cx, cy) = (sx * shift, sy * shift);
             for y in 0..cell {
                 for x in 0..cell {
-                    // Pixel centre relative to the cell centre, in cells.
+                    // Pixel center relative to the cell center, in cells.
                     let u = (x as f64 + 0.5) / cell as f64 - 0.5;
                     let v = (y as f64 + 0.5) / cell as f64 - 0.5;
                     let dark = strength * g(u - cx, v - cy);
@@ -446,7 +446,7 @@ fn cmd_decode(pos: &[String], o: &Opts) -> Result<(), String> {
     }
 }
 
-/// Decodes the centre --crop px of a photo, as the app does, then checks the
+/// Decodes the center --crop px of a photo, as the app does, then checks the
 /// fix cell by cell over the whole photo and writes an overlay: green blocks
 /// are the region the fix describes, red blocks were measured and rejected.
 fn cmd_region(pos: &[String], o: &Opts) -> Result<(), String> {
@@ -552,9 +552,9 @@ fn cmd_region(pos: &[String], o: &Opts) -> Result<(), String> {
 /// --chart-cells square chart, cut into --pieces CxR pieces with tabs and
 /// blanks; each piece is placed at a random spot and angle on a --canvas
 /// screen (seed --seed). Every pixel is rendered from its chart coordinate
-/// (picture colour plus that cell's code spot, as in `screen`, 3 × 3
+/// (picture color plus that cell's code spot, as in `screen`, 3 × 3
 /// supersampled), so rotated pieces keep crisp, exact dots. Writes the image
-/// and a .txt listing each piece's chart cells, centre and angle.
+/// and a .txt listing each piece's chart cells, center and angle.
 fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
     use astrolabe_core::encode::{dir_index, dir_sign};
     let [input, out] = pos else { return Err(USAGE.into()) };
@@ -586,7 +586,7 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
         }
     };
 
-    // The picture as an n × n-cell chart (scaled to cover, centre crop).
+    // The picture as an n × n-cell chart (scaled to cover, center crop).
     let src = image::open(input).map_err(|e| format!("{input}: {e}"))?.to_rgb8();
     let side = (n * cell) as u32;
     let s = (side as f64 / src.width() as f64).max(side as f64 / src.height() as f64);
@@ -605,7 +605,7 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
         let (a, b, c, d) = (p(ix, iy), p(ix + 1, iy), p(ix, iy + 1), p(ix + 1, iy + 1));
         std::array::from_fn(|k| ((1.0 - fy) * ((1.0 - fx) * a[k] as f64 + fx * b[k] as f64) + fy * ((1.0 - fx) * c[k] as f64 + fx * d[k] as f64)) / 255.0)
     };
-    // Chart colour at continuous chart point (x, y), cells (cell centres at integers).
+    // Chart color at continuous chart point (x, y), cells (cell centers at integers).
     let g = |dx: f64, dy: f64| (-(dx * dx + dy * dy) / (2.0 * spot * spot)).exp();
     let chart_at = |x: f64, y: f64| -> [f64; 3] {
         let (i, j) = (x.round(), y.round());
@@ -702,7 +702,7 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
         (id != u8::MAX).then(|| (id as usize % pc, id as usize / pc))
     };
 
-    // Scatter: random centres at least ~1.2 piece widths apart, random angles.
+    // Scatter: random centers at least ~1.2 piece widths apart, random angles.
     let cellf = cell as f64;
     let reach = pw.max(ph) * cellf * 1.05; // half-diagonal plus a tab, px
     let mut places: Vec<(f64, f64, f64)> = Vec::new();
@@ -726,7 +726,7 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
         places.push((best.0, best.1, (rng.f64() * 360.0 - 180.0).to_radians()));
     }
 
-    // Table (--table): black (default), white, wood, or a hex colour RRGGBB.
+    // Table (--table): black (default), white, wood, or a hex color RRGGBB.
     let table = o.get("table").map(String::as_str).unwrap_or("black").to_string();
     let mut img = image::RgbImage::new(cw, ch);
     {
@@ -757,7 +757,7 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
     const SS: usize = 3;
     for (k, &(a, b)) in order.iter().enumerate() {
         let (px, py, ang) = places[k];
-        // Piece centre in chart cells, and canvas px → chart cells.
+        // Piece center in chart cells, and canvas px → chart cells.
         let (ccx, ccy) = ((a as f64 + 0.5) * pw - 0.5, (b as f64 + 0.5) * ph - 0.5);
         let (cs, sn) = (ang.cos(), ang.sin());
         let to_chart = |x: f64, y: f64| {
@@ -796,7 +796,7 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
         }
         let (i0, j0) = ((a as f64 * pw).round() as i64 + origin.0, (b as f64 * ph).round() as i64 + origin.1);
         listing += &format!(
-            "piece {k}: chart cells x {i0}..{} y {j0}..{} (+ tabs), centre px ({px:.0}, {py:.0}), angle {:.1} deg, centre cell ({:.1}, {:.1})\n",
+            "piece {k}: chart cells x {i0}..{} y {j0}..{} (+ tabs), center px ({px:.0}, {py:.0}), angle {:.1} deg, center cell ({:.1}, {:.1})\n",
             ((a + 1) as f64 * pw).round() as i64 + origin.0 - 1,
             ((b + 1) as f64 * ph).round() as i64 + origin.1 - 1,
             ang.to_degrees(),
@@ -878,7 +878,7 @@ fn cmd_simulate(pos: &[String], o: &Opts) -> Result<(), String> {
     let screen = Screen::new(ScreenParams::default());
     let shot = shoot(&codes, &screen, &tone, center, &PrintModel::default(), &cam, &mut rng);
     image::RgbImage::from_raw(shot.width as u32, shot.height as u32, shot.rgb).ok_or("bad buffer")?.save(out).map_err(|e| e.to_string())?;
-    println!("wrote {out}: centre at x {:.2} y {:.2}", shot.x, shot.y);
+    println!("wrote {out}: center at x {:.2} y {:.2}", shot.x, shot.y);
     Ok(())
 }
 
@@ -1100,7 +1100,7 @@ fn cmd_bench_track(o: &Opts) -> Result<(), String> {
                 t_full.push(t.elapsed().as_secs_f64() * 1e3);
                 let mut got = None;
                 if let Some(prev) = &last {
-                    // Constant velocity: the chart point under the centre moves by vel.
+                    // Constant velocity: the chart point under the center moves by vel.
                     let prior = mat3_mul(&prev.h, &[1.0, 0.0, -vel.0, 0.0, 1.0, -vel.1, 0.0, 0.0, 1.0]);
                     let t = std::time::Instant::now();
                     let r = decode_tracked(&img, &codes, &p, &prior, radius);
@@ -1168,10 +1168,10 @@ fn cmd_codes(pos: &[String], o: &Opts) -> Result<(), String> {
 
 /// One-page PDF holding the separations as a 1-bit image at exactly `dpi`.
 ///
-/// Colour: a DeviceCMYK image with 1 bit per component, no ICC profile and no
+/// Color: a DeviceCMYK image with 1 bit per component, no ICC profile and no
 /// interpolation. Every sample is 0 % or 100 %, so a printer that re-screens
 /// still reproduces it (a solid stays solid), provided nothing resamples it
-/// or converts its colours. Mono: a black /ImageMask, which renderers treat
+/// or converts its colors. Mono: a black /ImageMask, which renderers treat
 /// like text, at device resolution with no halftoning at all.
 ///
 /// The page is US Letter (or larger if the image doesn't fit), and the image
@@ -1210,7 +1210,7 @@ fn pdf_page(sep: &astrolabe_core::encode::Separations, dpi: u32, mono: bool, cre
     let (img_w, img_h) = (pt(w as f64), pt(h as f64));
     let page_w = 612f64.max(img_w + 36.0);
     let page_h = 792f64.max(img_h + 36.0);
-    // Centre on the page, snapped to device pixels.
+    // Center on the page, snapped to device pixels.
     let snap = |v: f64| pt((v * dpi as f64 / 72.0).round());
     let (ox, oy) = (snap((page_w - img_w) / 2.0), snap((page_h - img_h) / 2.0));
 

@@ -18,7 +18,7 @@ import kotlin.math.min
  * The chart as the camera has seen it, rebuilt in chart coordinates. The map
  * itself lives in Rust (astrolabe-android/src/map.rs): each accepted fix
  * paints what the camera sees through the fix's homography, and each map
- * pixel keeps how far from the decode centre it was painted, so only a
+ * pixel keeps how far from the decode center it was painted, so only a
  * closer view replaces it. This object is the Kotlin side of that.
  */
 object ChartPainter {
@@ -209,7 +209,7 @@ class ChartView(ctx: Context) : View(ctx) {
     private var fade = 1f
     private val fadeMs = 1000f
 
-    // Smoothed view: chart point at the centre of the free area, and screen px per cell.
+    // Smoothed view: chart point at the center of the free area, and screen px per cell.
     private var cx = Double.NaN
     private var cy = 0.0
     private var scale = 0.0
@@ -394,7 +394,7 @@ class ChartOverlay(ctx: Context) : View(ctx) {
     private val matrix = android.graphics.Matrix()
     private val vals = FloatArray(9)
 
-    /** [v]: chart motion per frame (cells) under the frame centre. */
+    /** [v]: chart motion per frame (cells) under the frame center. */
     fun update(f: Fix?, fr: MainActivity.Frame, v: Pair<Double, Double>) {
         fix = f; frame = fr; vel = v
         // Full opacity below 1 cell/frame of motion, gone by 4 (it would trail).
@@ -544,7 +544,7 @@ class SightTile(ctx: Context) : View(ctx) {
         bg.draw(canvas)
         // The icon's art fills the middle ~55% of its 108-unit canvas: enlarge
         // it so the astrolabe fills the tile.
-        // Art spans y 21–83 (centre 52) and x 28–80 of the 108 units: fit
+        // Art spans y 21–83 (center 52) and x 28–80 of the 108 units: fit
         // its height into the tile, with a small margin.
         val free = height - 12 * dp
         val s = (free * 108f / 62f).toInt()

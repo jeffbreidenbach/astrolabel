@@ -8,7 +8,7 @@
 
 use crate::codes::CodeSet;
 
-/// Ink channels, in output order.
+/// Toner channels, in output order.
 pub const CHANNELS: [&str; 4] = ["cyan", "magenta", "yellow", "black"];
 pub const YELLOW: usize = 2;
 
@@ -19,11 +19,11 @@ pub struct ScreenParams {
     /// Dot displacement along each axis, as a fraction of the cell (0.10–0.25).
     pub shift: f64,
     /// Minimum "minority phase" coverage guaranteed in every cell (0.05–0.12).
-    /// Highlights get at least this much yellow; no ink exceeds 1 − floor.
+    /// Highlights get at least this much yellow; no toner exceeds 1 − floor.
     pub floor: f64,
-    /// Diffuse the per-cell tone quantisation error to neighbouring cells.
+    /// Diffuse the per-cell tone quantization error to neighboring cells.
     pub error_diffusion: bool,
-    /// Ink used to lift highlights to `floor` (yellow for colour, black for mono).
+    /// Toner used to lift highlights to `floor` (yellow for color, black for mono).
     pub floor_ink: usize,
 }
 
@@ -36,7 +36,7 @@ impl Default for ScreenParams {
 /// Precomputed pixel fill orders for the four dot displacements.
 pub struct Screen {
     pub params: ScreenParams,
-    /// `order[dir]` lists cell pixel indices from first-to-ink to last-to-ink.
+    /// `order[dir]` lists cell pixel indices from first to last to get toner.
     order: [Vec<u16>; 4],
 }
 
@@ -64,7 +64,7 @@ impl Screen {
                     let (x, y) = (idx % n, idx / n);
                     let ux = (x as f64 + 0.5) / n as f64 - 0.5;
                     let uy = (y as f64 + 0.5) / n as f64 - 0.5;
-                    // Distance to the displaced dot centre; the tiny angular term
+                    // Distance to the displaced dot center; the tiny angular term
                     // breaks ties deterministically so dots grow as round spirals.
                     let (dx, dy) = (ux - cx, uy - cy);
                     let key = (dx * dx + dy * dy).sqrt() + 1e-6 * dy.atan2(dx);
@@ -89,14 +89,14 @@ pub struct ToneImage {
     pub tones: Vec<[f32; 4]>,
 }
 
-/// 1-bit separations at device resolution; 1 = ink.
+/// 1-bit separations at device resolution; 1 = toner.
 pub struct Separations {
     pub width: usize,
     pub height: usize,
     pub planes: [Vec<u8>; 4],
 }
 
-/// Naive RGB→CMYK with grey-component replacement. Inputs and outputs in 0..=1.
+/// Naive RGB→CMYK with gray-component replacement. Inputs and outputs in 0..=1.
 pub fn rgb_to_cmyk(r: f32, g: f32, b: f32, gcr: f32) -> [f32; 4] {
     let k = gcr * (1.0 - r.max(g).max(b));
     if k >= 1.0 - 1e-6 {
@@ -106,9 +106,9 @@ pub fn rgb_to_cmyk(r: f32, g: f32, b: f32, gcr: f32) -> [f32; 4] {
     [f(r), f(g), f(b), k]
 }
 
-/// Applies the signal floor: every ink is kept ≤ 1 − floor (so shadows keep a
-/// shifted white "hole", aligned across inks because they share fill orders),
-/// and cells with almost no ink get `floor` of the floor ink.
+/// Applies the signal floor: every toner is kept ≤ 1 − floor (so shadows keep a
+/// shifted white "hole", aligned across toners because they share fill orders),
+/// and cells with almost no toner get `floor` of the floor toner.
 fn apply_floor(t: [f32; 4], floor: f32, floor_ink: usize) -> [f32; 4] {
     let mut t = t.map(|v| v.clamp(0.0, 1.0 - floor));
     if t.iter().all(|&v| v < floor) {
@@ -126,7 +126,7 @@ pub fn encode(tones: &ToneImage, origin: (i64, i64), codes: &CodeSet, screen: &S
     let (cw, ch) = (tones.width, tones.height);
     let floor = p.floor as f32;
 
-    // 1. Floor/ceiling rules, then quantise each channel to whole pixels,
+    // 1. Floor/ceiling rules, then quantize each channel to whole pixels,
     //    optionally diffusing the rounding error over the cell grid.
     let mut target: Vec<[f32; 4]> = tones.tones.iter().map(|&t| apply_floor(t, floor, p.floor_ink)).collect();
     let mut counts = vec![[0u16; 4]; cw * ch];
@@ -138,8 +138,8 @@ pub fn encode(tones: &ToneImage, origin: (i64, i64), codes: &CodeSet, screen: &S
         for step in 0..cw {
             let i = if ltr { step } else { cw - 1 - step };
             let idx = j * cw + i;
-            // Quantise all four inks, then re-apply the floor: diffusion can
-            // pull every ink of a light cell to zero, which would leave the
+            // Quantize all four toners, then re-apply the floor: diffusion can
+            // pull every toner of a light cell to zero, which would leave the
             // cell without a dot (and without data).
             let want = target[idx];
             let mut q = want.map(|v| (v * levels).round().clamp(0.0, max_count));
@@ -235,7 +235,7 @@ mod tests {
         for j in 0..ch {
             for i in 0..cw {
                 let best = (0..4).map(|c| (0..n * n).filter(|k| sep.planes[c][(j * n + k / n) * sep.width + i * n + k % n] == 1).count()).max().unwrap();
-                assert!(best >= need, "cell ({i},{j}) has only {best} px of its largest ink");
+                assert!(best >= need, "cell ({i},{j}) has only {best} px of its largest toner");
             }
         }
     }

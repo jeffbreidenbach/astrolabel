@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Side-by-side comparison of chart layouts, for judging print appearance.
 
-Renders the same picture (the colour test card) with
+Renders the same picture (the color test card) with
 different code layouts, using the same displaced-dot screen as the Rust
-encoder (exact per-cell coverage, pixels inked in order of distance from the
-displaced dot centre, cell-level Floyd-Steinberg, 8 % floor):
+encoder (exact per-cell coverage, pixels given toner in order of distance from the
+displaced dot center, cell-level Floyd-Steinberg, 8 % floor):
 
   current   column seq XOR row seq XOR 8x8 mask   (what the decoder reads today)
   mask32    column seq XOR row seq XOR 32x32 random mask
@@ -15,11 +15,11 @@ displaced dot centre, cell-level Floyd-Steinberg, 8 % floor):
 each at 0 deg and with the whole cell grid rotated 45 deg.
 
 Outputs (in out/variants/):
-  <variant>-<angle>deg.png  the colour test card at 3840x2160, 8 px cells: view
+  <variant>-<angle>deg.png  the color test card at 3840x2160, 8 px cells: view
                             full-screen at 1:1 to compare with
                             screen/chart-preview.png
   compare.png               the same 960x540 region of each, at 1:1
-  metrics.txt               visible-texture RMS on flat grey
+  metrics.txt               visible-texture RMS on flat gray
 
 Usage: python3 tools/variants.py   (from the repository root)
 """
@@ -59,7 +59,7 @@ def bits(variant, i, j):
     """(h, v) bit arrays for integer cell index arrays i, j (global addresses)."""
     c = CODES
     if variant == "random":
-        # Hash of the address, so neighbouring patches don't repeat.
+        # Hash of the address, so neighboring patches don't repeat.
         x = (i.astype(np.int64) * 73856093) ^ (j.astype(np.int64) * 19349663)
         x = (x * 0x9E3779B1) & 0xFFFFFFFF
         return ((x >> 7) & 1).astype(np.uint8), ((x >> 19) & 1).astype(np.uint8)
@@ -120,7 +120,7 @@ def render(src_rgb, variant, angle_deg, origin=(1000, 2000)):
     i0, j0 = ci.min(), cj.min()
     nI, nJ = ci.max() - i0 + 1, cj.max() - j0 + 1
 
-    # Tone per cell: sample the source at the cell centre (clamped to the patch).
+    # Tone per cell: sample the source at the cell center (clamped to the patch).
     gi, gj = np.meshgrid(np.arange(nI) + i0 + 0.5, np.arange(nJ) + j0 + 0.5)
     cx = (ct * gi - st * gj) * CELL + W / 2
     cy = (st * gi + ct * gj) * CELL + H / 2
@@ -129,12 +129,12 @@ def render(src_rgb, variant, angle_deg, origin=(1000, 2000)):
     tones = rgb_to_cmyk(src_rgb[sy, sx])           # (nJ, nI, 4)
     q = diffuse(tones, CELL * CELL)
 
-    # Integer cell indices (gi, gj hold cell centres, i + 0.5); floor, not truncation,
+    # Integer cell indices (gi, gj hold cell centers, i + 0.5); floor, not truncation,
     # so negative indices stay distinct.
     ii = np.floor(gi).astype(np.int64)
     jj = np.floor(gj).astype(np.int64)
     hb, vb = bits(variant, ii + origin[0] + 240, jj + origin[1] + 135)
-    # Per pixel: distance to the displaced dot centre of its cell.
+    # Per pixel: distance to the displaced dot center of its cell.
     li, lj = ci - i0, cj - j0
     h = hb[lj, li].astype(np.float64) * 2 - 1
     vv = vb[lj, li].astype(np.float64) * 2 - 1
@@ -164,7 +164,7 @@ def to_rgb(planes):
 
 
 def source(W, H):
-    """Grey ramp (left 35 %) next to a parrots crop, at device resolution."""
+    """Gray ramp (left 35 %) next to a parrots crop, at device resolution."""
     img = np.zeros((H, W, 3))
     rw = int(W * 0.35)
     ramp = np.linspace(0.97, 0.05, H)[:, None, None]
@@ -195,7 +195,7 @@ def pdf(patches, labels, path, page=(612.0, 792.0)):
         xobj.append(f"/Im{n} {{}} 0 R")
         content.append(f"q {wpt:.4f} 0 0 {hpt:.4f} {xp:.4f} {yp:.4f} cm /Im{n} Do Q")
         content.append(f"BT /F1 9 Tf {xp:.2f} {yp + hpt + 4:.2f} Td ({label}) Tj ET")
-    content.append("BT /F1 8 Tf 36 30 Td (Chart layout comparison - print at Actual size, colour management off. "
+    content.append("BT /F1 8 Tf 36 30 Td (Chart layout comparison - print at Actual size, color management off. "
                    "600 dpi, 6 px cells = 100 lpi.) Tj ET")
     stream = "\n".join(content).encode()
     out = bytearray(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")
@@ -243,7 +243,7 @@ def texture_metrics(planes):
 
 
 def main():
-    """Renders the colour test card (screen/screen-input.png, one pixel per cell)
+    """Renders the color test card (screen/screen-input.png, one pixel per cell)
     at the laptop's native 3840x2160 with 8 px cells, once per variant, so each
     can be viewed full-screen at 1:1 like screen/chart-preview.png."""
     os.makedirs(OUT, exist_ok=True)
@@ -260,7 +260,7 @@ def main():
         Image.fromarray(rgb).save(f"{OUT}/{var}-{ang}deg.png")
         crops.append(Image.fromarray(rgb).crop(box))
         _, rms, _ = texture_metrics(render(np.full((480, 480, 3), 0.5), var, ang))
-        lines.append(f"{var:8s} {ang:3d} deg   visible texture RMS on flat 50% grey {rms:5.2f} (8-bit levels)")
+        lines.append(f"{var:8s} {ang:3d} deg   visible texture RMS on flat 50% gray {rms:5.2f} (8-bit levels)")
     open(f"{OUT}/metrics.txt", "w").write("\n".join(lines) + "\n")
     print("\n".join(lines))
     cw, ch = crops[0].size

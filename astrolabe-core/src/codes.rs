@@ -47,7 +47,7 @@ impl Rng {
     }
 }
 
-/// Randomised depth-first search for a cyclic sequence of length `len`.
+/// Randomized depth-first search for a cyclic sequence of length `len`.
 /// Returns `None` if `max_steps` is exhausted.
 pub fn search_sequence(len: usize, k: usize, d: usize, seed: u64, max_steps: u64) -> Option<Vec<u8>> {
     assert!((2..=k).contains(&d) && k <= 24 && len > k);
@@ -215,7 +215,7 @@ pub struct CodeSet {
 }
 
 /// Mask side for new code sets. 32 hides the mask's own repeat better than 8
-/// (judged on screen renders of the colour test card).
+/// (judged on screen renders of the color test card).
 pub const DEFAULT_MASK: usize = 32;
 
 /// Looks for an n×n mask such that no cyclic shift of it differs from it by

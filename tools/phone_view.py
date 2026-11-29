@@ -1,5 +1,5 @@
 # Simulates a phone photo of one piece of the on-screen puzzle (screen/puzzle.png):
-# a 1920x1440 frame centred on canvas pixel (cx, cy) [+ offset], with
+# a 1920x1440 frame centered on canvas pixel (cx, cy) [+ offset], with
 # perspective tilt, camera scale, lens blur, motion blur and sensor noise.
 # Usage: python3 tools/phone_view.py out.png cx cy [--scale 1.0] [--blur 1.0]
 #        [--motion 0] [--noise 5] [--tilt 0.0002] [--seed 1] [--dx 0 --dy 0]

@@ -5,7 +5,7 @@ use crate::encode::{encode, Screen, ToneImage};
 
 #[derive(Clone, Debug)]
 pub struct PrintModel {
-    /// Ink spread / optical dot gain, Gaussian sigma in device pixels.
+    /// Toner spread / optical dot gain, Gaussian sigma in device pixels.
     pub spread_px: f64,
 }
 
@@ -23,7 +23,7 @@ pub struct CameraModel {
     /// Rotation of the camera relative to the page, radians.
     pub angle: f64,
     /// Legacy perspective warp (0 = none; 0.2 ≈ strong). It bends the image
-    /// away from the centre but leaves the centre unforeshortened; use
+    /// away from the center but leaves the center unforeshortened; use
     /// `tilt_deg` for a physical camera tilt.
     pub tilt: [f64; 2],
     /// Physical tilt between the optical axis and the page normal (degrees),
@@ -61,7 +61,7 @@ impl Default for CameraModel {
     }
 }
 
-/// Ink absorption per (R, G, B) for C, M, Y, K, with realistic cross-talk.
+/// Toner absorption per (R, G, B) for C, M, Y, K, with realistic cross-talk.
 const ABSORB: [[f32; 3]; 4] = [[0.90, 0.25, 0.08], [0.12, 0.88, 0.35], [0.02, 0.08, 0.88], [0.92, 0.92, 0.92]];
 
 pub fn gaussian_blur(data: &mut [f32], w: usize, h: usize, sigma: f64) {
@@ -120,7 +120,7 @@ pub struct Shot {
     pub rgb: Vec<u8>,
     pub width: usize,
     pub height: usize,
-    /// Ground-truth global cell coordinates of the frame centre.
+    /// Ground-truth global cell coordinates of the frame center.
     pub x: f64,
     pub y: f64,
 }
@@ -160,7 +160,7 @@ pub fn shoot(
         }
     }
 
-    // Device position (in device px, fractional) of the frame centre.
+    // Device position (in device px, fractional) of the frame center.
     let dev_c = ((center.0 - origin.0 as f64 + 0.5) * n as f64, (center.1 - origin.1 as f64 + 0.5) * n as f64);
     let (sa, ca) = cam.angle.sin_cos();
     let (cw, chh) = (cam.width, cam.height);
@@ -208,8 +208,8 @@ pub fn shoot(
 }
 
 /// Pinhole camera looking at the page from a tilted direction. Maps image
-/// pixels (centred) to page coordinates in camera pixels as seen
-/// fronto-parallel, so the frame centre keeps its scale along the tilt axis.
+/// pixels (centered) to page coordinates in camera pixels as seen
+/// fronto-parallel, so the frame center keeps its scale along the tilt axis.
 struct Pinhole {
     on: bool,
     f: f64,
@@ -251,7 +251,7 @@ impl Pinhole {
     }
 }
 
-/// A smooth, colourful synthetic "photo" covering highlights to shadows.
+/// A smooth, colorful synthetic "photo" covering highlights to shadows.
 pub fn synthetic_tone(seed: u64) -> impl Fn(i64, i64) -> [f32; 4] {
     let mut rng = Rng::new(seed);
     let waves: Vec<[f64; 4]> = (0..12).map(|_| [rng.f64() * 0.15, rng.f64() * 0.15, rng.f64() * 6.3, rng.f64()]).collect();

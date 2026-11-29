@@ -3,7 +3,7 @@
 //! Each accepted fix gives a homography from chart cells to frame pixels, so
 //! every map pixel the camera can see looks up the frame pixel that shows it;
 //! that undoes the perspective. Views are blended: each map pixel keeps a
-//! running weight, and every view adds its colour in proportion to how sure
+//! running weight, and every view adds its color in proportion to how sure
 //! it is there — how strongly the dots in that block agree with the code,
 //! less with distance from the fix (where the homography drifts), and less
 //! again for a fix the decoder did not accept. Where views disagree, the
@@ -33,20 +33,20 @@ const OPAQUE: f32 = 0.05;
 const CAP: f32 = 4.0;
 /// Cells within this distance of a region's edge are judged one by one, so
 /// some are table; they count EDGE_WEIGHT of a view, and where a
-/// neighbouring piece's own (confident) view covers the same spot, it wins.
+/// neighboring piece's own (confident) view covers the same spot, it wins.
 const EDGE_CELLS: i64 = 2;
 const EDGE_WEIGHT: f64 = 0.3;
 /// The region grows by this many cells for painting (edge pixels only).
 const GROW_CELLS: i64 = 1;
-/// Near an edge, a pixel counts fully once its colour is this fraction of
+/// Near an edge, a pixel counts fully once its color is this fraction of
 /// the way from the table's (beyond the table's own variation) to the
 /// piece's typical distance from it, and not at all within the table's own.
 const TABLE_MARGIN: f64 = 0.3;
 
-/// How much a pixel of colour `c` near a region's edge looks like chart
+/// How much a pixel of color `c` near a region's edge looks like chart
 /// rather than the table beside it (0–1), for this frame. The table is
 /// whatever lies 2–4 cells outside the region: black, white or wood, it is
-/// told apart by colour distance, not by being darker or lighter.
+/// told apart by color distance, not by being darker or lighter.
 fn table_test(region: &astrolabe_core::region::Region, frame: &Frame, m: &[f64; 9]) -> impl Fn([f64; 3]) -> f64 {
     let near = region.dilated_cells(2);
     let far = region.dilated_cells(4);
@@ -103,10 +103,10 @@ fn score_weight(s: f32) -> f64 {
 }
 
 /// Per block of the region: the weight one view gives it (None outside).
-/// A block inside a verified region is registered by its neighbours, so weak
+/// A block inside a verified region is registered by its neighbors, so weak
 /// dots there (dark or saturated picture, a filled gap) mean little was
 /// readable, not that the geometry is wrong: it takes at least 0.8 × its
-/// region neighbours' mean, instead of staying faint as a dark square.
+/// region neighbors' mean, instead of staying faint as a dark square.
 fn block_weights(region: &astrolabe_core::region::Region) -> Vec<Option<f64>> {
     let (cols, rows) = (region.cols as i64, region.rows as i64);
     let own: Vec<Option<f64>> = (0..region.inside.len()).map(|k| region.inside[k].then(|| score_weight(region.score[k]))).collect();
@@ -156,7 +156,7 @@ fn edge_cells(region: &astrolabe_core::region::Region, r: i64) -> Vec<bool> {
 pub struct Tile {
     /// 0xAARRGGBB as shown (opaque once painted with any real weight).
     pub px: Vec<u32>,
-    /// Blended colour (0–255) and accumulated weight (0 = never painted).
+    /// Blended color (0–255) and accumulated weight (0 = never painted).
     rgb: Vec<[f32; 3]>,
     w: Vec<f32>,
     pub version: u32,
@@ -215,7 +215,7 @@ impl Frame<'_> {
     /// Bilinear luma and chroma at (x, y), as red, green, blue (0–255).
     fn rgb_f(&self, x: f64, y: f64) -> [f64; 3] {
         let yy = self.luma(x, y);
-        // Chroma is half resolution: sample centres at (2c + 0.5, 2r + 0.5).
+        // Chroma is half resolution: sample centers at (2c + 0.5, 2r + 0.5).
         let (hx, hy) = (((x - 0.5) / 2.0).max(0.0), ((y - 0.5) / 2.0).max(0.0));
         let (cx, cy) = (hx as usize, hy as usize);
         let (ax, ay) = (hx - cx as f64, hy - cy as f64);
@@ -309,8 +309,8 @@ impl Map {
         let edge = edge_cells(&region, EDGE_CELLS);
         // Painted: the region grown by GROW cells, so a cut edge's last
         // partial cells are not lost; but near the edge only pixels clearly
-        // unlike the table (in colour) count, so the gap and table along a cut are
-        // not painted into the neighbouring piece's place.
+        // unlike the table (in color) count, so the gap and table along a cut are
+        // not painted into the neighboring piece's place.
         let grown = region.dilated_cells(GROW_CELLS);
         let (rx0, ry0, rx1, ry1) = (rx0 - GROW_CELLS, ry0 - GROW_CELLS, rx1 + GROW_CELLS, ry1 + GROW_CELLS);
         let chart_like = table_test(&region, frame, m);
@@ -336,7 +336,7 @@ impl Map {
                 y1 = y1.min(bb[3]);
             }
         }
-        // Map pixel g covers chart x = (g + 0.5) / PPC − 0.5 (cell centres are integers).
+        // Map pixel g covers chart x = (g + 0.5) / PPC − 0.5 (cell centers are integers).
         let g0x = ((x0 + 0.5) * PPC - 0.5).ceil() as i64;
         let g1x = ((x1 + 0.5) * PPC - 0.5).floor() as i64;
         let g0y = ((y0 + 0.5) * PPC - 0.5).ceil() as i64;
@@ -346,7 +346,7 @@ impl Map {
         }
         let block_w = block_weights(&region);
         let b = region.block;
-        // Bilinear between block centres, so weight has no block-shaped steps.
+        // Bilinear between block centers, so weight has no block-shaped steps.
         let weight_at = |cx: f64, cy: f64| -> f64 {
             let gx = (cx - (b as f64 - 1.0) / 2.0) / b as f64 - region.bx0 as f64;
             let gy = (cy - (b as f64 - 1.0) / 2.0) / b as f64 - region.by0 as f64;

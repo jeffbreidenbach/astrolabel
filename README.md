@@ -1,9 +1,9 @@
 # Astrolabe: a self-locating halftone
 
-A colour halftone screen that is also a 2-D position code. Every halftone
+A color halftone screen that is also a 2-D position code. Every halftone
 dot carries two bits through **where** it sits in its cell; the picture's tone
-is carried by **how much** ink the dot has. A phone camera that sees a few
-millimetres of the print can tell exactly where on the page it is looking.
+is carried by **how much** toner the dot has. A phone camera that sees a few
+millimeters of the print can tell exactly where on the page it is looking.
 
 Vocabulary: a printed pattern is a **chart**; positions on it are **chart
 coordinates**, in **cells**; one decoded reading is a **fix**. Every chart
@@ -43,27 +43,27 @@ A chart is an ordinary clustered-dot screen at 0°, by default 8×8 device
 pixels per cell (150 lpi at 1200 dpi, pitch 0.169 mm).
 
 * **Tone**: a cell's coverage is exactly the requested fraction of its pixels.
-  Pixels are inked in order of distance from the dot's centre, so the dot
+  Pixels are given toner in order of distance from the dot's center, so the dot
   grows as a round spot. Past 50 % the dot is clipped by the cell and the
   leftover white collects in the far corners.
-* **Data**: the dot centre is displaced by ±δ (default 0.18 cell) along x and
+* **Data**: the dot center is displaced by ±δ (default 0.18 cell) along x and
   along y. The sign of the x shift is the *h-bit* and the sign of the y shift
   is the *v-bit*. Coverage doesn't depend on the shift, so the data doesn't
-  change the tone, and the ink centroid moves the same way at every tone from
+  change the tone, and the toner centroid moves the same way at every tone from
   8 % to 92 % (see the `encode` unit test).
-* **Colour, dot-on-dot**: C, M, Y and K share one grid and one fill order, and
-  each ink's dot in a cell is shifted the same way. Benefits:
-  * no moiré between the inks;
+* **Color, dot-on-dot**: C, M, Y and K share one grid and one fill order, and
+  each toner's dot in a cell is shifted the same way. Benefits:
+  * no moiré between the toners;
   * every camera channel sees a shift in the same direction, so the decoder
     adds up the R, G and B evidence;
-  * in shadows the white "holes" of all inks coincide, so paper shows through
+  * in shadows the white "holes" of all toners coincide, so paper shows through
     exactly where the code needs it.
-* **Signal floor**: a cell with no ink, or a solid cell, can't carry a shift.
-  So no ink exceeds 92 %, and cells that would be blank get 8 % yellow.
+* **Signal floor**: a cell with no toner, or a solid cell, can't carry a shift.
+  So no toner exceeds 92 %, and cells that would be blank get 8 % yellow.
   Yellow on white is nearly invisible to the eye but shows strongly in a
   camera's blue channel. Black-only prints (`--mono`) use 8 % black instead.
-* **Error diffusion**: per-cell coverage is quantised to whole pixels (65
-  levels for 8×8 cells). The rounding error is diffused to neighbouring cells
+* **Error diffusion**: per-cell coverage is quantized to whole pixels (65
+  levels for 8×8 cells). The rounding error is diffused to neighboring cells
   (Floyd–Steinberg, serpentine), so smooth gradients don't band.
 
 ## 2. The position code
@@ -83,7 +83,7 @@ v(i, j) = vx[i] XOR vy[j] XOR mv[i mod 8][j mod 8]     (y-shift)
   needed because a column-times-row code is only known up to a shared sign.
 * Column code XOR row code gives the decoder a lot of redundancy: one column
   bit is repeated, with known signs, in every visible row.
-* Without the masks, that same structure makes neighbouring dots pair up the
+* Without the masks, that same structure makes neighboring dots pair up the
   same way along whole rows and columns, which prints as a visible plaid. The
   8×8 pseudo-random masks break it up, so the print shows only fine random
   jitter. Each mask is chosen so that no shifted copy of it differs from it
@@ -125,7 +125,7 @@ it has a unique address. Larger spaces cost a slightly bigger window
   which means a disc about 13√2 ≈ 19 cells (3.1 mm) across.
 * In simulation (see §4), a frame 16 cells across (2.7 mm) decodes 99% of
   the time and 25 cells (4.2 mm) decodes every time.
-* The decoder reports the position of the frame centre to within about
+* The decoder reports the position of the frame center to within about
   0.15 cell (25 µm), plus rotation and scale.
 
 ## 3. Decoder pipeline (`astrolabe-core/src/decode.rs`)
@@ -139,18 +139,18 @@ it has a unique address. Larger spaces cost a slightly bigger window
    like a coarser lattice. Candidates are therefore checked by folding the
    image onto them: a real lattice folds into one dot per cell, a false one
    into two copies of the same dot.
-3. **Refinement**: the ink centroid of each cell is fitted with an affine map,
-   then a homography. The fit grows outward from the frame centre so that
+3. **Refinement**: the toner centroid of each cell is fitted with an affine map,
+   then a homography. The fit grows outward from the frame center so that
    errors at the edges never exceed half a cell. The data shifts average out,
-   so the fit lands on the true cell centres.
-4. **Per-cell measurement**: the first ink moment along each lattice axis. Blur
-   leaks darkness from neighbours in proportion to their tone difference. Bits
+   so the fit lands on the true cell centers.
+4. **Per-cell measurement**: the first toner moment along each lattice axis. Blur
+   leaks darkness from neighbors in proportion to their tone difference. Bits
    are independent of tone, so the leak coefficient is regressed out using the
    frame itself.
 5. **Rotation and mask phase**: 4 rotations × 64 phases, scored by the
    rank-1 energy fraction (power iteration).
 6. **Alignment**: maximum-likelihood search for the best rotation (and a close
-   runner-up), then the CRT, then the position of the frame centre.
+   runner-up), then the CRT, then the position of the frame center.
 7. **Acceptance**: all of these must hold:
    * per channel, the margin over the runner-up is at least 1.5σ;
    * per channel, the best score is at least 6σ;
@@ -158,7 +158,7 @@ it has a unique address. Larger spaces cost a slightly bigger window
 
 ## 4. Simulated performance
 
-`astrolabe bench` renders a chart, models ink spread, then photographs it
+`astrolabe bench` renders a chart, models toner spread, then photographs it
 with rotation, perspective tilt, blur, noise and uneven lighting. A frame
 counts as correct when the position is within 0.5 cell. Results:
 
@@ -182,7 +182,7 @@ Raising `min_confidence` to 2 would have rejected it.
 
 Rough guide for a phone: keep 3–8 px per cell and blur below about 0.25 cell.
 A 1920×1080 stream at 6–8 cm gives about 4–6 px per cell at 150 lpi. The app
-reads an adaptive centre square sized to hold about 35 cells (from the last
+reads an adaptive center square sized to hold about 35 cells (from the last
 measured cell size) and shrinks it to 176 px, so the decoder always sees about
 5 px per cell and costs the same at any zoom. Until it locks on, it cycles
 through 176, 440 and 1080 px squares, which together cover about 3.5–57 frame
@@ -208,18 +208,18 @@ cargo build --release
 
 Ghostscript renders the PDF pixel-for-pixel identical to the TIFF.
 
-### Printing on a colour laser
+### Printing on a color laser
 
-Every pixel is 0 % or 100 % of an ink, so the printer's own halftoning has
+Every pixel is 0 % or 100 % of a toner, so the printer's own halftoning has
 nothing to change, provided the file reaches the engine unaltered:
 
-1. **Match the engine's resolution.** Most colour lasers are 600 dpi. Use
+1. **Match the engine's resolution.** Most color lasers are 600 dpi. Use
    `--dpi 600 --cell 6`, which gives 100 lpi (0.254 mm cells). Lasers can't
    hold isolated 1–2 px dots reliably, so 4 px cells at 600 dpi are risky.
 2. **Print at actual size** (100 %), never "fit to page".
-3. **Turn off colour management** in the driver ("colour matching: off",
+3. **Turn off color management** in the driver ("color matching: off",
    "CMYK simulation: none", or similar). If the driver converts 100 % cyan
-   into a mix of inks, the mix gets re-screened and the dots break up.
+   into a mix of toners, the mix gets re-screened and the dots break up.
 4. **Try `--mono` first.** A black image mask is the path least likely to be
    altered.
 5. Photograph a patch with the app. If dots look ragged or merged, increase
@@ -235,7 +235,7 @@ For a commercial press, hand over the TIFF and ask for a 1-bit
 
 ### Charts for a screen
 
-A monitor shows continuous colour, so a chart meant for a screen doesn't
+A monitor shows continuous color, so a chart meant for a screen doesn't
 need a halftone. `astrolabe screen` keeps the picture as it is and adds one
 soft dark spot per cell, nudged `--shift` cells (default 0.15) toward the
 cell's code direction:
@@ -247,14 +247,14 @@ cell's code direction:
 ```
 
 With `--canvas`, the picture is scaled (Lanczos, with a gentle unsharp mask
-when enlarging) to the largest whole-cell size that fits, and centred on
+when enlarging) to the largest whole-cell size that fits, and centered on
 black. To fill the whole screen instead, add `--fit cover`: the
 picture is scaled to cover the canvas and cropped, keeping the middle
 (`--anchor 0` keeps the top or left, `1` the bottom or right). On a 4K screen
 the Webb picture then becomes a 640 × 360-cell chart with no black sides. Without it, the picture is used at its own size, trimmed to whole
 cells. Show the credit line next to the picture whenever the chart is shown.
 
-The spots are always dark, because the decoder centres each cell on its
+The spots are always dark, because the decoder centers each cell on its
 darkness. Light spots in shadows would put its grid half a cell off. Pure
 black is lifted to `--black` (default 0.04), so even the deepest shadows can
 carry a spot. At strength

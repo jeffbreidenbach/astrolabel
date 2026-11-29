@@ -37,18 +37,18 @@ pub const TOO_FEW_CELLS: jint = 3;
 pub const BAD_INPUT: jint = 4;
 pub const OUT_LEN: usize = 21;
 
-/// Decodes the `crop × crop` region centred on frame pixel (`cx`, `cy`) (or
-/// the frame centre if `cx` < 0; moved inside the frame) of a YUV_420_888 frame, first
+/// Decodes the `crop × crop` region centered on frame pixel (`cx`, `cy`) (or
+/// the frame center if `cx` < 0; moved inside the frame) of a YUV_420_888 frame, first
 /// shrinking it (area average) to at most `out_side × out_side` pixels.
 ///
 /// `f_px` is the lens focal length in frame pixels and `pitch_mm` the printed
 /// cell pitch; both are only used for the pose (0 skips it).
 ///
 /// `out` (length ≥ OUT_LEN) is filled for OK and LOW_CONFIDENCE with:
-/// * 0..6: x, y (global cells at the crop centre), angle (radians), cell pitch
+/// * 0..6: x, y (global cells at the crop center), angle (radians), cell pitch
 ///   in frame pixels, confidence, number of cells used;
 /// * 6..15: homography from chart cells to *frame* pixels (row-major, frame
-///   in sensor orientation, pixel centres at integers);
+///   in sensor orientation, pixel centers at integers);
 /// * 15..20: pose — distance mm, height mm, tilt °, tilt direction °, roll °
 ///   (angles in the sensor-oriented frame; NaN when unavailable);
 /// * 20: 1 if the frame was decoded by tracking, 0 if by the full search.
@@ -119,7 +119,7 @@ pub extern "system" fn Java_dev_astrolabe_app_AstrolabeDecoder_nativeDecode<'l>(
         let img = img.downsample(target, target);
         let scale = side as f64 / target as f64;
         let params = DecodeParams::default();
-        // Decoder pixel p (centre) sits at frame coordinate x0 + (p + 0.5)·scale − 0.5.
+        // Decoder pixel p (center) sits at frame coordinate x0 + (p + 0.5)·scale − 0.5.
         let off = 0.5 * scale - 0.5;
         let to_frame = [scale, 0.0, x0 as f64 + off, 0.0, scale, y0 as f64 + off, 0.0, 0.0, 1.0];
         let pack = |f: &astrolabe_core::decode::Fix| {
@@ -128,7 +128,7 @@ pub extern "system" fn Java_dev_astrolabe_app_AstrolabeDecoder_nativeDecode<'l>(
             o[..6].copy_from_slice(&[f.x, f.y, f.angle, f.cell_px * scale, f.confidence, f.cells as f64]);
             o[6..15].copy_from_slice(&hf);
             if f_px > 0.0 && pitch_mm > 0.0 {
-                // Page millimetres around the decoded point → frame pixels.
+                // Page millimeters around the decoded point → frame pixels.
                 let mm = [1.0 / pitch_mm, 0.0, f.x, 0.0, 1.0 / pitch_mm, f.y, 0.0, 0.0, 1.0];
                 let hl = mat3_mul(&hf, &mm);
                 if let Some(p) = pose_from_homography(&hl, f_px, (w as f64 - 1.0) / 2.0, (h as f64 - 1.0) / 2.0) {

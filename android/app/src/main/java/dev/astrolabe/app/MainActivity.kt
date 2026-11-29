@@ -50,7 +50,7 @@ class MainActivity : ComponentActivity() {
     }
 
     /*
-     * Adaptive decode region. The decoder reads a centre square sized to hold
+     * Adaptive decode region. The decoder reads a center square sized to hold
      * ~targetCells cells (from the last measured cell size), shrunk to
      * outSide px so it always sees ~5 px per cell and costs the same at any
      * zoom. Until something locks on, it cycles through searchCrops, which
@@ -99,7 +99,7 @@ class MainActivity : ComponentActivity() {
 
 
     // Tracking (analysis thread): the last accepted fix and the chart
-    // velocity (cells/frame) of the point under the frame centre.
+    // velocity (cells/frame) of the point under the frame center.
     private var track: Fix? = null
     private var trackVel = 0.0 to 0.0
     private var trackMisses = 0
@@ -128,13 +128,13 @@ class MainActivity : ComponentActivity() {
     @Volatile private var lastPaintMs = 0.0
     @Volatile private var lastPaintPx = 0
     @Volatile private var lastRings = "-"
-    /** Centre (chart cells) of the piece last painted, to keep the crop on it. */
-    @Volatile private var pieceCentre: Pair<Double, Double>? = null
-    /** Search spots for the crop (fractions of frame width/height from the centre). */
+    /** Center (chart cells) of the piece last painted, to keep the crop on it. */
+    @Volatile private var pieceCenter: Pair<Double, Double>? = null
+    /** Search spots for the crop (fractions of frame width/height from the center). */
     private val searchSpots = arrayOf(0.0 to 0.0, -0.3 to 0.0, 0.3 to 0.0, 0.0 to 0.0, -0.28 to -0.25, 0.28 to -0.25, -0.28 to 0.25, 0.28 to 0.25)
     private var spotIdx = 0
-    /** Frame pixel the last accepted fix's crop was centred on. */
-    private var lastFixCentre: Pair<Double, Double>? = null
+    /** Frame pixel the last accepted fix's crop was centered on. */
+    private var lastFixCenter: Pair<Double, Double>? = null
     /** Farthest the map is painted from a fix (cells): beyond, the homography drifts. */
     private val fullPaintCells = 160.0
     /** Map view (the chart rebuilt from what the camera saw) or the full camera view. */
@@ -238,7 +238,7 @@ class MainActivity : ComponentActivity() {
     /**
      * Places the HUD pill, buttons and the map's free area for the system
      * insets (px), which move to the sides in landscape. The pill sits at the
-     * bottom centre in both orientations; the map stays clear of it.
+     * bottom center in both orientations; the map stays clear of it.
      */
     private fun arrange(left: Int, top: Int, right: Int, bottom: Int) {
         val dp = resources.displayMetrics.density
@@ -355,7 +355,7 @@ class MainActivity : ComponentActivity() {
             if (!scale.isInProgress) tap.onTouchEvent(event)
             true
         }
-        // On the map, gestures move the map (ChartView); a tap refocuses the camera centre.
+        // On the map, gestures move the map (ChartView); a tap refocuses the camera center.
         chartView.onTap = { focusAt(previewView.width / 2f, previewView.height / 2f) }
     }
 
@@ -389,7 +389,7 @@ class MainActivity : ComponentActivity() {
         future.addListener({
             val provider = future.get()
             val preview = Preview.Builder().build().also { it.surfaceProvider = previewView.surfaceProvider }
-            // Full-HD analysis frames; the decoder reads an adaptive centre square.
+            // Full-HD analysis frames; the decoder reads an adaptive center square.
             val analysisBuilder = ImageAnalysis.Builder()
                 .setResolutionSelector(
                     ResolutionSelector.Builder()
@@ -422,25 +422,25 @@ class MainActivity : ComponentActivity() {
                 val fPx = focalPerSensorWidth * sw * zoom
                 val prior = predictPrior()
                 val hadPrior = prior != null
-                // Where to decode: on the tracked piece (its painted centre, as
+                // Where to decode: on the tracked piece (its painted center, as
                 // the prior now sees it); while searching, cycle over spots so a
                 // piece off the middle of the view is found too.
                 val c0 = (sw - 1) / 2.0 to (sh - 1) / 2.0
-                val centre = when {
+                val center = when {
                     // Sight: what's under the crosshair is what gets charted.
                     !mapMode -> c0
                     prior != null -> {
                         val t = track!!
-                        val pc = pieceCentre?.takeIf { abs(it.first - t.x) + abs(it.second - t.y) < 150.0 } ?: (t.x to t.y)
+                        val pc = pieceCenter?.takeIf { abs(it.first - t.x) + abs(it.second - t.y) < 150.0 } ?: (t.x to t.y)
                         project(prior, pc.first, pc.second) ?: c0
                     }
                     fromCycle -> searchSpots[spotIdx++ % searchSpots.size].let { (dx, dy) -> c0.first + dx * sw to c0.second + dy * sh }
-                    else -> lastFixCentre ?: c0
+                    else -> lastFixCenter ?: c0
                 }
                 var paintMs = 0.0
                 val (code, fix) = try {
                     // pitchMm = 1: the pose's distances come out in cells (only tilt is shown).
-                    val result = AstrolabeDecoder.decode(image, crop = crop, cx = centre.first, cy = centre.second, outSide = outSide, fPx = fPx, pitchMm = 1.0, prior = prior)
+                    val result = AstrolabeDecoder.decode(image, crop = crop, cx = center.first, cy = center.second, outSide = outSide, fPx = fPx, pitchMm = 1.0, prior = prior)
                     val f = result.second
                     // Only accepted fixes paint: rejected ones are nearly all
                     // garbage and would hold the paint thread from good frames.
@@ -460,7 +460,7 @@ class MainActivity : ComponentActivity() {
                                     f.x, f.y, f.cellPx, f.confidence, po[0], po[1], po[2], po[3], po[4], po[5], po[6], lastPaintPx))
                                 ChartPainter.rings()?.let { r ->
                                     lastRings = r.take(15).joinToString(",")
-                                    if (r[17] == 1) pieceCentre = r[15] / 10.0 to r[16] / 10.0
+                                    if (r[17] == 1) pieceCenter = r[15] / 10.0 to r[16] / 10.0
                                 }
                                 lastPaintMs = (SystemClock.elapsedRealtimeNanos() - q0) / 1e6
                                 spare.set(planes)
@@ -476,7 +476,7 @@ class MainActivity : ComponentActivity() {
                 }
                 updateTrack(fix)
                 stats.add("auto", code, fix, frameExposureNs, frameIso)
-                if (fix != null && fix.accepted) lastFixCentre = centre
+                if (fix != null && fix.accepted) lastFixCenter = center
                 if (fix != null && fix.accepted && fix.cellPx in 2.0..200.0) {
                     val recent = good != null && sinceGood < holdSizeNs
                     goodCellPx = if (recent) 0.5 * good!! + 0.5 * fix.cellPx else fix.cellPx
@@ -492,7 +492,7 @@ class MainActivity : ComponentActivity() {
                     "code %d crop %d prior %d cellpx %.2f conf %.2f acc %d trk %d tilt %.0f x %.1f y %.1f ms %.1f paint %.1f bgpaint %.1f px %d rings %s at %.0f,%.0f exp %d iso %d zoom %.2f",
                     code, crop, if (hadPrior) 1 else 0, fix?.cellPx ?: 0.0, fix?.confidence ?: 0.0,
                     if (fix?.accepted == true) 1 else 0, if (fix?.tracked == true) 1 else 0,
-                    fix?.pose?.tiltDeg ?: -1.0, fix?.x ?: 0.0, fix?.y ?: 0.0, ms, paintMs, lastPaintMs, lastPaintPx, lastRings, centre.first, centre.second, frameExposureNs, frameIso, zoom))
+                    fix?.pose?.tiltDeg ?: -1.0, fix?.x ?: 0.0, fix?.y ?: 0.0, ms, paintMs, lastPaintMs, lastPaintPx, lastRings, center.first, center.second, frameExposureNs, frameIso, zoom))
                 runOnUiThread { onFrame(code, fix, ms, crop, Frame(sw, sh, rotation), zoom) }
             }
             cameraProvider = provider
@@ -517,7 +517,7 @@ class MainActivity : ComponentActivity() {
         val cam = provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, *cases)
         camera = cam
         readCameraFacts(cam)
-        // Keep focus on the centre of the frame, where the decoder looks.
+        // Keep focus on the center of the frame, where the decoder looks.
         previewView.post { focusAt(previewView.width / 2f, previewView.height / 2f) }
     }
 
@@ -534,7 +534,7 @@ class MainActivity : ComponentActivity() {
         // After missed frames the piece has kept moving: extrapolate.
         val k = trackMisses + 1
         val (vx, vy) = trackVel.first * k to trackVel.second * k
-        // The chart point under the centre moves by v: H' = H · T(−v).
+        // The chart point under the center moves by v: H' = H · T(−v).
         val h = t.h
         return doubleArrayOf(
             h[0], h[1], h[2] - h[0] * vx - h[1] * vy,
@@ -740,7 +740,7 @@ class MainActivity : ComponentActivity() {
                 canvas.drawLine(cx, cy - a, cx, cy + a, cross)
             }
             val fr = frame ?: return
-            // FILL_CENTER: the upright frame is scaled to cover the view and centred.
+            // FILL_CENTER: the upright frame is scaled to cover the view and centered.
             val s = maxOf(width.toDouble() / fr.displayW, height.toDouble() / fr.displayH)
             // What is being charted: the region the dots confirmed, tinted green.
             quads?.let { q ->

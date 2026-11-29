@@ -4,12 +4,12 @@ import androidx.camera.core.ImageProxy
 
 /** Result of decoding one camera frame. */
 data class Fix(
-    /** Global cell coordinates of the frame centre (cell centres are integers). */
+    /** Global cell coordinates of the frame center (cell centers are integers). */
     val x: Double,
     val y: Double,
-    /** Direction of the chart's +x axis in the analysed frame, radians. */
+    /** Direction of the chart's +x axis in the analyzed frame, radians. */
     val angle: Double,
-    /** Cell pitch in analysed-frame pixels. */
+    /** Cell pitch in analyzed-frame pixels. */
     val cellPx: Double,
     /** Decision margin (z-score); the native side accepts >= 1.5. */
     val confidence: Double,
@@ -50,9 +50,9 @@ object AstrolabeDecoder {
     }
 
     /**
-     * Decodes the centre [crop]×[crop] pixels of a YUV_420_888 frame.
+     * Decodes the center [crop]×[crop] pixels of a YUV_420_888 frame.
      * [blueWeight] > 0 also uses the blue channel (recovered from Cb), which
-     * sees yellow ink; 0 uses luma only.
+     * sees yellow toner; 0 uses luma only.
      */
     @JvmStatic
     private external fun nativeDecode(
@@ -64,8 +64,8 @@ object AstrolabeDecoder {
     ): Int
 
     /**
-     * Decodes [crop]×[crop] frame pixels centred on ([cx], [cy]) (frame
-     * centre if negative), shrunk to at most
+     * Decodes [crop]×[crop] frame pixels centered on ([cx], [cy]) (frame
+     * center if negative), shrunk to at most
      * [outSide]×[outSide] first. Returns the status code and the fix (accepted
      * or not); [Fix.cellPx] is in frame pixels.
      */

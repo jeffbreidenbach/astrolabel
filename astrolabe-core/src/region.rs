@@ -2,7 +2,7 @@
 //!
 //! A fix's homography is measured from a small window. Elsewhere in the image
 //! it may not hold: the chart may end (a cut edge, a gap between pieces, the
-//! table), a neighbouring piece may sit at another place and angle, or the
+//! table), a neighboring piece may sit at another place and angle, or the
 //! homography may simply drift far from where it was measured. Every cell's
 //! code is known, though, so the homography can be checked cell by cell: it
 //! predicts where each dot is and which way it should be nudged.
@@ -10,10 +10,10 @@
 //! Cells are checked in blocks of `block × block`. A block passes when the
 //! measured nudges correlate with the code's (after removing the block's mean
 //! nudge, which blur and tone gradients bias). The region grows from the block
-//! under the fix through passing neighbours. Away from the fix the homography
+//! under the fix through passing neighbors. Away from the fix the homography
 //! drifts (it was measured over a small window; lenses distort), so each block
 //! carries its own small correction: a shift in chart cells, found by trying
-//! shifts close to its region neighbours'. The corrections vary smoothly, so
+//! shifts close to its region neighbors'. The corrections vary smoothly, so
 //! the region can follow the chart far past where the bare homography holds,
 //! and `Region::to_image` gives the corrected image position for painting.
 
@@ -24,11 +24,11 @@ use crate::encode::{dir_index, dir_sign};
 pub struct RegionParams {
     /// Block side, cells.
     pub block: i64,
-    /// Minimum normalised correlation for a block to pass.
+    /// Minimum normalized correlation for a block to pass.
     pub threshold: f64,
     /// Hysteresis: a block reaching only this joins once at least two of its
-    /// four neighbours are in the region (glare, moiré or blur weaken whole
-    /// patches of a piece; a stray block of table rarely has two such neighbours).
+    /// four neighbors are in the region (glare, moiré or blur weaken whole
+    /// patches of a piece; a stray block of table rarely has two such neighbors).
     pub weak_threshold: f64,
     /// Ignore cells farther than this from the fix (cells, square).
     pub max_cells: f64,
@@ -38,7 +38,7 @@ pub struct RegionParams {
     /// their own correlation reaches this (so cut edges are followed closely).
     pub edge_threshold: f64,
     /// Near the region's edge, a cell is kept if the correlation over its
-    /// 3 × 3 neighbourhood reaches this.
+    /// 3 × 3 neighborhood reaches this.
     pub cell_threshold: f64,
     /// How far (cells) to look for the fix's own block around its predicted
     /// position: small for a decoded fix, larger for one predicted from motion.
@@ -91,7 +91,7 @@ impl Region {
         self.index(i.div_euclid(self.block), j.div_euclid(self.block)).map_or(f32::NAN, |k| self.score[k])
     }
 
-    /// The cell mask grown by `r` cells (a square neighbourhood).
+    /// The cell mask grown by `r` cells (a square neighborhood).
     pub fn dilated_cells(&self, r: i64) -> Vec<bool> {
         let cw = self.cols as i64 * self.block;
         let ch = self.rows as i64 * self.block;
@@ -151,7 +151,7 @@ impl Region {
         b
     }
 
-    /// Correction at chart point (x, y): bilinear between block centres.
+    /// Correction at chart point (x, y): bilinear between block centers.
     pub fn offset_at(&self, x: f64, y: f64) -> (f64, f64) {
         let b = self.block as f64;
         let gx = (x + 0.5) / b - 0.5 - self.bx0 as f64;
@@ -250,7 +250,7 @@ pub fn verified_region(
     // A cell's dot nudge along its axes, from 4 × 4 samples, for cell (i, j)
     // seen through the homography after shift (du, dv) cells; None where the
     // cell is not fully inside the image. The filter matches the dot (a
-    // derivative of a Gaussian about the cell centre), measured per colour
+    // derivative of a Gaussian about the cell center), measured per color
     // channel: the dot darkens each channel in proportion to its brightness,
     // so channels are weighted by brightness² (on a blue picture, red is
     // mostly noise; on orange, blue is). On real frames this agrees with the
@@ -336,7 +336,7 @@ pub fn verified_region(
         Some(if den > 0.0 { num / den } else { 0.0 })
     };
     // Best shift around (du, dv): on a 3 × 3 grid of `step`, or (`cross`)
-    // just the centre and its four neighbours.
+    // just the center and its four neighbors.
     let search = |c: usize, r: usize, du: f64, dv: f64, step: f64, cross: bool| -> (f64, (f64, f64)) {
         let mut best = (f64::NEG_INFINITY, (du, dv));
         for a in -1i32..=1 {
@@ -396,7 +396,7 @@ pub fn verified_region(
         if s0 >= p.threshold {
             region.inside[k0] = true;
             // Best-first growth: the most certain blocks extend the region first,
-            // so each new block's shift is predicted from good neighbours.
+            // so each new block's shift is predicted from good neighbors.
             let mut heap = std::collections::BinaryHeap::new();
             heap.push(((s0 * 1e6) as i64, k0));
             while let Some((_, k)) = heap.pop() {
@@ -411,7 +411,7 @@ pub fn verified_region(
                         continue;
                     }
                     done[kk] = true;
-                    // Predicted shift: the mean of its region neighbours'.
+                    // Predicted shift: the mean of its region neighbors'.
                     let (mut su, mut sv, mut n) = (0.0, 0.0, 0.0);
                     for (er, ec) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
                         let (r2, c2) = (rr + er, cc + ec);
@@ -433,7 +433,7 @@ pub fn verified_region(
                         heap.push(((s * 1e6) as i64, kk));
                     }
                 }
-                // Weak blocks around this one that now have two region neighbours join.
+                // Weak blocks around this one that now have two region neighbors join.
                 for (dr, dc) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
                     let (rr, cc) = (r + dr, c + dc);
                     if rr < 0 || cc < 0 || rr >= rows as i64 || cc >= cols as i64 {
@@ -461,7 +461,7 @@ pub fn verified_region(
     region.score = score;
     // Blocks whose own dots agreed (before gaps and notches are filled):
     // only these may be painted whole; filled blocks are judged cell by cell,
-    // so a filled-in corner of table is not painted over a neighbour's chart.
+    // so a filled-in corner of table is not painted over a neighbor's chart.
     let earned = region.inside.clone();
     if region.count() > 0 {
         // A piece of chart has no holes: blocks the outside cannot reach
@@ -495,7 +495,7 @@ pub fn verified_region(
                 region.inside[k] = true;
             }
         }
-        // Close small notches: a block with at least 3 of 4 neighbours inside joins.
+        // Close small notches: a block with at least 3 of 4 neighbors inside joins.
         for _ in 0..2 {
             let mut add = Vec::new();
             for r in 0..rows as i64 {
@@ -595,7 +595,7 @@ pub fn verified_region(
     };
     // Cell mask. Blocks wholly surrounded by region blocks count whole; near
     // the region's edge (within one block, either side) each cell is judged by
-    // its own 3 × 3 neighbourhood, so a cut edge is followed to the cell rather
+    // its own 3 × 3 neighborhood, so a cut edge is followed to the cell rather
     // than losing every block the cut passes through.
     let (crow, ccol) = (rows * bs as usize, cw);
     let b = bs as usize;
@@ -658,7 +658,7 @@ pub fn verified_region(
             let bk = block_of(r, c);
             if interior[bk] {
                 // Whole, but for flat cells: a cut can pass through a block
-                // whose neighbours are all in the region (a socket's rim).
+                // whose neighbors are all in the region (a socket's rim).
                 let k = r * ccol + c;
                 on[k] = mx[k].is_nan() || contrast(k) >= 0.3 * typical_contrast;
                 continue;
@@ -684,7 +684,7 @@ pub fn verified_region(
             on[r * ccol + c] = m >= 5 && s >= p.cell_threshold && a >= 0.5 * typical && own;
         }
     }
-    // Smooth: majority of the 3 × 3 neighbourhood, twice.
+    // Smooth: majority of the 3 × 3 neighborhood, twice.
     for _ in 0..2 {
         let prev = on.clone();
         for r in 0..crow {
@@ -792,9 +792,9 @@ mod tests {
     use crate::encode::{dir_index, dir_sign};
 
     /// A screen chart as the phone sees one jigsaw piece: chart cells 0..60
-    /// square, with a round socket (radius 6 cells, centre (54, 30)) cut out of
+    /// square, with a round socket (radius 6 cells, center (54, 30)) cut out of
     /// its right side, so the table shows through. To the left lies a
-    /// neighbouring piece whose dots belong elsewhere on the chart; everything
+    /// neighboring piece whose dots belong elsewhere on the chart; everything
     /// else is table. 6 px per cell, rotated 12°, blurred and noisy.
     struct Scene {
         w: usize,
@@ -810,7 +810,7 @@ mod tests {
         (-0.5..59.5).contains(&u) && (-0.5..59.5).contains(&v) && (u - sx).hypot(v - sy) > r
     }
 
-    fn on_neighbour(u: f64, v: f64) -> bool {
+    fn on_neighbor(u: f64, v: f64) -> bool {
         (-40.0..-2.5).contains(&u) && (-0.5..59.5).contains(&v)
     }
 
@@ -821,7 +821,7 @@ mod tests {
         let hom = [c, -sn, 260.0, sn, c, 30.0, 0.0, 0.0, 1.0];
         let inv = invert(&hom).unwrap();
         let table = [0.42f32, 0.30, 0.18];
-        // Colour of the picture under chart point (u, v): smooth, saturated.
+        // Color of the picture under chart point (u, v): smooth, saturated.
         let picture = |u: f64, v: f64| [0.55 + 0.35 * (u * 0.11).sin(), 0.45 + 0.3 * (v * 0.09).cos(), 0.6 + 0.3 * ((u + v) * 0.07).sin()];
         // One screen-chart pixel: the picture darkened by the cell's spot.
         let chart = |u: f64, v: f64, du: i64, dv: i64| {
@@ -842,7 +842,7 @@ mod tests {
                         let (u, v) = apply(&inv, x as f64 + (sx as f64 - 1.0) / 3.0, y as f64 + (sy as f64 - 1.0) / 3.0).unwrap();
                         let p = if on_piece(u, v) {
                             chart(u, v, 0, 0)
-                        } else if on_neighbour(u, v) {
+                        } else if on_neighbor(u, v) {
                             chart(u, v, 517, 311)
                         } else {
                             table
@@ -902,10 +902,10 @@ mod tests {
                 if d < r - 1.0 && inside {
                     socket += 1;
                 }
-                // More than two cells off this piece: table, or the neighbour.
+                // More than two cells off this piece: table, or the neighbor.
                 let off = !(-2.5..61.5).contains(&u) || !(-2.5..61.5).contains(&v);
                 if off && inside {
-                    if on_neighbour(u, v) {
+                    if on_neighbor(u, v) {
                         stray += 1
                     } else {
                         table += 1
@@ -917,8 +917,8 @@ mod tests {
         assert!(coverage > 0.98, "piece interior coverage {coverage:.3}");
         assert_eq!(socket, 0, "socket cells claimed");
         assert_eq!(table, 0, "table cells claimed");
-        // A neighbouring piece's dots near the shared cut can pass now and
+        // A neighboring piece's dots near the shared cut can pass now and
         // then in small clumps (as on the phone: harmless strays). Keep it rare.
-        assert!(stray <= 30, "{stray} neighbour cells claimed");
+        assert!(stray <= 30, "{stray} neighbor cells claimed");
     }
 }

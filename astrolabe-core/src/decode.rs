@@ -2,10 +2,10 @@
 //!
 //! Pipeline
 //! 1. find the cell lattice from the two fundamental peaks of the spectrum;
-//! 2. refine it by least-squares fitting an affine map to per-cell ink
+//! 2. refine it by least-squares fitting an affine map to per-cell toner
 //!    centroids (the data shifts average out to zero);
-//! 3. measure each cell's first ink moment (mx, my), and remove the bias that
-//!    blur leaks in from neighbouring cells of different tone;
+//! 3. measure each cell's first toner moment (mx, my), and remove the bias that
+//!    blur leaks in from neighboring cells of different tone;
 //! 4. for each of the four 90° rotations, score every candidate (x, y) with a
 //!    bilinear correlation against the code (maximum likelihood), and keep the
 //!    best rotation;
@@ -14,7 +14,7 @@
 use crate::codes::{rank1_fraction, CodeSet};
 use crate::fft::{fft2, C32};
 
-/// Single-channel image where larger values mean *more ink*.
+/// Single-channel image where larger values mean *more toner*.
 #[derive(Clone)]
 pub struct Image {
     pub width: usize,
@@ -28,7 +28,7 @@ impl Image {
     }
 
     /// Darkness from 8-bit interleaved RGB: the sum of per-channel absorption.
-    /// All inks shift the same way, so every channel's evidence adds up.
+    /// All toners shift the same way, so every channel's evidence adds up.
     pub fn darkness_from_rgb8(width: usize, height: usize, rgb: &[u8]) -> Self {
         let data = rgb.as_chunks::<3>().0.iter().map(|p| 765.0 - (p[0] as f32 + p[1] as f32 + p[2] as f32)).collect();
         Image { width, height, data }
@@ -44,7 +44,7 @@ impl Image {
     }
 
     /// Darkness from Android YUV_420_888 planes: luma absorption plus the blue
-    /// absorption reconstructed from Cb (catches yellow ink, which luma barely
+    /// absorption reconstructed from Cb (catches yellow toner, which luma barely
     /// sees). Chroma planes are half resolution and sampled bilinearly.
     #[allow(clippy::too_many_arguments)]
     pub fn darkness_from_yuv420(
@@ -172,7 +172,7 @@ impl Default for DecodeParams {
 /// A decoded position.
 #[derive(Clone, Debug)]
 pub struct Fix {
-    /// Global cell coordinates of the image centre (cell centres are integers).
+    /// Global cell coordinates of the image center (cell centers are integers).
     pub x: f64,
     pub y: f64,
     /// Direction of the chart's +x axis in the image, radians (image y down).
@@ -213,7 +213,7 @@ pub fn mat3_mul(a: &[f64; 9], b: &[f64; 9]) -> [f64; 9] {
     mul3(a, b)
 }
 
-/// Recovers the camera pose from `h`, which maps page millimetres
+/// Recovers the camera pose from `h`, which maps page millimeters
 /// (origin at the page point seen at the principal point) to image pixels,
 /// for a pinhole camera with focal length `f_px` and principal point (cx, cy).
 ///
@@ -285,7 +285,7 @@ pub enum DecodeError {
 type Candidate<'a> = ([f64; 2], [f64; 2], &'a [(f64, f64)]);
 
 /// Projective map between lattice coordinates q = (m, n) and pixels p
-/// (cell centres at integer q). Starts affine, refined to a homography so it
+/// (cell centers at integer q). Starts affine, refined to a homography so it
 /// follows camera tilt.
 #[derive(Clone, Copy, Debug)]
 struct Lattice {
@@ -378,7 +378,7 @@ fn solve(mut a: Vec<Vec<f64>>, mut b: Vec<f64>) -> Option<Vec<f64>> {
 
 /// Least-squares fit of lattice → pixel correspondences, affine or projective.
 fn fit_lattice(pts: &[(f64, f64, f64, f64)], projective: bool) -> Option<Lattice> {
-    // Normalise both sides for conditioning.
+    // Normalize both sides for conditioning.
     let k = pts.len() as f64;
     let (mm, nm) = (pts.iter().map(|p| p.0).sum::<f64>() / k, pts.iter().map(|p| p.1).sum::<f64>() / k);
     let (xm, ym) = (pts.iter().map(|p| p.2).sum::<f64>() / k, pts.iter().map(|p| p.3).sum::<f64>() / k);
@@ -611,7 +611,7 @@ fn find_lattice(img: &Image, p: &DecodeParams) -> Option<Lattice> {
     let det = a1[0] * a2[1] - a1[1] * a2[0];
     let g1 = [a2[1] / det, -a2[0] / det];
     let g2 = [-a1[1] / det, a1[0] / det];
-    // Phase at each fundamental, referenced to the crop centre.
+    // Phase at each fundamental, referenced to the crop center.
     let c = [x0 as f64 + sf / 2.0, y0 as f64 + sf / 2.0];
     let phase = |g: [f64; 2]| {
         let (mut re, mut im) = (0.0f64, 0.0f64);
@@ -628,7 +628,7 @@ fn find_lattice(img: &Image, p: &DecodeParams) -> Option<Lattice> {
     };
     let t1 = phase(g1) / std::f64::consts::TAU;
     let t2 = phase(g2) / std::f64::consts::TAU;
-    // Cell centres: g·(p − c) + t ∈ ℤ  ⇒  p = c − t1·a1 − t2·a2 + m·a1 + n·a2.
+    // Cell centers: g·(p − c) + t ∈ ℤ  ⇒  p = c − t1·a1 − t2·a2 + m·a1 + n·a2.
     let o = [c[0] - t1 * a1[0] - t2 * a2[0], c[1] - t1 * a1[1] - t2 * a2[1]];
     Some(Lattice::affine(o, a1, a2))
 }
@@ -720,20 +720,20 @@ fn sample_offsets(k: usize) -> Vec<f64> {
     (0..k).map(|i| (i as f64 + 0.5) / k as f64 - 0.5).collect()
 }
 
-/// Re-fits the lattice to per-cell ink centroids (affine first, then
+/// Re-fits the lattice to per-cell toner centroids (affine first, then
 /// projective once enough cells agree).
 /// Fit schedule from an FFT lattice: grow the fitted region outward from the
-/// frame centre so that errors in the initial (affine) lattice never exceed
+/// frame center so that errors in the initial (affine) lattice never exceed
 /// half a cell. (radius in cells, projective fit allowed)
 const REFINE_FULL: [(f64, bool); 6] = [(5.0, false), (8.0, false), (12.0, true), (18.0, true), (27.0, true), (f64::INFINITY, true)];
 
 fn refine_lattice(img: &Image, lat: Lattice, samples: usize, schedule: &[(f64, bool)]) -> Lattice {
     let offs = sample_offsets(samples);
     let mut lat = lat;
-    let centre = [img.width as f64 / 2.0, img.height as f64 / 2.0];
+    let center = [img.width as f64 / 2.0, img.height as f64 / 2.0];
     for &(radius, allow_projective) in schedule {
         let (m0, m1, n0, n1) = cell_range(img, &lat);
-        let qc = lat.to_lattice(centre);
+        let qc = lat.to_lattice(center);
         let mut pts = Vec::new();
         for n in n0..=n1 {
             for m in m0..=m1 {
@@ -776,19 +776,19 @@ fn refine_lattice(img: &Image, lat: Lattice, samples: usize, schedule: &[(f64, b
 }
 
 /// Correct a predicted lattice's sub-cell phase. Dots sit at integer lattice
-/// coordinates, so over the pixels within `radius` cells of the image centre
+/// coordinates, so over the pixels within `radius` cells of the image center
 /// Σ darkness·e^(−2πi·u) has phase −2π·δu, where δu is how far the dots are
 /// from where the lattice puts them (likewise v). The prediction then only
 /// needs to be right to within a cell, not half a cell.
 fn correct_phase(img: &Image, lat: &Lattice, radius: f64) -> Lattice {
-    let centre = [img.width as f64 / 2.0, img.height as f64 / 2.0];
-    let qc = lat.to_lattice(centre);
+    let center = [img.width as f64 / 2.0, img.height as f64 / 2.0];
+    let qc = lat.to_lattice(center);
     let (a1, a2) = lat.axes_at(qc[0], qc[1]);
     let reach = radius * a1[0].hypot(a1[1]).max(a2[0].hypot(a2[1]));
-    let x0 = (centre[0] - reach).max(0.0) as usize;
-    let x1 = ((centre[0] + reach) as usize).min(img.width - 1);
-    let y0 = (centre[1] - reach).max(0.0) as usize;
-    let y1 = ((centre[1] + reach) as usize).min(img.height - 1);
+    let x0 = (center[0] - reach).max(0.0) as usize;
+    let x1 = ((center[0] + reach) as usize).min(img.width - 1);
+    let y0 = (center[1] - reach).max(0.0) as usize;
+    let y1 = ((center[1] + reach) as usize).min(img.height - 1);
     let (mut mean, mut n) = (0.0f64, 0.0f64);
     for y in y0..=y1 {
         for x in x0..=x1 {
@@ -818,7 +818,7 @@ fn correct_phase(img: &Image, lat: &Lattice, radius: f64) -> Lattice {
 }
 
 /// Measure every cell in the image, or with `half` only those within `half`
-/// cells (Chebyshev) of the cell under the image centre.
+/// cells (Chebyshev) of the cell under the image center.
 fn measure(img: &Image, lat: &Lattice, samples: usize, half: Option<f64>) -> CellGrid {
     let (mut m0, mut m1, mut n0, mut n1) = cell_range(img, lat);
     if let Some(h) = half {
@@ -834,7 +834,7 @@ fn measure(img: &Image, lat: &Lattice, samples: usize, half: Option<f64>) -> Cel
     let cols = (m1 - m0 + 1) as usize;
     let rows = (n1 - n0 + 1) as usize;
     let mut g = CellGrid { m0, n0, cols, rows, mx: vec![f64::NAN; cols * rows], my: vec![f64::NAN; cols * rows], tone: vec![f64::NAN; cols * rows] };
-    // First ink moment of each cell along both lattice axes. Coverage is the
+    // First toner moment of each cell along both lattice axes. Coverage is the
     // same for every shift, so tone cancels; only the dot position remains.
     let offs = sample_offsets(samples);
     let norm = (samples * samples) as f64;
@@ -860,8 +860,8 @@ fn measure(img: &Image, lat: &Lattice, samples: usize, half: Option<f64>) -> Cel
             g.my[k] = sy / norm;
         }
     }
-    // Blur leaks darkness from neighbouring cells into the moment window, in
-    // proportion to the neighbours' tone difference. The code bits are
+    // Blur leaks darkness from neighboring cells into the moment window, in
+    // proportion to the neighbors' tone difference. The code bits are
     // uncorrelated with tone, so the leak coefficient can be estimated from
     // the window itself and subtracted.
     for axis in 0..2 {
@@ -965,7 +965,7 @@ pub fn decode_tracked(img: &Image, codes: &CodeSet, p: &DecodeParams, prior: &[f
     let t0 = std::time::Instant::now();
     let Observation { lat, g, mx, my, qc, .. } = {
         // Seed: the prior with lattice indices re-based to the integer chart
-        // cell under the image centre, keeping the fit well conditioned.
+        // cell under the image center, keeping the fit well conditioned.
         let c = Lattice::apply(&inv3(prior).ok_or(DecodeError::NoLattice)?, img.width as f64 / 2.0, img.height as f64 / 2.0);
         let (cx, cy) = (c[0].round(), c[1].round());
         let seed = Lattice::from_h(mat3_mul(prior, &[1.0, 0.0, cx, 0.0, 1.0, cy, 0.0, 0.0, 1.0])).ok_or(DecodeError::NoLattice)?;
@@ -1087,9 +1087,9 @@ pub fn decode_tracked(img: &Image, codes: &CodeSet, p: &DecodeParams, prior: &[f
     Ok(fix)
 }
 
-/// Adds, for every mask phase (a, b), the squared agreement of neighbouring
+/// Adds, for every mask phase (a, b), the squared agreement of neighboring
 /// cells after unmasking: Σ over row pairs of (Σ_c D[r][c]·D[r+1][c]·M'[..])²
-/// plus the same over column pairs, where M' is the mask's own neighbour
+/// plus the same over column pairs, where M' is the mask's own neighbor
 /// product. Folding the data modulo the mask side first makes this
 /// O((rows + cols)·m³) for all m² phases, instead of O(rows·cols) each.
 /// `acc` is indexed b·m + a.
@@ -1274,7 +1274,7 @@ struct Observation {
     mx: Vec<f64>,
     my: Vec<f64>,
     cells: usize,
-    /// Image centre in lattice coordinates.
+    /// Image center in lattice coordinates.
     qc: [f64; 2],
 }
 
@@ -1323,7 +1323,7 @@ fn observe(img: &Image, p: &DecodeParams, dbg: bool, t0: std::time::Instant, see
     let my = clip(&g.my);
     let cells = mx.iter().filter(|&&v| v != 0.0).count();
 
-    // Image centre in lattice coordinates.
+    // Image center in lattice coordinates.
     let qc = lat.to_lattice([img.width as f64 / 2.0, img.height as f64 / 2.0]);
     Ok(Observation { lat, g, mx, my, cells, qc })
 }
@@ -1402,7 +1402,7 @@ pub fn decode(img: &Image, codes: &CodeSet, p: &DecodeParams) -> Result<Fix, Dec
             hm[k] = h;
             vm[k] = v;
         }
-        // Screen every mask phase at once with neighbour-pair agreement: at
+        // Screen every mask phase at once with neighbor-pair agreement: at
         // the right phase, the products of vertically (horizontally) adjacent
         // cells are constant along each row pair (column pair).
         let ts = std::time::Instant::now();
@@ -1560,7 +1560,7 @@ mod tests {
     }
 
     #[test]
-    fn homography_maps_fix_to_image_centre() {
+    fn homography_maps_fix_to_image_center() {
         let codes = CodeSet::builtin();
         let screen = Screen::new(ScreenParams::default());
         for seed in 1..5 {
@@ -1576,7 +1576,7 @@ mod tests {
                 [(h[0] * x + h[1] * y + h[2]) / w, (h[3] * x + h[4] * y + h[5]) / w]
             };
             let p = at(f.x, f.y);
-            assert!((p[0] - 80.0).hypot(p[1] - 80.0) < 0.5, "seed {seed}: centre maps to {p:?}");
+            assert!((p[0] - 80.0).hypot(p[1] - 80.0) < 0.5, "seed {seed}: center maps to {p:?}");
             let q = at(f.x + 1.0, f.y);
             let (dx, dy) = (q[0] - p[0], q[1] - p[1]);
             assert!((dx - f.cell_px * f.angle.cos()).hypot(dy - f.cell_px * f.angle.sin()) < 0.2, "seed {seed}: +x step {dx} {dy}");
