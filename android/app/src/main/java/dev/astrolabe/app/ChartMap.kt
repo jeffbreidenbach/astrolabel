@@ -185,6 +185,9 @@ class ChartView(ctx: Context) : View(ctx) {
     private val windowShadow = stroke(Color.argb(170, 0, 0, 0), 6f)
     private val windowLine = stroke(Hud.GREEN, 2.5f)
     private val shade = Paint().apply { color = Color.BLACK; style = Paint.Style.FILL; isAntiAlias = true }
+    private val markFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Hud.GREEN; style = Paint.Style.FILL }
+    private val markRing = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; style = Paint.Style.STROKE; strokeWidth = 2f * density }
+    private val markEdge = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK; style = Paint.Style.STROKE; strokeWidth = 4.5f * density }
 
     private var fix: Fix? = null
     private var locked = false
@@ -267,6 +270,13 @@ class ChartView(ctx: Context) : View(ctx) {
         }
 
         drawGrid(canvas, top, bottom, ::sx, ::sy)
+        // Where the crosshair is (green) or last was (hollow), as on the thumbnail.
+        fix?.let { f ->
+            val (mx, my) = sx(f.x) to sy(f.y)
+            val rad = 5f * density
+            canvas.drawCircle(mx, my, rad, markEdge)
+            canvas.drawCircle(mx, my, rad, if (locked) markFill else markRing)
+        }
 
     }
 
