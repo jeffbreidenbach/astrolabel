@@ -319,17 +319,28 @@ object TileCache {
     private var list = IntArray(0)
     private var generation = -1.0
     private val cache = HashMap<Long, Pair<Bitmap, Int>>()
-    private val buf = IntArray(ChartPainter.TILE * ChartPainter.TILE)
 
     /** Tiles as [tx, ty, version, …] (the last known list while a paint holds the map). */
+    @Synchronized
     fun sync(): IntArray {
         ChartPainter.state(info)?.let { list = it }
         if (info[0] != generation) {
-            for ((bmp, _) in cache.values) bmp.recycle()
+            // Not recycled: another thread may be drawing one (the GC frees them).
             cache.clear()
             generation = info[0]
         }
         return list
+    }
+
+    /**
+     * Brings every changed tile's bitmap up to date. Called on the paint
+     * thread after each paint, so Sight's overlay and thumbnail only draw
+     * ready bitmaps: drawing a chart with many changed tiles would otherwise
+     * rebuild them on the UI thread and stall the camera view.
+     */
+    fun refresh() {
+        val l = sync()
+        for (i in 0 until l.size / 3) bitmap(l[3 * i], l[3 * i + 1], l[3 * i + 2])
     }
 
     /** Writes every tile into one PNG (alpha = the map's confidence). */
@@ -350,15 +361,23 @@ object TileCache {
         return true
     }
 
-    fun bitmap(tx: Int, ty: Int, version: Int): Bitmap? {
+    /**
+     * The tile's bitmap, rebuilt if it is out of date; with [render] false,
+     * the last one built (maybe out of date, null if none yet) without
+     * rebuilding, for drawing on the UI thread while the camera runs.
+     */
+    fun bitmap(tx: Int, ty: Int, version: Int, render: Boolean = true): Bitmap? {
         val k = (tx.toLong() shl 32) or (ty.toLong() and 0xffffffffL)
-        val entry = cache[k]
-        if (entry != null && entry.second == version) return entry.first
-        val got = ChartPainter.tile(tx, ty, buf)
+        val entry = synchronized(this) { cache[k] }
+        if ((entry != null && entry.second == version) || !render) return entry?.first
+        val t = ChartPainter.TILE
+        val px = IntArray(t * t)
+        val got = ChartPainter.tile(tx, ty, px)
         if (got < 0) return entry?.first
-        val bmp = entry?.first ?: Bitmap.createBitmap(ChartPainter.TILE, ChartPainter.TILE, Bitmap.Config.ARGB_8888)
-        bmp.setPixels(buf, 0, ChartPainter.TILE, 0, 0, ChartPainter.TILE, ChartPainter.TILE)
-        cache[k] = bmp to got
+        // A new bitmap each time: another thread may be drawing the old one.
+        val bmp = Bitmap.createBitmap(t, t, Bitmap.Config.ARGB_8888)
+        bmp.setPixels(px, 0, t, 0, 0, t, t)
+        synchronized(this) { cache[k] = bmp to got }
         return bmp
     }
 }
@@ -372,6 +391,8 @@ object TileCache {
 class ChartOverlay(ctx: Context) : View(ctx) {
     /** Opacity while the phone is steady. */
     var opacity = 0.55f
+    /** Off: nothing drawn (the user's choice; see MainActivity's Overlay pill). */
+    var wanted = false
     private var fix: Fix? = null
     private var vel = 0.0 to 0.0
     private var shown = 0f
@@ -385,7 +406,7 @@ class ChartOverlay(ctx: Context) : View(ctx) {
         fix = f; frame = fr; vel = v
         // Full opacity below 1 cell/frame of motion, gone by 4 (it would trail).
         val speed = kotlin.math.hypot(v.first, v.second)
-        val target = if (f == null) 0f else opacity * (1f - ((speed - 1.0) / 3.0).toFloat().coerceIn(0f, 1f))
+        val target = if (f == null || !wanted) 0f else opacity * (1f - ((speed - 1.0) / 3.0).toFloat().coerceIn(0f, 1f))
         shown += 0.5f * (target - shown)
         invalidate()
     }
@@ -432,7 +453,7 @@ class ChartOverlay(ctx: Context) : View(ctx) {
                 if (kotlin.math.abs(x) > 4 * width + 1000 || kotlin.math.abs(y) > 4 * height + 1000) { ok = false; break }
             }
             if (!ok) continue
-            val bmp = TileCache.bitmap(tx, ty, list[3 * i + 2]) ?: continue
+            val bmp = TileCache.bitmap(tx, ty, list[3 * i + 2], render = false) ?: continue
             for (k in 0 until 9) vals[k] = (m[k] / m[8]).toFloat()
             matrix.setValues(vals)
             canvas.drawBitmap(bmp, matrix, paint)
@@ -505,7 +526,7 @@ class ChartThumb(ctx: Context) : View(ctx) {
         val ppc = ChartPainter.PPC
         for (i in 0 until list.size / 3) {
             val tx = list[3 * i]; val ty = list[3 * i + 1]
-            val bmp = TileCache.bitmap(tx, ty, list[3 * i + 2]) ?: continue
+            val bmp = TileCache.bitmap(tx, ty, list[3 * i + 2], render = false) ?: continue
             val x0 = tx * ChartPainter.TILE_CELLS - 0.5
             val y0 = ty * ChartPainter.TILE_CELLS - 0.5
             canvas.save()

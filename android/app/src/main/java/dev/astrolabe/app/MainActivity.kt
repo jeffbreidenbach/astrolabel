@@ -135,8 +135,13 @@ class MainActivity : ComponentActivity() {
     private var spotIdx = 0
     /** Frame pixel the last accepted fix's crop was centered on. */
     private var lastFixCenter: Pair<Double, Double>? = null
-    /** Farthest the map is painted from a fix (cells): beyond, the homography drifts. */
-    private val fullPaintCells = 160.0
+    /**
+     * Farthest the map is painted from a fix (cells): beyond, the homography
+     * drifts, and a paint's weight there is a quarter of the center's. It
+     * also bounds a paint's size (a 6 px chart seen whole is 300+ cells
+     * across, millions of map pixels).
+     */
+    private val fullPaintCells = 100.0
     /** Map view (the chart rebuilt from what the camera saw) or the full camera view. */
     @Volatile private var mapMode = true
     /** The chart cell last under the crosshair while locked (for the chart view's marker). */
@@ -184,6 +189,10 @@ class MainActivity : ComponentActivity() {
         // different chart starts a new one anyway), in the corner opposite
         // the way back, looks different (outlined, red, no fill), and turns
         // into Undo until you go back to Sight.
+        // The chart drawn over the camera (pieces in place, gaps where they are)
+        // helps put a puzzle together but distracts on an intact chart: a
+        // labeled switch in Sight's free corner, off until turned on.
+        overlayButton = pill("Overlay: off") { setOverlay(!chartOverlay.wanted) }
         clearButton = pill("Clear") { onClearTapped() }.apply {
             setTextColor(CLEAR_RED)
             background = android.graphics.drawable.GradientDrawable().apply {
@@ -206,6 +215,7 @@ class MainActivity : ComponentActivity() {
             }
             addView(buttons)
             addView(clearButton)
+            addView(overlayButton)
         }
         setContentView(root)
         // The app draws edge to edge: keep controls clear of the system bars
@@ -217,6 +227,7 @@ class MainActivity : ComponentActivity() {
         }
         arrange(0, (30 * dp).toInt(), 0, 0)
         onBackPressedDispatcher.addCallback(this, backToSight)
+        setOverlay(getSharedPreferences("astrolabe", MODE_PRIVATE).getBoolean("overlay", false))
         setMapMode(savedInstanceState?.getBoolean("mapMode") ?: false)
         hud.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> hudBottomWatch?.invoke() }
         installGestures()
@@ -257,6 +268,10 @@ class MainActivity : ComponentActivity() {
             FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END).apply {
             setMargins(m, m + top, m + right, m)
         }
+        overlayButton.layoutParams = FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END).apply {
+            setMargins(m, m + top, m + right, m)
+        }
         chartView.topInset = top + (54 * dp).toInt()
         chartView.leftInset = left
         chartView.rightInset = right
@@ -279,7 +294,7 @@ class MainActivity : ComponentActivity() {
     /** Clears the chart; the button then offers Undo until Sight is chosen. */
     private fun onClearTapped() {
         if (undoPending) {
-            paintExecutor.execute { ChartPainter.undoClear(); runOnUiThread(::redrawChart) }
+            paintExecutor.execute { ChartPainter.undoClear(); TileCache.refresh(); runOnUiThread(::redrawChart) }
             endUndo()
         } else {
             // The chart view redraws on camera frames, and the camera is off in
@@ -292,6 +307,15 @@ class MainActivity : ComponentActivity() {
     private fun redrawChart() {
         chartView.invalidate()
         chartThumb.invalidate()
+    }
+
+    private lateinit var overlayButton: android.widget.TextView
+
+    /** Shows or hides the chart drawn over the camera, and remembers it. */
+    private fun setOverlay(on: Boolean) {
+        chartOverlay.wanted = on
+        overlayButton.text = if (on) "Overlay: on" else "Overlay: off"
+        getSharedPreferences("astrolabe", MODE_PRIVATE).edit().putBoolean("overlay", on).apply()
     }
 
     private lateinit var buttons: android.widget.LinearLayout
@@ -322,6 +346,7 @@ class MainActivity : ComponentActivity() {
         chartThumb.visibility = if (map) View.GONE else View.VISIBLE
         sightButton.visibility = if (map) View.VISIBLE else View.GONE
         clearButton.visibility = if (map) View.VISIBLE else View.GONE
+        overlayButton.visibility = if (map) View.GONE else View.VISIBLE
         if (!map) endUndo()
         backToSight.isEnabled = map
         // The readout is about what the camera sees: Sight only.
@@ -470,6 +495,8 @@ class MainActivity : ComponentActivity() {
                                     if (r[17] == 1) pieceCenter = r[15] / 10.0 to r[16] / 10.0
                                 }
                                 lastPaintMs = (SystemClock.elapsedRealtimeNanos() - q0) / 1e6
+                                // Rebuild changed tiles here, not on the UI thread.
+                                TileCache.refresh()
                                 spare.set(planes)
                                 paintBusy.set(false)
                             }
