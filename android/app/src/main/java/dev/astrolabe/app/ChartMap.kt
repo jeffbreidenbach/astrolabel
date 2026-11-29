@@ -47,21 +47,17 @@ object ChartPainter {
     }
 
     /**
-     * Paints [p] within [rMax] cells of [fix] where its dots confirm it;
-     * [strict] for a fix the decoder did not accept. Returns map pixels written.
+     * Paints from homography [h] around chart point ([x], [y]), within [rMax]
+     * cells, where the frame's dots confirm it; returns map pixels written.
+     * [out] gets the region's size in blocks, the correction (cells) found at
+     * that point and the extent written (minX, minY, maxX, maxY).
      */
-    fun paint(p: Planes, fix: Fix, rMax: Double, strict: Boolean): Int = paint(p, fix.h, fix.x, fix.y, rMax, strict, DoubleArray(3))
-
-    /**
-     * Paints from homography [h] around chart point ([x], [y]). [out] gets the
-     * region's size in blocks and the correction (cells) found at that point.
-     */
-    fun paint(p: Planes, h: DoubleArray, x: Double, y: Double, rMax: Double, strict: Boolean, out: DoubleArray): Int = nativePaint(
+    fun paint(p: Planes, h: DoubleArray, x: Double, y: Double, rMax: Double, out: DoubleArray): Int = nativePaint(
         p.w, p.h,
         p.buf[0], p.row[0], p.pix[0],
         p.buf[1], p.row[1], p.pix[1],
         p.buf[2], p.row[2], p.pix[2],
-        h, x, y, rMax, strict, out,
+        h, x, y, rMax, out,
     )
 
     fun clear() = nativeClear()
@@ -81,8 +77,6 @@ object ChartPainter {
     fun takeFresh(): IntArray? = nativeTakeFresh()
     /** Last paint's blocks measured / passing / in region, per 20-cell ring. */
     fun rings(): IntArray? = nativeRings()
-    /** Last painted region as quads in frame pixels (8 floats each). */
-    fun highlight(): FloatArray? = nativeHighlight()
 
     /** Copies a tile's ARGB pixels into [out]; returns its version or −1. */
     fun tile(tx: Int, ty: Int, out: IntArray): Int = nativeTile(tx, ty, out)
@@ -92,7 +86,7 @@ object ChartPainter {
         y: java.nio.ByteBuffer, yRow: Int, yPix: Int,
         u: java.nio.ByteBuffer, uRow: Int, uPix: Int,
         v: java.nio.ByteBuffer, vRow: Int, vPix: Int,
-        h: DoubleArray, fx: Double, fy: Double, rMax: Double, strict: Boolean, out: DoubleArray,
+        h: DoubleArray, fx: Double, fy: Double, rMax: Double, out: DoubleArray,
     ): Int
     @JvmStatic private external fun nativeClear()
     @JvmStatic private external fun nativeUndoClear(): Boolean
@@ -100,7 +94,6 @@ object ChartPainter {
     @JvmStatic private external fun nativeTile(tx: Int, ty: Int, out: IntArray): Int
     @JvmStatic private external fun nativeTakeFresh(): IntArray?
     @JvmStatic private external fun nativeRings(): IntArray?
-    @JvmStatic private external fun nativeHighlight(): FloatArray?
 }
 
 /**
@@ -150,8 +143,9 @@ class ChartView(ctx: Context) : View(ctx) {
             invalidate()
             return true
         }
-        // For tuning: a long press saves the whole chart as files/chart.png.
+        // For tuning (debug builds): a long press saves the whole chart as files/chart.png.
         override fun onLongPress(e: android.view.MotionEvent) {
+            if (!Telemetry.enabled) return
             val f = TileCache.save(java.io.File(context.filesDir, "chart.png"))
             android.widget.Toast.makeText(context, if (f) "Saved the chart" else "Nothing to save", android.widget.Toast.LENGTH_SHORT).show()
         }
@@ -300,20 +294,6 @@ class ChartView(ctx: Context) : View(ctx) {
             val x0 = g.bx * b - 0.5; val y0 = g.by * b - 0.5
             canvas.drawRect(sx(x0), sy(y0), sx(x0 + b), sy(y0 + b), glowPaint)
         }
-    }
-
-    private fun invert(m: DoubleArray): DoubleArray? {
-        val a = m[0]; val b = m[1]; val c = m[2]
-        val d = m[3]; val e = m[4]; val f = m[5]
-        val g = m[6]; val h = m[7]; val i = m[8]
-        val ca = e * i - f * h; val cb = -(d * i - f * g); val cc = d * h - e * g
-        val det = a * ca + b * cb + c * cc
-        if (kotlin.math.abs(det) < 1e-12) return null
-        return doubleArrayOf(
-            ca / det, -(b * i - c * h) / det, (b * f - c * e) / det,
-            cb / det, (a * i - c * g) / det, -(a * f - c * d) / det,
-            cc / det, -(a * h - b * g) / det, (a * e - b * d) / det,
-        )
     }
 
     /** Grid lines every 10, 50, 100, 500… cells, whichever is at least ~90 dp apart. */

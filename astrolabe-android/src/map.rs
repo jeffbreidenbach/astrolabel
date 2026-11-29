@@ -86,9 +86,6 @@ fn table_test(region: &astrolabe_core::region::Region, frame: &Frame, m: &[f64; 
     }
 }
 
-/// Weight of a view from a fix the decoder did not accept.
-const STRICT_WEIGHT: f64 = 0.5;
-
 /// Weight of one view of a block from its dot correlation `s`.
 fn score_weight(s: f32) -> f64 {
     // Filled-in gaps (unmeasured) count a little; 0.3 → 0.25, ≥ 0.8 → 1.
@@ -172,10 +169,6 @@ pub struct Map {
     /// 80+ cells from the fix, blocks measured, passing, and in the region.
     /// Then the centroid of the last painted region, cells × 10, and 1 if any.
     pub rings: [i32; 18],
-    /// The last painted region in frame pixels, for highlighting it on the
-    /// camera view: quads (x0, y0, … x3, y3), one per run of region cells
-    /// along a chart row.
-    pub highlight: Vec<f32>,
     /// Last paint: region blocks, and the correction (cells) at the fix.
     pub last_blocks: usize,
     pub last_seed: (f64, f64),
@@ -258,19 +251,10 @@ impl Map {
     /// astrolabe_core::region): the piece of chart the fix was read from, not
     /// the table, other pieces, or areas where the homography has drifted.
     /// Returns the number of map pixels written.
-    /// `strict` is for a fix the decoder did not accept: it paints only if the
-    /// dots around the fix and over a sizeable region confirm it.
-    pub fn paint(&mut self, frame: &Frame, m: &[f64; 9], fx: f64, fy: f64, r_max: f64, strict: bool, codes: &CodeSet) -> usize {
+    pub fn paint(&mut self, frame: &Frame, m: &[f64; 9], fx: f64, fy: f64, r_max: f64, codes: &CodeSet) -> usize {
         let far = self.bounds.is_some_and(|b| (b[0] - fx).max(fx - b[2]).max(b[1] - fy).max(fy - b[3]) > NEW_MAP_CELLS);
-        // A fix the decoder did not accept may only add to the map in place,
-        // never start a new one.
-        if far && strict {
-            self.last_blocks = 0;
-            return 0;
-        }
         let sample = |x: f64, y: f64| frame.rgb_f(x, y);
-        // A strict (predicted) fix may be off by a cell or two: look wider.
-        let params = RegionParams { max_cells: r_max, strict, seed_search: if strict { 3.0 } else { 0.25 }, ..Default::default() };
+        let params = RegionParams { max_cells: r_max, seed_search: 0.25, ..Default::default() };
         let region = verified_region(frame.w, frame.h, sample, m, codes, fx, fy, &params);
         self.last_blocks = region.count();
         self.last_seed = region.offset_at(fx, fy);
@@ -306,35 +290,6 @@ impl Map {
                 self.rings[15] = (sx / n * 10.0).round() as i32;
                 self.rings[16] = (sy / n * 10.0).round() as i32;
                 self.rings[17] = 1;
-            }
-        }
-        self.highlight.clear();
-        {
-            let cw = region.cols * region.block as usize;
-            let (ci0, cj0) = (region.bx0 * region.block, region.by0 * region.block);
-            let mut push = |i0: i64, i1: i64, j: i64| {
-                let corners = [(i0 as f64 - 0.5, j as f64 - 0.5), (i1 as f64 + 0.5, j as f64 - 0.5), (i1 as f64 + 0.5, j as f64 + 0.5), (i0 as f64 - 0.5, j as f64 + 0.5)];
-                let mut q = [0f32; 8];
-                for (k, &(x, y)) in corners.iter().enumerate() {
-                    let Some((px, py)) = region.to_image(m, x, y) else { return };
-                    q[2 * k] = px as f32;
-                    q[2 * k + 1] = py as f32;
-                }
-                self.highlight.extend_from_slice(&q);
-            };
-            for r in 0..region.cells.len() / cw.max(1) {
-                let mut run: Option<usize> = None;
-                for c in 0..=cw {
-                    let on = c < cw && region.cells[r * cw + c];
-                    match (on, run) {
-                        (true, None) => run = Some(c),
-                        (false, Some(c0)) => {
-                            push(ci0 + c0 as i64, ci0 + c as i64 - 1, cj0 + r as i64);
-                            run = None;
-                        }
-                        _ => {}
-                    }
-                }
             }
         }
         let Some((rx0, ry0, rx1, ry1)) = region.cell_bounds() else { return 0 };
@@ -383,7 +338,6 @@ impl Map {
         if g1x < g0x || g1y < g0y {
             return 0;
         }
-        let view_w = if strict { STRICT_WEIGHT } else { 1.0 };
         let block_w = block_weights(&region);
         let b = region.block;
         // Bilinear between block centres, so weight has no block-shaped steps.
@@ -430,7 +384,7 @@ impl Map {
                         let d2 = (cx - fx).powi(2) + (cy - fy).powi(2);
                         let idx = row + (gx - tx * t) as usize;
                         let edge_k = if near_edge { EDGE_WEIGHT } else { 1.0 };
-                        let wv = (weight_at(cx, cy) * edge_k * view_w / (1.0 + d2 / (HALF_CELLS * HALF_CELLS))) as f32;
+                        let wv = (weight_at(cx, cy) * edge_k / (1.0 + d2 / (HALF_CELLS * HALF_CELLS))) as f32;
                         // Through the region's drift correction, not the bare homography.
                         let Some((sx, sy)) = region.to_image(m, cx, cy) else { continue };
                         if !(sx >= 0.0 && sy >= 0.0 && sx < wmax && sy < hmax) {

@@ -22,9 +22,7 @@ import android.view.View
 import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.camera.camera2.interop.Camera2CameraControl
 import androidx.camera.camera2.interop.Camera2CameraInfo
-import androidx.camera.camera2.interop.CaptureRequestOptions
 import androidx.camera.camera2.interop.Camera2Interop
 import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.Camera
@@ -152,12 +150,14 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Telemetry.version = versionLine
+        // Diagnostics (telemetry log, frame and chart captures) only in debug builds.
+        Telemetry.enabled = (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
         previewView = PreviewView(this).apply { scaleType = PreviewView.ScaleType.FILL_CENTER }
         reticle = Reticle(this)
         hud = Hud(this).apply {
             searching("Point at a chart", versionLine)
-            // For tuning: a long press saves the next 20 camera frames.
-            setOnLongClickListener {
+            // For tuning (debug builds): a long press saves the next 20 camera frames.
+            if (Telemetry.enabled) setOnLongClickListener {
                 captureLeft = 20; captureNext = 0L
                 android.widget.Toast.makeText(this@MainActivity, "Saving 20 frames…", android.widget.Toast.LENGTH_SHORT).show()
                 true
@@ -181,7 +181,7 @@ class MainActivity : ComponentActivity() {
         // what it erases is in view (Sight is for aiming, and aiming at a
         // different chart starts a new one anyway), in the corner opposite
         // the way back, looks different (outlined, red, no fill), and turns
-        // into Undo for a few seconds afterwards.
+        // into Undo until you go back to Sight.
         clearButton = pill("Clear") { onClearTapped() }.apply {
             setTextColor(CLEAR_RED)
             background = android.graphics.drawable.GradientDrawable().apply {
@@ -283,9 +283,6 @@ class MainActivity : ComponentActivity() {
             // The chart view redraws on camera frames, and the camera is off in
             // Chart: redraw once the clear has happened.
             paintExecutor.execute { ChartPainter.clear(); runOnUiThread(::redrawChart) }
-            // A fresh chart may be under other light: let exposure settle again.
-            lockedOnce = false
-            if (exposureFrozen) { exposureFrozen = false; applyCaptureOptions() }
             clearButton.text = "Undo"
             undoPending = true
         }
@@ -374,95 +371,6 @@ class MainActivity : ComponentActivity() {
         val f = info.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.firstOrNull()
         val sensor = info.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)
         if (f != null && sensor != null && sensor.width > 0f) focalPerSensorWidth = f.toDouble() / sensor.width
-        info.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE)?.let { isoRange = it.lower..it.upper }
-        info.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE)?.let { r ->
-            shutterNs = shutterNs.coerceIn(r.lower, r.upper)
-        }
-    }
-
-    /**
-     * Short shutter, so the dots stay sharp while the phone moves: the camera's
-     * own auto exposure picks 33 ms or more under a screen's light, which
-     * smears a dot across several of its own widths. The app runs exposure
-     * itself instead: a fixed [shutterNs], and ISO steered so the bright part
-     * of the frame's middle (its 90th-percentile luma) sits near [TARGET_P90].
-     * Metering the bright part, not the mean, ignores a dark table around the
-     * pieces, which would otherwise push ISO to its limit and wash them out.
-     */
-    private var shutterNs = 8_000_000L
-    private var isoRange = 100..3200
-    @Volatile private var manualIso: Int? = null
-    @Volatile private var lockedOnce = false
-    @Volatile private var exposureFrozen = false
-    private var aeFrames = 0
-    private var lastAeAt = 0L
-
-    private val TARGET_P90 = 185.0
-    /** ISO ceiling: beyond this the noise costs more than the light gains. */
-    private val MAX_ISO = 3200
-
-    /**
-     * Whether the app overrides the camera (short shutter, steered ISO, then
-     * exposure and white balance frozen; sharpening and noise reduction off).
-     * Off: the camera runs fully automatic, which gives a cleaner picture.
-     */
-    private val manualCamera = false
-
-    /** Called per frame with the 90th-percentile luma (0–255) of the frame's middle. */
-    private fun autoExposure(meanLuma: Double) {
-        if (!manualCamera) return
-        val now = SystemClock.elapsedRealtime()
-        val iso = manualIso
-        if (iso == null) {
-            // Start from what the camera's own exposure found, at the short shutter.
-            if (++aeFrames < 15 || frameExposureNs <= 0 || frameIso <= 0) return
-            val start = (frameIso.toDouble() * frameExposureNs / shutterNs).roundToInt().coerceIn(isoRange.first, minOf(isoRange.last, MAX_ISO))
-            manualIso = start
-            lastAeAt = now
-            runOnUiThread { applyCaptureOptions() }
-            return
-        }
-        // Once a piece is charted, exposure and white balance stay fixed, so
-        // every piece is painted under the same settings (until Clear).
-        if (exposureFrozen) return
-        if (lockedOnce) {
-            exposureFrozen = true
-            runOnUiThread { applyCaptureOptions() }
-            return
-        }
-        if (now - lastAeAt < 150 || meanLuma <= 1.0) return
-        val ratio = (TARGET_P90 / meanLuma).coerceIn(0.7, 1.4)
-        if (kotlin.math.abs(ratio - 1.0) < 0.08) return
-        val next = (iso * ratio).roundToInt().coerceIn(isoRange.first, minOf(isoRange.last, MAX_ISO))
-        if (next == iso) return
-        manualIso = next
-        lastAeAt = now
-        runOnUiThread { applyCaptureOptions() }
-    }
-
-    /**
-     * Raw-ish frames for the decoder: no sharpening (its halos bias the dot
-     * centroids) and no noise reduction (it smears small dots; the decoder
-     * averages noise away itself).
-     */
-    @androidx.annotation.OptIn(markerClass = [ExperimentalCamera2Interop::class])
-    private fun applyCaptureOptions() {
-        val cam = camera ?: return
-        if (!manualCamera) {
-            Camera2CameraControl.from(cam.cameraControl).clearCaptureRequestOptions()
-            return
-        }
-        val b = CaptureRequestOptions.Builder()
-            .setCaptureRequestOption(CaptureRequest.EDGE_MODE, CaptureRequest.EDGE_MODE_OFF)
-            .setCaptureRequestOption(CaptureRequest.NOISE_REDUCTION_MODE, CaptureRequest.NOISE_REDUCTION_MODE_OFF)
-        manualIso?.let { iso ->
-            b.setCaptureRequestOption(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_OFF)
-                .setCaptureRequestOption(CaptureRequest.SENSOR_EXPOSURE_TIME, shutterNs)
-                .setCaptureRequestOption(CaptureRequest.SENSOR_SENSITIVITY, iso)
-                .setCaptureRequestOption(CaptureRequest.SENSOR_FRAME_DURATION, 33_333_333L)
-        }
-        if (exposureFrozen) b.setCaptureRequestOption(CaptureRequest.CONTROL_AWB_LOCK, true)
-        Camera2CameraControl.from(cam.cameraControl).setCaptureRequestOptions(b.build())
     }
 
     /** Records the exposure of every frame the camera produces. */
@@ -514,23 +422,6 @@ class MainActivity : ComponentActivity() {
                 val fPx = focalPerSensorWidth * sw * zoom
                 val prior = predictPrior()
                 val hadPrior = prior != null
-                // Luma histogram of the frame's middle half, for the app's exposure.
-                run {
-                    val yp = image.planes[0]
-                    val buf = yp.buffer
-                    val hist = IntArray(256); var n = 0
-                    for (gy in 0 until 24) for (gx in 0 until 32) {
-                        val x = sw / 4 + gx * sw / 64
-                        val y = sh / 4 + gy * sh / 48
-                        val i = y * yp.rowStride + x * yp.pixelStride
-                        if (i < buf.limit()) { hist[buf.get(i).toInt() and 0xff]++; n++ }
-                    }
-                    if (n > 0) {
-                        var acc = 0; var v = 0
-                        while (v < 255 && acc + hist[v] < 0.9 * n) { acc += hist[v]; v++ }
-                        autoExposure(v.toDouble())
-                    }
-                }
                 // Where to decode: on the tracked piece (its painted centre, as
                 // the prior now sees it); while searching, cycle over spots so a
                 // piece off the middle of the view is found too.
@@ -563,7 +454,7 @@ class MainActivity : ComponentActivity() {
                             paintExecutor.execute {
                                 val q0 = SystemClock.elapsedRealtimeNanos()
                                 val po = DoubleArray(7)
-                                lastPaintPx = ChartPainter.paint(planes, f.h, f.x, f.y, fullPaintCells, false, po)
+                                lastPaintPx = ChartPainter.paint(planes, f.h, f.x, f.y, fullPaintCells, po)
                                 Telemetry.line(filesDir, String.format(Locale.US,
                                     "paint fix %.1f,%.1f cellpx %.2f conf %.2f blocks %.0f seed %.2f,%.2f wrote %.1f,%.1f..%.1f,%.1f px %d",
                                     f.x, f.y, f.cellPx, f.confidence, po[0], po[1], po[2], po[3], po[4], po[5], po[6], lastPaintPx))
@@ -585,7 +476,7 @@ class MainActivity : ComponentActivity() {
                 }
                 updateTrack(fix)
                 stats.add("auto", code, fix, frameExposureNs, frameIso)
-                if (fix != null && fix.accepted) { lastFixCentre = centre; lockedOnce = true }
+                if (fix != null && fix.accepted) lastFixCentre = centre
                 if (fix != null && fix.accepted && fix.cellPx in 2.0..200.0) {
                     val recent = good != null && sinceGood < holdSizeNs
                     goodCellPx = if (recent) 0.5 * good!! + 0.5 * fix.cellPx else fix.cellPx
@@ -626,23 +517,8 @@ class MainActivity : ComponentActivity() {
         val cam = provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, *cases)
         camera = cam
         readCameraFacts(cam)
-        applyCaptureOptions()
         // Keep focus on the centre of the frame, where the decoder looks.
         previewView.post { focusAt(previewView.width / 2f, previewView.height / 2f) }
-    }
-
-    private fun invert3(m: DoubleArray): DoubleArray? {
-        val (a, b, c) = Triple(m[0], m[1], m[2])
-        val (d, e, f) = Triple(m[3], m[4], m[5])
-        val (g, h, i) = Triple(m[6], m[7], m[8])
-        val ca = e * i - f * h; val cb = -(d * i - f * g); val cc = d * h - e * g
-        val det = a * ca + b * cb + c * cc
-        if (abs(det) < 1e-12) return null
-        return doubleArrayOf(
-            ca / det, -(b * i - c * h) / det, (b * f - c * e) / det,
-            cb / det, (a * i - c * g) / det, -(a * f - c * d) / det,
-            cc / det, -(a * h - b * g) / det, (a * e - b * d) / det,
-        )
     }
 
     /** Frame pixel of chart point (x, y) under homography [h], if in front. */
@@ -678,7 +554,7 @@ class MainActivity : ComponentActivity() {
      */
     @Suppress("UNUSED_PARAMETER")
     private fun maybeCapture(image: androidx.camera.core.ImageProxy, result0: Any?) {
-        if (captureLeft <= 0) return
+        if (captureLeft <= 0 || !Telemetry.enabled) return
         val now = SystemClock.elapsedRealtime()
         if (now < captureNext) return
         captureNext = now + 200
@@ -905,20 +781,22 @@ class MainActivity : ComponentActivity() {
 }
 
 /**
- * One line per frame to logcat (tag AstrolabeFrame) and to files/telemetry.log,
- * which starts afresh each time the app process starts (logcat's buffer is
- * too small to hold a session). Read it with
+ * One line per frame to logcat (tag AstrolabeFrame) and to files/telemetry.log
+ * (logcat's buffer is too small to hold a session), in debug builds only;
+ * release builds write nothing. Read it with
  * `adb shell run-as dev.astrolabe.app cat files/telemetry.log`.
  */
 object Telemetry {
     private var out: java.io.Writer? = null
 
     var version = ""
+    @Volatile var enabled = false
 
     /** Kept across launches; rotated to telemetry.old.log past this size. */
     private const val MAX_BYTES = 40L shl 20
 
     @Synchronized fun line(dir: java.io.File, text: String) {
+        if (!enabled) return
         android.util.Log.d("AstrolabeFrame", text)
         val w = out ?: run {
             val f = java.io.File(dir, "telemetry.log")

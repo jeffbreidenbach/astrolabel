@@ -204,7 +204,6 @@ pub extern "system" fn Java_dev_astrolabe_app_ChartPainter_nativePaint<'l>(
     fx: jdouble,
     fy: jdouble,
     r_max: jdouble,
-    strict: jni::sys::jboolean,
     out: JDoubleArray<'l>,
 ) -> jint {
     let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Option<jint> {
@@ -223,7 +222,7 @@ pub extern "system" fn Java_dev_astrolabe_app_ChartPainter_nativePaint<'l>(
             v: plane(&v_buf)?, v_row: v_row as usize, v_pix: v_pix as usize,
         };
         let mut map = lock(the_map());
-        let n = map.paint(&frame, &m, fx, fy, r_max, strict != 0, codes()) as jint;
+        let n = map.paint(&frame, &m, fx, fy, r_max, codes()) as jint;
         // out: region blocks, the correction (cells) at (fx, fy), and the
         // extent this paint wrote (minX, minY, maxX, maxY; ±inf if none).
         let b = map.last_bounds;
@@ -303,23 +302,6 @@ pub extern "system" fn Java_dev_astrolabe_app_ChartPainter_nativeTile<'l>(
         return -1;
     }
     t.version as jint
-}
-
-/// The last painted region as quads in frame pixels (see map::Map::highlight);
-/// null while a paint holds the map.
-#[no_mangle]
-pub extern "system" fn Java_dev_astrolabe_app_ChartPainter_nativeHighlight<'l>(env: JNIEnv<'l>, _class: JClass<'l>) -> jni::sys::jfloatArray {
-    let q = {
-        let Some(m) = try_lock(the_map()) else { return std::ptr::null_mut() };
-        m.highlight.clone()
-    };
-    match env.new_float_array(q.len() as i32) {
-        Ok(arr) => {
-            let _ = env.set_float_array_region(&arr, 0, &q);
-            arr.into_raw()
-        }
-        Err(_) => std::ptr::null_mut(),
-    }
 }
 
 /// Ring telemetry of the last paint (see map::Map::rings); null while busy.

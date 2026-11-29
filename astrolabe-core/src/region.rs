@@ -40,10 +40,6 @@ pub struct RegionParams {
     /// Near the region's edge, a cell is kept if the correlation over its
     /// 3 × 3 neighbourhood reaches this.
     pub cell_threshold: f64,
-    /// For an unconfirmed fix: require most of the 3 × 3 blocks around it to
-    /// pass and the region to reach `min_blocks`, or return an empty region.
-    pub strict: bool,
-    pub min_blocks: usize,
     /// How far (cells) to look for the fix's own block around its predicted
     /// position: small for a decoded fix, larger for one predicted from motion.
     pub seed_search: f64,
@@ -51,7 +47,7 @@ pub struct RegionParams {
 
 impl Default for RegionParams {
     fn default() -> Self {
-        RegionParams { block: 4, threshold: 0.3, weak_threshold: 0.12, max_cells: 200.0, min_cells: 10, edge_threshold: 0.5, cell_threshold: 0.3, strict: false, min_blocks: 12, seed_search: 0.25 }
+        RegionParams { block: 4, threshold: 0.3, weak_threshold: 0.12, max_cells: 200.0, min_cells: 10, edge_threshold: 0.5, cell_threshold: 0.3, seed_search: 0.25 }
     }
 }
 
@@ -366,19 +362,7 @@ pub fn verified_region(
             score[k0] = s0 as f32;
             region.offset[k0] = (o0.0 as f32, o0.1 as f32);
         }
-        let centre_ok = !p.strict || {
-            let mut n = 0;
-            for dr in -1i64..=1 {
-                for dc in -1i64..=1 {
-                    let (c, r) = (c0 as i64 + dc, r0 as i64 + dr);
-                    if c >= 0 && r >= 0 && (c as usize) < cols && (r as usize) < rows {
-                        n += block_score(c as usize, r as usize, o0.0, o0.1).is_some_and(|s| s >= p.threshold) as usize;
-                    }
-                }
-            }
-            n >= 5
-        };
-        if s0 >= p.threshold && centre_ok {
+        if s0 >= p.threshold {
             region.inside[k0] = true;
             // Best-first growth: the most certain blocks extend the region first,
             // so each new block's shift is predicted from good neighbours.
@@ -505,10 +489,6 @@ pub fn verified_region(
                 region.inside[k] = true;
             }
         }
-    }
-    if p.strict && region.count() < p.min_blocks {
-        region.inside.iter_mut().for_each(|v| *v = false);
-        return region;
     }
     // Blocks outside the region take the shift of the nearest region block.
     {
