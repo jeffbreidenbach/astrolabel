@@ -287,6 +287,29 @@ class MainActivity : ComponentActivity() {
             clearButton.postDelayed(endUndo, 5000)
         }
     }
+    private var strayDumps = 0
+
+    /** Saves a frame's raw planes and fix for offline replay (at most 10). */
+    private fun dumpStray(p: ChartPainter.Planes, f: Fix, po: DoubleArray) {
+        if (strayDumps >= 10) return
+        strayDumps++
+        val dir = java.io.File(filesDir, "stray").apply { mkdirs() }
+        val name = "stray-${System.currentTimeMillis()}"
+        val head = buildString {
+            append("w ${p.w} h ${p.h}")
+            for (i in 0..2) append(" row$i ${p.row[i]} pix$i ${p.pix[i]} len$i ${p.buf[i].limit()}")
+            append(" fx ${f.x} fy ${f.y} h ${f.h.joinToString(",")} wrote ${po.drop(3).joinToString(",")}")
+        }
+        java.io.File(dir, "$name.txt").writeText(head + "\n")
+        java.io.File(dir, "$name.bin").outputStream().use { o ->
+            for (i in 0..2) {
+                val b = p.buf[i].duplicate().apply { rewind() }
+                val a = ByteArray(b.limit()); b.get(a); o.write(a)
+            }
+        }
+        Telemetry.line(filesDir, "stray saved $name")
+    }
+
     private fun redrawChart() {
         chartView.invalidate()
         chartThumb.invalidate()
@@ -558,7 +581,14 @@ class MainActivity : ComponentActivity() {
                             val planes = ChartPainter.snapshot(image, spare.getAndSet(null))
                             paintExecutor.execute {
                                 val q0 = SystemClock.elapsedRealtimeNanos()
-                                lastPaintPx = ChartPainter.paint(planes, f, fullPaintCells, strict = false)
+                                val po = DoubleArray(7)
+                                lastPaintPx = ChartPainter.paint(planes, f.h, f.x, f.y, fullPaintCells, false, po)
+                                Telemetry.line(filesDir, String.format(Locale.US,
+                                    "paint fix %.1f,%.1f cellpx %.2f conf %.2f blocks %.0f seed %.2f,%.2f wrote %.1f,%.1f..%.1f,%.1f px %d",
+                                    f.x, f.y, f.cellPx, f.confidence, po[0], po[1], po[2], po[3], po[4], po[5], po[6], lastPaintPx))
+                                // Investigation: keep frames whose paint wrote cells
+                                // above or left of the chart's corner (should not happen).
+                                if (lastPaintPx > 0 && (po[3] < -3 || po[4] < -3)) dumpStray(planes, f, po)
                                 ChartPainter.rings()?.let { r ->
                                     lastRings = r.take(15).joinToString(",")
                                     if (r[17] == 1) pieceCentre = r[15] / 10.0 to r[16] / 10.0
@@ -905,7 +935,7 @@ class MainActivity : ComponentActivity() {
 object Telemetry {
     private var out: java.io.Writer? = null
 
-    fun line(dir: java.io.File, text: String) {
+    @Synchronized fun line(dir: java.io.File, text: String) {
         android.util.Log.d("AstrolabeFrame", text)
         val w = out ?: java.io.File(dir, "telemetry.log").bufferedWriter().also { out = it }
         w.write(java.time.LocalTime.now().toString())

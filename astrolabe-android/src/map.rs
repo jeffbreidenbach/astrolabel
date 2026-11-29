@@ -160,6 +160,8 @@ pub struct Tile {
 #[derive(Default)]
 pub struct Map {
     pub tiles: HashMap<(i32, i32), Tile>,
+    /// Chart extent (cells: minX, minY, maxX, maxY) the last paint wrote.
+    pub last_bounds: [f64; 4],
     /// minX, minY, maxX, maxY of painted pixels, in cells.
     pub bounds: Option<[f64; 4]>,
     pub generation: u32,
@@ -471,6 +473,7 @@ impl Map {
                 }
             }
         }
+        self.last_bounds = pb;
         if written > 0 {
             self.bounds = Some(match self.bounds {
                 None => pb,

@@ -209,8 +209,10 @@ pub extern "system" fn Java_dev_astrolabe_app_ChartPainter_nativePaint<'l>(
         };
         let mut map = the_map().lock().ok()?;
         let n = map.paint(&frame, &m, fx, fy, r_max, strict != 0, codes()) as jint;
-        // out: region blocks, and the correction (cells) at (fx, fy).
-        let _ = env.set_double_array_region(&out, 0, &[map.last_blocks as f64, map.last_seed.0, map.last_seed.1]);
+        // out: region blocks, the correction (cells) at (fx, fy), and the
+        // extent this paint wrote (minX, minY, maxX, maxY; ±inf if none).
+        let b = map.last_bounds;
+        let _ = env.set_double_array_region(&out, 0, &[map.last_blocks as f64, map.last_seed.0, map.last_seed.1, b[0], b[1], b[2], b[3]]);
         Some(n)
     }));
     res.ok().flatten().unwrap_or(-1)
