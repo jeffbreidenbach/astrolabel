@@ -427,6 +427,10 @@ pub fn verified_region(
         }
     }
     region.score = score;
+    // Blocks whose own dots agreed (before gaps and notches are filled):
+    // only these may be painted whole; filled blocks are judged cell by cell,
+    // so a filled-in corner of table is not painted over a neighbour's chart.
+    let earned = region.inside.clone();
     if region.count() > 0 {
         // A piece of chart has no holes: blocks the outside cannot reach
         // (through blocks not in the region) are enclosed gaps, so they join.
@@ -574,7 +578,7 @@ pub fn verified_region(
             let k = br as usize * cols + bc as usize;
             let nb = (-1..=1).flat_map(|dr| (-1..=1).map(move |dc| (dr, dc)));
             near[k] = nb.clone().any(|(dr, dc)| at(br + dr, bc + dc));
-            interior[k] = nb.clone().all(|(dr, dc)| at(br + dr, bc + dc));
+            interior[k] = earned[k] && nb.clone().all(|(dr, dc)| at(br + dr, bc + dc));
         }
     }
     // Mean nudge over the region (blur and perspective bias), for the cells.
