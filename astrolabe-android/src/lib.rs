@@ -292,13 +292,15 @@ pub extern "system" fn Java_dev_astrolabe_app_ChartPainter_nativeState<'l>(env: 
 #[no_mangle]
 pub extern "system" fn Java_dev_astrolabe_app_ChartPainter_nativeTile<'l>(env: JNIEnv<'l>, _class: JClass<'l>, tx: jint, ty: jint, out: JIntArray<'l>) -> jint {
     let Some(m) = try_lock(the_map()) else { return -1 };
-    let Some(t) = m.tiles.get(&(tx, ty)) else { return -1 };
+    let Some(px) = m.render(tx, ty) else { return -1 };
+    let version = m.tiles[&(tx, ty)].version;
+    drop(m);
     // Java ints are signed: the same ARGB bits.
-    let px: Vec<i32> = t.px.iter().map(|&v| v as i32).collect();
+    let px: Vec<i32> = px.into_iter().map(|v| v as i32).collect();
     if env.set_int_array_region(&out, 0, &px).is_err() {
         return -1;
     }
-    t.version as jint
+    version as jint
 }
 
 /// Ring telemetry of the last paint (see map::Map::rings); null while busy.
@@ -311,23 +313,6 @@ pub extern "system" fn Java_dev_astrolabe_app_ChartPainter_nativeRings<'l>(env: 
     match env.new_int_array(rings.len() as i32) {
         Ok(arr) => {
             let _ = env.set_int_array_region(&arr, 0, &rings);
-            arr.into_raw()
-        }
-        Err(_) => std::ptr::null_mut(),
-    }
-}
-
-/// Blocks painted for the first time since the last call, as [bx, by, …]
-/// (map::FRESH_BLOCK cells square); null while a paint holds the map.
-#[no_mangle]
-pub extern "system" fn Java_dev_astrolabe_app_ChartPainter_nativeTakeFresh<'l>(env: JNIEnv<'l>, _class: JClass<'l>) -> jni::sys::jintArray {
-    let list: Vec<jint> = {
-        let Some(mut m) = try_lock(the_map()) else { return std::ptr::null_mut() };
-        m.fresh.drain().flat_map(|(x, y)| [x, y]).collect()
-    };
-    match env.new_int_array(list.len() as i32) {
-        Ok(arr) => {
-            let _ = env.set_int_array_region(&arr, 0, &list);
             arr.into_raw()
         }
         Err(_) => std::ptr::null_mut(),

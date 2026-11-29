@@ -70,15 +70,10 @@ object ChartPainter {
      */
     fun state(info: DoubleArray): IntArray? = nativeState(info)
 
-    /** Side (cells) of the blocks reported by [takeFresh]. */
-    const val FRESH_BLOCK = 4
-
-    /** Blocks painted for the first time since the last call, as [bx, by, …]; null if busy. */
-    fun takeFresh(): IntArray? = nativeTakeFresh()
     /** Last paint's blocks measured / passing / in region, per 20-cell ring. */
     fun rings(): IntArray? = nativeRings()
 
-    /** Copies a tile's ARGB pixels into [out]; returns its version or −1. */
+    /** Copies a tile's ARGB pixels, with seams between pieces outlined, into [out]; returns its version or −1. */
     fun tile(tx: Int, ty: Int, out: IntArray): Int = nativeTile(tx, ty, out)
 
     @JvmStatic private external fun nativePaint(
@@ -92,7 +87,6 @@ object ChartPainter {
     @JvmStatic private external fun nativeUndoClear(): Boolean
     @JvmStatic private external fun nativeState(info: DoubleArray): IntArray?
     @JvmStatic private external fun nativeTile(tx: Int, ty: Int, out: IntArray): Int
-    @JvmStatic private external fun nativeTakeFresh(): IntArray?
     @JvmStatic private external fun nativeRings(): IntArray?
 }
 
@@ -191,15 +185,6 @@ class ChartView(ctx: Context) : View(ctx) {
     private val windowShadow = stroke(Color.argb(170, 0, 0, 0), 6f)
     private val windowLine = stroke(Hud.GREEN, 2.5f)
     private val shade = Paint().apply { color = Color.BLACK; style = Paint.Style.FILL; isAntiAlias = true }
-    private val glowPaint = Paint().apply {
-        color = Color.rgb(170, 210, 255); style = Paint.Style.FILL
-        xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.ADD)
-    }
-
-    /** First-painted blocks (chart block coords) and when they appeared, for the glow. */
-    private class Glow(val bx: Int, val by: Int, val at: Long)
-    private val glows = ArrayDeque<Glow>()
-    private val glowMs = 600L
 
     private var fix: Fix? = null
     private var locked = false
@@ -259,6 +244,10 @@ class ChartView(ctx: Context) : View(ctx) {
             cx += k * (tcx - cx); cy += k * (tcy - cy)
             if (!scaler.isInProgress) scale += k * (ts - scale)
         }
+        // Stay on the chart: the view's center keeps within what is painted,
+        // and zooming out stops a little past the whole of it.
+        cx = cx.coerceIn(b[0], b[2]); cy = cy.coerceIn(b[1], b[3])
+        if (scale < 0.7 * tScale) { scale = 0.7 * tScale; userScale = scale }
         fun sx(x: Double) = (midX + (x - cx) * scale).toFloat()
         fun sy(y: Double) = (midY + (y - cy) * scale).toFloat()
 
@@ -277,23 +266,8 @@ class ChartView(ctx: Context) : View(ctx) {
             canvas.restore()
         }
 
-        drawGlows(canvas, ::sx, ::sy)
         drawGrid(canvas, top, bottom, ::sx, ::sy)
 
-    }
-
-    private fun drawGlows(canvas: Canvas, sx: (Double) -> Float, sy: (Double) -> Float) {
-        val now = android.os.SystemClock.elapsedRealtime()
-        ChartPainter.takeFresh()?.let { fresh ->
-            for (i in 0 until fresh.size / 2) glows.addLast(Glow(fresh[2 * i], fresh[2 * i + 1], now))
-        }
-        while (glows.isNotEmpty() && now - glows.first().at > glowMs) glows.removeFirst()
-        val b = ChartPainter.FRESH_BLOCK
-        for (g in glows) {
-            glowPaint.alpha = (90 * (1f - (now - g.at).toFloat() / glowMs)).toInt().coerceAtLeast(0)
-            val x0 = g.bx * b - 0.5; val y0 = g.by * b - 0.5
-            canvas.drawRect(sx(x0), sy(y0), sx(x0 + b), sy(y0 + b), glowPaint)
-        }
     }
 
     /** Grid lines every 10, 50, 100, 500… cells, whichever is at least ~90 dp apart. */

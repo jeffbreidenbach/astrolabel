@@ -15,11 +15,12 @@ astrolabe — self-locating halftone charts
 
 USAGE
   astrolabe encode [<input-image>] <out-prefix> [options]
-      --width-mm <mm>       printed width (default: one input pixel per cell;
-                            without a picture, 180)
-      --height-mm <mm>      without a picture: printed height (default 240)
-      --gray <f>            without a picture: black toner coverage (default 0.70,
-                            the most robust to decode; looks a uniform dark gray)
+      --width-mm <mm>       printed width (default: as large as fits 200 x 258 mm,
+                            which fills US Letter, keeping the picture's shape;
+                            without a picture, 200)
+      --height-mm <mm>      without a picture: printed height (default 258)
+      --gray <f>            without a picture: black toner coverage (default 0.45;
+                            darker decodes better in simulation but costs toner)
       --dpi <n>             device resolution (default 1200)
       --cell <px>           cell size in device pixels (default 8 → 150 lpi at 1200 dpi)
       --shift <f>           dot displacement, fraction of a cell (default 0.18)
@@ -356,8 +357,8 @@ fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
             if !(0.0..=1.0).contains(&gray) {
                 return Err("--gray wants a coverage from 0 to 1".into());
             }
-            let w = (opt::<f64>(o, "width-mm", 180.0)? / pitch_mm).round() as usize;
-            let h = (opt::<f64>(o, "height-mm", 240.0)? / pitch_mm).round() as usize;
+            let w = (opt::<f64>(o, "width-mm", FILL_MM.0)? / pitch_mm).floor() as usize;
+            let h = (opt::<f64>(o, "height-mm", FILL_MM.1)? / pitch_mm).floor() as usize;
             (w, h, vec![[0.0, 0.0, 0.0, gray]; w * h])
         }
     };
@@ -423,14 +424,22 @@ fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
 /// `astrolabe bench --gray` (6 px cells, small blurred noisy frames): 70–80 %
 /// decodes best, far better than a picture; above 80 % it drops sharply, so
 /// the default sits at the light end, leaving room for the printer's dot gain.
-const GRAY_DEFAULT: f32 = 0.70;
+const GRAY_DEFAULT: f32 = 0.45;
+
+/// Default printed size (mm): fills US Letter (215.9 × 279.4 mm), leaving
+/// margins the printer can reach and room for the credit caption.
+const FILL_MM: (f64, f64) = (200.0, 258.0);
 
 /// One CMYK tone per cell from `src`, at --width-mm (default one pixel per cell).
 type Tones = (usize, usize, Vec<[f32; 4]>);
 fn picture_tones(src: &image::RgbImage, o: &Opts, pitch_mm: f64, mono: bool) -> Result<Tones, String> {
     let cells_w = match o.get("width-mm") {
         Some(_) => (opt::<f64>(o, "width-mm", 0.0)? / pitch_mm).round() as usize,
-        None => src.width() as usize,
+        // As large as fits FILL_MM with the picture's shape.
+        None => {
+            let (w, h) = (FILL_MM.0 / pitch_mm, FILL_MM.1 / pitch_mm);
+            (w.min(h * src.width() as f64 / src.height() as f64)).floor() as usize
+        }
     };
     let cells_h = ((cells_w as f64) * src.height() as f64 / src.width() as f64).round() as usize;
     // Box-filter the picture down (or up) to one tone per cell.
@@ -1034,7 +1043,7 @@ fn cmd_bench_gray(o: &Opts) -> Result<(), String> {
     let picture = synthetic_tone(rng.next_u64());
     // Coverage −1: the synthetic color picture, for reference.
     for shift in [0.18, 0.22] {
-        for cov in [-1.0f32, 0.3, 0.5, 0.6, 0.7, 0.75, 0.8, 0.85, 0.9] {
+        for cov in [-1.0f32, 0.2, 0.25, 0.3, 0.35, 0.4, 0.45, 0.5, 0.6, 0.7] {
             if cov < 0.0 && shift != 0.18 {
                 continue;
             }

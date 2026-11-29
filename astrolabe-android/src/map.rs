@@ -159,6 +159,11 @@ pub struct Tile {
     /// Blended color (0–255) and accumulated weight (0 = never painted).
     rgb: Vec<[f32; 3]>,
     w: Vec<f32>,
+    /// The view that contributed most to each pixel (0 = none) and its weight,
+    /// so pieces can be outlined where neighboring pixels came from different
+    /// pieces.
+    own: Vec<u32>,
+    own_w: Vec<f32>,
     pub version: u32,
 }
 
@@ -170,9 +175,11 @@ pub struct Map {
     /// minX, minY, maxX, maxY of painted pixels, in cells.
     pub bounds: Option<[f64; 4]>,
     pub generation: u32,
-    /// Blocks (FRESH_BLOCK cells square) painted for the first time since the
-    /// app last asked, so it can make them glow briefly.
-    pub fresh: std::collections::HashSet<(i32, i32)>,
+    /// Pieces: every paint is a view with its own id (index; 0 = none), and
+    /// views are merged (union-find parent links) when one repaints enough of
+    /// another's interior: then they show the same piece. Views of two pieces
+    /// meet only along the cut, at their edges, so they stay apart.
+    pub parent: Vec<u32>,
     /// Telemetry from the last paint: for rings 0–20, 20–40, 40–60, 60–80,
     /// 80+ cells from the fix, blocks measured, passing, and in the region.
     /// Then the centroid of the last painted region, cells × 10, and 1 if any.
@@ -182,8 +189,9 @@ pub struct Map {
     pub last_seed: (f64, f64),
 }
 
-/// Side of the blocks reported in `fresh`, cells.
-pub const FRESH_BLOCK: i64 = 4;
+/// A view joins the piece of an earlier view when at least this fraction of
+/// its interior pixels repaints that view's.
+const SAME_PIECE: f64 = 0.2;
 
 /// One YUV_420_888 frame.
 pub struct Frame<'a> {
@@ -247,7 +255,7 @@ impl Map {
     pub fn clear(&mut self) {
         self.tiles.clear();
         self.bounds = None;
-        self.fresh.clear();
+        self.parent.clear();
         self.generation = self.generation.wrapping_add(1);
     }
 
@@ -307,6 +315,14 @@ impl Map {
             self.clear();
         }
         let edge = edge_cells(&region, EDGE_CELLS);
+        // This view's id; id 0 means "no view".
+        if self.parent.is_empty() {
+            self.parent.push(0);
+        }
+        let id = self.parent.len() as u32;
+        self.parent.push(id);
+        let mut overlap: HashMap<u32, usize> = HashMap::new();
+        let mut interior = 0usize;
         // Painted: the region grown by GROW cells, so a cut edge's last
         // partial cells are not lost; but near the edge only pixels clearly
         // unlike the table (in color) count, so the gap and table along a cut are
@@ -398,14 +414,23 @@ impl Map {
                             px: vec![0; TILE * TILE],
                             rgb: vec![[0.0; 3]; TILE * TILE],
                             w: vec![0.0; TILE * TILE],
+                            own: vec![0; TILE * TILE],
+                            own_w: vec![0.0; TILE * TILE],
                             version: 0,
                         });
-                        if tl.w[idx] == 0.0 {
-                            self.fresh.insert((ci.div_euclid(FRESH_BLOCK) as i32, cj.div_euclid(FRESH_BLOCK) as i32));
-                        }
                         let wv = if near_edge { wv * chart_like(frame.rgb_f(sx, sy)) as f32 } else { wv };
                         if wv <= 0.0 {
                             continue;
+                        }
+                        if !near_edge {
+                            interior += 1;
+                            if tl.own[idx] != 0 {
+                                *overlap.entry(root(&self.parent, tl.own[idx])).or_default() += 1;
+                            }
+                        }
+                        if wv >= tl.own_w[idx] {
+                            tl.own[idx] = id;
+                            tl.own_w[idx] = wv;
                         }
                         let c = frame.rgb(sx, sy);
                         let s = [(c >> 16 & 255) as f32, (c >> 8 & 255) as f32, (c & 255) as f32];
@@ -431,6 +456,35 @@ impl Map {
                 }
             }
         }
+        // Join the pieces this view mostly repainted; outlines change, so
+        // every tile is redrawn.
+        let mut merged = false;
+        for (r, n) in overlap {
+            if n as f64 >= SAME_PIECE * interior as f64 {
+                let a = root(&self.parent, id);
+                if a != r {
+                    self.parent[a as usize] = r;
+                    merged = true;
+                }
+            }
+        }
+        if merged {
+            for t in self.tiles.values_mut() {
+                t.version = t.version.wrapping_add(1);
+            }
+        } else if written > 0 {
+            // A new view's outline can reach into neighboring tiles' edges.
+            let keys: Vec<(i32, i32)> = self.tiles.keys().copied().collect();
+            let (t0x, t0y, t1x, t1y) =
+                (g0x.div_euclid(TILE as i64) - 1, g0y.div_euclid(TILE as i64) - 1, g1x.div_euclid(TILE as i64) + 1, g1y.div_euclid(TILE as i64) + 1);
+            for k in keys {
+                if (t0x..=t1x).contains(&(k.0 as i64)) && (t0y..=t1y).contains(&(k.1 as i64)) {
+                    if let Some(t) = self.tiles.get_mut(&k) {
+                        t.version = t.version.wrapping_add(1);
+                    }
+                }
+            }
+        }
         self.last_bounds = pb;
         if written > 0 {
             self.bounds = Some(match self.bounds {
@@ -440,4 +494,53 @@ impl Map {
         }
         written
     }
+
+    /// A tile's pixels as shown: the blended colors, with a light line where
+    /// neighboring pixels belong to different pieces.
+    pub fn render(&self, tx: i32, ty: i32) -> Option<Vec<u32>> {
+        let t = self.tiles.get(&(tx, ty))?;
+        let n = TILE as i64;
+        // Piece of map pixel (x, y) relative to this tile, looking into
+        // neighboring tiles at the edges.
+        let piece = |x: i64, y: i64| -> u32 {
+            let (dx, dy) = (x.div_euclid(n), y.div_euclid(n));
+            let tile = if dx == 0 && dy == 0 { Some(t) } else { self.tiles.get(&(tx + dx as i32, ty + dy as i32)) };
+            tile.map_or(0, |tl| {
+                let o = tl.own[(y.rem_euclid(n) * n + x.rem_euclid(n)) as usize];
+                if o == 0 {
+                    0
+                } else {
+                    root(&self.parent, o)
+                }
+            })
+        };
+        let mut out = t.px.clone();
+        for y in 0..n {
+            for x in 0..n {
+                let k = (y * n + x) as usize;
+                if t.own[k] == 0 {
+                    continue;
+                }
+                let me = root(&self.parent, t.own[k]);
+                let seam = [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|&(dx, dy)| {
+                    let o = piece(x + dx, y + dy);
+                    o != 0 && o != me
+                });
+                if seam {
+                    let c = out[k];
+                    let mix = |v: u32| (v + 3 * 235) / 4;
+                    out[k] = (c & 0xff00_0000) | mix(c >> 16 & 255) << 16 | mix(c >> 8 & 255) << 8 | mix(c & 255);
+                }
+            }
+        }
+        Some(out)
+    }
+}
+
+/// Root of view `id` in the union-find `parent`.
+fn root(parent: &[u32], mut id: u32) -> u32 {
+    while parent[id as usize] != id {
+        id = parent[id as usize];
+    }
+    id
 }

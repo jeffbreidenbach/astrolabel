@@ -701,7 +701,13 @@ class MainActivity : ComponentActivity() {
      * tinted green.
      */
     private class Reticle(ctx: android.content.Context) : View(ctx) {
-        private val cross = Paint().apply { color = Color.WHITE; strokeWidth = 3f; alpha = 150 }
+        // Searching: the HUD's amber, outlined in black so it shows on any picture.
+        private val cross = Paint().apply {
+            color = Hud.AMBER; strokeWidth = 3f * resources.displayMetrics.density; isAntiAlias = true; strokeCap = Paint.Cap.ROUND
+        }
+        private val crossEdge = Paint().apply {
+            color = Color.BLACK; strokeWidth = 6f * resources.displayMetrics.density; isAntiAlias = true; strokeCap = Paint.Cap.ROUND
+        }
         private val crossLine = Paint().apply {
             color = Color.WHITE; strokeWidth = 3.5f; isAntiAlias = true; style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND
         }
@@ -740,8 +746,10 @@ class MainActivity : ComponentActivity() {
             val (cx, cy) = width / 2f to height / 2f
             if (fix == null) {
                 val a = 14f * resources.displayMetrics.density
-                canvas.drawLine(cx - a, cy, cx + a, cy, cross)
-                canvas.drawLine(cx, cy - a, cx, cy + a, cross)
+                for (p in arrayOf(crossEdge, cross)) {
+                    canvas.drawLine(cx - a, cy, cx + a, cy, p)
+                    canvas.drawLine(cx, cy - a, cx, cy + a, p)
+                }
             }
             val fr = frame ?: return
             // FILL_CENTER: the upright frame is scaled to cover the view and centered.

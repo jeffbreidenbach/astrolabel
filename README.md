@@ -283,14 +283,14 @@ For a commercial press, hand over the TIFF and ask for a 1-bit
 ### Without a picture
 
 `astrolabe encode out/gray --dpi 600 --cell 6` (no input picture) makes a
-flat chart in black toner that looks like an even dark gray: just the code,
-180 × 240 mm by default (`--width-mm`, `--height-mm`). Its coverage, 70 %
-(`--gray`), was picked by measurement (`astrolabe bench --gray`): small,
-blurred, noisy frames at 3–4 px per cell decode 90–100 % of the time between
-70 and 80 % coverage, against 11–18 % for a chart of a color picture under the
-same conditions. Lighter grays carry less signal, and above 80 % the white
-gaps between dots close up and decoding falls off sharply, so 70 % leaves room
-for the printer's dot gain.
+flat chart in black toner that looks like an even gray: just the code,
+200 × 258 mm by default, which fills US Letter (`--width-mm`, `--height-mm`).
+Its coverage is 45 % (`--gray`). In simulation (`astrolabe bench --gray`)
+darker charts decode small, blurred, noisy frames more often, up to about
+80 %, but a 70 % chart printed on a color laser came out nearly solid black
+and used a lot of toner. At 45 % it still decodes the hard simulated frames
+more often than a chart of a
+color picture.
 
 ### Charts for a screen
 
