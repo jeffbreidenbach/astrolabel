@@ -713,11 +713,12 @@ class MainActivity : ComponentActivity() {
         private val crossEdge = Paint().apply {
             color = Color.BLACK; strokeWidth = 6f * resources.displayMetrics.density; isAntiAlias = true; strokeCap = Paint.Cap.ROUND
         }
+        // Locked: the HUD's green, outlined in black like the searching cross.
         private val crossLine = Paint().apply {
-            color = Color.WHITE; strokeWidth = 3.5f; isAntiAlias = true; style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND
+            color = Hud.GREEN; strokeWidth = 3f * resources.displayMetrics.density; isAntiAlias = true; style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND
         }
         private val crossShadow = Paint().apply {
-            color = Color.argb(160, 0, 0, 0); strokeWidth = 8f; isAntiAlias = true; style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND
+            color = Color.BLACK; strokeWidth = 6f * resources.displayMetrics.density; isAntiAlias = true; style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND
         }
         private fun stroke(c: Int, w: Float) = Paint().apply {
             color = c; strokeWidth = w; isAntiAlias = true
