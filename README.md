@@ -261,9 +261,26 @@ Every pixel is 0 % or 100 % of a toner, so the printer's own halftoning has
 nothing to change, provided the file reaches the engine unaltered:
 
 1. **Match the engine's resolution.** Most color lasers are 600 dpi. Use
-   `--dpi 600 --cell 6`, which gives 100 lpi (0.254 mm cells). Lasers can't
-   hold isolated 1–2 px dots reliably, so 4 px cells at 600 dpi are risky.
-2. **Print at actual size** (100 %), never "fit to page".
+   `--dpi 600 --cell 12` (0.508 mm cells). Smaller cells (`--cell 6`) look
+   finer but need the phone closer than it can focus, and lasers can't hold
+   isolated 1–2 px dots reliably.
+2. **Print every pixel 1:1.** A printer handed a full-sheet raster may
+   shrink it to fit inside its margins even when told not to scale (a
+   Brother HL-3170CDW shrinks US Letter about 5 %). Resampled, the dots beat
+   against the printer's pixels in a faint grid about 1 cm apart, and the
+   code suffers. `tools/ipp-print.sh` sends a driverless (IPP Everywhere)
+   printer a 600 dpi raster of just its printable area, so nothing is
+   resampled and only the strip under the margins (4.3 mm on that Brother)
+   is lost, which a chart doesn't mind:
+
+   ```bash
+   tools/ipp-print.sh out/moon.pdf 'ipp://PRINTER.local./ipp/print' gray
+   ```
+
+   Find the printer's address with `lpinfo --include-schemes dnssd -v` or
+   `ippfind`. Use `color` for color charts. It also avoids a CUPS problem:
+   a driverless queue may send Apple raster (URF), and that Brother took a
+   dense chart in that form, reported it printed, and printed nothing.
 3. **Turn off color management** in the driver ("color matching: off",
    "CMYK simulation: none", or similar). If the driver converts 100 % cyan
    into a mix of toners, the mix gets re-screened and the dots break up.
@@ -274,7 +291,7 @@ nothing to change, provided the file reaches the engine unaltered:
 
 ```bash
 ./target/release/astrolabe encode examples/pillars-of-creation.jpg out/pillars \
-    --dpi 600 --cell 6 --width-mm 150 --origin 0,3000
+    --dpi 600 --cell 12 --origin 0,3000
 ```
 
 For a commercial press, hand over the TIFF and ask for a 1-bit

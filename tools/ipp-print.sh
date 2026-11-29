@@ -1,11 +1,14 @@
 #!/bin/sh
 # Prints an Astrolabe PDF straight to a driverless (IPP Everywhere) printer
-# as 600 dpi PWG raster, bypassing the CUPS queue.
+# as 600 dpi PWG raster of just the printable area, bypassing the CUPS queue.
 #
-# Why: through CUPS, a driverless queue may convert to Apple raster (URF),
-# and some printers (seen on a Brother HL-3170CDW) accept a dense full-page
-# chart in that form, report it printed, and print nothing. The same page
-# as PWG raster prints.
+# Why: a printer given a full-page raster may shrink it to fit inside its
+# margins (a Brother HL-3170CDW shrinks Letter about 5%). Resampled, the
+# chart's dots beat against the printer's pixels in a faint grid, and the
+# code suffers. Cropped to the printable area, every pixel prints 1:1 and
+# only the strip under the margins is lost, which a chart does not mind.
+# Also, through CUPS a driverless queue may send Apple raster (URF), which
+# the same printer took, reported printed, and did not print.
 #
 # Usage: tools/ipp-print.sh chart.pdf PRINTER-URI [gray|color]
 #   PRINTER-URI: the printer's own IPP address, for example
@@ -20,10 +23,27 @@ gray) cs=18 ;;  # sGray, 8 bits
 color) cs=19 ;; # sRGB, 8 bits
 *) echo "mode must be gray or color" >&2; exit 2 ;;
 esac
+
+# The printer's largest margin on any side, in hundredths of a millimeter
+# (the smallest it supports on each side); 4.32 mm if it does not say.
+attrs=$(ipptool -tv "$uri" get-printer-attributes.test 2>/dev/null || true)
+margin=$(printf '%s\n' "$attrs" |
+    sed -n 's/.*media-\(left\|right\|top\|bottom\)-margin-supported (.*) = //p' |
+    awk -F, '{ m = $1; for (i = 2; i <= NF; i++) if ($i < m) m = $i; if (m > max) max = m } END { print (NR ? max : 432) }')
+
+# Page size (points) from the PDF, less the margins.
+set -- $(pdfinfo "$pdf" | sed -n 's/^Page size: *\([0-9.]*\) x \([0-9.]*\) pts.*/\1 \2/p')
+m=$(echo "$margin" | awk '{ printf "%.4f", $1 / 2540 * 72 }')
+w=$(echo "$1 $m" | awk '{ printf "%.4f", $1 - 2 * $2 }')
+h=$(echo "$2 $m" | awk '{ printf "%.4f", $1 - 2 * $2 }')
+echo "printable area ${w} x ${h} pt (margins ${margin} / 100 mm)"
+
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 gs -q -dSAFER -dNOPAUSE -dBATCH -sDEVICE=pwgraster -r600 \
     -dcupsColorSpace=$cs -dcupsBitsPerColor=8 \
-    -sOutputFile="$tmp/page.pwg" "$pdf"
+    -dDEVICEWIDTHPOINTS="$w" -dDEVICEHEIGHTPOINTS="$h" -dFIXEDMEDIA \
+    -sOutputFile="$tmp/page.pwg" \
+    -c "<</PageOffset [-$m -$m]>> setpagedevice" -f "$pdf" 2>&1 | grep -v '^INFO' || true
 ipptool -tv -f "$tmp/page.pwg" -d filetype=image/pwg-raster "$uri" print-job.test |
     grep -E 'status-code|job-id|\[(PASS|FAIL)\]'

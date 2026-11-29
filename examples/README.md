@@ -20,13 +20,17 @@ image, and as an on-screen caption in `screen/view.html`. Use `--credit` to supp
 
 ## Black and white
 
-`moon-daedalus.jpg`: the far-side crater Daedalus, photographed from lunar
-orbit by the Apollo 11 crew in 1969 (NASA photo AS11-41-6151), via
-[Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Daedalus_crater_AS11-41-6151.jpg),
-scaled from 3900 × 3900 to 2000 × 2000 px. As a work of NASA it is in the
-public domain; no credit is required, so it has no credit file, and its
-charts fill the sheet edge to edge. For a light black-toner chart:
+`full-moon.jpg`: the full Moon, a still from NASA's Scientific Visualization
+Studio, [Moon Phase and Libration](https://svs.gsfc.nasa.gov/5048/)
+(`phase_full.1571.tif`, 3240 × 3240 px), rendered from Lunar Reconnaissance
+Orbiter data. As a work of NASA it is in the public domain; NASA asks for
+the credit "NASA's Scientific Visualization Studio". `tools/moon_prep.py`
+made the example: gray, its tones stretched to the full range with an
+S-curve and light sharpening (the darkest maria a deep gray, not solid
+toner), and the 190 mm disk centered on white paper in the shape of US
+Letter, so its chart fills the sheet edge to edge without cropping the
+Moon. The white sky keeps the toner low (black coverage 25 %):
 
 ```bash
-./target/release/astrolabe encode examples/moon-daedalus.jpg out/moon --dpi 600 --cell 12 --mono --toner 0.5
+./target/release/astrolabe encode examples/full-moon.jpg out/moon --dpi 600 --cell 12 --mono --origin 0,9000
 ```
