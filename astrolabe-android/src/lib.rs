@@ -293,9 +293,9 @@ pub extern "system" fn Java_dev_astrolabe_app_ChartPainter_nativeState<'l>(env: 
 pub extern "system" fn Java_dev_astrolabe_app_ChartPainter_nativeTile<'l>(env: JNIEnv<'l>, _class: JClass<'l>, tx: jint, ty: jint, out: JIntArray<'l>) -> jint {
     let Some(m) = try_lock(the_map()) else { return -1 };
     let Some(t) = m.tiles.get(&(tx, ty)) else { return -1 };
-    // SAFETY: u32 and i32 have the same layout.
-    let px: &[i32] = unsafe { std::slice::from_raw_parts(t.px.as_ptr() as *const i32, t.px.len()) };
-    if env.set_int_array_region(&out, 0, px).is_err() {
+    // Java ints are signed: the same ARGB bits.
+    let px: Vec<i32> = t.px.iter().map(|&v| v as i32).collect();
+    if env.set_int_array_region(&out, 0, &px).is_err() {
         return -1;
     }
     t.version as jint

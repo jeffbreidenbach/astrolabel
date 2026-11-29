@@ -1,6 +1,8 @@
 //! `astrolabe` — command-line encoder / decoder / benchmark for
 //! self-locating halftone charts.
 
+#![forbid(unsafe_code)]
+
 use astrolabe_core::codes::{CodeSet, Rng};
 use astrolabe_core::decode::{decode, DecodeError, DecodeParams, Image};
 use astrolabe_core::encode::{encode, rgb_to_cmyk, Screen, ScreenParams, ToneImage, CHANNELS};
