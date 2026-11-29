@@ -37,36 +37,52 @@ const EDGE_CELLS: i64 = 2;
 const EDGE_WEIGHT: f64 = 0.3;
 /// The region grows by this many cells for painting (edge pixels only).
 const GROW_CELLS: i64 = 1;
-/// Near an edge, a pixel counts fully once it is this fraction of the way
-/// from the table's brightness to the piece's (and not at all at the table's).
+/// Near an edge, a pixel counts fully once its colour is this fraction of
+/// the way from the table's (beyond the table's own variation) to the
+/// piece's typical distance from it, and not at all within the table's own.
 const TABLE_MARGIN: f64 = 0.3;
 
-/// Typical luma (median) of the table just outside the region (2–4 cells
-/// beyond it) and of the piece inside, in this frame.
-fn levels(region: &astrolabe_core::region::Region, frame: &Frame, m: &[f64; 9]) -> (f64, f64) {
+/// How much a pixel of colour `c` near a region's edge looks like chart
+/// rather than the table beside it (0–1), for this frame. The table is
+/// whatever lies 2–4 cells outside the region: black, white or wood, it is
+/// told apart by colour distance, not by being darker or lighter.
+fn table_test(region: &astrolabe_core::region::Region, frame: &Frame, m: &[f64; 9]) -> impl Fn([f64; 3]) -> f64 {
     let near = region.dilated_cells(2);
     let far = region.dilated_cells(4);
     let cw = region.cols as i64 * region.block;
     let (ci0, cj0) = (region.bx0 * region.block, region.by0 * region.block);
-    let (mut t, mut p) = (Vec::new(), Vec::new());
+    let (mut t, mut p): (Vec<[f64; 3]>, Vec<[f64; 3]>) = (Vec::new(), Vec::new());
     for (k, (&f, &n)) in far.iter().zip(&near).enumerate() {
         let (i, j) = (ci0 + k as i64 % cw, cj0 + k as i64 / cw);
         let into = if region.cells[k] { &mut p } else if f && !n { &mut t } else { continue };
         if let Some((x, y)) = region.to_image(m, i as f64, j as f64) {
             if x >= 0.0 && y >= 0.0 && x < frame.w as f64 - 1.0 && y < frame.h as f64 - 1.0 {
-                into.push(frame.luma(x, y));
+                into.push(frame.rgb_f(x, y));
             }
         }
     }
-    let med = |v: &mut Vec<f64>, d: f64| {
-        if v.is_empty() { return d; }
-        let k = v.len() / 2;
+    let pct = |v: &mut Vec<f64>, q: f64| -> f64 {
+        let k = ((v.len() - 1) as f64 * q) as usize;
         *v.select_nth_unstable_by(k, |a, b| a.total_cmp(b)).1
     };
-    let table = med(&mut t, 0.0);
-    // No table seen (the frame is all chart): nothing near an edge is table.
-    let table = if t.len() < 20 { 0.0 } else { table };
-    (table, med(&mut p, 255.0))
+    // Too little table in view (the frame is all chart): nothing is table.
+    let seen = t.len() >= 20 && !p.is_empty();
+    let (tc, floor, scale) = if seen {
+        let tc: [f64; 3] = std::array::from_fn(|ch| pct(&mut t.iter().map(|c| c[ch]).collect(), 0.5));
+        let dist = |c: &[f64; 3]| (0..3).map(|ch| (c[ch] - tc[ch]).abs()).sum::<f64>();
+        let floor = pct(&mut t.iter().map(dist).collect(), 0.75);
+        let typical = pct(&mut p.iter().map(dist).collect(), 0.5);
+        (tc, floor, TABLE_MARGIN * (typical - floor).max(12.0))
+    } else {
+        ([0.0; 3], f64::NEG_INFINITY, 1.0)
+    };
+    move |c: [f64; 3]| {
+        if !seen {
+            return 1.0;
+        }
+        let d = (0..3).map(|ch| (c[ch] - tc[ch]).abs()).sum::<f64>();
+        ((d - floor) / scale).clamp(0.0, 1.0)
+    }
 }
 
 /// Weight of a view from a fix the decoder did not accept.
@@ -329,12 +345,11 @@ impl Map {
         let edge = edge_cells(&region, EDGE_CELLS);
         // Painted: the region grown by GROW cells, so a cut edge's last
         // partial cells are not lost; but near the edge only pixels clearly
-        // brighter than the table count, so the gap and table along a cut are
+        // unlike the table (in colour) count, so the gap and table along a cut are
         // not painted into the neighbouring piece's place.
         let grown = region.dilated_cells(GROW_CELLS);
         let (rx0, ry0, rx1, ry1) = (rx0 - GROW_CELLS, ry0 - GROW_CELLS, rx1 + GROW_CELLS, ry1 + GROW_CELLS);
-        let (table, piece) = levels(&region, frame, m);
-        let lift = |l: f64| ((l - table) / (TABLE_MARGIN * (piece - table).max(8.0))).clamp(0.0, 1.0);
+        let chart_like = table_test(&region, frame, m);
         // Chart region the frame covers: its corners traced back, clipped to r_max.
         let (mut x0, mut y0, mut x1, mut y1) = (rx0 as f64 - 0.5, ry0 as f64 - 0.5, rx1 as f64 + 0.5, ry1 as f64 + 0.5);
         if let Some(inv) = astrolabe_core::region::invert(m) {
@@ -427,7 +442,7 @@ impl Map {
                         if tl.w[idx] == 0.0 {
                             self.fresh.insert((ci.div_euclid(FRESH_BLOCK) as i32, cj.div_euclid(FRESH_BLOCK) as i32));
                         }
-                        let wv = if near_edge { wv * lift(frame.luma(sx, sy)) as f32 } else { wv };
+                        let wv = if near_edge { wv * chart_like(frame.rgb_f(sx, sy)) as f32 } else { wv };
                         if wv <= 0.0 {
                             continue;
                         }

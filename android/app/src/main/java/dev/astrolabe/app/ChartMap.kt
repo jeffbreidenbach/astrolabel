@@ -493,10 +493,6 @@ class ChartThumb(ctx: Context) : View(ctx) {
     private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE; strokeWidth = 1 * dp; color = Color.argb(140, 255, 255, 255)
     }
-    private val band = Paint().apply { color = Color.argb(170, 0, 0, 0) }
-    private val label = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.WHITE; textSize = 12 * dp; typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-    }
     private val bitmapPaint = Paint().apply { isFilterBitmap = true }
     private val clip = Path()
     var empty = true
@@ -540,9 +536,6 @@ class ChartThumb(ctx: Context) : View(ctx) {
             canvas.drawBitmap(bmp, 0f, 0f, bitmapPaint)
             canvas.restore()
         }
-        val bh = 20 * dp
-        canvas.drawRect(0f, height - bh, width.toFloat(), height.toFloat(), band)
-        canvas.drawText("Chart  ›", 8 * dp, height - 6 * dp, label)
         canvas.restore()
         canvas.drawRoundRect(box, r, r, edge)
     }
@@ -562,10 +555,6 @@ class SightTile(ctx: Context) : View(ctx) {
     private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE; strokeWidth = 1 * dp; color = Color.argb(140, 255, 255, 255)
     }
-    private val band = Paint().apply { color = Color.argb(170, 0, 0, 0) }
-    private val label = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.WHITE; textSize = 12 * dp; typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-    }
 
     init {
         isClickable = true
@@ -581,18 +570,15 @@ class SightTile(ctx: Context) : View(ctx) {
         bg.setBounds(0, 0, width, height)
         bg.draw(canvas)
         // The icon's art fills the middle ~55% of its 108-unit canvas: enlarge
-        // it so the astrolabe fills the tile above the label band.
-        val bh = 20 * dp
+        // it so the astrolabe fills the tile.
         // Art spans y 21–83 (centre 52) and x 28–80 of the 108 units: fit
-        // its height into the space above the band, with a small margin.
-        val free = height - bh - 8 * dp
+        // its height into the tile, with a small margin.
+        val free = height - 12 * dp
         val s = (free * 108f / 62f).toInt()
         val cx = width / 2
-        val top = (4 * dp + (21f + 31f) * s / 108f - 52f * s / 108f).toInt() - (21f * s / 108f).toInt()
+        val top = (6 * dp - 21f * s / 108f).toInt()
         fg.setBounds(cx - s / 2, top, cx + s / 2, top + s)
         fg.draw(canvas)
-        canvas.drawRect(0f, height - bh, width.toFloat(), height.toFloat(), band)
-        canvas.drawText("‹  Sight", 8 * dp, height - 6 * dp, label)
         canvas.restore()
         canvas.drawRoundRect(box, r, r, edge)
     }

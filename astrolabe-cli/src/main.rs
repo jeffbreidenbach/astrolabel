@@ -623,8 +623,32 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
         places.push((best.0, best.1, (rng.f64() * 360.0 - 180.0).to_radians()));
     }
 
-    // Table: plain black.
+    // Table (--table): black (default), white, wood, or a hex colour RRGGBB.
+    let table = o.get("table").map(String::as_str).unwrap_or("black").to_string();
     let mut img = image::RgbImage::new(cw, ch);
+    {
+        let solid = |c: [u8; 3]| move |_: u32, _: u32| c;
+        let paint: Box<dyn Fn(u32, u32) -> [u8; 3]> = match table.as_str() {
+            "black" => Box::new(solid([0, 0, 0])),
+            "white" => Box::new(solid([236, 236, 232])),
+            "wood" => Box::new(|x: u32, y: u32| {
+                // Grain running along x: slow waves plus fine streaks.
+                let (x, y) = (x as f64, y as f64);
+                let warp = 18.0 * (x / 410.0).sin() + 9.0 * (x / 137.0 + y / 300.0).sin();
+                let g = ((y + warp) / 7.3).sin() * 0.5 + ((y + 0.6 * warp) / 2.1).sin() * 0.25
+                    + (((x * 12.9898 + y * 78.233).sin() * 43758.5453).fract() - 0.5) * 0.3;
+                let k = 1.0 + 0.12 * g;
+                [(168.0 * k) as u8, (118.0 * k) as u8, (72.0 * k) as u8]
+            }),
+            hex => {
+                let v = u32::from_str_radix(hex.trim_start_matches('#'), 16).map_err(|_| "--table: black, white, wood or RRGGBB")?;
+                Box::new(solid([(v >> 16) as u8, (v >> 8) as u8, v as u8]))
+            }
+        };
+        for (x, y, px) in img.enumerate_pixels_mut() {
+            px.0 = paint(x, y);
+        }
+    }
     let mut listing = String::new();
     const SS: usize = 3;
     for (k, &(a, b)) in order.iter().enumerate() {
