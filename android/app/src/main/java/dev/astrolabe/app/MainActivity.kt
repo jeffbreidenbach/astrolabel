@@ -119,7 +119,10 @@ class MainActivity : ComponentActivity() {
     private lateinit var hud: Hud
     private lateinit var cameraBox: FrameLayout
     private lateinit var chartView: ChartView
-    private lateinit var modeSwitch: Segmented
+    private lateinit var modeSwitch: BlendSlider
+    private lateinit var chartOverlay: ChartOverlay
+    /** 0 = camera only, 1 = flat chart (camera off); between, chart over camera. */
+    private var blend = 0f
     private lateinit var clearButton: android.widget.TextView
     private val paintExecutor = Executors.newSingleThreadExecutor()
     private val paintBusy = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -163,12 +166,14 @@ class MainActivity : ComponentActivity() {
             }
         }
         chartView = ChartView(this)
+        chartOverlay = ChartOverlay(this)
         cameraBox = FrameLayout(this).apply {
             addView(previewView)
+            addView(chartOverlay)
             addView(reticle)
         }
         val dp = resources.displayMetrics.density
-        modeSwitch = Segmented(this, "Sight", "Chart") { right -> setMapMode(right) }
+        modeSwitch = BlendSlider(this) { v -> setBlend(v) }
         // Clear is the one destructive control: it sits apart from Sight, in
         // the opposite corner, looks different (outlined, red, no fill), and
         // turns into Undo for a few seconds afterwards.
@@ -203,7 +208,7 @@ class MainActivity : ComponentActivity() {
             insets
         }
         arrange(0, (30 * dp).toInt(), 0, 0)
-        setMapMode(savedInstanceState?.getBoolean("mapMode") ?: false)
+        setBlend(savedInstanceState?.getFloat("blend") ?: 0f)
         hud.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> hudBottomWatch?.invoke() }
         installGestures()
 
@@ -216,7 +221,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        outState.putBoolean("mapMode", mapMode)
+        outState.putFloat("blend", blend)
     }
 
     /**
@@ -292,13 +297,23 @@ class MainActivity : ComponentActivity() {
      * Map mode: the rebuilt chart covers the screen (the camera keeps running
      * underneath). Camera mode: the camera view, as before.
      */
+    /** Sets the Sight–Chart blend; the camera runs below 1, the flat chart shows at 1. */
+    private fun setBlend(v: Float) {
+        blend = v
+        modeSwitch.set(v)
+        chartOverlay.opacity = if (v >= 1f) 0f else v
+        clearButton.visibility = if (v > 0f) View.VISIBLE else View.GONE
+        val map = v >= 1f
+        if (map == mapMode && cameraProvider != null) return
+        setMapMode(map)
+    }
+
     private fun setMapMode(map: Boolean) {
         mapMode = map
         chartView.visibility = if (map) View.VISIBLE else View.GONE
-        clearButton.visibility = if (map) View.VISIBLE else View.GONE
+        clearButton.visibility = if (blend > 0f) View.VISIBLE else View.GONE
         // The readout is about what the camera sees: Sight only.
         hud.visibility = if (map) View.GONE else View.VISIBLE
-        modeSwitch.select(map)
         if (map) {
             lastLock = null
             chartView.update(null, false, 0, 0, 0, Long.MAX_VALUE / 2)
@@ -680,6 +695,7 @@ class MainActivity : ComponentActivity() {
         }
         val held = lastLock?.takeIf { now - lastLockAt <= holdMs }
         reticle.update(frame, held, lastLockCrop, highlight.takeIf { now - highlightAt < 400 })
+        chartOverlay.update(held, frame)
         if (mapMode) chartView.update(held ?: lastLock, held != null, lastLockCrop, frame.w, frame.h, now - lastLockAt - holdMs)
         // Camera settings, tracking mode, px/cell and tilt go to the telemetry log only.
         val diagnostics = String.format(Locale.US, "%.0f ms · %s", msAvg, versionLine)

@@ -177,11 +177,7 @@ class ChartView(ctx: Context) : View(ctx) {
     var leftInset = 0
     var rightInset = 0
 
-    private val cache = HashMap<Long, Pair<Bitmap, Int>>()
-    private var cacheGeneration = -1.0
-    private val info = doubleArrayOf(-1.0, Double.NaN, Double.NaN, Double.NaN, Double.NaN)
-    private var lastList = IntArray(0)
-    private val tileBuf = IntArray(ChartPainter.TILE * ChartPainter.TILE)
+    private var viewGeneration = -1.0
     private val bitmapPaint = Paint().apply { isFilterBitmap = true }
     private val density = ctx.resources.displayMetrics.density
     private fun stroke(c: Int, w: Float) = Paint().apply {
@@ -236,11 +232,10 @@ class ChartView(ctx: Context) : View(ctx) {
 
     override fun onDraw(canvas: Canvas) {
         canvas.drawColor(Color.rgb(6, 9, 22))
-        val list = ChartPainter.state(info)?.also { lastList = it } ?: lastList
-        if (info[0] != cacheGeneration) {
-            for ((bmp, _) in cache.values) bmp.recycle()
-            cache.clear()
-            cacheGeneration = info[0]
+        val list = TileCache.sync()
+        val info = TileCache.info
+        if (info[0] != viewGeneration) {
+            viewGeneration = info[0]
             cx = Double.NaN
         }
         val top = topInset.toFloat()
@@ -279,23 +274,14 @@ class ChartView(ctx: Context) : View(ctx) {
         // left edge is chart x = tx·TILE_CELLS − 0.5.
         val ppc = ChartPainter.PPC
         for (i in 0 until list.size / 3) {
-            val tx = list[3 * i]; val ty = list[3 * i + 1]; val ver = list[3 * i + 2]
-            val k = (tx.toLong() shl 32) or (ty.toLong() and 0xffffffffL)
-            var entry = cache[k]
-            if (entry == null || entry.second != ver) {
-                val got = ChartPainter.tile(tx, ty, tileBuf)
-                if (got < 0) continue
-                val bmp = entry?.first ?: Bitmap.createBitmap(ChartPainter.TILE, ChartPainter.TILE, Bitmap.Config.ARGB_8888)
-                bmp.setPixels(tileBuf, 0, ChartPainter.TILE, 0, 0, ChartPainter.TILE, ChartPainter.TILE)
-                entry = bmp to got
-                cache[k] = entry
-            }
+            val tx = list[3 * i]; val ty = list[3 * i + 1]
+            val bmp = TileCache.bitmap(tx, ty, list[3 * i + 2]) ?: continue
             val x0 = tx * ChartPainter.TILE_CELLS - 0.5
             val y0 = ty * ChartPainter.TILE_CELLS - 0.5
             canvas.save()
             canvas.translate(sx(x0), sy(y0))
             canvas.scale((scale / ppc).toFloat(), (scale / ppc).toFloat())
-            canvas.drawBitmap(entry.first, 0f, 0f, bitmapPaint)
+            canvas.drawBitmap(bmp, 0f, 0f, bitmapPaint)
             canvas.restore()
         }
 
@@ -355,5 +341,171 @@ class ChartView(ctx: Context) : View(ctx) {
             canvas.drawText(String.format(Locale.US, "%d", gy.toLong()), 3 * density, p - 3 * density, gridLabel)
             gy += step
         }
+    }
+}
+
+/**
+ * Bitmaps of the map's tiles, shared by the flat chart and the camera overlay
+ * (main thread only). [sync] refreshes the tile list and drops everything when
+ * the map is cleared.
+ */
+object TileCache {
+    /** Generation, minX, minY, maxX, maxY (NaN when empty), as of the last [sync]. */
+    val info = doubleArrayOf(-1.0, Double.NaN, Double.NaN, Double.NaN, Double.NaN)
+    private var list = IntArray(0)
+    private var generation = -1.0
+    private val cache = HashMap<Long, Pair<Bitmap, Int>>()
+    private val buf = IntArray(ChartPainter.TILE * ChartPainter.TILE)
+
+    /** Tiles as [tx, ty, version, …] (the last known list while a paint holds the map). */
+    fun sync(): IntArray {
+        ChartPainter.state(info)?.let { list = it }
+        if (info[0] != generation) {
+            for ((bmp, _) in cache.values) bmp.recycle()
+            cache.clear()
+            generation = info[0]
+        }
+        return list
+    }
+
+    fun bitmap(tx: Int, ty: Int, version: Int): Bitmap? {
+        val k = (tx.toLong() shl 32) or (ty.toLong() and 0xffffffffL)
+        val entry = cache[k]
+        if (entry != null && entry.second == version) return entry.first
+        val got = ChartPainter.tile(tx, ty, buf)
+        if (got < 0) return entry?.first
+        val bmp = entry?.first ?: Bitmap.createBitmap(ChartPainter.TILE, ChartPainter.TILE, Bitmap.Config.ARGB_8888)
+        bmp.setPixels(buf, 0, ChartPainter.TILE, 0, 0, ChartPainter.TILE, ChartPainter.TILE)
+        cache[k] = bmp to got
+        return bmp
+    }
+}
+
+/**
+ * The chart drawn over the camera image in perspective: each tile goes
+ * through the current fix's homography, so painted pieces sit on the real
+ * pieces they came from and gaps show where they physically are.
+ * [opacity] 0 hides it.
+ */
+class ChartOverlay(ctx: Context) : View(ctx) {
+    var opacity = 0f
+        set(v) { field = v; invalidate() }
+    private var fix: Fix? = null
+    private var frame: MainActivity.Frame? = null
+    private val paint = Paint().apply { isFilterBitmap = true }
+    private val matrix = android.graphics.Matrix()
+    private val vals = FloatArray(9)
+
+    fun update(f: Fix?, fr: MainActivity.Frame) {
+        fix = f; frame = fr
+        if (opacity > 0f) invalidate()
+    }
+
+    private fun mul(a: DoubleArray, b: DoubleArray) = DoubleArray(9) { k ->
+        val (r, c) = k / 3 to k % 3
+        a[3 * r] * b[c] + a[3 * r + 1] * b[3 + c] + a[3 * r + 2] * b[6 + c]
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val f = fix ?: return
+        val fr = frame ?: return
+        if (opacity <= 0f) return
+        val list = TileCache.sync()
+        // Upright frame → view (FILL_CENTER, as the preview), sensor frame → upright.
+        val s = max(width.toDouble() / fr.displayW, height.toDouble() / fr.displayH)
+        val v = doubleArrayOf(s, 0.0, width / 2.0 - s * fr.displayW / 2.0, 0.0, s, height / 2.0 - s * fr.displayH / 2.0, 0.0, 0.0, 1.0)
+        val (w1, h1) = (fr.w - 1.0) to (fr.h - 1.0)
+        val r = when (fr.rotation) {
+            90 -> doubleArrayOf(0.0, -1.0, h1, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0)
+            180 -> doubleArrayOf(-1.0, 0.0, w1, 0.0, -1.0, h1, 0.0, 0.0, 1.0)
+            270 -> doubleArrayOf(0.0, 1.0, 0.0, -1.0, 0.0, w1, 0.0, 0.0, 1.0)
+            else -> doubleArrayOf(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)
+        }
+        val vrh = mul(mul(v, r), f.h)
+        val ppc = ChartPainter.PPC.toDouble()
+        val t = ChartPainter.TILE
+        paint.alpha = (255 * opacity).toInt().coerceIn(0, 255)
+        for (i in 0 until list.size / 3) {
+            val tx = list[3 * i]; val ty = list[3 * i + 1]
+            // Tile pixel (u, v) → chart cell ((tx·T + u + 0.5) / PPC − 0.5, …).
+            val a = doubleArrayOf(1 / ppc, 0.0, (tx * t + 0.5) / ppc - 0.5, 0.0, 1 / ppc, (ty * t + 0.5) / ppc - 0.5, 0.0, 0.0, 1.0)
+            val m = mul(vrh, a)
+            // Skip tiles reaching behind the camera or far off screen.
+            var ok = true
+            for ((u, w) in listOf(0.0 to 0.0, t.toDouble() to 0.0, 0.0 to t.toDouble(), t.toDouble() to t.toDouble())) {
+                val z = m[6] * u + m[7] * w + m[8]
+                if (z <= 0) { ok = false; break }
+                val x = (m[0] * u + m[1] * w + m[2]) / z
+                val y = (m[3] * u + m[4] * w + m[5]) / z
+                if (kotlin.math.abs(x) > 4 * width + 1000 || kotlin.math.abs(y) > 4 * height + 1000) { ok = false; break }
+            }
+            if (!ok) continue
+            val bmp = TileCache.bitmap(tx, ty, list[3 * i + 2]) ?: continue
+            for (k in 0 until 9) vals[k] = (m[k] / m[8]).toFloat()
+            matrix.setValues(vals)
+            canvas.drawBitmap(bmp, matrix, paint)
+        }
+    }
+}
+
+/**
+ * Slider from Sight (camera) to Chart (the flat chart, camera off). In
+ * between, the chart is drawn over the camera image with that opacity. It
+ * snaps to the ends when released near them.
+ */
+@android.annotation.SuppressLint("ViewConstructor")
+class BlendSlider(ctx: Context, private val onChange: (Float) -> Unit) : View(ctx) {
+    var value = 0f
+        private set
+    private val dp = ctx.resources.displayMetrics.density
+    private val track = Paint().apply { color = Color.argb(170, 20, 28, 60); isAntiAlias = true }
+    private val edge = Paint().apply { color = Color.argb(120, 255, 255, 255); style = Paint.Style.STROKE; strokeWidth = 1 * dp; isAntiAlias = true }
+    private val fill = Paint().apply { color = Color.argb(90, 120, 170, 255); isAntiAlias = true }
+    private val knob = Paint().apply { color = Color.rgb(235, 240, 255); isAntiAlias = true; setShadowLayer(3 * dp, 0f, 1 * dp, Color.argb(160, 0, 0, 0)) }
+    private fun text(bold: Boolean) = Paint().apply {
+        textSize = 13f * dp; isAntiAlias = true
+        typeface = Typeface.create("sans-serif", if (bold) Typeface.BOLD else Typeface.NORMAL)
+    }
+    private val label = text(false)
+    private val labelOn = text(true)
+
+    init { setLayerType(LAYER_TYPE_SOFTWARE, null) }
+
+    override fun onMeasure(wSpec: Int, hSpec: Int) = setMeasuredDimension((210 * dp).toInt(), (40 * dp).toInt())
+
+    fun set(v: Float) { value = v.coerceIn(0f, 1f); invalidate() }
+
+    private val pad get() = height / 2f
+
+    override fun onDraw(canvas: Canvas) {
+        val h = height.toFloat(); val w = width.toFloat(); val r = h / 2f
+        canvas.drawRoundRect(1f, 1f, w - 1f, h - 1f, r, r, track)
+        val kx = pad + value * (w - 2 * pad)
+        canvas.drawRoundRect(1f, 1f, kx + r - 3 * dp, h - 1f, r, r, fill)
+        canvas.drawRoundRect(1f, 1f, w - 1f, h - 1f, r, r, edge)
+        val base = h / 2f + 4.5f * dp
+        val sight = if (value < 0.5f) labelOn else label
+        val chart = if (value >= 0.5f) labelOn else label
+        sight.color = Color.WHITE; chart.color = Color.WHITE
+        sight.alpha = (255 * (1f - 0.45f * value)).toInt(); chart.alpha = (255 * (0.55f + 0.45f * value)).toInt()
+        canvas.drawText("Sight", 2 * r + 4 * dp, base, sight)
+        canvas.drawText("Chart", w - 2 * r - 4 * dp - chart.measureText("Chart"), base, chart)
+        canvas.drawCircle(kx, h / 2f, r - 5 * dp, knob)
+    }
+
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(e: android.view.MotionEvent): Boolean {
+        var v = ((e.x - pad) / (width - 2 * pad)).coerceIn(0f, 1f)
+        when (e.actionMasked) {
+            android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_MOVE -> {
+                parent?.requestDisallowInterceptTouchEvent(true)
+                if (v != value) { value = v; invalidate(); onChange(v) }
+            }
+            android.view.MotionEvent.ACTION_UP -> {
+                if (v < 0.08f) v = 0f else if (v > 0.92f) v = 1f
+                value = v; invalidate(); onChange(v)
+            }
+        }
+        return true
     }
 }
