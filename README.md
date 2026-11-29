@@ -9,22 +9,30 @@ Vocabulary: a printed pattern is a **chart**; positions on it are **chart
 coordinates**, in **cells**; one decoded reading is a **fix**. Every chart
 occupies its own region of a shared **address space**, set by its origin.
 
-![A chart rebuilt by the phone from a nine-piece jigsaw puzzle](docs/chart.png)
+<table><tr>
+<td width="68%"><img src="docs/chart.png" alt="A chart rebuilt by the phone from a nine-piece jigsaw puzzle"></td>
+<td><img src="docs/sight.png" alt="The app in Sight, locked on one puzzle piece"></td>
+</tr></table>
 
-*A chart rebuilt by the Android app. The picture was cut into a nine-piece
-jigsaw puzzle on a laptop screen, with the pieces moved and rotated out of
-order. The phone looked at one piece at a time, read where each piece belongs
-from its own dots, and painted it into place. The seams you can see are the
-cuts between pieces. Picture: NASA, ESA, CSA, STScI; J. DePasquale,
-A. Koekemoer, A. Pagan (STScI), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).*
+*Left: a chart rebuilt by the Android app. The picture was cut into a
+nine-piece jigsaw puzzle on a laptop screen, with the pieces moved and
+turned out of order. The phone looked at one piece at a time, read where it
+belongs from its own dots, and painted it into place; the faint seams are the
+cuts between pieces. Right: the app in Sight, locked on a piece at chart
+cell (128.9, 40.3), with the chart so far in the corner. Picture: NASA, ESA,
+CSA, STScI; J. DePasquale, A. Koekemoer, A. Pagan (STScI),
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).*
 
 ```
-astrolabe-core/     Rust library: code sequences, encoder, decoder, simulator (no dependencies)
-astrolabe-cli/      `astrolabe` command: encode images, decode photos, benchmark
-astrolabe-android/  JNI bridge (cdylib) used by the Android app
-android/         Kotlin + CameraX reader app
-examples/        the example picture used throughout this README
-docs/            images for this README
+astrolabe-core/     Rust library: codes, encoder, decoder, region check, simulator (no dependencies)
+astrolabe-cli/      `astrolabe` command: encode pictures, screen charts, puzzles, decode, benchmark
+astrolabe-android/  JNI bridge (cdylib) and the chart map used by the Android app
+android/            Kotlin + CameraX app
+examples/           the example picture used throughout this README, and its credit
+screen/view.html    shows a screen chart one image pixel per screen pixel
+debian/             Debian copyright and changelog for the package
+docs/               images for this README
+tools/variants.py   print-appearance study of code layouts (needs a Kodak test image in ref/)
 ```
 
 ### The example picture
@@ -35,7 +43,13 @@ Space Telescope (ESA/Webb release weic2216a).
 
 > **Image credit: NASA, ESA, CSA, STScI; J. DePasquale, A. Koekemoer, A. Pagan (STScI).**
 > Licensed [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
-> Any chart made from it must show this credit; see `examples/README.md`.
+> Anything made from it must carry this credit; see `examples/README.md`.
+
+The credit is never drawn on the picture. The `astrolabe` commands read it
+from `examples/pillars-of-creation.credit.txt` (or `--credit`) and carry it
+in the output's metadata (PNG text, TIFF Copyright tag, PDF document info),
+as a small caption in the PDF's margin under the image, and as an on-screen
+caption in `screen/view.html`.
 
 ## 1. The cell
 
@@ -187,7 +201,7 @@ measured cell size) and shrinks it to 176 px, so the decoder always sees about
 5 px per cell and costs the same at any zoom. Until it locks on, it cycles
 through 176, 440 and 1080 px squares, which together cover about 3.5–57 frame
 px per cell. A 176 px frame decodes in roughly 50–90 ms on one laptop core;
-phone timing still needs measuring.
+on the test phone (a Pixel 8a) a tracked frame takes about 20 ms.
 
 ## 5. Usage
 
@@ -207,6 +221,33 @@ cargo build --release
 * a simulated-print preview PNG.
 
 Ghostscript renders the PDF pixel-for-pixel identical to the TIFF.
+
+On Debian and Ubuntu, `cargo deb -p astrolabe-cli` (from
+[cargo-deb](https://crates.io/crates/cargo-deb)) builds
+`target/debian/astrolabe_*.deb`, which installs the command, the viewer
+(`/usr/share/astrolabe/view.html`) and the example picture.
+
+### As a library
+
+`astrolabe-core` has no dependencies and no `unsafe` code. Decoding a
+photo is three calls:
+
+```rust
+use astrolabe_core::{codes::CodeSet, decode::{decode, DecodeParams, Image}};
+
+let codes = CodeSet::builtin();
+let img = Image::darkness_from_rgb8(width, height, &rgb_bytes);
+match decode(&img, &codes, &DecodeParams::default()) {
+    Ok(fix) => println!("chart cell ({:.2}, {:.2}), {:.1} px per cell", fix.x, fix.y, fix.cell_px),
+    Err(e) => println!("no fix: {e:?}"),
+}
+```
+
+`Fix::h` is the homography from chart cells to image pixels;
+`decode_tracked` decodes faster near a previous fix;
+`pose_from_homography` turns a fix into camera distance and tilt;
+`region::verified_region` finds the part of a frame where a fix holds
+(below); `encode::encode` makes the halftone separations.
 
 ### Printing on a color laser
 
@@ -251,7 +292,8 @@ when enlarging) to the largest whole-cell size that fits, and centered on
 black. To fill the whole screen instead, add `--fit cover`: the
 picture is scaled to cover the canvas and cropped, keeping the middle
 (`--anchor 0` keeps the top or left, `1` the bottom or right). On a 4K screen
-the Webb picture then becomes a 640 × 360-cell chart with no black sides. Without it, the picture is used at its own size, trimmed to whole
+the Webb picture then becomes a 640 × 360-cell chart with no black sides.
+Without `--canvas`, the picture is used at its own size, trimmed to whole
 cells. Show the credit line next to the picture whenever the chart is shown.
 
 The spots are always dark, because the decoder centers each cell on its
@@ -265,7 +307,7 @@ against about 11 for the halftone chart on the same screen.
 
 To test reassembly without printing and cutting, `astrolabe puzzle` cuts a
 screen chart into jigsaw pieces and scatters them, turned at random, on a
-black table that fills the screen:
+table that fills the screen (`--table black|white|wood|RRGGBB`):
 
 ```bash
 ./target/release/astrolabe puzzle examples/pillars-of-creation.jpg screen/puzzle.png \
@@ -282,16 +324,53 @@ costs most of the code's signal:
 google-chrome "file://$PWD/screen/view.html?img=puzzle.png"   # click once for fullscreen
 ```
 
-Then aim the app at each piece in Sight: it is charted into its own place,
-and the table is not.
+The command prints this line with the credit added (`&credit=…`); without
+it, `view.html` reads the credit from the PNG when served over http. Then aim
+the app at each piece in Sight: it is charted into its own place, and the
+table is not.
 
 ### Android
+
+The app has two views.
+
+* **Sight** is the camera, with a small crosshair. Aim at any part of a
+  chart: once a fix is accepted the status line says *Locked* with the chart
+  cell under the crosshair, and the piece in view is painted into the
+  chart. The live chart sits in the corner; tap it to open it.
+* **Chart** is the chart rebuilt so far, which pans and zooms (double-tap to
+  fit). The tile with the astrolabe, or Back, returns to Sight. **Clear**
+  (top right, red outline) empties the chart and turns into **Undo** until
+  you go back to Sight.
+
+Charting one view:
+
+1. The decoder gives a fix and its homography (chart cells → frame pixels).
+2. `region::verified_region` checks the homography against the frame's
+   own dots, block by block (4 × 4 cells), growing outward from the fix
+   while the dots agree with the code, and then follows cut edges to the
+   cell. Flat areas (a table, a socket) have no dots, so they never qualify;
+   a neighboring piece's dots belong to other cells, so they disagree (but
+   for an occasional cell or two along a shared cut).
+3. Pixels near the edge also have to differ in color from the table
+   around the piece, so a cut edge doesn't drag table in with it.
+4. Each painted pixel is blended into the map, weighted by how well its
+   block's dots agreed, so better views of a place outweigh worse ones; a
+   place seen only once is still painted fully opaque.
+
+A screen chart must be shown one image pixel per screen pixel
+(`screen/view.html`); resampling it costs most of the dots' signal. Printed
+charts need no such care.
+
+Debug builds keep a telemetry log (`files/telemetry.log`) and save frames
+(long-press the status line) and the whole chart (long-press the chart);
+release builds do none of this.
+
+Building:
 
 ```bash
 rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
 cargo install cargo-ndk
 # install the NDK: Android Studio → SDK Manager → SDK Tools → NDK (Side by side)
-# open android/ in Android Studio (it creates the Gradle wrapper), or:
 cd android && gradle assembleDebug       # runs cargo ndk first
 ```
 
@@ -299,16 +378,9 @@ Gradle 8.14 needs a JDK 17–21. Android Studio's bundled JDK 25 is too new
 for it; select a JDK 21 under Settings → Build Tools → Gradle → Gradle JDK.
 
 The Gradle task `cargoNdk` builds `astrolabe-android` into
-`app/src/main/jniLibs`. `AstrolabeDecoder.decode(imageProxy)` returns the fix.
-
-Besides the position, each fix carries the full homography from chart
-cells to frame pixels (`Fix::h`). Given the lens focal length (read from
-the camera's characteristics) and the printed pitch,
-`pose_from_homography` turns it into the camera pose: tilt angle, the
-direction in which the page recedes, and viewing distance. The app draws
-the chart's own cell grid through the homography, so perspective is
-visible on screen. Rotation and tilt directions are reported in screen
-orientation.
+`app/src/main/jniLibs`. Each fix carries the full homography (`Fix::h`);
+given the lens focal length and the printed pitch, `pose_from_homography`
+turns it into the camera's tilt and distance.
 
 ## 6. Notes
 
@@ -316,3 +388,16 @@ orientation.
   diffusion (FM screening) isn't used for the carrier. Its 21 µm dots are
   below a phone camera's resolution at reading distance and unstable on
   press, and the decoder relies on a periodic carrier to find the grid.
+
+## 7. Development
+
+```bash
+cargo test --release        # includes a synthetic jigsaw-piece region test
+cargo clippy --workspace --all-targets
+cargo fmt --all --check     # rustfmt.toml: 160 columns
+```
+
+## License
+
+MIT (see `LICENSE`). The example picture is CC BY 4.0, with its own credit;
+see `examples/README.md`.
