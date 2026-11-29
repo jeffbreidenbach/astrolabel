@@ -383,11 +383,11 @@ Building:
 rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
 cargo install cargo-ndk
 # install the NDK: Android Studio → SDK Manager → SDK Tools → NDK (Side by side)
-cd android && gradle assembleDebug       # runs cargo ndk first
+cd android && ./gradlew assembleDebug     # runs cargo ndk first
 ```
 
-Gradle 8.14 needs a JDK 17–21. Android Studio's bundled JDK 25 is too new
-for it; select a JDK 21 under Settings → Build Tools → Gradle → Gradle JDK.
+The build uses Gradle 9.9, Android Gradle Plugin 9.5 (with its built-in
+Kotlin, compiler 2.4) and SDK 37, and runs on Android Studio's bundled JDK.
 
 The Gradle task `cargoNdk` builds `astrolabe-android` into
 `app/src/main/jniLibs`. Each fix carries the full homography (`Fix::h`);

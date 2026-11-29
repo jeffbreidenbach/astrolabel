@@ -22,7 +22,7 @@ import android.view.View
 import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.camera.camera2.interop.Camera2CameraInfo
+import androidx.camera.camera2.interop.cameraCharacteristics
 import androidx.camera.camera2.interop.Camera2Interop
 import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.Camera
@@ -365,15 +365,19 @@ class MainActivity : ComponentActivity() {
         cam.cameraControl.startFocusAndMetering(FocusMeteringAction.Builder(point).build())
     }
 
-    @androidx.annotation.OptIn(markerClass = [ExperimentalCamera2Interop::class])
     private fun readCameraFacts(cam: Camera) {
-        val info = Camera2CameraInfo.from(cam.cameraInfo)
-        val f = info.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.firstOrNull()
-        val sensor = info.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)
+        val info = cam.cameraInfo.cameraCharacteristics
+        val f = info.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.firstOrNull()
+        val sensor = info.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)
         if (f != null && sensor != null && sensor.width > 0f) focalPerSensorWidth = f.toDouble() / sensor.width
     }
 
-    /** Records the exposure of every frame the camera produces. */
+    /**
+     * Records the exposure of every frame the camera produces (telemetry).
+     * CameraX 1.7 deprecates the Extender for its SessionConfig API; moving
+     * the whole camera binding to that is not worth it for a log line.
+     */
+    @Suppress("DEPRECATION")
     @androidx.annotation.OptIn(markerClass = [ExperimentalCamera2Interop::class])
     private fun watchExposure(builder: ImageAnalysis.Builder) {
         Camera2Interop.Extender(builder).setSessionCaptureCallback(object : CameraCaptureSession.CaptureCallback() {
@@ -479,7 +483,7 @@ class MainActivity : ComponentActivity() {
                 if (fix != null && fix.accepted) lastFixCenter = center
                 if (fix != null && fix.accepted && fix.cellPx in 2.0..200.0) {
                     val recent = good != null && sinceGood < holdSizeNs
-                    goodCellPx = if (recent) 0.5 * good!! + 0.5 * fix.cellPx else fix.cellPx
+                    goodCellPx = if (recent) 0.5 * good + 0.5 * fix.cellPx else fix.cellPx
                     lastGoodNs = t0
                     guessCellPx = null; guessLeft = 0
                 } else if (fromCycle && fix != null && fix.cellPx in 2.0..200.0) {

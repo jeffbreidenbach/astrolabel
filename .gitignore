@@ -3,9 +3,10 @@
 android/.gradle
 android/local.properties
 android/app/build
+android/build
 android/app/src/main/jniLibs
 
-# Generated charts and phone captures; keep only the colour test card.
+# Generated charts and phone captures; keep only the color test card.
 /screen/*
 !/screen/screen-input.png
 # Third-party test image (download separately).

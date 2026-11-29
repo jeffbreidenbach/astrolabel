@@ -1,19 +1,18 @@
 plugins {
     id("com.android.application")
-    id("org.jetbrains.kotlin.android")
 }
 
 android {
     namespace = "dev.astrolabe.app"
-    compileSdk = 36
+    compileSdk = 37
     ndkVersion = "30.0.16248370"
 
     defaultConfig {
         applicationId = "dev.astrolabe.app"
         minSdk = 26
-        targetSdk = 36
-        versionCode = 77
-        versionName = "0.77"
+        targetSdk = 37
+        versionCode = 78
+        versionName = "0.78"
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
         }
@@ -28,21 +27,25 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions {
-        jvmTarget = "17"
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
     }
 }
 
 // Builds the Rust decoder (../astrolabe-android) into src/main/jniLibs.
 // Needs: rustup targets for Android, `cargo install cargo-ndk`, and the NDK
 // (ANDROID_NDK_HOME, or installed through the SDK manager).
-val cargoNdk by tasks.registering(Exec::class) {
+val cargoNdk = tasks.register<Exec>("cargoNdk") {
     workingDir = rootProject.projectDir.parentFile
     // Android Studio rarely has ~/.cargo/bin on its PATH.
     val cargoBin = File(System.getProperty("user.home"), ".cargo/bin/cargo")
     val cargo = if (cargoBin.exists()) cargoBin.absolutePath else "cargo"
+    val ndkDir = androidComponents.sdkComponents.ndkDirectory
     doFirst {
-        environment("ANDROID_NDK_HOME", android.ndkDirectory.absolutePath)
+        environment("ANDROID_NDK_HOME", ndkDir.get().asFile.absolutePath)
         environment("PATH", cargoBin.parent + File.pathSeparator + System.getenv("PATH"))
     }
     commandLine(
@@ -60,6 +63,6 @@ dependencies {
     implementation("androidx.camera:camera-camera2:$camerax")
     implementation("androidx.camera:camera-lifecycle:$camerax")
     implementation("androidx.camera:camera-view:$camerax")
-    implementation("androidx.activity:activity-ktx:1.10.1")
-    implementation("androidx.core:core-ktx:1.16.0")
+    implementation("androidx.activity:activity-ktx:1.13.0")
+    implementation("androidx.core:core-ktx:1.19.1")
 }
