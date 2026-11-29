@@ -150,6 +150,11 @@ class ChartView(ctx: Context) : View(ctx) {
             invalidate()
             return true
         }
+        // For tuning: a long press saves the whole chart as files/chart.png.
+        override fun onLongPress(e: android.view.MotionEvent) {
+            val f = TileCache.save(java.io.File(context.filesDir, "chart.png"))
+            android.widget.Toast.makeText(context, if (f) "Saved the chart" else "Nothing to save", android.widget.Toast.LENGTH_SHORT).show()
+        }
         override fun onSingleTapConfirmed(e: android.view.MotionEvent): Boolean {
             onTap()
             return true
@@ -366,6 +371,24 @@ object TileCache {
             generation = info[0]
         }
         return list
+    }
+
+    /** Writes every tile into one PNG (alpha = the map's confidence). */
+    fun save(file: java.io.File): Boolean {
+        val list = sync()
+        if (list.isEmpty()) return false
+        val n = list.size / 3
+        val xs = (0 until n).map { list[3 * it] }; val ys = (0 until n).map { list[3 * it + 1] }
+        val t = ChartPainter.TILE
+        val out = Bitmap.createBitmap((xs.max() - xs.min() + 1) * t, (ys.max() - ys.min() + 1) * t, Bitmap.Config.ARGB_8888)
+        val c = Canvas(out)
+        for (i in 0 until n) {
+            val bmp = bitmap(list[3 * i], list[3 * i + 1], list[3 * i + 2]) ?: continue
+            c.drawBitmap(bmp, ((list[3 * i] - xs.min()) * t).toFloat(), ((list[3 * i + 1] - ys.min()) * t).toFloat(), null)
+        }
+        file.outputStream().use { out.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        out.recycle()
+        return true
     }
 
     fun bitmap(tx: Int, ty: Int, version: Int): Bitmap? {
