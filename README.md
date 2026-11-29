@@ -9,19 +9,18 @@ Vocabulary: a printed pattern is a **chart**; positions on it are **chart
 coordinates**, in **cells**; one decoded reading is a **fix**. Every chart
 occupies its own region of a shared **address space**, set by its origin.
 
-<table><tr>
-<td width="68%"><img src="docs/chart.png" alt="A chart rebuilt by the phone from a nine-piece jigsaw puzzle"></td>
-<td><img src="docs/sight.png" alt="The app in Sight, locked on one puzzle piece"></td>
-</tr></table>
+<img src="docs/puzzle.png" alt="The picture cut into a nine-piece jigsaw puzzle on a laptop screen">
 
-*Left: a chart rebuilt by the Android app. The picture was cut into a
-nine-piece jigsaw puzzle on a laptop screen, with the pieces moved and
-turned out of order. The phone looked at one piece at a time, read where it
-belongs from its own dots, and painted it into place; the faint seams are the
-cuts between pieces. Right: the app in Sight, locked on a piece at chart
-cell (128.9, 40.3), with the chart so far in the corner. Picture: NASA, ESA,
-CSA, STScI; J. DePasquale, A. Koekemoer, A. Pagan (STScI),
-[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).*
+*The picture, halftoned and cut into a nine-piece jigsaw puzzle on a laptop
+screen, with the pieces moved and turned out of order. The phone looks at one
+piece at a time.*
+
+<img src="docs/chart.png" alt="A chart rebuilt by the phone from the nine-piece jigsaw puzzle">
+
+*The chart rebuilt by the Android app. From each piece's own dots, the phone
+read where it belongs and painted it into place; the faint seams are the cuts
+between pieces. Picture: NASA, ESA, CSA, STScI; J. DePasquale, A. Koekemoer,
+A. Pagan (STScI), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).*
 
 ```
 astrolabe-core/     Rust library: codes, encoder, decoder, region check, simulator (no dependencies)
@@ -339,21 +338,21 @@ google-chrome "file://$PWD/screen/view.html?img=puzzle.png"   # click once for f
 
 The command prints this line with the credit added (`&credit=…`); without
 it, `view.html` reads the credit from the PNG when served over http. Then aim
-the app at each piece in Sight: it is charted into its own place, and the
+the phone at each piece: it is charted into its own place, and the
 table is not.
 
 ### Android
 
 The app has two views.
 
-* **Sight** is the camera, with a small crosshair. Aim at any part of a
+* The **camera view** has a small crosshair. Aim at any part of a
   chart: once a fix is accepted the status line says *Locked* with the chart
   cell under the crosshair, and the piece in view is painted into the
   chart. The live chart sits in the corner; tap it to open it.
 * **Chart** is the chart rebuilt so far, which pans and zooms (double-tap to
-  fit). The tile with the astrolabe, or Back, returns to Sight. **Clear**
+  fit). The tile with the astrolabe, or Back, returns to the camera. **Clear**
   (top right, red outline) empties the chart and turns into **Undo** until
-  you go back to Sight.
+  you go back to the camera.
 
 Charting one view:
 
