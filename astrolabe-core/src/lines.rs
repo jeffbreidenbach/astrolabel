@@ -27,10 +27,12 @@ pub const CELL: usize = 16;
 /// Least and most line coverage. At 1/8, a line is exactly one device pixel
 /// per row: an unbroken 45° staircase of single pixels, the thinnest line the
 /// grid can draw. Thinner, rows must drop pixels and the line breaks into
-/// isolated pixels, which lasers print unreliably. At 90 % the gaps between
-/// lines barely read.
+/// isolated pixels, which lasers print unreliably. At 3/4 the gap between
+/// lines is two white pixels per row: toner spreads into the gaps, and
+/// narrower ones read less reliably (cells read right 99 % of the time at
+/// 70 %, 83 % at 80 %, 57 % at 90 %, in a photo of printed patches).
 pub const FLOOR: f32 = 0.125;
-pub const CEILING: f32 = 0.80;
+pub const CEILING: f32 = 0.75;
 /// Where along a line each pixel's edge falls, in 1/16 px: bit-reversed, so
 /// line edges are dithered evenly at any width.
 const START: [u8; 16] = [0, 8, 4, 12, 2, 10, 6, 14, 1, 9, 5, 13, 3, 11, 7, 15];

@@ -47,7 +47,7 @@ USAGE
       --lines               a line chart instead of dots: black 45-degree lines,
                             8 px apart, each 16 px cell's lines turned one way
                             or the other by its bit; line coverage follows the
-                            picture's darkness from 12.5 % to 80 % (color unless --mono). Writes only
+                            picture's darkness from 12.5 % to 75 % (color unless --mono). Writes only
                             the PDF, preview and metadata; --origin in 16 px cells
       --credit <text>       picture credit (default: <input stem>.credit.txt, if present)
     without <input-image>, makes a flat gray chart: no picture, just the code.
