@@ -49,6 +49,9 @@ USAGE
                             or the other by its bit; line coverage follows the
                             picture's darkness from 12.5 % to 75 % (color unless --mono). Writes only
                             the PDF, preview and metadata; --origin in 16 px cells
+      --deep-black          with --lines --mono, the picture's darkest tone made
+                            solid black: darks past 75 % get cyan and magenta
+                            filling the gaps between the black lines
       --credit <text>       picture credit (default: <input stem>.credit.txt, if present)
     without <input-image>, makes a flat gray chart: no picture, just the code.
     writes <out-prefix>.tif (1-bit-valued CMYK, tagged with the dpi),
@@ -141,7 +144,7 @@ fn parse(args: &[String]) -> (Vec<String>, Opts) {
             // `--tilt` is a switch for `bench` but takes a number for `simulate`.
             let numeric_next = args.get(i + 1).is_some_and(|v| v.parse::<f64>().is_ok());
             let takes_value = match name {
-                "mono" | "linear" | "grid" | "rgb" | "no-diffusion" | "track" | "print" | "lines" | "sim" => false,
+                "mono" | "linear" | "grid" | "rgb" | "no-diffusion" | "track" | "print" | "lines" | "sim" | "deep-black" => false,
                 "tilt" => numeric_next,
                 _ => true,
             };
@@ -467,8 +470,9 @@ fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
 /// A line chart (see astrolabe_core::lines): black only, line coverage =
 /// the picture's darkness within the floor and ceiling, filling the sheet.
 fn cmd_encode_lines(input: Option<&str>, prefix: &str, o: &Opts) -> Result<(), String> {
-    use astrolabe_core::lines::{coverage_for, CELL};
+    use astrolabe_core::lines::{coverage_for, CEILING, CELL};
     let codes = load_codes(o)?;
+    let deep = o.contains_key("deep-black");
     let dpi: u32 = opt(o, "dpi", 600)?;
     let origin = match o.get("origin") {
         None => (0i64, 0i64),
@@ -508,10 +512,27 @@ fn cmd_encode_lines(input: Option<&str>, prefix: &str, o: &Opts) -> Result<(), S
                 let k = (y * w + x) * 3;
                 [raw[k], raw[k + 1], raw[k + 2]].map(|v| v as f32 / 255.0)
             };
+            let luma = |x: usize, y: usize| {
+                let [r, g, b] = px(x, y);
+                0.299 * r + 0.587 * g + 0.114 * b
+            };
+            // With --deep-black, the picture's darkest tone (its 99.5th
+            // percentile) becomes solid, so its darks reach past the ceiling.
+            let gain = if deep {
+                let mut d: Vec<f32> = (0..w * h).step_by(7).map(|n| 1.0 - luma(n % w, n / w)).collect();
+                d.sort_by(f32::total_cmp);
+                1.0 / d[d.len() * 995 / 1000].max(0.05)
+            } else {
+                1.0
+            };
             if mono {
                 fill_planes(&|x, y| {
-                    let [r, g, b] = px(x, y);
-                    [0.0, 0.0, 0.0, coverage_for(1.0 - (0.299 * r + 0.587 * g + 0.114 * b))]
+                    let dark = ((1.0 - luma(x, y)) * gain).min(1.0);
+                    // With --deep-black, darks past the ceiling also get cyan
+                    // and magenta lines that fill the gaps (narrower ones
+                    // would lie hidden under the black).
+                    let fill = if deep && dark > CEILING { dark } else { 0.0 };
+                    [fill, fill, 0.0, coverage_for(dark)]
                 })
             } else {
                 fill_planes(&|x, y| {
@@ -527,7 +548,7 @@ fn cmd_encode_lines(input: Option<&str>, prefix: &str, o: &Opts) -> Result<(), S
     };
     let sep = astrolabe_core::encode::Separations { width: w, height: h, planes };
     let pdf_path = format!("{prefix}.pdf");
-    std::fs::write(&pdf_path, pdf_page(&sep, dpi, mono, o.contains_key("rgb"), credit.as_deref(), &[])).map_err(|e| e.to_string())?;
+    std::fs::write(&pdf_path, pdf_page(&sep, dpi, mono && !deep, o.contains_key("rgb"), credit.as_deref(), &[])).map_err(|e| e.to_string())?;
     // Preview at 1/4 scale: each toner's coverage over 4 × 4 px, overlapping
     // as filters.
     let (pw, ph) = (w / 4, h / 4);

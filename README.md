@@ -409,10 +409,19 @@ staircase of single pixels; thinner lines must drop pixels and break up. At
 the gaps, and narrower ones read less reliably. With a color picture every toner draws
 its lines in the same places, each as wide as its own coverage, so the
 narrower lines lie inside the wider ones; where no toner reaches the floor,
-yellow lines lift it there, as for dot charts. `--mono` prints black only.
+yellow lines lift it there, as for dot charts. In dark colors, cyan, magenta
+and yellow may fill the gaps between black lines, up to solid, as far as the
+color has black in it; at most two of them fill. The phone reads brightness,
+and black lines stay darker than gaps under any two colored toners: on a
+printed test sheet (`astrolabe gap-sheet`) the phone read 87–100 % of frames
+on every combination, as on plain black lines. `--mono` prints black only;
+`--mono --deep-black` makes the picture's darkest tone solid, filling the
+gaps of the darks past 75 % with cyan and magenta, for deeper blacks than
+black toner's lines alone give.
 
 ```bash
 ./target/release/astrolabe encode examples/full-moon.jpg out/moon-lines --lines --mono --origin 0,0
+./target/release/astrolabe encode examples/full-moon.jpg out/moon-lines-deep --lines --mono --deep-black --rgb --origin 0,0
 ./target/release/astrolabe encode examples/pillars-of-creation.jpg out/pillars-lines --lines --rgb --origin 0,600
 ./target/release/astrolabe decode photo.jpg --lines
 ./target/release/astrolabe region photo.jpg overlay.png --lines

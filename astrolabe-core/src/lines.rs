@@ -60,13 +60,27 @@ pub fn encode_lines(width: usize, height: usize, origin: (i64, i64), codes: &Cod
     k
 }
 
-/// Line coverages for a color: each toner's coverage as is, at most
-/// [`CEILING`]; where no toner reaches [`FLOOR`], `floor_ink` gets it, so
-/// every cell keeps a line that shows its direction. All toners draw their
-/// lines centered on the same places, so the narrower lie inside the wider
-/// and the gaps between lines stay open.
+/// Line coverages for a color. Black is at most [`CEILING`]. In dark
+/// colors, cyan, magenta and yellow may go past it and fill the gaps between
+/// lines (up to solid), as far as black's own lines carry the contrast: by
+/// black's share of the ceiling, so colors with no black keep open gaps. At
+/// most two of the three fill; the least stays at the ceiling. The camera
+/// reads brightness, and black lines stay darker than gaps under any two
+/// colored toners: in a photo of printed patches (black lines at the
+/// ceiling, gaps filled with every one or two of cyan, magenta and yellow,
+/// at 7/8 to solid) the phone read 87-100 % of frames, as for plain black
+/// lines. Where no toner reaches [`FLOOR`], `floor_ink` gets it, so every
+/// cell keeps a line that shows its direction. All toners draw their lines
+/// centered on the same places, so the narrower lie inside the wider.
 pub fn color_coverage(cmyk: [f32; 4], floor_ink: usize) -> [f32; 4] {
-    let mut c = cmyk.map(|v| v.clamp(0.0, CEILING));
+    let k = cmyk[3].clamp(0.0, CEILING);
+    let fill = CEILING + (1.0 - CEILING) * k / CEILING;
+    let least = (0..3).min_by(|&a, &b| cmyk[a].total_cmp(&cmyk[b])).unwrap();
+    let mut c: [f32; 4] = std::array::from_fn(|i| match i {
+        3 => k,
+        i if i == least => cmyk[i].clamp(0.0, CEILING),
+        i => cmyk[i].clamp(0.0, fill),
+    });
     if c.iter().all(|&v| v < FLOOR) {
         c[floor_ink] = FLOOR;
     }
@@ -941,6 +955,19 @@ mod tests {
     use crate::sim::{CameraModel, PrintModel};
 
     /// Prints a new line code set (run with --ignored --nocapture).
+    #[test]
+    fn colors_fill_gaps_only_under_black() {
+        // No black: every toner at most the ceiling.
+        assert_eq!(color_coverage([0.0, 1.0, 1.0, 0.0], 2), [0.0, CEILING, CEILING, 0.0]);
+        // Black at the ceiling: the two strongest colors may fill, the least may not.
+        assert_eq!(color_coverage([0.9, 1.0, 1.0, 0.9], 2), [CEILING, 1.0, 1.0, CEILING]);
+        // Half the ceiling's black: fill up to halfway between ceiling and solid.
+        let c = color_coverage([0.0, 1.0, 1.0, CEILING / 2.0], 2);
+        assert!((c[1] - (CEILING + 1.0) / 2.0).abs() < 1e-6 && c[0] == 0.0);
+        // Light colors get the floor in yellow.
+        assert_eq!(color_coverage([0.0; 4], 2), [0.0, 0.0, FLOOR, 0.0]);
+    }
+
     #[test]
     #[ignore]
     fn search_line_codes() {
