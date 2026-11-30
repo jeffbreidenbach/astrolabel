@@ -302,6 +302,11 @@ pub fn verified_region(
     // periods, so flat tone adds nothing). The measure is their normalized
     // difference, +1 for lines along x + y (h-bit 1), along the first axis.
     const SL: usize = 8;
+    // Line energy (amplitude of the line frequency relative to the mean
+    // level) below which a cell is not chart. Simulated at the app's scale
+    // (9.4 px per cell, blurred, noisy): blank paper 0.002-0.003, the
+    // lightest chart (floor lines) at least 0.028.
+    const MIN_LINE_ENERGY: f64 = 0.008;
     let loffs: [f64; SL] = std::array::from_fn(|k| (k as f64 + 0.5) / SL as f64 - 0.5);
     let lphase: [[f64; 2]; SL] = std::array::from_fn(|k| {
         let a = std::f64::consts::TAU * 2.0 * k as f64 / 8.0;
@@ -344,6 +349,12 @@ pub fn verified_region(
         let (e1, e2) = (e(0), e(1));
         let var = comb(vk);
         let lvl = comb(mean.map(|m| m / n)).max(1.0);
+        // Too little line energy to be chart: blank paper or table, where the
+        // direction measure is pure noise (and would agree with the code half
+        // the time, enough to grow a region by chance).
+        if (e1 + e2).sqrt() / lvl / n < MIN_LINE_ENERGY {
+            return None;
+        }
         Some(((e1 - e2) / (e1 + e2 + 1e-9), 0.0, var.sqrt() / lvl))
     };
     let measure = |i: i64, j: i64, du: f64, dv: f64| if p.lines { measure_lines(i, j, du, dv) } else { measure(i, j, du, dv) };
