@@ -390,7 +390,7 @@ object TileCache {
  */
 class ChartOverlay(ctx: Context) : View(ctx) {
     /** Opacity while the phone is steady. */
-    var opacity = 0.55f
+    var opacity = 0.7f
     /** Off: nothing drawn (the user's choice; see MainActivity's Overlay pill). */
     var wanted = false
     private var fix: Fix? = null

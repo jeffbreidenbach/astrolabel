@@ -528,7 +528,7 @@ fn cmd_encode_lines(input: Option<&str>, prefix: &str, o: &Opts) -> Result<(), S
                 fill_planes(&|x, y| {
                     let [r, g, b] = px(x, y);
                     {
-                        let t = rgb_to_cmyk(r, g, b, 0.7);
+                        let t = rgb_to_cmyk(r, g, b, astrolabe_core::lines::LINE_GCR);
                         let t = if linear { t } else { astrolabe_core::lines::printer_coverages(t) };
                         astrolabe_core::lines::color_coverage(t, astrolabe_core::encode::YELLOW)
                     }

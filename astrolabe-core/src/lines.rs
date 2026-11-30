@@ -151,10 +151,21 @@ pub const FILL_BLACK: f32 = 0.25;
 pub fn color_coverage(cmyk: [f32; 4], floor_ink: usize) -> [f32; 4] {
     let k = cmyk[3].clamp(0.0, CEILING);
     let fill = CEILING + (1.0 - CEILING) * (k / FILL_BLACK).min(1.0);
-    let least = (0..3).min_by(|&a, &b| cmyk[a].total_cmp(&cmyk[b])).unwrap();
+    let mut order = [0usize, 1, 2];
+    order.sort_by(|&a, &b| cmyk[a].total_cmp(&cmyk[b]));
+    let (least, second) = (order[0], order[1]);
+    // Where all three colored lines overlap the paper is as dark as under
+    // black (and the printer, sent RGB black, prints black toner there): the
+    // least color past black only widens the black lines. It is kept in
+    // proportion to how neutral the color is (its share of the second
+    // color): whole for a gray, little for a saturated color, so the gaps
+    // show the two colors that make its hue.
+    let lv = cmyk[least].clamp(0.0, CEILING);
+    let share = if cmyk[second] > 0.0 { (cmyk[least] / cmyk[second]).clamp(0.0, 1.0) } else { 1.0 };
+    let lv = if lv > k { k + (lv - k) * share } else { lv };
     let mut c: [f32; 4] = std::array::from_fn(|i| match i {
         3 => k,
-        i if i == least => cmyk[i].clamp(0.0, CEILING),
+        i if i == least => lv,
         i => cmyk[i].clamp(0.0, fill),
     });
     if c.iter().all(|&v| v < FLOOR) {
@@ -162,6 +173,12 @@ pub fn color_coverage(cmyk: [f32; 4], floor_ink: usize) -> [f32; 4] {
     }
     c
 }
+
+/// Share of a color's darkness given to black lines in color line charts
+/// (gray component replacement): less than dot charts' 0.7, so black lines
+/// stay thin and the colored toners carry the color, as in the printer's
+/// own screening (thin black lines, colored toner in the gaps).
+pub const LINE_GCR: f32 = 0.4;
 
 /// [`encode_lines`] for four toners (C, M, Y, K): every toner's lines run
 /// the cell's way and share their centers; `cov(x, y)` gives each one's
@@ -1057,7 +1074,10 @@ mod tests {
         assert_eq!(color_coverage([0.0, 1.0, 1.0, 0.0], 2), [0.0, CEILING, CEILING, 0.0]);
         // Black from FILL_BLACK: the two strongest colors may fill, the least may not.
         assert_eq!(color_coverage([0.9, 1.0, 1.0, 0.9], 2), [CEILING, 1.0, 1.0, CEILING]);
-        assert_eq!(color_coverage([0.9, 1.0, 1.0, FILL_BLACK], 2), [CEILING, 1.0, 1.0, FILL_BLACK]);
+        // The least color past black, in proportion to how neutral the color is.
+        let c = color_coverage([0.3, 0.6, 0.6, 0.2], 2);
+        assert!((c[0] - 0.25).abs() < 1e-6, "{c:?}");
+        assert_eq!(color_coverage([0.9, 1.0, 1.0, FILL_BLACK], 2), [0.7, 1.0, 1.0, FILL_BLACK]);
         // Half that black: fill up to halfway between ceiling and solid.
         let c = color_coverage([0.0, 1.0, 1.0, FILL_BLACK / 2.0], 2);
         assert!((c[1] - (CEILING + 1.0) / 2.0).abs() < 1e-6 && c[0] == 0.0);
