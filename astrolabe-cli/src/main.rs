@@ -80,7 +80,7 @@ USAGE
   astrolabe puzzle <picture> <out.png> [--canvas <w>x<h>] [--pieces <c>x<r>] [--chart-cells <n>]
   astrolabe puzzle <picture> <out-prefix> --print [--cell <px>] [--dpi <n>] [--mono] [--rgb]
                   [--chart-cells <n>] [--floor <f>] [--toner <f>] [--linear] [--seed <n>]
-                  [--origin <x>,<y>] [--anchor <0-1>] [--credit <text>] [--lines]
+                  [--origin <x>,<y>] [--anchor <0-1>] [--credit <text>] [--lines] [--deep-black]
       pieces of a chart (8 px cells at 600 dpi, 315 cells square by default) on
       white paper; --floor, --toner, --linear and --rgb as for encode. With
       --lines, a line chart instead (black, 16 px cells, 158 cells square)
@@ -470,9 +470,10 @@ fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
 /// A line chart (see astrolabe_core::lines): black only, line coverage =
 /// the picture's darkness within the floor and ceiling, filling the sheet.
 fn cmd_encode_lines(input: Option<&str>, prefix: &str, o: &Opts) -> Result<(), String> {
-    use astrolabe_core::lines::{coverage_for, CEILING, CELL};
+    use astrolabe_core::lines::{coverage_for, CELL};
     let codes = load_codes(o)?;
     let deep = o.contains_key("deep-black");
+    let linear = o.contains_key("linear");
     let dpi: u32 = opt(o, "dpi", 600)?;
     let origin = match o.get("origin") {
         None => (0i64, 0i64),
@@ -518,26 +519,19 @@ fn cmd_encode_lines(input: Option<&str>, prefix: &str, o: &Opts) -> Result<(), S
             };
             // With --deep-black, the picture's darkest tone (its 99.5th
             // percentile) becomes solid, so its darks reach past the ceiling.
-            let gain = if deep {
-                let mut d: Vec<f32> = (0..w * h).step_by(7).map(|n| 1.0 - luma(n % w, n / w)).collect();
-                d.sort_by(f32::total_cmp);
-                1.0 / d[d.len() * 995 / 1000].max(0.05)
-            } else {
-                1.0
-            };
+            let gain = if deep { deep_gain((0..w * h).step_by(7).map(|n| 1.0 - luma(n % w, n / w)).collect()) } else { 1.0 };
             if mono {
                 fill_planes(&|x, y| {
-                    let dark = ((1.0 - luma(x, y)) * gain).min(1.0);
-                    // With --deep-black, darks past the ceiling also get cyan
-                    // and magenta lines that fill the gaps (narrower ones
-                    // would lie hidden under the black).
-                    let fill = if deep && dark > CEILING { dark } else { 0.0 };
-                    [fill, fill, 0.0, coverage_for(dark)]
+                    deep_coverage((1.0 - luma(x, y)) * gain, deep)
                 })
             } else {
                 fill_planes(&|x, y| {
                     let [r, g, b] = px(x, y);
-                    astrolabe_core::lines::color_coverage(rgb_to_cmyk(r, g, b, 0.7), astrolabe_core::encode::YELLOW)
+                    {
+                        let t = rgb_to_cmyk(r, g, b, 0.7);
+                        let t = if linear { t } else { t.map(astrolabe_core::lines::printer_coverage) };
+                        astrolabe_core::lines::color_coverage(t, astrolabe_core::encode::YELLOW)
+                    }
                 })
             }
         }
@@ -638,6 +632,22 @@ fn cmd_gap_sheet(pos: &[String], o: &Opts) -> Result<(), String> {
     }
     println!("wrote {pdf_path}: {} x {} cells, origin {} {}", w / CELL, h / CELL, origin.0, origin.1);
     Ok(())
+}
+
+/// For --deep-black: the gain that makes a picture's darkest tone (the
+/// 99.5th percentile of `dark`) solid.
+fn deep_gain(mut dark: Vec<f32>) -> f32 {
+    dark.sort_by(f32::total_cmp);
+    1.0 / dark[dark.len() * 995 / 1000].max(0.05)
+}
+
+/// Line coverages (C, M, Y, K) for a black-only darkness: black lines, and
+/// with `deep`, darks past the ceiling also get cyan and magenta lines that
+/// fill the gaps (narrower ones would lie hidden under the black).
+fn deep_coverage(dark: f32, deep: bool) -> [f32; 4] {
+    let dark = dark.min(1.0);
+    let fill = if deep && dark > astrolabe_core::lines::CEILING { dark } else { 0.0 };
+    [fill, fill, 0.0, astrolabe_core::lines::coverage_for(dark)]
 }
 
 /// Black-toner coverage of a chart made without a picture. Measured with
@@ -899,6 +909,7 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
     // --lines (with --print): a line chart, black only, 16 px cells, the
     // same printed size as the dot puzzle's 315 cells of 8 px.
     let lines = o.contains_key("lines");
+    let deep = lines && o.contains_key("deep-black");
     if lines && !print {
         return Err("--lines needs --print".into());
     }
@@ -975,12 +986,11 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
     // Printed: the chart as toner dots, one tone per cell (box filter); or
     // as lines, their coverage following the picture pixel by pixel.
     let chart_sep = if lines {
-        use astrolabe_core::lines::{coverage_for, encode_lines};
         let side = n * cell;
         let dark: Vec<f32> = pic.pixels().map(|p| 1.0 - (0.299 * p[0] as f32 + 0.587 * p[1] as f32 + 0.114 * p[2] as f32) / 255.0).collect();
-        let k = encode_lines(side, side, origin, &codes, &|x, y| coverage_for(dark[y * side + x]));
-        let z = vec![0u8; side * side];
-        Some(astrolabe_core::encode::Separations { width: side, height: side, planes: [z.clone(), z.clone(), z, k] })
+        let gain = if deep { deep_gain(dark.iter().step_by(7).copied().collect()) } else { 1.0 };
+        let planes = astrolabe_core::lines::encode_lines_cmyk(side, side, origin, &codes, &|x, y| deep_coverage(dark[y * side + x] * gain, deep));
+        Some(astrolabe_core::encode::Separations { width: side, height: side, planes })
     } else if print {
         let k: f32 = opt(o, "toner", 1.0)?;
         let mut tones = Vec::with_capacity(n * n);
@@ -1228,7 +1238,7 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
     if let Some(sheet) = &sheet {
         // out is a prefix: out.pdf, out-preview.png, out.txt.
         let pdf_path = format!("{out}.pdf");
-        std::fs::write(&pdf_path, pdf_page(sheet, dpi, mono, o.contains_key("rgb"), credit.as_deref(), &[])).map_err(|e| e.to_string())?;
+        std::fs::write(&pdf_path, pdf_page(sheet, dpi, mono && !deep, o.contains_key("rgb"), credit.as_deref(), &[])).map_err(|e| e.to_string())?;
         let refl = render_print(sheet, 0.7);
         let mut prev = image::RgbImage::new(cw, ch);
         for (k, px) in prev.pixels_mut().enumerate() {

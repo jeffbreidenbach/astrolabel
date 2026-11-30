@@ -46,6 +46,35 @@ impl CodeSet {
     }
 }
 
+/// Plain tone (0..=1) that line coverage `c` looks like: a cubic fitted to
+/// a phone photo of printed black line patches (within 0.04 of each, 5 to 95
+/// % coverage). Lines look lighter than their coverage (50 % looks like 42
+/// %, 75 % like 61 %), as chart dots do (see `crate::tone`), though less.
+fn looks_like(c: f32) -> f32 {
+    1.189_358 * c - 1.152_975 * c * c + 0.878_915 * c * c * c
+}
+
+/// Line coverage (0..=1) that looks like plain tone `plain`: the inverse of
+/// the measured curve, by bisection (it rises from 0 to 0.915 at solid).
+/// Measured on black toner; used for every toner, as dot charts use the
+/// cyan curve for magenta and yellow.
+pub fn printer_coverage(plain: f32) -> f32 {
+    let p = plain.clamp(0.0, 1.0);
+    let (mut lo, mut hi) = (0.0f32, 1.0f32);
+    if looks_like(hi) <= p {
+        return 1.0;
+    }
+    for _ in 0..30 {
+        let m = 0.5 * (lo + hi);
+        if looks_like(m) < p {
+            lo = m;
+        } else {
+            hi = m;
+        }
+    }
+    0.5 * (lo + hi)
+}
+
 /// Line coverage for a darkness (0 = white, 1 = black): the darkness itself,
 /// kept between [`FLOOR`] and [`CEILING`].
 pub fn coverage_for(dark: f32) -> f32 {

@@ -409,7 +409,10 @@ staircase of single pixels; thinner lines must drop pixels and break up. At
 the gaps, and narrower ones read less reliably. With a color picture every toner draws
 its lines in the same places, each as wide as its own coverage, so the
 narrower lines lie inside the wider ones; where no toner reaches the floor,
-yellow lines lift it there, as for dot charts. In dark colors, cyan, magenta
+yellow lines lift it there, as for dot charts. Lines look lighter than their
+coverage (50 % looks like a plain 42 % in a photo of printed black lines), so
+color line charts pass each toner through that measured curve, as dot charts
+do with theirs; `--linear` skips it. In dark colors, cyan, magenta
 and yellow may fill the gaps between black lines, up to solid, as far as the
 color has black in it; at most two of them fill. The phone reads brightness,
 and black lines stay darker than gaps under any two colored toners: on a
@@ -423,6 +426,7 @@ black toner's lines alone give.
 ./target/release/astrolabe encode examples/full-moon.jpg out/moon-lines --lines --mono --origin 0,0
 ./target/release/astrolabe encode examples/full-moon.jpg out/moon-lines-deep --lines --mono --deep-black --rgb --origin 0,0
 ./target/release/astrolabe encode examples/pillars-of-creation.jpg out/pillars-lines --lines --rgb --origin 0,600
+./target/release/astrolabe puzzle examples/full-moon.jpg out/moon-lines-puzzle-deep --print --lines --deep-black --rgb --origin 0,420
 ./target/release/astrolabe decode photo.jpg --lines
 ./target/release/astrolabe region photo.jpg overlay.png --lines
 ```
