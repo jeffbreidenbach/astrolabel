@@ -745,7 +745,7 @@ class MainActivity : ComponentActivity() {
         }
         // Locked: the HUD's green, outlined in black like the searching cross.
         private val crossLine = Paint().apply {
-            color = Hud.GREEN; strokeWidth = 3f * resources.displayMetrics.density; isAntiAlias = true; style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND
+            color = Hud.GREEN; strokeWidth = 3f * resources.displayMetrics.density; isAntiAlias = true; style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
         }
         private val crossShadow = Paint().apply {
             color = Color.BLACK; strokeWidth = 6f * resources.displayMetrics.density; isAntiAlias = true; style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND
@@ -821,6 +821,19 @@ class MainActivity : ComponentActivity() {
             for (e in listOf(ex, ey)) {
                 val (vx, vy) = (e.first - o.first) * arm to (e.second - o.second) * arm
                 path.moveTo(o.first - vx, o.second - vy); path.lineTo(o.first + vx, o.second + vy)
+            }
+            // A faint arrowhead on the arm toward decreasing chart y (the
+            // chart's up): two short barbs back from its tip.
+            run {
+                val (vx, vy) = (ey.first - o.first) * arm to (ey.second - o.second) * arm
+                val tip = o.first - vx to o.second - vy
+                val len = kotlin.math.hypot(vx, vy).coerceAtLeast(1e-3f)
+                val (ux, uy) = vx / len to vy / len // from the tip back toward the center
+                val b = 6f * resources.displayMetrics.density
+                for (side in listOf(-1f, 1f)) {
+                    path.moveTo(tip.first, tip.second)
+                    path.lineTo(tip.first + b * (ux * 0.8f - side * uy * 0.6f), tip.second + b * (uy * 0.8f + side * ux * 0.6f))
+                }
             }
             canvas.drawPath(path, crossShadow)
             canvas.drawPath(path, crossLine)
