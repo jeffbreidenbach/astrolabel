@@ -241,6 +241,8 @@ pub struct Map {
     /// Last paint: region blocks, and the correction (cells) at the fix.
     pub last_blocks: usize,
     pub last_seed: (f64, f64),
+    /// A map of a line chart (cells of 16 device px) rather than dots.
+    pub lines: bool,
 }
 
 /// A view joins the piece of an earlier view when at least this fraction of
@@ -370,7 +372,7 @@ impl Map {
         }
         let rgb = RgbFrame::from(frame, std::mem::take(&mut self.rgb_buf));
         let sample = |x: f64, y: f64| rgb.at(x, y);
-        let params = RegionParams { max_cells: r_max, seed_search: 0.25, ..Default::default() };
+        let params = RegionParams { max_cells: r_max, seed_search: 0.25, lines: self.lines, ..Default::default() };
         let region = verified_region(frame.w, frame.h, sample, m, codes, fx, fy, &params);
         self.last_blocks = region.count();
         self.last_seed = region.offset_at(fx, fy);

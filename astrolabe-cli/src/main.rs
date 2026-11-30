@@ -44,6 +44,11 @@ USAGE
                             take only RGB or gray raster (driverless / AirPrint)
       --no-diffusion        disable cell-level error diffusion
       --codes <file>        code set (default: built-in)
+      --lines               a line chart instead of dots: black 45-degree lines,
+                            8 px apart, each 16 px cell's lines turned one way
+                            or the other by its bit; line coverage follows the
+                            picture's darkness from 10 % to 80 %. Writes only
+                            the PDF, preview and metadata; --origin in 16 px cells
       --credit <text>       picture credit (default: <input stem>.credit.txt, if present)
     without <input-image>, makes a flat gray chart: no picture, just the code.
     writes <out-prefix>.tif (1-bit-valued CMYK, tagged with the dpi),
@@ -54,7 +59,7 @@ USAGE
     A picture credit is never drawn on the picture: it goes in the TIFF, PNG and
     PDF metadata and as a small caption in the PDF margin under the image.
 
-  astrolabe decode <photo> [--codes <file>] [--pitch-mm <mm>] [--min-confidence <z>]
+  astrolabe decode <photo> [--lines] [--codes <file>] [--pitch-mm <mm>] [--min-confidence <z>]
 
   astrolabe simulate <out.png> [--x <cell>] [--y <cell>] [--size <px>] [--ppc <px/cell>]
                   [--angle <deg>] [--blur <px>] [--noise <n>] [--tilt <t>]
@@ -68,7 +73,7 @@ USAGE
       --gray   instead, sweep the coverage and dot shift of a flat black chart
                (no picture) under hard camera conditions
 
-  astrolabe region <photo> <overlay.png> [--crop <px>] [--threshold <f>]
+  astrolabe region <photo> <overlay.png> [--lines] [--crop <px>] [--threshold <f>]
   astrolabe puzzle <picture> <out.png> [--canvas <w>x<h>] [--pieces <c>x<r>] [--chart-cells <n>]
   astrolabe puzzle <picture> <out-prefix> --print [--cell <px>] [--dpi <n>] [--mono] [--rgb]
                   [--chart-cells <n>] [--floor <f>] [--toner <f>] [--linear] [--seed <n>]
@@ -129,7 +134,7 @@ fn parse(args: &[String]) -> (Vec<String>, Opts) {
             // `--tilt` is a switch for `bench` but takes a number for `simulate`.
             let numeric_next = args.get(i + 1).is_some_and(|v| v.parse::<f64>().is_ok());
             let takes_value = match name {
-                "mono" | "linear" | "grid" | "rgb" | "no-diffusion" | "track" | "print" => false,
+                "mono" | "linear" | "grid" | "rgb" | "no-diffusion" | "track" | "print" | "lines" => false,
                 "tilt" => numeric_next,
                 _ => true,
             };
@@ -157,6 +162,7 @@ fn opt<T: std::str::FromStr>(o: &Opts, k: &str, default: T) -> Result<T, String>
 
 fn load_codes(o: &Opts) -> Result<CodeSet, String> {
     match o.get("codes") {
+        None if o.contains_key("lines") => Ok(CodeSet::lines()),
         None => Ok(CodeSet::builtin()),
         Some(p) => CodeSet::from_text(&std::fs::read_to_string(p).map_err(|e| e.to_string())?),
     }
@@ -342,6 +348,9 @@ fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
         [prefix] => (None, prefix),
         _ => return Err(USAGE.into()),
     };
+    if o.contains_key("lines") {
+        return cmd_encode_lines(input, prefix, o);
+    }
     let codes = load_codes(o)?;
     let dpi: u32 = opt(o, "dpi", 600)?;
     let cell_px: usize = opt(o, "cell", 8)?;
@@ -448,6 +457,78 @@ fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
     Ok(())
 }
 
+/// A line chart (see astrolabe_core::lines): black only, line coverage =
+/// the picture's darkness within the floor and ceiling, filling the sheet.
+fn cmd_encode_lines(input: Option<&str>, prefix: &str, o: &Opts) -> Result<(), String> {
+    use astrolabe_core::lines::{coverage_for, encode_lines, CELL};
+    let codes = load_codes(o)?;
+    let dpi: u32 = opt(o, "dpi", 600)?;
+    let origin = match o.get("origin") {
+        None => (0i64, 0i64),
+        Some(s) => {
+            let (a, b) = s.split_once(',').ok_or("--origin wants x,y")?;
+            (a.trim().parse().map_err(|_| "bad origin")?, b.trim().parse().map_err(|_| "bad origin")?)
+        }
+    };
+    let credit = match input {
+        Some(i) => credit_for(i, o)?,
+        None => o.get("credit").cloned(),
+    };
+    let fill = if credit.is_some() { FILL_MM } else { FILL_GRAY_MM };
+    let mm_px = |mm: f64| ((mm / 25.4 * dpi as f64) as usize / CELL) * CELL;
+    let (w, h) = match o.get("width-mm") {
+        Some(_) => {
+            let w = mm_px(opt(o, "width-mm", 0.0)?);
+            (w, mm_px(opt(o, "height-mm", fill.1)?))
+        }
+        None => (mm_px(fill.0), mm_px(fill.1)),
+    };
+    if w == 0 || h == 0 {
+        return Err("output would be empty".into());
+    }
+    // Darkness per device pixel.
+    let dark: Vec<f32> = match input {
+        Some(input) => {
+            let src = image::open(input).map_err(|e| format!("{input}: {e}"))?.to_rgb8();
+            let src = crop_to(&src, w as f64 / h as f64, opt(o, "anchor", 0.5)?);
+            let gray = image::DynamicImage::ImageRgb8(src).to_luma8();
+            let big = image::imageops::resize(&gray, w as u32, h as u32, image::imageops::FilterType::Triangle);
+            big.as_raw().iter().map(|&v| 1.0 - v as f32 / 255.0).collect()
+        }
+        None => vec![opt(o, "gray", GRAY_DEFAULT)?; w * h],
+    };
+    let k = encode_lines(w, h, origin, &codes, &|x, y| coverage_for(dark[y * w + x]));
+    let sep = astrolabe_core::encode::Separations { width: w, height: h, planes: [vec![0; w * h], vec![0; w * h], vec![0; w * h], k] };
+    let pdf_path = format!("{prefix}.pdf");
+    std::fs::write(&pdf_path, pdf_page(&sep, dpi, true, false, credit.as_deref())).map_err(|e| e.to_string())?;
+    // Preview at 1/4 scale (box average).
+    let (pw, ph) = (w / 4, h / 4);
+    let mut prev = image::RgbImage::new(pw as u32, ph as u32);
+    for (n, px) in prev.pixels_mut().enumerate() {
+        let (x, y) = (n % pw * 4, n / pw * 4);
+        let t: u32 = (0..16).map(|q| sep.planes[3][(y + q / 4) * w + x + q % 4] as u32).sum();
+        let v = (255 - t * 255 / 16) as u8;
+        *px = image::Rgb([v, v, v]);
+    }
+    let prev_path = format!("{prefix}-preview.png");
+    save_png(&prev, &prev_path, credit.as_deref())?;
+    let cov = sep.planes[3].iter().map(|&v| v as f64).sum::<f64>() / (w * h) as f64;
+    let meta = format!(
+        "pattern lines 8/16\ncells {} x {}\norigin {} {}\ncell_px {CELL}\ndpi {dpi}\nsize_mm {:.2} x {:.2}\ncoverage black {:.1}%\n{}",
+        w / CELL,
+        h / CELL,
+        origin.0,
+        origin.1,
+        w as f64 / dpi as f64 * 25.4,
+        h as f64 / dpi as f64 * 25.4,
+        100.0 * cov,
+        credit.as_ref().map_or(String::new(), |c| format!("credit {c}\n"))
+    );
+    std::fs::write(format!("{prefix}.txt"), &meta).map_err(|e| e.to_string())?;
+    print!("wrote {pdf_path}, {prev_path}\n{meta}");
+    Ok(())
+}
+
 /// Black-toner coverage of a chart made without a picture. Measured with
 /// `astrolabe bench --gray` (6 px cells, small blurred noisy frames): 70–80 %
 /// decodes best, far better than a picture; above 80 % it drops sharply, so
@@ -536,7 +617,7 @@ fn cmd_decode(pos: &[String], o: &Opts) -> Result<(), String> {
     let img = Image::darkness_from_rgb8(src.width() as usize, src.height() as usize, src.as_raw());
     let p = DecodeParams { min_confidence: opt(o, "min-confidence", DecodeParams::default().min_confidence)?, ..Default::default() };
     let t = std::time::Instant::now();
-    let r = decode(&img, &codes, &p);
+    let r = if o.contains_key("lines") { astrolabe_core::lines::decode_lines(&img, &codes, &p) } else { decode(&img, &codes, &p) };
     let ms = t.elapsed().as_secs_f64() * 1e3;
     match r {
         Ok(f) => {
@@ -576,7 +657,9 @@ fn cmd_region(pos: &[String], o: &Opts) -> Result<(), String> {
     let (ox, oy) = ((w - crop) / 2, (h - crop) / 2);
     let sub = image::imageops::crop_imm(&src, ox, oy, crop, crop).to_image();
     let img = Image::darkness_from_rgb8(crop as usize, crop as usize, sub.as_raw());
-    let f = match decode(&img, &codes, &DecodeParams::default()) {
+    let lines = o.contains_key("lines");
+    let r = if lines { astrolabe_core::lines::decode_lines(&img, &codes, &DecodeParams::default()) } else { decode(&img, &codes, &DecodeParams::default()) };
+    let f = match r {
         Ok(f) => f,
         Err(DecodeError::LowConfidence(f)) => return Err(format!("rejected: confidence {:.2}", f.confidence)),
         Err(e) => return Err(format!("decode failed: {e:?}")),
@@ -606,7 +689,7 @@ fn cmd_region(pos: &[String], o: &Opts) -> Result<(), String> {
         }
         r
     };
-    let p = RegionParams { threshold: opt(o, "threshold", RegionParams::default().threshold)?, ..Default::default() };
+    let p = RegionParams { threshold: opt(o, "threshold", RegionParams::default().threshold)?, lines, ..Default::default() };
     let t = std::time::Instant::now();
     let reg = verified_region(w as usize, h as usize, sample, &hf, &codes, f.x, f.y, &p);
     let ms = t.elapsed().as_secs_f64() * 1e3;

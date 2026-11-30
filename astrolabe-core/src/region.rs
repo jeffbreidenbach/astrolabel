@@ -43,6 +43,9 @@ pub struct RegionParams {
     /// How far (cells) to look for the fix's own block around its predicted
     /// position: small for a decoded fix, larger for one predicted from motion.
     pub seed_search: f64,
+    /// A line chart (see [`crate::lines`]): each cell is measured by the
+    /// energies of its two line directions, checked against the h bit.
+    pub lines: bool,
 }
 
 impl Default for RegionParams {
@@ -56,6 +59,7 @@ impl Default for RegionParams {
             edge_threshold: 0.5,
             cell_threshold: 0.3,
             seed_search: 0.25,
+            lines: false,
         }
     }
 }
@@ -293,6 +297,56 @@ pub fn verified_region(
         let lvl = comb(mean.map(|m| m / n)).max(1.0);
         Some((comb(sx), comb(sy), var.sqrt() / lvl))
     };
+    // Line charts: 8 × 8 samples 2 px apart across the cell's 16 px, and
+    // each line direction's energy over them (sums of a whole number of
+    // periods, so flat tone adds nothing). The measure is their normalized
+    // difference, +1 for lines along x + y (h-bit 1), along the first axis.
+    const SL: usize = 8;
+    let loffs: [f64; SL] = std::array::from_fn(|k| (k as f64 + 0.5) / SL as f64 - 0.5);
+    let lphase: [[f64; 2]; SL] = std::array::from_fn(|k| {
+        let a = std::f64::consts::TAU * 2.0 * k as f64 / 8.0;
+        [a.cos(), a.sin()]
+    });
+    let measure_lines = |i: i64, j: i64, du: f64, dv: f64| -> Option<(f64, f64, f64)> {
+        let (fi, fj) = (i as f64 + du, j as f64 + dv);
+        let (cc, ex, ey) = (apply(h, fi, fj)?, apply(h, fi + 0.5, fj)?, apply(h, fi, fj + 0.5)?);
+        let (ax, ay) = (2.0 * (ex.0 - cc.0), 2.0 * (ex.1 - cc.1));
+        let (bx, by) = (2.0 * (ey.0 - cc.0), 2.0 * (ey.1 - cc.1));
+        let reach = (ax.abs() + bx.abs()).max(ay.abs() + by.abs()) * 0.5 + 1.0;
+        if cc.0 < reach || cc.1 < reach || cc.0 > w - 1.0 - reach || cc.1 > ht - 1.0 - reach {
+            return None;
+        }
+        // z[k][dir] = Σ darkness · e^{−2πi u}, u = (x ± y)/8 over sample px (2u, 2v).
+        let (mut z, mut mean, mut sq) = ([[[0.0f64; 2]; 2]; 3], [0.0; 3], [0.0; 3]);
+        for (vi, &v) in loffs.iter().enumerate() {
+            for (ui, &u) in loffs.iter().enumerate() {
+                let c = rgb(cc.0 + u * ax + v * bx, cc.1 + u * ay + v * by);
+                // Samples 2 px apart: a quarter period of u per step.
+                let p1 = lphase[(ui + vi) % SL];
+                let p2 = lphase[(ui + SL - vi) % SL];
+                for k in 0..3 {
+                    let d = -c[k];
+                    z[k][0][0] += d * p1[0];
+                    z[k][0][1] -= d * p1[1];
+                    z[k][1][0] += d * p2[0];
+                    z[k][1][1] -= d * p2[1];
+                    mean[k] += c[k];
+                    sq[k] += c[k] * c[k];
+                }
+            }
+        }
+        let n = (SL * SL) as f64;
+        let vk: [f64; 3] = std::array::from_fn(|k| (sq[k] / n - (mean[k] / n).powi(2)).max(0.0));
+        let wk = vk.map(|v| v + 1.0);
+        let wsum = wk.iter().sum::<f64>().max(1e-9);
+        let comb = |s: [f64; 3]| (0..3).map(|k| s[k] * wk[k]).sum::<f64>() / wsum;
+        let e = |dir: usize| comb(std::array::from_fn(|k| z[k][dir][0].powi(2) + z[k][dir][1].powi(2)));
+        let (e1, e2) = (e(0), e(1));
+        let var = comb(vk);
+        let lvl = comb(mean.map(|m| m / n)).max(1.0);
+        Some(((e1 - e2) / (e1 + e2 + 1e-9), 0.0, var.sqrt() / lvl))
+    };
+    let measure = |i: i64, j: i64, du: f64, dv: f64| if p.lines { measure_lines(i, j, du, dv) } else { measure(i, j, du, dv) };
     // The code's nudge direction per cell, computed on first use.
     let signs: Vec<std::cell::Cell<(f32, f32)>> = vec![std::cell::Cell::new((f32::NAN, 0.0)); ncell];
     let sign = |i: i64, j: i64| -> (f64, f64) {
@@ -302,7 +356,7 @@ pub fn verified_region(
             return (v.0 as f64, v.1 as f64);
         }
         let (hb, vb) = codes.cell_bits(i, j);
-        let d = dir_sign(dir_index(hb, vb));
+        let d = if p.lines { (if hb == 1 { 1.0 } else { -1.0 }, 0.0) } else { dir_sign(dir_index(hb, vb)) };
         signs[k].set((d.0 as f32, d.1 as f32));
         d
     };

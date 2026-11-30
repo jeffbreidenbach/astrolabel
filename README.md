@@ -397,6 +397,32 @@ edges are a pixel rougher, and every piece still decodes in simulation. Give
 each sheet its own `--origin`, so its pieces don't overlap other charts in the
 app's map.
 
+### Line charts
+
+`encode --lines` makes a different kind of chart, in black toner only: 45°
+lines 8 device px apart along a row, like a laser printer's own line screen,
+in 16 px cells whose lines run one way or the other by the cell's bit. Line
+width carries the tone. The tone is the picture's darkness, kept between
+10 % (thinner lines break into dots with no direction) and 80 % (darker,
+the gaps between lines close up).
+
+```bash
+./target/release/astrolabe encode examples/full-moon.jpg out/moon-lines --lines --origin 0,0
+./target/release/astrolabe decode photo.jpg --lines
+./target/release/astrolabe region photo.jpg overlay.png --lines
+```
+
+Line charts have their own code (`CodeSet::lines`, `astrolabe-core/src/line_codes.txt`):
+one bit per cell, with addresses that repeat every 1024 cells (about 69 cm at
+600 dpi) each way. `--origin` counts these 16 px cells. The decoder
+(`astrolabe-core/src/lines.rs`) finds the two line directions in the
+spectrum, fits a projective map to their phases, reads each cell's direction,
+and aligns the cells against the code as the dot decoder does. Each cell is
+twice the size of a dot cell, and the lines are finer than the dot grid, so
+the camera must be closer: about 9 decoder pixels per cell. The Android app
+reads both kinds of chart. It tries the kind it last decoded first, and starts
+a new map when the kind changes.
+
 ### Android
 
 The app has two views.

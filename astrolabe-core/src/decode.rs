@@ -288,12 +288,12 @@ type Candidate<'a> = ([f64; 2], [f64; 2], &'a [(f64, f64)]);
 /// (cell centers at integer q). Starts affine, refined to a homography so it
 /// follows camera tilt.
 #[derive(Clone, Copy, Debug)]
-struct Lattice {
-    h: [f64; 9],
-    inv: [f64; 9],
+pub(crate) struct Lattice {
+    pub(crate) h: [f64; 9],
+    pub(crate) inv: [f64; 9],
 }
 
-fn mul3(a: &[f64; 9], b: &[f64; 9]) -> [f64; 9] {
+pub(crate) fn mul3(a: &[f64; 9], b: &[f64; 9]) -> [f64; 9] {
     let mut r = [0.0; 9];
     for i in 0..3 {
         for j in 0..3 {
@@ -303,7 +303,7 @@ fn mul3(a: &[f64; 9], b: &[f64; 9]) -> [f64; 9] {
     r
 }
 
-fn inv3(m: &[f64; 9]) -> Option<[f64; 9]> {
+pub(crate) fn inv3(m: &[f64; 9]) -> Option<[f64; 9]> {
     let c = |i: usize, j: usize| m[i * 3 + j];
     let det = c(0, 0) * (c(1, 1) * c(2, 2) - c(1, 2) * c(2, 1)) - c(0, 1) * (c(1, 0) * c(2, 2) - c(1, 2) * c(2, 0))
         + c(0, 2) * (c(1, 0) * c(2, 1) - c(1, 1) * c(2, 0));
@@ -325,7 +325,7 @@ fn inv3(m: &[f64; 9]) -> Option<[f64; 9]> {
 }
 
 impl Lattice {
-    fn from_h(h: [f64; 9]) -> Option<Self> {
+    pub(crate) fn from_h(h: [f64; 9]) -> Option<Self> {
         Some(Lattice { h, inv: inv3(&h)? })
     }
     fn affine(o: [f64; 2], a1: [f64; 2], a2: [f64; 2]) -> Self {
@@ -335,14 +335,14 @@ impl Lattice {
         let w = h[6] * x + h[7] * y + h[8];
         [(h[0] * x + h[1] * y + h[2]) / w, (h[3] * x + h[4] * y + h[5]) / w]
     }
-    fn to_px(self, m: f64, n: f64) -> [f64; 2] {
+    pub(crate) fn to_px(self, m: f64, n: f64) -> [f64; 2] {
         Self::apply(&self.h, m, n)
     }
-    fn to_lattice(self, p: [f64; 2]) -> [f64; 2] {
+    pub(crate) fn to_lattice(self, p: [f64; 2]) -> [f64; 2] {
         Self::apply(&self.inv, p[0], p[1])
     }
     /// Local lattice axes (pixels per cell step) at lattice point (m, n).
-    fn axes_at(&self, m: f64, n: f64) -> ([f64; 2], [f64; 2]) {
+    pub(crate) fn axes_at(&self, m: f64, n: f64) -> ([f64; 2], [f64; 2]) {
         let p0 = self.to_px(m - 0.5, n);
         let p1 = self.to_px(m + 0.5, n);
         let q0 = self.to_px(m, n - 0.5);
@@ -352,7 +352,7 @@ impl Lattice {
 }
 
 /// Solves a small dense linear system by Gaussian elimination with pivoting.
-fn solve(mut a: Vec<Vec<f64>>, mut b: Vec<f64>) -> Option<Vec<f64>> {
+pub(crate) fn solve(mut a: Vec<Vec<f64>>, mut b: Vec<f64>) -> Option<Vec<f64>> {
     let n = b.len();
     for col in 0..n {
         let piv = (col..n).max_by(|&i, &j| a[i][col].abs().total_cmp(&a[j][col].abs()))?;
@@ -914,7 +914,7 @@ fn measure(img: &Image, lat: &Lattice, samples: usize, half: Option<f64>) -> Cel
 /// (rx, ry) are the window corner's interleave residues, known from the mask
 /// phase. Returns (i0, j0, best score, runner-up score) in symbols.
 #[allow(clippy::too_many_arguments)]
-fn align(s: &[f64], cols: usize, rows: usize, xs: &[u8], ys: &[u8], il: usize, rx: usize, ry: usize) -> (usize, usize, f64, f64) {
+pub(crate) fn align(s: &[f64], cols: usize, rows: usize, xs: &[u8], ys: &[u8], il: usize, rx: usize, ry: usize) -> (usize, usize, f64, f64) {
     let (lx, ly) = (xs.len() / il, ys.len() / il);
     // Each bit plane of the sequences unrolled (and then some) so windows
     // never wrap: the inner loops become contiguous dot products / axpys the
@@ -1111,7 +1111,7 @@ pub fn decode_tracked(img: &Image, codes: &CodeSet, p: &DecodeParams, prior: &[f
 /// the row symbol's bit depends on the column's residue, hence the classes.
 /// Folding the data modulo the mask side first makes this O((rows + cols)·m³)
 /// for all m² phases, instead of O(rows·cols) each. `acc` is indexed b·m + a.
-fn pair_agreement(d: &[f64], cols: usize, rows: usize, mask: &[u8], m: usize, il: usize, acc: &mut [f64]) {
+pub(crate) fn pair_agreement(d: &[f64], cols: usize, rows: usize, mask: &[u8], m: usize, il: usize, acc: &mut [f64]) {
     let sg = |x: u8| if x == 1 { -1.0f32 } else { 1.0 };
     // krow[R][t] = s(M[R][t])·s(M[R+il][t]); kcol[C][t] = s(M[t][C])·s(M[t][C+il]).
     // Stored twice over (length 2m) so phase offsets need no modulo.
@@ -1185,7 +1185,7 @@ fn pair_agreement(d: &[f64], cols: usize, rows: usize, mask: &[u8], m: usize, il
 
 /// Copy `src` (cols × rows) with the m×m sign mask at phase (a, b) undone.
 #[allow(clippy::too_many_arguments)]
-fn unmask_into(out: &mut Vec<f64>, src: &[f64], cols: usize, rows: usize, mask: &[u8], m: usize, a: usize, b: usize) {
+pub(crate) fn unmask_into(out: &mut Vec<f64>, src: &[f64], cols: usize, rows: usize, mask: &[u8], m: usize, a: usize, b: usize) {
     out.clear();
     out.extend_from_slice(src);
     for rr in 0..rows {
@@ -1253,7 +1253,7 @@ fn pair_agreement_ref(d: &[f64], cols: usize, rows: usize, mask: &[u8], m: usize
     }
 }
 
-fn rotate(rot: usize, a: f64, b: f64) -> (f64, f64) {
+pub(crate) fn rotate(rot: usize, a: f64, b: f64) -> (f64, f64) {
     match rot {
         0 => (a, b),
         1 => (b, -a),
@@ -1269,7 +1269,7 @@ pub fn crt(r1: usize, l1: usize, r2: usize, l2: usize) -> usize {
 
 /// Homography chart (X, Y) → pixels, for a lattice whose rotated indices
 /// (i, j) = rotate(rot, m, n) satisfy X = i + ox, Y = j + oy.
-fn chart_homography(lat: &Lattice, rot: usize, ox: f64, oy: f64) -> [f64; 9] {
+pub(crate) fn chart_homography(lat: &Lattice, rot: usize, ox: f64, oy: f64) -> [f64; 9] {
     // Chart (X, Y) → local (i, j) → lattice (m, n) → pixels.
     let shift = [1.0, 0.0, -ox, 0.0, 1.0, -oy, 0.0, 0.0, 1.0];
     let unrot = match (4 - rot) % 4 {

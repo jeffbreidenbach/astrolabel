@@ -1,7 +1,7 @@
 //! Print + camera simulator used by tests and the `bench` command.
 
 use crate::codes::{CodeSet, Rng};
-use crate::encode::{encode, Screen, ToneImage};
+use crate::encode::{encode, Screen, Separations, ToneImage};
 
 #[derive(Clone, Debug)]
 pub struct PrintModel {
@@ -137,10 +137,7 @@ pub fn shoot(
     rng: &mut Rng,
 ) -> Shot {
     let n = screen.params.cell_px;
-    let scale = cam.px_per_cell / n as f64; // camera px per device px
-    let tilt_margin = (1.0 + 2.0 * (cam.tilt[0].abs() + cam.tilt[1].abs())) / cam.tilt_deg.to_radians().cos().max(0.2).powi(2);
-    let radius_cells = ((cam.width * cam.width + cam.height * cam.height) as f64).sqrt() / 2.0 / cam.px_per_cell * tilt_margin + 4.0;
-    let r = radius_cells.ceil() as i64;
+    let r = render_radius(cam);
     let (ci, cj) = (center.0.floor() as i64, center.1.floor() as i64);
     let origin = (ci - r, cj - r);
     let cells = (2 * r + 1) as usize;
@@ -150,9 +147,24 @@ pub fn shoot(
         tones: (0..cells * cells).map(|k| tone(origin.0 + (k % cells) as i64, origin.1 + (k / cells) as i64)).collect(),
     };
     let sep = encode(&tones, origin, codes, screen);
+    photograph(&sep, n, origin, center, print, cam, rng)
+}
+
+/// Cells (each way) to render around the frame center so that a frame of
+/// `cam` sees only chart.
+pub fn render_radius(cam: &CameraModel) -> i64 {
+    let tilt_margin = (1.0 + 2.0 * (cam.tilt[0].abs() + cam.tilt[1].abs())) / cam.tilt_deg.to_radians().cos().max(0.2).powi(2);
+    let radius_cells = ((cam.width * cam.width + cam.height * cam.height) as f64).sqrt() / 2.0 / cam.px_per_cell * tilt_margin + 4.0;
+    radius_cells.ceil() as i64
+}
+
+/// "Prints" rendered separations whose top-left cell is `origin` (cells of
+/// `n` device px) and photographs them around global cell position `center`.
+pub fn photograph(sep: &Separations, n: usize, origin: (i64, i64), center: (f64, f64), print: &PrintModel, cam: &CameraModel, rng: &mut Rng) -> Shot {
+    let scale = cam.px_per_cell / n as f64; // camera px per device px
     let (w, h) = (sep.width, sep.height);
 
-    let mut refl = render_print(&sep, print.spread_px);
+    let mut refl = render_print(sep, print.spread_px);
     // Anti-alias before resampling to camera resolution.
     if scale < 1.0 {
         for chn in refl.iter_mut() {

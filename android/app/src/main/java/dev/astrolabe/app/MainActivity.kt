@@ -230,7 +230,8 @@ class MainActivity : ComponentActivity() {
         }
         arrange(0, (30 * dp).toInt(), 0, 0)
         onBackPressedDispatcher.addCallback(this, backToSight)
-        setOverlay(getSharedPreferences("astrolabe", MODE_PRIVATE).getBoolean("overlay", false))
+        // Every launch starts with the overlay off; it is not remembered.
+        setOverlay(false)
         setMapMode(savedInstanceState?.getBoolean("mapMode") ?: false)
         hud.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> hudBottomWatch?.invoke() }
         installGestures()
@@ -318,7 +319,6 @@ class MainActivity : ComponentActivity() {
     private fun setOverlay(on: Boolean) {
         chartOverlay.wanted = on
         overlayButton.text = if (on) "Overlay: on" else "Overlay: off"
-        getSharedPreferences("astrolabe", MODE_PRIVATE).edit().putBoolean("overlay", on).apply()
     }
 
     private lateinit var buttons: android.widget.LinearLayout
@@ -526,8 +526,8 @@ class MainActivity : ComponentActivity() {
                 val ms = (SystemClock.elapsedRealtimeNanos() - t0) / 1e6
                 // One line per frame for offline analysis (adb logcat -s AstrolabeFrame).
                 Telemetry.line(filesDir, String.format(Locale.US,
-                    "code %d crop %d prior %d cellpx %.2f conf %.2f acc %d trk %d tilt %.0f x %.1f y %.1f ms %.1f paint %.1f bgpaint %.1f px %d rings %s at %.0f,%.0f exp %d iso %d zoom %.2f",
-                    code, crop, if (hadPrior) 1 else 0, fix?.cellPx ?: 0.0, fix?.confidence ?: 0.0,
+                    "code %d lines %d crop %d prior %d cellpx %.2f conf %.2f acc %d trk %d tilt %.0f x %.1f y %.1f ms %.1f paint %.1f bgpaint %.1f px %d rings %s at %.0f,%.0f exp %d iso %d zoom %.2f",
+                    code, if (fix?.lines == true) 1 else 0, crop, if (hadPrior) 1 else 0, fix?.cellPx ?: 0.0, fix?.confidence ?: 0.0,
                     if (fix?.accepted == true) 1 else 0, if (fix?.tracked == true) 1 else 0,
                     fix?.pose?.tiltDeg ?: -1.0, fix?.x ?: 0.0, fix?.y ?: 0.0, ms, paintMs, lastPaintMs, lastPaintPx, lastRings, center.first, center.second, frameExposureNs, frameIso, zoom))
                 runOnUiThread { onFrame(code, fix, ms, crop, Frame(sw, sh, rotation), zoom) }
