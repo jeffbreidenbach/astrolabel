@@ -403,11 +403,16 @@ app's map.
 lines 8 device px apart along a row, like a laser printer's own line screen,
 in 16 px cells whose lines run one way or the other by the cell's bit. Line
 width carries the tone. The tone is the picture's darkness, kept between
-10 % (thinner lines break into dots with no direction) and 80 % (darker,
-the gaps between lines close up).
+12.5 % and 80 %. At 12.5 % a line is one device pixel per row, an unbroken
+staircase of single pixels; thinner lines must drop pixels and break up. At
+90 % the gaps between lines close up. With a color picture every toner draws
+its lines in the same places, each as wide as its own coverage, so the
+narrower lines lie inside the wider ones; where no toner reaches the floor,
+yellow lines lift it there, as for dot charts. `--mono` prints black only.
 
 ```bash
-./target/release/astrolabe encode examples/full-moon.jpg out/moon-lines --lines --origin 0,0
+./target/release/astrolabe encode examples/full-moon.jpg out/moon-lines --lines --mono --origin 0,0
+./target/release/astrolabe encode examples/pillars-of-creation.jpg out/pillars-lines --lines --rgb --origin 0,600
 ./target/release/astrolabe decode photo.jpg --lines
 ./target/release/astrolabe region photo.jpg overlay.png --lines
 ```

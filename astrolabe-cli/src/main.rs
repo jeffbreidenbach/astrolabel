@@ -47,7 +47,7 @@ USAGE
       --lines               a line chart instead of dots: black 45-degree lines,
                             8 px apart, each 16 px cell's lines turned one way
                             or the other by its bit; line coverage follows the
-                            picture's darkness from 10 % to 80 %. Writes only
+                            picture's darkness from 12.5 % to 80 % (color unless --mono). Writes only
                             the PDF, preview and metadata; --origin in 16 px cells
       --credit <text>       picture credit (default: <input stem>.credit.txt, if present)
     without <input-image>, makes a flat gray chart: no picture, just the code.
@@ -461,7 +461,7 @@ fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
 /// A line chart (see astrolabe_core::lines): black only, line coverage =
 /// the picture's darkness within the floor and ceiling, filling the sheet.
 fn cmd_encode_lines(input: Option<&str>, prefix: &str, o: &Opts) -> Result<(), String> {
-    use astrolabe_core::lines::{coverage_for, encode_lines, CELL};
+    use astrolabe_core::lines::{coverage_for, CELL};
     let codes = load_codes(o)?;
     let dpi: u32 = opt(o, "dpi", 600)?;
     let origin = match o.get("origin") {
@@ -487,42 +487,66 @@ fn cmd_encode_lines(input: Option<&str>, prefix: &str, o: &Opts) -> Result<(), S
     if w == 0 || h == 0 {
         return Err("output would be empty".into());
     }
-    // Darkness per device pixel.
-    let dark: Vec<f32> = match input {
+    // Toner coverage per device pixel: black only with --mono (or without a
+    // picture), else the picture's colors as CMYK lines, yellow lifting the
+    // highlights to the floor as for dot charts.
+    let mono = o.contains_key("mono") || input.is_none();
+    let fill_planes = |cov: &dyn Fn(usize, usize) -> [f32; 4]| astrolabe_core::lines::encode_lines_cmyk(w, h, origin, &codes, cov);
+    let planes = match input {
         Some(input) => {
             let src = image::open(input).map_err(|e| format!("{input}: {e}"))?.to_rgb8();
             let src = crop_to(&src, w as f64 / h as f64, opt(o, "anchor", 0.5)?);
-            let gray = image::DynamicImage::ImageRgb8(src).to_luma8();
-            let big = image::imageops::resize(&gray, w as u32, h as u32, image::imageops::FilterType::Triangle);
-            big.as_raw().iter().map(|&v| 1.0 - v as f32 / 255.0).collect()
+            let big = image::imageops::resize(&src, w as u32, h as u32, image::imageops::FilterType::Triangle);
+            let raw = big.as_raw();
+            let px = |x: usize, y: usize| {
+                let k = (y * w + x) * 3;
+                [raw[k], raw[k + 1], raw[k + 2]].map(|v| v as f32 / 255.0)
+            };
+            if mono {
+                fill_planes(&|x, y| {
+                    let [r, g, b] = px(x, y);
+                    [0.0, 0.0, 0.0, coverage_for(1.0 - (0.299 * r + 0.587 * g + 0.114 * b))]
+                })
+            } else {
+                fill_planes(&|x, y| {
+                    let [r, g, b] = px(x, y);
+                    astrolabe_core::lines::color_coverage(rgb_to_cmyk(r, g, b, 0.7), astrolabe_core::encode::YELLOW)
+                })
+            }
         }
-        None => vec![opt(o, "gray", GRAY_DEFAULT)?; w * h],
+        None => {
+            let g = coverage_for(opt(o, "gray", GRAY_DEFAULT)?);
+            fill_planes(&|_, _| [0.0, 0.0, 0.0, g])
+        }
     };
-    let k = encode_lines(w, h, origin, &codes, &|x, y| coverage_for(dark[y * w + x]));
-    let sep = astrolabe_core::encode::Separations { width: w, height: h, planes: [vec![0; w * h], vec![0; w * h], vec![0; w * h], k] };
+    let sep = astrolabe_core::encode::Separations { width: w, height: h, planes };
     let pdf_path = format!("{prefix}.pdf");
-    std::fs::write(&pdf_path, pdf_page(&sep, dpi, true, false, credit.as_deref())).map_err(|e| e.to_string())?;
-    // Preview at 1/4 scale (box average).
+    std::fs::write(&pdf_path, pdf_page(&sep, dpi, mono, o.contains_key("rgb"), credit.as_deref())).map_err(|e| e.to_string())?;
+    // Preview at 1/4 scale: each toner's coverage over 4 × 4 px, overlapping
+    // as filters.
     let (pw, ph) = (w / 4, h / 4);
     let mut prev = image::RgbImage::new(pw as u32, ph as u32);
     for (n, px) in prev.pixels_mut().enumerate() {
         let (x, y) = (n % pw * 4, n / pw * 4);
-        let t: u32 = (0..16).map(|q| sep.planes[3][(y + q / 4) * w + x + q % 4] as u32).sum();
-        let v = (255 - t * 255 / 16) as u8;
-        *px = image::Rgb([v, v, v]);
+        let cov: [f32; 4] = std::array::from_fn(|c| (0..16).map(|q| sep.planes[c][(y + q / 4) * w + x + q % 4] as f32).sum::<f32>() / 16.0);
+        let rgb: [u8; 3] = std::array::from_fn(|ch| {
+            let r: f32 = (0..4).map(|c| 1.0 - astrolabe_core::sim::ABSORB[c][ch] * cov[c]).product();
+            (r * 255.0).round() as u8
+        });
+        *px = image::Rgb(rgb);
     }
     let prev_path = format!("{prefix}-preview.png");
     save_png(&prev, &prev_path, credit.as_deref())?;
-    let cov = sep.planes[3].iter().map(|&v| v as f64).sum::<f64>() / (w * h) as f64;
+    let names = ["cyan", "magenta", "yellow", "black"];
+    let cov = (0..4).map(|c| format!("{} {:.1}%", names[c], 100.0 * sep.planes[c].iter().map(|&v| v as f64).sum::<f64>() / (w * h) as f64)).collect::<Vec<_>>().join(", ");
     let meta = format!(
-        "pattern lines 8/16\ncells {} x {}\norigin {} {}\ncell_px {CELL}\ndpi {dpi}\nsize_mm {:.2} x {:.2}\ncoverage black {:.1}%\n{}",
+        "pattern lines 8/16\ncells {} x {}\norigin {} {}\ncell_px {CELL}\ndpi {dpi}\nsize_mm {:.2} x {:.2}\ncoverage {cov}\n{}",
         w / CELL,
         h / CELL,
         origin.0,
         origin.1,
         w as f64 / dpi as f64 * 25.4,
         h as f64 / dpi as f64 * 25.4,
-        100.0 * cov,
         credit.as_ref().map_or(String::new(), |c| format!("credit {c}\n"))
     );
     std::fs::write(format!("{prefix}.txt"), &meta).map_err(|e| e.to_string())?;

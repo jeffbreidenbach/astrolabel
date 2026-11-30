@@ -62,7 +62,7 @@ impl Default for CameraModel {
 }
 
 /// Toner absorption per (R, G, B) for C, M, Y, K, with realistic cross-talk.
-const ABSORB: [[f32; 3]; 4] = [[0.90, 0.25, 0.08], [0.12, 0.88, 0.35], [0.02, 0.08, 0.88], [0.92, 0.92, 0.92]];
+pub const ABSORB: [[f32; 3]; 4] = [[0.90, 0.25, 0.08], [0.12, 0.88, 0.35], [0.02, 0.08, 0.88], [0.92, 0.92, 0.92]];
 
 pub fn gaussian_blur(data: &mut [f32], w: usize, h: usize, sigma: f64) {
     if sigma < 0.2 {

@@ -24,9 +24,12 @@ use crate::fft::{fft2, C32};
 pub const PERIOD: usize = 8;
 /// Cell side, device px.
 pub const CELL: usize = 16;
-/// Least and most line coverage: thinner lines break into dots with no
-/// visible direction, and at 90 % the gaps between lines barely read.
-pub const FLOOR: f32 = 0.10;
+/// Least and most line coverage. At 1/8, a line is exactly one device pixel
+/// per row: an unbroken 45° staircase of single pixels, the thinnest line the
+/// grid can draw. Thinner, rows must drop pixels and the line breaks into
+/// isolated pixels, which lasers print unreliably. At 90 % the gaps between
+/// lines barely read.
+pub const FLOOR: f32 = 0.125;
 pub const CEILING: f32 = 0.80;
 /// Where along a line each pixel's edge falls, in 1/16 px: bit-reversed, so
 /// line edges are dithered evenly at any width.
@@ -51,9 +54,30 @@ pub fn coverage_for(dark: f32) -> f32 {
 /// is the top-left corner of global cell `origin`. `cov(x, y)` is the line
 /// coverage at local pixel (x, y). Returns 1 for toner, row-major.
 pub fn encode_lines(width: usize, height: usize, origin: (i64, i64), codes: &CodeSet, cov: &dyn Fn(usize, usize) -> f32) -> Vec<u8> {
+    let [_, _, _, k] = encode_lines_cmyk(width, height, origin, codes, &|x, y| [0.0, 0.0, 0.0, cov(x, y)]);
+    k
+}
+
+/// Line coverages for a color: each toner's coverage as is, at most
+/// [`CEILING`]; where no toner reaches [`FLOOR`], `floor_ink` gets it, so
+/// every cell keeps a line that shows its direction. All toners draw their
+/// lines centered on the same places, so the narrower lie inside the wider
+/// and the gaps between lines stay open.
+pub fn color_coverage(cmyk: [f32; 4], floor_ink: usize) -> [f32; 4] {
+    let mut c = cmyk.map(|v| v.clamp(0.0, CEILING));
+    if c.iter().all(|&v| v < FLOOR) {
+        c[floor_ink] = FLOOR;
+    }
+    c
+}
+
+/// [`encode_lines`] for four toners (C, M, Y, K): every toner's lines run
+/// the cell's way and share their centers; `cov(x, y)` gives each one's
+/// coverage. Returns the four planes.
+pub fn encode_lines_cmyk(width: usize, height: usize, origin: (i64, i64), codes: &CodeSet, cov: &dyn Fn(usize, usize) -> [f32; 4]) -> [Vec<u8>; 4] {
     let (gx0, gy0) = (origin.0 * CELL as i64, origin.1 * CELL as i64);
     let cells_x = width.div_ceil(CELL);
-    let mut out = vec![0u8; width * height];
+    let mut out: [Vec<u8>; 4] = std::array::from_fn(|_| vec![0u8; width * height]);
     let mut bits = vec![0u8; cells_x];
     for y in 0..height {
         if y % CELL == 0 {
@@ -65,16 +89,19 @@ pub fn encode_lines(width: usize, height: usize, origin: (i64, i64), codes: &Cod
         for x in 0..width {
             let gx = gx0 + x as i64;
             let c = cov(x, y);
-            if c <= 0.0 {
+            if c.iter().all(|&v| v <= 0.0) {
                 continue;
             }
             // u across the line (continuous, pixel centers at +0.5), v along it.
             let (u, v) = if bits[x / CELL] == 1 { (gx + gy + 1, gx - gy) } else { (gx - gy, gx + gy + 1) };
-            let w = c * PERIOD as f32;
             // Centered so line centers average u ≡ 0.
             let start = START[v.div_euclid(2).rem_euclid(16) as usize] as f32 / 16.0 - 15.0 / 32.0;
-            if (u as f32 + w / 2.0 + start).rem_euclid(PERIOD as f32) < w {
-                out[y * width + x] = 1;
+            let t = u as f32 + start;
+            for (plane, &ck) in out.iter_mut().zip(&c) {
+                let w = ck * PERIOD as f32;
+                if w > 0.0 && (t + w / 2.0).rem_euclid(PERIOD as f32) < w {
+                    plane[y * width + x] = 1;
+                }
             }
         }
     }
