@@ -251,10 +251,9 @@ pub fn verified_region(
     // seen through the homography after shift (du, dv) cells; None where the
     // cell is not fully inside the image. The filter matches the dot (a
     // derivative of a Gaussian about the cell center), measured per color
-    // channel: the dot darkens each channel in proportion to its brightness,
-    // so channels are weighted by brightness² (on a blue picture, red is
-    // mostly noise; on orange, blue is). On real frames this agrees with the
-    // code ~76% per bit against ~69% for a flat first moment of luma.
+    // channel, each weighted by how much the cell varies in it: the dots
+    // show in the channels their toners absorb (on bright yellow, only
+    // blue), and a dark channel is mostly noise (red on a blue picture).
     const S: usize = 4;
     const SIGMA: f64 = 0.15;
     let offs: [f64; S] = std::array::from_fn(|k| (k as f64 + 0.5) / S as f64 - 0.5);
@@ -285,11 +284,12 @@ pub fn verified_region(
                 }
             }
         }
-        let wk = mean.map(|m| m * m);
+        let n = (S * S) as f64;
+        let vk: [f64; 3] = std::array::from_fn(|k| (sq[k] / n - (mean[k] / n).powi(2)).max(0.0));
+        let wk = vk.map(|v| v + 1.0);
         let wsum = wk.iter().sum::<f64>().max(1e-9);
         let comb = |s: [f64; 3]| (0..3).map(|k| s[k] * wk[k]).sum::<f64>() / wsum;
-        let n = (S * S) as f64;
-        let var = comb(std::array::from_fn(|k| (sq[k] / n - (mean[k] / n).powi(2)).max(0.0)));
+        let var = comb(vk);
         let lvl = comb(mean.map(|m| m / n)).max(1.0);
         Some((comb(sx), comb(sy), var.sqrt() / lvl))
     };
@@ -787,7 +787,9 @@ pub fn verified_region(
         // A light patch of picture (small floor dots amid darker ones) has
         // little contrast too, but its dots still follow the code; table
         // agrees only by chance, within about 1/√n over n cells.
-        let flat = flat && {
+        // A gap of a few cells is chart however it looks (a bright speck of
+        // picture): table enclosed by a closed socket is far larger.
+        let flat = flat && comp.len() >= GAP_MIN_CELLS && {
             let (s, m) = corr(&mut comp.iter().copied(), ma, mb);
             !(m >= GAP_MIN_CELLS && s >= GAP_AGREE.max(GAP_SIGMAS / (m as f64).sqrt()))
         };

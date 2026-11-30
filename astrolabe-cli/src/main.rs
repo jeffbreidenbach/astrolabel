@@ -129,7 +129,7 @@ fn parse(args: &[String]) -> (Vec<String>, Opts) {
             // `--tilt` is a switch for `bench` but takes a number for `simulate`.
             let numeric_next = args.get(i + 1).is_some_and(|v| v.parse::<f64>().is_ok());
             let takes_value = match name {
-                "mono" | "ky" | "linear" | "rgb" | "no-diffusion" | "track" | "print" => false,
+                "mono" | "ky" | "linear" | "grid" | "rgb" | "no-diffusion" | "track" | "print" => false,
                 "tilt" => numeric_next,
                 _ => true,
             };
@@ -632,6 +632,28 @@ fn cmd_region(pos: &[String], o: &Opts) -> Result<(), String> {
         }
     }
     ov.save(out).map_err(|e| e.to_string())?;
+    // --grid: each block's state, one character per block (# in the region,
+    // + passing but out, digit = score tenths, . unmeasured).
+    if o.contains_key("grid") {
+        for r in 0..reg.rows {
+            let line: String = (0..reg.cols)
+                .map(|c| {
+                    let k = r * reg.cols + c;
+                    let s = reg.score[k];
+                    if reg.inside[k] {
+                        '#'
+                    } else if !s.is_finite() {
+                        '.'
+                    } else if s as f64 >= p.threshold {
+                        '+'
+                    } else {
+                        char::from(b'0' + (s.max(0.0) * 10.0).min(9.0) as u8)
+                    }
+                })
+                .collect();
+            println!("{line}");
+        }
+    }
     let measured = reg.score.iter().filter(|s| s.is_finite()).count();
     let passing = reg.score.iter().filter(|s| s.is_finite() && **s as f64 >= p.threshold).count();
     let mut sc: Vec<f32> = reg.score.iter().copied().filter(|s| s.is_finite()).collect();
