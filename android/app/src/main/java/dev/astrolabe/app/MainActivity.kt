@@ -187,17 +187,20 @@ class MainActivity : ComponentActivity() {
         // Clear is the one destructive control. It lives in the chart, where
         // what it erases is in view (Sight is for aiming, and aiming at a
         // different chart starts a new one anyway), in the corner opposite
-        // the way back, looks different (outlined, red, no fill), and turns
+        // the way back, looks different (red, bold), and turns
         // into Undo until you go back to Sight.
         // The chart drawn over the camera (pieces in place, gaps where they are)
         // helps put a puzzle together but distracts on an intact chart: a
         // labeled switch in Sight's free corner, off until turned on.
         overlayButton = pill("Overlay: off") { setOverlay(!chartOverlay.wanted) }
         clearButton = pill("Clear") { onClearTapped() }.apply {
-            setTextColor(CLEAR_RED)
+            // Near-white text on a deep red fill: red text on dark is hard to
+            // read, but a red button still reads as the destructive one.
+            setTextColor(Color.rgb(255, 228, 225))
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
             background = android.graphics.drawable.GradientDrawable().apply {
                 cornerRadius = 18 * dp
-                setColor(Color.argb(150, 0, 0, 0))
+                setColor(Color.argb(235, 150, 24, 24))
                 setStroke((1.5f * dp).toInt(), CLEAR_RED)
             }
         }

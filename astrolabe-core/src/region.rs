@@ -648,6 +648,61 @@ pub fn verified_region(
     const GAP_SIGMAS: f64 = 4.0;
     let mut cts: Vec<f64> = (0..crow * ccol).filter(|&k| region.inside[block_of(k / ccol, k % ccol)] && !mx[k].is_nan()).map(contrast).collect();
     let typical_contrast = *cts.select_nth_unstable_by(mid, |a, b| a.total_cmp(b)).1;
+    // The same, locally: over region cells within LOCAL_BLOCKS blocks. A light
+    // part of a picture (sky of small floor dots beside a dark moon) has much
+    // less contrast than the frame's typical, yet it is chart, not table;
+    // table beside a cut is judged against the chart beside it.
+    const LOCAL_BLOCKS: i64 = 2;
+    // Per region block the median of its cells, then per block the median of
+    // those within reach.
+    let mut bmed = vec![None; cols * rows];
+    {
+        let (mut av, mut cv) = (Vec::with_capacity(b * b), Vec::with_capacity(b * b));
+        for (bk, m) in bmed.iter_mut().enumerate() {
+            if !region.inside[bk] {
+                continue;
+            }
+            av.clear();
+            cv.clear();
+            for t in 0..b * b {
+                let k = ((bk / cols) * b + t / b) * ccol + (bk % cols) * b + t % b;
+                if !mx[k].is_nan() {
+                    av.push(amp(k));
+                    cv.push(contrast(k));
+                }
+            }
+            if av.len() >= b * b / 2 {
+                let h = av.len() / 2;
+                *m = Some((*av.select_nth_unstable_by(h, |x, y| x.total_cmp(y)).1, *cv.select_nth_unstable_by(h, |x, y| x.total_cmp(y)).1));
+            }
+        }
+    }
+    let (mut local_amp, mut local_ct) = (vec![typical; cols * rows], vec![typical_contrast; cols * rows]);
+    {
+        let (mut av, mut cv) = (Vec::new(), Vec::new());
+        for br in 0..rows as i64 {
+            for bc in 0..cols as i64 {
+                av.clear();
+                cv.clear();
+                for r2 in (br - LOCAL_BLOCKS).max(0)..=(br + LOCAL_BLOCKS).min(rows as i64 - 1) {
+                    for c2 in (bc - LOCAL_BLOCKS).max(0)..=(bc + LOCAL_BLOCKS).min(cols as i64 - 1) {
+                        if let Some((x, y)) = bmed[r2 as usize * cols + c2 as usize] {
+                            av.push(x);
+                            cv.push(y);
+                        }
+                    }
+                }
+                if av.len() >= 2 {
+                    let h = av.len() / 2;
+                    let k = br as usize * cols + bc as usize;
+                    local_amp[k] = *av.select_nth_unstable_by(h, |x, y| x.total_cmp(y)).1;
+                    local_ct[k] = *cv.select_nth_unstable_by(h, |x, y| x.total_cmp(y)).1;
+                }
+            }
+        }
+    }
+    let typ = |k: usize| local_amp[block_of(k / ccol, k % ccol)];
+    let typc = |k: usize| local_ct[block_of(k / ccol, k % ccol)];
     // A block painted whole must also have the dots' contrast: in a socket
     // (piece on three sides) a block of table can reach the weak threshold
     // by chance, but it stays as flat as the table beyond the cut.
@@ -659,7 +714,7 @@ pub fn verified_region(
         let mut a: Vec<f64> = (0..b * b).map(|t| (br + t / b) * ccol + bc + t % b).filter(|&k| !mx[k].is_nan()).map(contrast).collect();
         if a.len() >= b * b / 2 {
             let mid = a.len() / 2;
-            *whole = *a.select_nth_unstable_by(mid, |x, y| x.total_cmp(y)).1 >= 0.7 * typical_contrast;
+            *whole = *a.select_nth_unstable_by(mid, |x, y| x.total_cmp(y)).1 >= 0.7 * local_ct[bk];
         }
     }
     let mut on = vec![false; crow * ccol];
@@ -670,7 +725,7 @@ pub fn verified_region(
                 // Whole, but for flat cells: a cut can pass through a block
                 // whose neighbors are all in the region (a socket's rim).
                 let k = r * ccol + c;
-                on[k] = mx[k].is_nan() || contrast(k) >= FLAT * typical_contrast;
+                on[k] = mx[k].is_nan() || contrast(k) >= FLAT * typc(k);
                 continue;
             }
             if !near[bk] {
@@ -688,10 +743,10 @@ pub fn verified_region(
             // the odd chart cell this drops).
             let kc = r * ccol + c;
             let own = !mx[kc].is_nan()
-                && amp(kc) >= 0.3 * typical
-                && contrast(kc) >= FLAT * typical_contrast
+                && amp(kc) >= 0.3 * typ(kc)
+                && contrast(kc) >= FLAT * typc(kc)
                 && (mx[kc] - ma) * sg[kc].0 + (my[kc] - mb) * sg[kc].1 > 0.0;
-            on[r * ccol + c] = m >= 5 && s >= p.cell_threshold && a >= 0.5 * typical && own;
+            on[r * ccol + c] = m >= 5 && s >= p.cell_threshold && a >= 0.5 * typ(kc) && own;
         }
     }
     // Smooth: majority of the 3 × 3 neighborhood, twice.
@@ -714,7 +769,7 @@ pub fn verified_region(
                 // Only cells with contrast: a concave cut (a socket's rim)
                 // would otherwise be rounded off into the table.
                 let k = r * ccol + c;
-                on[k] = cnt >= 5 && !mx[k].is_nan() && contrast(k) >= FLAT * typical_contrast;
+                on[k] = cnt >= 5 && !mx[k].is_nan() && contrast(k) >= FLAT * typc(k);
             }
         }
     }
