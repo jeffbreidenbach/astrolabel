@@ -283,12 +283,12 @@ fn accumulate(img: &Image, pm: &PhaseMap, radius: f64, stride: usize) -> Option<
         return None;
     }
     let mut b = Blocks { bx0, by0, nx, ny, z1: vec![[0.0; 2]; nx * ny], z2: vec![[0.0; 2]; nx * ny], n: vec![0; nx * ny], sx: vec![0.0; nx * ny], sy: vec![0.0; nx * ny] };
-    // Mean of the region, so flat tone adds nothing.
-    let mut mean = 0.0f64;
-    let mut cnt = 0usize;
+    // Mean of the region (sampled every 4th pixel each way), so flat tone
+    // adds nothing.
     let r2 = radius * radius;
-    for y in yr.clone() {
-        for x in xr.clone() {
+    let (mut mean, mut cnt) = (0.0f64, 0usize);
+    for y in yr.clone().step_by(4) {
+        for x in xr.clone().step_by(4) {
             let (dx, dy) = (x as f64 + 0.5 - cx, y as f64 + 0.5 - cy);
             if dx * dx + dy * dy <= r2 {
                 mean += img.data[y * w + x] as f64;
@@ -297,30 +297,60 @@ fn accumulate(img: &Image, pm: &PhaseMap, radius: f64, stride: usize) -> Option<
         }
     }
     let mean = (mean / cnt.max(1) as f64) as f32;
+    // Along a row the map's numerators and denominator are linear in x:
+    // step them, one division per pixel.
+    let m = &pm.m;
+    let sc = pm.scale;
+    let step = stride as f64 / sc;
+    let (d1, d2, dw) = (m[0] * step, m[3] * step, m[6] * step);
+    let tabn = TABLE as f64;
     for y in yr.step_by(stride) {
-        for x in xr.clone().step_by(stride) {
-            let (px, py) = (x as f64 + 0.5, y as f64 + 0.5);
-            let (dx, dy) = (px - cx, py - cy);
-            if dx * dx + dy * dy > r2 {
-                continue;
-            }
-            let (u1, u2) = pm.u(px, py);
-            let (gx, gy) = chart_px(u1, u2);
-            let bx = (gx / BLOCK).floor() as i64 - bx0;
-            let by = (gy / BLOCK).floor() as i64 - by0;
+        let py = y as f64 + 0.5;
+        let dy = py - cy;
+        // The row's x range inside the circle.
+        let half = if radius.is_finite() { (r2 - dy * dy).max(-1.0) } else { f64::INFINITY };
+        if half < 0.0 {
+            continue;
+        }
+        let half = half.sqrt();
+        // First pixel on the stride grid (from xr.start) inside the circle.
+        let xa0 = ((cx - half - 0.5).ceil().max(xr.start as f64)) as usize;
+        let xa = xr.start + (xa0 - xr.start).div_ceil(stride) * stride;
+        let xb = ((cx + half - 0.5).floor() + 1.0).min(xr.end as f64) as usize;
+        if xa >= xb {
+            continue;
+        }
+        let qx0 = (xa as f64 + 0.5 - pm.center[0]) / sc;
+        let qy = (py - pm.center[1]) / sc;
+        let mut n1 = m[0] * qx0 + m[1] * qy + m[2];
+        let mut n2 = m[3] * qx0 + m[4] * qy + m[5];
+        let mut wd = m[6] * qx0 + m[7] * qy + m[8];
+        let row = &img.data[y * w..(y + 1) * w];
+        let mut x = xa;
+        while x < xb {
+            let inv = 1.0 / wd;
+            let (u1, u2) = (n1 * inv, n2 * inv);
+            n1 += d1;
+            n2 += d2;
+            wd += dw;
+            let xx = x;
+            x += stride;
+            let (gx, gy) = (4.0 * (u1 + u2), 4.0 * (u1 - u2));
+            let bx = (gx * (1.0 / BLOCK)).floor() as i64 - bx0;
+            let by = (gy * (1.0 / BLOCK)).floor() as i64 - by0;
             if bx < 0 || by < 0 || bx as usize >= nx || by as usize >= ny {
                 continue;
             }
             let k = by as usize * nx + bx as usize;
-            let v = img.data[y * w + x] - mean;
-            let [c1, s1] = tab[((u1 - u1.floor()) * TABLE as f64) as usize % TABLE];
-            let [c2, s2] = tab[((u2 - u2.floor()) * TABLE as f64) as usize % TABLE];
+            let v = row[xx] - mean;
+            let [c1, s1] = tab[((u1 - u1.floor()) * tabn) as usize & (TABLE - 1)];
+            let [c2, s2] = tab[((u2 - u2.floor()) * tabn) as usize & (TABLE - 1)];
             b.z1[k][0] += (v * c1) as f64;
             b.z1[k][1] -= (v * s1) as f64;
             b.z2[k][0] += (v * c2) as f64;
             b.z2[k][1] -= (v * s2) as f64;
             b.n[k] += 1;
-            b.sx[k] += px;
+            b.sx[k] += xx as f64 + 0.5;
             b.sy[k] += py;
         }
     }
@@ -518,7 +548,7 @@ fn read_cells(b: &Blocks, pm: &PhaseMap, center: [f64; 2], dbg: bool) -> Option<
 }
 
 /// Radii (in cells) of the phase-map fit, and whether it is projective yet.
-const FIT_SCHEDULE: [(f64, bool, usize); 6] = [(4.0, false, 1), (7.0, false, 1), (12.0, false, 1), (20.0, true, 2), (f64::INFINITY, true, 2), (f64::INFINITY, true, 2)];
+const FIT_SCHEDULE: [(f64, bool, usize); 5] = [(4.0, false, 1), (7.0, false, 1), (12.0, false, 2), (20.0, true, 2), (f64::INFINITY, true, 2)];
 
 /// Decodes a photo of a line chart (see the module notes).
 pub fn decode_lines(img: &Image, codes: &CodeSet, p: &DecodeParams) -> Result<Fix, DecodeError> {
@@ -528,6 +558,9 @@ pub fn decode_lines(img: &Image, codes: &CodeSet, p: &DecodeParams) -> Result<Fi
     let dbg = std::env::var("ASTROLABE_DEBUG").is_ok();
     let t0 = std::time::Instant::now();
     let (g1, g2) = find_carriers(img, p, dbg).ok_or(DecodeError::NoLattice)?;
+    if dbg {
+        eprintln!("timing: carriers {:?}", t0.elapsed());
+    }
     // Cell size in image px: a 16 px cell spans 2·√2 periods of a carrier.
     let gm = 0.5 * (g1[0].hypot(g1[1]) + g2[0].hypot(g2[1]));
     let cell_px = 2.0 * std::f64::consts::SQRT_2 / gm;
@@ -600,6 +633,157 @@ fn scores(s: &[f64], cols: usize, rows: usize, codes: &CodeSet, a: usize, b: usi
     }
 }
 
+/// Decodes a line chart frame starting from a prediction, much cheaper than
+/// [`decode_lines`]: `prior` maps chart cells to this image's pixels
+/// (typically the last fix moved by the phone's motion). The spectrum search
+/// and the first fit stages are skipped, the rotation comes from the prior,
+/// and only addresses within `radius` cells of the predicted one are scored.
+/// The same acceptance thresholds apply; on any error, fall back to
+/// [`decode_lines`].
+pub fn decode_lines_tracked(img: &Image, codes: &CodeSet, p: &DecodeParams, prior: &[f64; 9], radius: i64) -> Result<Fix, DecodeError> {
+    if img.width < 32 || img.height < 32 {
+        return Err(DecodeError::TooSmall);
+    }
+    let dbg = std::env::var("ASTROLABE_DEBUG").is_ok();
+    let t0 = std::time::Instant::now();
+    let center = [img.width as f64 / 2.0, img.height as f64 / 2.0];
+    let to_chart = inv3(prior).ok_or(DecodeError::NoLattice)?;
+    // Cell size at the center: √|det| of the prior's local Jacobian.
+    let pc = |x: f64, y: f64| {
+        let w = prior[6] * x + prior[7] * y + prior[8];
+        [(prior[0] * x + prior[1] * y + prior[2]) / w, (prior[3] * x + prior[4] * y + prior[5]) / w]
+    };
+    let qc0 = {
+        let w = to_chart[6] * center[0] + to_chart[7] * center[1] + to_chart[8];
+        [(to_chart[0] * center[0] + to_chart[1] * center[1] + to_chart[2]) / w, (to_chart[3] * center[0] + to_chart[4] * center[1] + to_chart[5]) / w]
+    };
+    let (a, b, c) = (pc(qc0[0], qc0[1]), pc(qc0[0] + 1.0, qc0[1]), pc(qc0[0], qc0[1] + 1.0));
+    let (ax, ay, bx, by) = (b[0] - a[0], b[1] - a[1], c[0] - a[0], c[1] - a[1]);
+    let cell_px = (ax * by - ay * bx).abs().sqrt();
+    if !(3.0..200.0).contains(&cell_px) {
+        return Err(DecodeError::NoLattice);
+    }
+    // Chart cell (x, y) (centers at integers) → phases: chart px X = 16x + 8,
+    // u1 = (X + Y)/8, u2 = (X − Y)/8.
+    let u = [2.0, 2.0, 2.0, 2.0, -2.0, 0.0, 0.0, 0.0, 1.0];
+    let s = cell_px;
+    let d = [s, 0.0, center[0], 0.0, s, center[1], 0.0, 0.0, 1.0];
+    let mut m = mul3(&u, &mul3(&to_chart, &d));
+    let k = m[8];
+    if k.abs() < 1e-12 {
+        return Err(DecodeError::NoLattice);
+    }
+    m.iter_mut().for_each(|v| *v /= k);
+    let mut pm = PhaseMap { m, center, scale: s };
+    let tdbg = |what: &str| {
+        if dbg {
+            eprintln!("timing: tracked {what} {:?}", t0.elapsed());
+        }
+    };
+    for _ in 0..2 {
+        let b = accumulate(img, &pm, f64::INFINITY, 2).ok_or(DecodeError::NoLattice)?;
+        pm = refit(&b, &pm, true).ok_or(DecodeError::NoLattice)?;
+    }
+    let b = accumulate(img, &pm, f64::INFINITY, 1).ok_or(DecodeError::NoLattice)?;
+    tdbg("fit+accumulate");
+    let lc = read_cells(&b, &pm, center, dbg).ok_or(DecodeError::NoLattice)?;
+    tdbg("read cells");
+    // The rotation and shift that take this frame's cells to the prior's:
+    // global ≈ rotate(rot, m, n) + t.
+    let qc = lc.lat.to_lattice(center);
+    let glob = |m: f64, n: f64| {
+        let p = lc.lat.to_px(m, n);
+        let w = to_chart[6] * p[0] + to_chart[7] * p[1] + to_chart[8];
+        [(to_chart[0] * p[0] + to_chart[1] * p[1] + to_chart[2]) / w, (to_chart[3] * p[0] + to_chart[4] * p[1] + to_chart[5]) / w]
+    };
+    let (g0, g1, g2) = (glob(qc[0], qc[1]), glob(qc[0] + 1.0, qc[1]), glob(qc[0], qc[1] + 1.0));
+    let e1 = [g1[0] - g0[0], g1[1] - g0[1]];
+    let e2 = [g2[0] - g0[0], g2[1] - g0[1]];
+    let rot = (0..4)
+        .max_by(|&r1, &r2| {
+            let fit = |r: usize| {
+                let (a, b) = rotate(r, 1.0, 0.0);
+                let (c, d) = rotate(r, 0.0, 1.0);
+                a * e1[0] + b * e1[1] + c * e2[0] + d * e2[1]
+            };
+            fit(r1).total_cmp(&fit(r2))
+        })
+        .unwrap_or(0);
+    let (ri, rj) = rotate(rot, qc[0], qc[1]);
+    let t0i = (g0[0] - ri).round() as i64;
+    let t0j = (g0[1] - rj).round() as i64;
+    let sign = if rot % 2 == 0 { 1.0 } else { -1.0 };
+    // This frame's cells in rotated coordinates, with their soft bits.
+    let mut cells = Vec::with_capacity(lc.cells);
+    for row in 0..lc.rows {
+        for col in 0..lc.cols {
+            let v = lc.s[row * lc.cols + col];
+            if v != 0.0 {
+                let (i, j) = rotate(rot, (lc.m0 + col as i64) as f64, (lc.n0 + row as i64) as f64);
+                cells.push((i as i64, j as i64, sign * v));
+            }
+        }
+    }
+    if cells.len() < codes.k * codes.k {
+        return Err(DecodeError::TooFewCells { cols: lc.cols, rows: lc.rows, need: codes.k });
+    }
+    let noise = cells.iter().map(|c| c.2 * c.2).sum::<f64>().sqrt().max(1e-12);
+    // The code's ±1 over every global cell any candidate shift reaches.
+    let (imin, imax) = cells.iter().fold((i64::MAX, i64::MIN), |a, c| (a.0.min(c.0), a.1.max(c.0)));
+    let (jmin, jmax) = cells.iter().fold((i64::MAX, i64::MIN), |a, c| (a.0.min(c.1), a.1.max(c.1)));
+    let (gx0, gy0) = (imin + t0i - radius, jmin + t0j - radius);
+    let gw = (imax - imin + 2 * radius + 1) as usize;
+    let gh = (jmax - jmin + 2 * radius + 1) as usize;
+    let mut tab = vec![0.0f64; gw * gh];
+    for y in 0..gh {
+        for x in 0..gw {
+            tab[y * gw + x] = if codes.cell_bits(gx0 + x as i64, gy0 + y as i64).0 == 1 { 1.0 } else { -1.0 };
+        }
+    }
+    // Cells as (table index at the smallest shift, soft bit).
+    let rel: Vec<(usize, f64)> = cells.iter().map(|&(i, j, v)| ((j - jmin) as usize * gw + (i - imin) as usize, v)).collect();
+    let (mut best, mut second, mut arg) = (f64::NEG_INFINITY, f64::NEG_INFINITY, (0, 0));
+    for dj in 0..=2 * radius {
+        for di in 0..=2 * radius {
+            let (ti, tj) = (t0i - radius + di, t0j - radius + dj);
+            let off = dj as usize * gw + di as usize;
+            let sc: f64 = rel.iter().map(|&(k, v)| v * tab[k + off]).sum();
+            if sc > best {
+                second = best;
+                best = sc;
+                arg = (ti, tj);
+            } else if sc > second {
+                second = sc;
+            }
+        }
+    }
+    let (ti, tj) = arg;
+    let (a1, a2) = lc.lat.axes_at(qc[0], qc[1]);
+    let ei = match rot {
+        0 => a1,
+        1 => a2,
+        2 => [-a1[0], -a1[1]],
+        _ => [-a2[0], -a2[1]],
+    };
+    let fix = Fix {
+        h: chart_homography(&lc.lat, rot, ti as f64, tj as f64),
+        x: ri + ti as f64,
+        y: rj + tj as f64,
+        angle: ei[1].atan2(ei[0]),
+        cell_px: ei[0].hypot(ei[1]),
+        confidence: (best - second) / noise,
+        strength: best / noise,
+        cells: lc.cells,
+    };
+    if dbg {
+        eprintln!("lines tracked: rot {rot} shift {:?} -> {:?}, strength {:.2} confidence {:.2}, {:?}", (t0i, t0j), arg, fix.strength, fix.confidence, t0.elapsed());
+    }
+    if fix.confidence < p.min_confidence || fix.strength < p.min_strength {
+        return Err(DecodeError::LowConfidence(fix));
+    }
+    Ok(fix)
+}
+
 /// The dot decoder's back end on one channel: for each rotation, the mask
 /// phase, then the alignment of h against the code. The code's length is a
 /// multiple of the mask side, so a mask phase fixes the address modulo the
@@ -613,6 +797,7 @@ fn align_cells(lc: &LineCells, img: &Image, codes: &CodeSet, dbg: bool) -> Resul
     let mut best: Option<(f64, usize, usize, usize, i64, i64)> = None;
     let mut second = f64::NEG_INFINITY;
     let mut noise = 1e-12f64;
+    let mut screened = Vec::new();
     for rot in 0..4 {
         // A quarter turn swaps the two line directions: the bit flips.
         let sign = if rot % 2 == 0 { 1.0 } else { -1.0 };
@@ -652,6 +837,17 @@ fn align_cells(lc: &LineCells, img: &Image, codes: &CodeSet, dbg: bool) -> Resul
         pair_agreement(&hm, cols, rows, &codes.mh, m, codes.il, &mut screen);
         let mut order: Vec<(f64, usize, usize)> = (0..m * m).map(|k| (screen[k], k % m, k / m)).collect();
         order.sort_by(|x, y| y.0.total_cmp(&x.0));
+        screened.push((rot, hm, cols, rows, imin, jmin, order));
+    }
+    // A wrong rotation leaves no mask phase that lines the cell pairs up, so
+    // its screen peak sits near the noise floor: skip rotations under half
+    // the best peak.
+    let top = screened.iter().map(|c| c.6[0].0).fold(0.0, f64::max);
+    for (rot, hm, cols, rows, imin, jmin, order) in screened {
+        if order[0].0 < 0.5 * top {
+            continue;
+        }
+        let m = codes.m;
         // Rank the screened phases by how separable they leave the cells.
         let mut bh = Vec::with_capacity(hm.len());
         let mut phases: Vec<(f64, usize, usize)> = order
@@ -772,6 +968,37 @@ mod tests {
     fn err(fx: f64, x: f64) -> f64 {
         let d = (fx - x).rem_euclid(1024.0);
         d.min(1024.0 - d)
+    }
+
+    #[test]
+    fn tracks_moving_frames() {
+        let codes = CodeSet::lines();
+        let p = DecodeParams::default();
+        let (mut ok, mut fast) = (0, std::time::Duration::ZERO);
+        let n = 10;
+        for seed in 0..n {
+            let mut rng = Rng::new(seed + 500);
+            let cam = CameraModel { width: 282, height: 282, px_per_cell: 9.0, angle: rng.f64() * std::f64::consts::TAU, blur_px: 0.6, ..Default::default() };
+            let c = (rng.f64() * 1024.0, rng.f64() * 1024.0);
+            let tone = |i: i64, j: i64| 0.45 + 0.25 * ((i as f32 * 0.11).sin() * (j as f32 * 0.07).cos());
+            let a = shoot_lines(&codes, &tone, c, &PrintModel::default(), &cam, &mut rng);
+            let fa = decode_lines(&Image::darkness_from_rgb8(a.width, a.height, &a.rgb), &codes, &p).expect("first frame decodes");
+            // The camera moves 0.5–4 cells; the prior is the last fix as is.
+            let step = 0.5 + 3.5 * rng.f64();
+            let dir = rng.f64() * std::f64::consts::TAU;
+            let c2 = (c.0 + step * dir.cos(), c.1 + step * dir.sin());
+            let b = shoot_lines(&codes, &tone, c2, &PrintModel::default(), &cam, &mut rng);
+            let img = Image::darkness_from_rgb8(b.width, b.height, &b.rgb);
+            let t = std::time::Instant::now();
+            let r = decode_lines_tracked(&img, &codes, &p, &fa.h, 12);
+            fast += t.elapsed();
+            match r {
+                Ok(f) if err(f.x, b.x) < 0.2 && err(f.y, b.y) < 0.2 => ok += 1,
+                r => eprintln!("seed {seed} step {step:.1}: {:?} want ({:.2}, {:.2})", r.map(|f| (f.x, f.y)), b.x, b.y),
+            }
+        }
+        eprintln!("tracked {ok}/{n}, mean {:?}", fast / n as u32);
+        assert!(ok >= n - 1, "{ok} of {n}");
     }
 
     #[test]

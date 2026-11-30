@@ -138,31 +138,36 @@ pub extern "system" fn Java_dev_astrolabe_app_AstrolabeDecoder_nativeDecode<'l>(
         };
         let params = DecodeParams::default();
         // Decodes as one kind of chart: (result, decoder-image scale, tracked).
-        let attempt = |lines: bool| {
+        let attempt = |lines: bool, use_prior: bool| {
             let target = if lines { out_side.max(32) as usize * LINES_SIDE / DOTS_SIDE } else { out_side.max(32) as usize }.min(side);
             let img = img.downsample(target, target);
             let scale = side as f64 / target as f64;
             // Decoder pixel p (center) sits at frame coordinate x0 + (p + 0.5)·scale − 0.5.
             let off = 0.5 * scale - 0.5;
-            if lines {
-                return (astrolabe_core::lines::decode_lines(&img, line_codes(), &params), scale, false);
-            }
             // Tracking first, in decoder-image coordinates (inverse of to_frame).
-            if have_prior {
+            if have_prior && use_prior {
                 let from_frame = [1.0 / scale, 0.0, -(x0 as f64 + off) / scale, 0.0, 1.0 / scale, -(y0 as f64 + off) / scale, 0.0, 0.0, 1.0];
                 let prior_img = mat3_mul(&from_frame, &prior_frame);
-                let r = decode_tracked(&img, codes(), &params, &prior_img, radius.max(1) as i64);
+                let r = if lines {
+                    astrolabe_core::lines::decode_lines_tracked(&img, line_codes(), &params, &prior_img, radius.max(1) as i64)
+                } else {
+                    decode_tracked(&img, codes(), &params, &prior_img, radius.max(1) as i64)
+                };
                 if r.is_ok() {
                     return (r, scale, true);
                 }
             }
+            if lines {
+                return (astrolabe_core::lines::decode_lines(&img, line_codes(), &params), scale, false);
+            }
             (decode(&img, codes(), &params), scale, false)
         };
         let first = lines_now();
-        let (mut result, mut scale, mut tracked) = attempt(first);
+        let (mut result, mut scale, mut tracked) = attempt(first, true);
         let mut kind = first;
         if result.is_err() {
-            let (r2, s2, t2) = attempt(!first);
+            // The prior came from the other kind's fix: no use here.
+            let (r2, s2, t2) = attempt(!first, false);
             // The other kind wins if it is accepted, or if the first found nothing at all.
             if r2.is_ok() || !matches!(result, Err(DecodeError::LowConfidence(_))) && matches!(r2, Err(DecodeError::LowConfidence(_))) {
                 (result, scale, tracked, kind) = (r2, s2, t2, !first);
