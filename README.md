@@ -18,8 +18,7 @@ piece at a time.*
 <img src="docs/chart.png" alt="A chart rebuilt by the phone from the nine-piece jigsaw puzzle">
 
 *The chart rebuilt by the Android app. From each piece's own dots, the phone
-read where it belongs and painted it into place; the faint seams are the cuts
-between pieces. Picture: NASA, ESA, CSA, STScI; J. DePasquale, A. Koekemoer,
+read where it belongs and painted it into place. Picture: NASA, ESA, CSA, STScI; J. DePasquale, A. Koekemoer,
 A. Pagan (STScI), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).*
 
 ```
