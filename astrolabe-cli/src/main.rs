@@ -77,9 +77,10 @@ USAGE
   astrolabe puzzle <picture> <out.png> [--canvas <w>x<h>] [--pieces <c>x<r>] [--chart-cells <n>]
   astrolabe puzzle <picture> <out-prefix> --print [--cell <px>] [--dpi <n>] [--mono] [--rgb]
                   [--chart-cells <n>] [--floor <f>] [--toner <f>] [--linear] [--seed <n>]
-                  [--origin <x>,<y>] [--anchor <0-1>] [--credit <text>]
+                  [--origin <x>,<y>] [--anchor <0-1>] [--credit <text>] [--lines]
       pieces of a chart (8 px cells at 600 dpi, 315 cells square by default) on
-      white paper; --floor, --toner, --linear and --rgb as for encode
+      white paper; --floor, --toner, --linear and --rgb as for encode. With
+      --lines, a line chart instead (black, 16 px cells, 158 cells square)
   astrolabe screen <picture> <out.png> [--cell <px>] [--origin <x>,<y>] [--strength <a>]
                   [--shift <f>] [--spot <f>] [--black <f>] [--canvas <w>x<h>]
                   [--fit contain|cover] [--anchor <0-1>]
@@ -785,13 +786,19 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
     // white paper, for a printer, instead of a screen chart on a table.
     let print = o.contains_key("print");
     let dpi: u32 = opt(o, "dpi", 600)?;
-    let mono = o.contains_key("mono");
-    let cell: usize = opt(o, "cell", if print { 8 } else { 6 })?;
+    // --lines (with --print): a line chart, black only, 16 px cells, the
+    // same printed size as the dot puzzle's 315 cells of 8 px.
+    let lines = o.contains_key("lines");
+    if lines && !print {
+        return Err("--lines needs --print".into());
+    }
+    let mono = o.contains_key("mono") || lines;
+    let cell: usize = if lines { astrolabe_core::lines::CELL } else { opt(o, "cell", if print { 8 } else { 6 })? };
     let strength: f64 = opt(o, "strength", 0.45)?;
     let shift: f64 = opt(o, "shift", 0.15)?;
     let spot: f64 = opt(o, "spot", 0.25)?;
     let black: f64 = opt(o, "black", 0.04)?;
-    let n: usize = opt(o, "chart-cells", if print { 315 } else { 240 })?;
+    let n: usize = opt(o, "chart-cells", if lines { 158 } else if print { 315 } else { 240 })?;
     let seed: u64 = opt(o, "seed", 1)?;
     let wh = |k: &str, d: (u32, u32)| -> Result<(u32, u32), String> {
         match o.get(k) {
@@ -855,8 +862,16 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
         c.map(|c| (black + (1.0 - black) * c) * (1.0 - dark))
     };
 
-    // Printed: the chart as toner dots, one tone per cell (box filter).
-    let chart_sep = if print {
+    // Printed: the chart as toner dots, one tone per cell (box filter); or
+    // as lines, their coverage following the picture pixel by pixel.
+    let chart_sep = if lines {
+        use astrolabe_core::lines::{coverage_for, encode_lines};
+        let side = n * cell;
+        let dark: Vec<f32> = pic.pixels().map(|p| 1.0 - (0.299 * p[0] as f32 + 0.587 * p[1] as f32 + 0.114 * p[2] as f32) / 255.0).collect();
+        let k = encode_lines(side, side, origin, &codes, &|x, y| coverage_for(dark[y * side + x]));
+        let z = vec![0u8; side * side];
+        Some(astrolabe_core::encode::Separations { width: side, height: side, planes: [z.clone(), z.clone(), z, k] })
+    } else if print {
         let k: f32 = opt(o, "toner", 1.0)?;
         let mut tones = Vec::with_capacity(n * n);
         for j in 0..n {
