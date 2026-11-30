@@ -32,6 +32,9 @@ USAGE
       --origin <x>,<y>      global address of the top-left cell (default 0,0)
       --mono                black toner only (floor uses black instead of yellow);
                             always on without a picture
+      --ky                  the picture in black toner, floor dots in yellow
+                            (nearly invisible on white): black and white
+                            pictures on a color printer; use with --rgb
       --toner <f>           with a picture: scale all toner coverage by f (0-1;
                             default 1); 0.5 prints a lighter picture with half
                             the toner
@@ -123,7 +126,7 @@ fn parse(args: &[String]) -> (Vec<String>, Opts) {
             // `--tilt` is a switch for `bench` but takes a number for `simulate`.
             let numeric_next = args.get(i + 1).is_some_and(|v| v.parse::<f64>().is_ok());
             let takes_value = match name {
-                "mono" | "rgb" | "no-diffusion" | "track" | "print" => false,
+                "mono" | "ky" | "rgb" | "no-diffusion" | "track" | "print" => false,
                 "tilt" => numeric_next,
                 _ => true,
             };
@@ -339,13 +342,17 @@ fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
     let codes = load_codes(o)?;
     let dpi: u32 = opt(o, "dpi", 1200)?;
     let cell_px: usize = opt(o, "cell", 8)?;
-    let mono = o.contains_key("mono") || input.is_none();
+    // --ky: the picture in black toner (as --mono) but the floor dots in
+    // yellow, nearly invisible on white: for a color printer, a black and
+    // white picture whose white areas stay white.
+    let ky = o.contains_key("ky");
+    let mono = o.contains_key("mono") || input.is_none() || ky;
     let params = ScreenParams {
         cell_px,
         shift: opt(o, "shift", 0.18)?,
         floor: opt(o, "floor", 0.08)?,
         error_diffusion: !o.contains_key("no-diffusion"),
-        floor_ink: if mono { 3 } else { 2 },
+        floor_ink: if mono && !ky { 3 } else { 2 },
     };
     let origin = match o.get("origin") {
         None => (0i64, 0i64),
@@ -410,7 +417,7 @@ fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
     img.write_data(&cmyk).map_err(|e| e.to_string())?;
 
     let pdf_path = format!("{prefix}.pdf");
-    std::fs::write(&pdf_path, pdf_page(&sep, dpi, mono, o.contains_key("rgb"), credit.as_deref())).map_err(|e| e.to_string())?;
+    std::fs::write(&pdf_path, pdf_page(&sep, dpi, mono && !ky, o.contains_key("rgb"), credit.as_deref())).map_err(|e| e.to_string())?;
 
     // Simulated print preview.
     let refl = render_print(&sep, 0.7);
@@ -653,7 +660,8 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
     // white paper, for a printer, instead of a screen chart on a table.
     let print = o.contains_key("print");
     let dpi: u32 = opt(o, "dpi", 600)?;
-    let mono = o.contains_key("mono");
+    let ky = o.contains_key("ky");
+    let mono = o.contains_key("mono") || ky;
     let cell: usize = opt(o, "cell", if print { 12 } else { 6 })?;
     let strength: f64 = opt(o, "strength", 0.45)?;
     let shift: f64 = opt(o, "shift", 0.15)?;
@@ -748,7 +756,7 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
             shift: opt(o, "shift", 0.18)?,
             floor: opt(o, "floor", 0.08)?,
             error_diffusion: !o.contains_key("no-diffusion"),
-            floor_ink: if mono { 3 } else { 2 },
+            floor_ink: if mono && !ky { 3 } else { 2 },
         };
         Some(encode(&ToneImage { width: n, height: n, tones }, origin, &codes, &Screen::new(params)))
     } else {
@@ -970,7 +978,7 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
     if let Some(sheet) = &sheet {
         // out is a prefix: out.pdf, out-preview.png, out.txt.
         let pdf_path = format!("{out}.pdf");
-        std::fs::write(&pdf_path, pdf_page(sheet, dpi, mono, o.contains_key("rgb"), credit.as_deref())).map_err(|e| e.to_string())?;
+        std::fs::write(&pdf_path, pdf_page(sheet, dpi, mono && !ky, o.contains_key("rgb"), credit.as_deref())).map_err(|e| e.to_string())?;
         let refl = render_print(sheet, 0.7);
         let mut prev = image::RgbImage::new(cw, ch);
         for (k, px) in prev.pixels_mut().enumerate() {

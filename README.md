@@ -285,7 +285,9 @@ nothing to change, provided the file reaches the engine unaltered:
    "CMYK simulation: none", or similar). If the driver converts 100 % cyan
    into a mix of toners, the mix gets re-screened and the dots break up.
 4. **Try `--mono` first.** A black image mask is the path least likely to be
-   altered.
+   altered. A black and white picture on a color printer can take `--ky`
+   instead: the picture in black toner, the floor dots in yellow, which are
+   nearly invisible on white, so white areas stay white (use with `--rgb`).
 5. Photograph a patch with the app. If dots look ragged or merged, increase
    `--cell` or `--floor`.
 
