@@ -600,62 +600,10 @@ impl Map {
         written
     }
 
-    /// A tile's pixels as shown: the blended colors, with a light line where
-    /// neighboring pixels belong to different pieces. Cheap enough for the UI
-    /// thread: one root lookup per run of equal owners, and the four
-    /// neighboring tiles are read only along the shared edge.
+    /// A tile's pixels as shown: the blended colors.
     pub fn render(&self, tx: i32, ty: i32) -> Option<Vec<u32>> {
         let t = self.tiles.get(&(tx, ty))?;
-        let n = TILE;
-        let mut last = (0u32, 0u32);
-        let mut piece = |o: u32| -> u32 {
-            if o == 0 {
-                return 0;
-            }
-            if o != last.0 {
-                last = (o, root(&self.parent, o));
-            }
-            last.1
-        };
-        let me: Vec<u32> = t.own.iter().map(|&o| piece(o)).collect();
-        // The neighbors' pixels along each edge: left, right, top, bottom.
-        let edge = |dx: i32, dy: i32, piece: &mut dyn FnMut(u32) -> u32| -> Vec<u32> {
-            let Some(nb) = self.tiles.get(&(tx + dx, ty + dy)) else { return vec![0; n] };
-            (0..n)
-                .map(|k| {
-                    let (x, y) = match (dx, dy) {
-                        (-1, _) => (n - 1, k),
-                        (1, _) => (0, k),
-                        (_, -1) => (k, n - 1),
-                        _ => (k, 0),
-                    };
-                    piece(nb.own[y * n + x])
-                })
-                .collect()
-        };
-        let (l, r, u, d) = (edge(-1, 0, &mut piece), edge(1, 0, &mut piece), edge(0, -1, &mut piece), edge(0, 1, &mut piece));
-        let mut out: Vec<u32> = (0..n * n).map(|k| t.shown(k)).collect();
-        for y in 0..n {
-            for x in 0..n {
-                let k = y * n + x;
-                let p = me[k];
-                if p == 0 {
-                    continue;
-                }
-                let nbs = [
-                    if x > 0 { me[k - 1] } else { l[y] },
-                    if x + 1 < n { me[k + 1] } else { r[y] },
-                    if y > 0 { me[k - n] } else { u[x] },
-                    if y + 1 < n { me[k + n] } else { d[x] },
-                ];
-                if nbs.iter().any(|&o| o != 0 && o != p) {
-                    let c = out[k];
-                    let mix = |v: u32| (v + 3 * 235) / 4;
-                    out[k] = (c & 0xff00_0000) | mix(c >> 16 & 255) << 16 | mix(c >> 8 & 255) << 8 | mix(c & 255);
-                }
-            }
-        }
-        Some(out)
+        Some((0..TILE * TILE).map(|k| t.shown(k)).collect())
     }
 }
 

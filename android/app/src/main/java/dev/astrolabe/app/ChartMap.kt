@@ -73,7 +73,7 @@ object ChartPainter {
     /** Last paint's blocks measured / passing / in region, per 20-cell ring. */
     fun rings(): IntArray? = nativeRings()
 
-    /** Copies a tile's ARGB pixels, with seams between pieces outlined, into [out]; returns its version or −1. */
+    /** Copies a tile's ARGB pixels into [out]; returns its version or −1. */
     fun tile(tx: Int, ty: Int, out: IntArray): Int = nativeTile(tx, ty, out)
 
     @JvmStatic private external fun nativePaint(
