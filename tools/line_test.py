@@ -3,13 +3,17 @@
 carry one bit per cell, beside the current chart dots and the printer's own
 tone, to judge by eye and by phone camera which prints better.
 
-Usage: tools/line_test.py <dot-patch-dir> <out-dir> [light|calib]
+Usage: tools/line_test.py <dot-patch-dir> <out-dir> [light|calib|color-calib]
   <dot-patch-dir>: patches from astrolabe-cli/examples/calib_patches.rs.
 Writes <out-dir>/line-test.pdf (print in gray) and line-test-layout.json,
 or with `light` line-test-light.pdf and line-test-light-layout.json, or with
 `calib` line-calib.pdf and line-calib-layout.json: a black tone-calibration
 sheet for tools/calib_measure.py (sheet name `line-calib`), each pattern
-from 5 to 95 % between two plain ramps.
+from 5 to 95 % between two plain ramps; or with `color-calib`
+line-color-calib.pdf and line-color-calib-layout.json (sheet
+`line-color-calib`, print in color): per toner (cyan, magenta, yellow,
+black) a plain ramp and turn 8/16 lines at 10-80 %, and magenta lines
+nested inside 75 % yellow lines, as in orange line charts.
 
 Rows (each across tones 20, 40, 50, 60, 80 %; the light sheet 5-20 %, its
 lines wider apart and its cells larger, and dots only where patches exist):
@@ -151,11 +155,78 @@ def main_calib(patch_dir, out_dir):
     json.dump({"line-calib": layout}, open(f"{out_dir}/line-calib-layout.json", "w"), indent=1)
 
 
+RGB = {"c": (0, 1, 1), "m": (1, 0, 1), "y": (1, 1, 0), "k": (0, 0, 0)}
+
+
+def main_color_calib(out_dir):
+    """Per toner, a plain ramp (0-100 %) over turn 8/16 lines (10-80 %),
+    then magenta lines inside 75 % yellow lines: the overlap printed red,
+    the rest of the yellow line yellow, as a color line chart nests them."""
+    patch, pitch = 330, 370
+    x0, y0 = 650, 600
+    rng = np.random.default_rng(12)
+    ops, images = [], []
+    layout = {"patches": [], "paper": []}
+    ops.append(f"BT /F1 11 Tf 0 g {x0 * PT:.2f} {(PAGE[1] - y0 + 150) * PT:.2f} Td (Line chart calibration, color) Tj ET")
+    for col in range(11):
+        ops.append(f"BT /F1 7 Tf 0 g {(x0 + col * pitch + 140) * PT:.2f} {(PAGE[1] - y0 + 30) * PT:.2f} Td ({col * 10}) Tj ET")
+    rows = []
+    for t in "cmyk":
+        rows += [(t, "plain"), (t, "lines")]
+    rows.append(("m", "nested"))
+    names = {"c": "cyan", "m": "magenta", "y": "yellow", "k": "black"}
+    y = y0
+    for t, what in rows:
+        label = {"plain": f"{names[t]} plain", "lines": f"{names[t]} lines", "nested": "magenta in yellow"}[what]
+        ops.append(f"BT /F1 6 Tf 0 g {(x0 - 320) * PT:.2f} {(PAGE[1] - y - patch // 2) * PT:.2f} Td ({label}) Tj ET")
+        r, g, b = RGB[t]
+        for col in range(11):
+            pct = col * 10
+            x = x0 + col * pitch
+            if what == "plain":
+                c = [1 - pct / 100 * (1 - v) for v in (r, g, b)]
+                ops.append(f"{c[0]:.4f} {c[1]:.4f} {c[2]:.4f} rg {x * PT:.4f} {(PAGE[1] - y - patch) * PT:.4f} {patch * PT:.4f} {patch * PT:.4f} re f")
+                layout["patches"].append({"toner": t, "kind": "plain", "pct": pct, "x": x, "y": y, "w": patch, "h": patch})
+                if pct == 0:
+                    layout["paper"].append([x + patch / 2, y + patch / 2])
+                continue
+            if not 10 <= pct <= 80 or (what == "nested" and pct > 70):
+                continue
+            # Same random bits for the yellow and magenta lines of a nested patch.
+            seed = int(rng.integers(1 << 30))
+            m = line_patch("turn", 8, 16, pct, np.random.default_rng(seed))[:patch, :patch]
+            def draw(mask, color):
+                name = mask_image(mask, images)
+                hh, ww = mask.shape
+                ops.append(f"q {color[0]} {color[1]} {color[2]} rg {ww * PT:.4f} 0 0 {hh * PT:.4f} {x * PT:.4f} {(PAGE[1] - y - hh) * PT:.4f} cm /{name} Do Q")
+            if what == "nested":
+                yl = line_patch("turn", 8, 16, 75, np.random.default_rng(seed))[:patch, :patch]
+                draw(yl, RGB["y"])
+                draw(m, (1, 0, 0))
+            else:
+                draw(m, RGB[t])
+            layout["patches"].append({"toner": t, "kind": "lines" if what == "lines" else "nested", "pct": pct, "coverage": round(float(m.mean()), 4), "x": x, "y": y, "w": patch, "h": patch})
+        layout["paper"].append([x0 + 11 * pitch + 60, y + patch / 2])
+        y += pitch
+    bottom = y - (pitch - patch)
+    left, right = x0 - 330, x0 + 11 * pitch - 40
+    for x in np.linspace(left + 200, right - 200, 9):
+        layout["paper"] += [[float(x), y0 - 80], [float(x), bottom + 60]]
+    corners = [(left - 120, y0 - 330), (right + 100, y0 - 330), (left - 120, bottom + 130), (right + 100, bottom + 130)]
+    for cx, cy in corners:
+        ops.append(f"0 g {cx * PT:.4f} {(PAGE[1] - cy - FID) * PT:.4f} {FID * PT:.4f} {FID * PT:.4f} re f")
+    layout["fiducials"] = [[cx + FID / 2, cy + FID / 2] for cx, cy in corners]
+    load_pdf_writer().pdf(ops, images, f"{out_dir}/line-color-calib.pdf")
+    json.dump({"line-color-calib": layout}, open(f"{out_dir}/line-color-calib-layout.json", "w"), indent=1)
+
+
 def main():
     patch_dir, out_dir = sys.argv[1], sys.argv[2]
     sheet = sys.argv[3] if len(sys.argv) > 3 else ""
     if sheet == "calib":
         return main_calib(patch_dir, out_dir)
+    if sheet == "color-calib":
+        return main_color_calib(out_dir)
     TONES, LINE_ROWS = SHEETS[sheet]
     stem = "line-test" + (f"-{sheet}" if sheet else "")
     cs = load_pdf_writer()
