@@ -46,33 +46,70 @@ impl CodeSet {
     }
 }
 
-/// Plain tone (0..=1) that line coverage `c` looks like: a cubic fitted to
-/// a phone photo of printed black line patches (within 0.04 of each, 5 to 95
-/// % coverage). Lines look lighter than their coverage (50 % looks like 42
-/// %, 75 % like 61 %), as chart dots do (see `crate::tone`), though less.
-fn looks_like(c: f32) -> f32 {
-    1.189_358 * c - 1.152_975 * c * c + 0.878_915 * c * c * c
-}
+/// Measured tone response of turn 8/16 lines on a Brother HL-3170CDW at
+/// 600 dpi (tools/line_test.py color-calib, measured with
+/// tools/calib_measure.py): per toner, line coverage (%) and the plain tone
+/// (%) the printer's own screening needs to look the same, in the toner's
+/// camera channel. Lines look lighter than their coverage, colored toners
+/// much more than black (50 % magenta lines look like 33 %, black like 47
+/// %). Past the last measured point the curves run straight to solid.
+const LINE_COVERAGE: [[f32; 10]; 4] = [
+    [0.0, 10.2, 19.5, 30.5, 39.9, 50.0, 60.2, 69.6, 80.5, 100.0],
+    [0.0, 10.2, 19.5, 30.5, 39.8, 50.0, 60.2, 69.6, 80.5, 100.0],
+    [0.0, 10.2, 19.6, 30.5, 39.8, 50.0, 60.2, 69.6, 80.5, 100.0],
+    [0.0, 10.1, 19.5, 30.5, 39.9, 50.0, 60.1, 69.6, 80.5, 100.0],
+];
+const LINE_LOOKS: [[f32; 10]; 4] = [
+    [0.0, 3.0, 13.0, 23.0, 29.0, 36.0, 45.0, 55.0, 75.0, 100.0],
+    [0.0, 3.0, 12.0, 22.0, 27.0, 33.0, 41.0, 56.0, 78.0, 100.0],
+    [0.0, 4.0, 13.0, 26.0, 35.0, 43.0, 49.0, 61.0, 84.0, 100.0],
+    [0.0, 12.0, 20.0, 33.0, 40.0, 47.0, 58.0, 67.0, 90.0, 100.0],
+];
+/// The same for magenta lines inside 75 % yellow lines (as orange is
+/// printed): lighter still (50 % looks like 29 %).
+const NESTED_COVERAGE: [f32; 9] = [0.0, 10.2, 19.5, 30.5, 39.9, 50.0, 60.2, 69.6, 100.0];
+const NESTED_LOOKS: [f32; 9] = [0.0, 6.0, 13.0, 20.0, 25.0, 29.0, 34.0, 42.0, 100.0];
 
-/// Line coverage (0..=1) that looks like plain tone `plain`: the inverse of
-/// the measured curve, by bisection (it rises from 0 to 0.915 at solid).
-/// Measured on black toner; used for every toner, as dot charts use the
-/// cyan curve for magenta and yellow.
-pub fn printer_coverage(plain: f32) -> f32 {
-    let p = plain.clamp(0.0, 1.0);
-    let (mut lo, mut hi) = (0.0f32, 1.0f32);
-    if looks_like(hi) <= p {
-        return 1.0;
-    }
-    for _ in 0..30 {
-        let m = 0.5 * (lo + hi);
-        if looks_like(m) < p {
-            lo = m;
-        } else {
-            hi = m;
+/// Inverse of a rising piecewise-linear curve: the coverage (0..=1) whose
+/// look is `plain` (0..=1).
+fn invert_curve(cov: &[f32], looks: &[f32], plain: f32) -> f32 {
+    let p = 100.0 * plain.clamp(0.0, 1.0);
+    for k in 1..looks.len() {
+        if p <= looks[k] {
+            let t = (p - looks[k - 1]) / (looks[k] - looks[k - 1]);
+            return (cov[k - 1] + t * (cov[k] - cov[k - 1])) / 100.0;
         }
     }
-    0.5 * (lo + hi)
+    1.0
+}
+
+/// Line coverage of toner `toner` (0 c, 1 m, 2 y, 3 k) that looks like
+/// plain tone `plain`.
+pub fn printer_coverage(toner: usize, plain: f32) -> f32 {
+    invert_curve(&LINE_COVERAGE[toner], &LINE_LOOKS[toner], plain)
+}
+
+/// Line coverages for a color's plain toner tones (C, M, Y, K). A colored
+/// toner inside a wider line of another colored toner prints lighter (as
+/// measured for magenta inside yellow; taken alike for every pair): it gets
+/// that curve, blended in as the outer line grows from as wide as it to a
+/// quarter period wider, so equal tones meet without a step.
+pub fn printer_coverages(t: [f32; 4]) -> [f32; 4] {
+    let alone: [f32; 4] = std::array::from_fn(|i| printer_coverage(i, t[i]));
+    std::array::from_fn(|i| {
+        if i == 3 {
+            return alone[3];
+        }
+        let outer = (0..3).filter(|&j| j != i).map(|j| alone[j]).fold(0.0f32, f32::max);
+        let w = ((outer - alone[i]) / 0.25).clamp(0.0, 1.0);
+        if w == 0.0 {
+            return alone[i];
+        }
+        let nested = invert_curve(&NESTED_COVERAGE, &NESTED_LOOKS, t[i]);
+        // Never past the outer line: then it would no longer be inside it.
+        let nested = nested.min(outer).max(alone[i]);
+        alone[i] + w * (nested - alone[i])
+    })
 }
 
 /// Line coverage for a darkness (0 = white, 1 = black): the darkness itself,
@@ -994,6 +1031,26 @@ mod tests {
     use crate::sim::{CameraModel, PrintModel};
 
     /// Prints a new line code set (run with --ignored --nocapture).
+    #[test]
+    fn printer_curves() {
+        // Measured points come back, ends stay put, curves rise.
+        assert!((printer_coverage(1, 0.33) - 0.50).abs() < 1e-4);
+        assert_eq!(printer_coverage(0, 0.0), 0.0);
+        assert_eq!(printer_coverage(2, 1.0), 1.0);
+        for t in 0..4 {
+            let mut last = 0.0;
+            for i in 0..=100 {
+                let c = printer_coverage(t, i as f32 / 100.0);
+                assert!(c >= last);
+                last = c;
+            }
+        }
+        // Magenta inside much wider yellow gets the nested curve; alone, its own.
+        let orange = printer_coverages([0.0, 0.29, 0.95, 0.0]);
+        assert!((orange[1] - 0.50).abs() < 1e-3, "{orange:?}");
+        assert!((printer_coverages([0.0, 0.29, 0.0, 0.0])[1] - printer_coverage(1, 0.29)).abs() < 1e-6);
+    }
+
     #[test]
     fn colors_fill_gaps_only_under_black() {
         // No black: every toner at most the ceiling.

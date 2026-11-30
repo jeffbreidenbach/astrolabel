@@ -529,7 +529,7 @@ fn cmd_encode_lines(input: Option<&str>, prefix: &str, o: &Opts) -> Result<(), S
                     let [r, g, b] = px(x, y);
                     {
                         let t = rgb_to_cmyk(r, g, b, 0.7);
-                        let t = if linear { t } else { t.map(astrolabe_core::lines::printer_coverage) };
+                        let t = if linear { t } else { astrolabe_core::lines::printer_coverages(t) };
                         astrolabe_core::lines::color_coverage(t, astrolabe_core::encode::YELLOW)
                     }
                 })
