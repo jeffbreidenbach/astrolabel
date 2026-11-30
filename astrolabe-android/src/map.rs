@@ -21,9 +21,6 @@ use std::collections::HashMap;
 pub const PPC: f64 = 6.0;
 pub const TILE: usize = 240;
 
-/// A fix this far (cells) outside everything painted starts a new map.
-const NEW_MAP_CELLS: f64 = 400.0;
-
 /// Distance from the fix (cells) at which a view's weight halves.
 const HALF_CELLS: f64 = 60.0;
 /// Weight below which a pixel is drawn translucent: only pixels near a cut
@@ -357,11 +354,9 @@ impl Map {
     }
 
     pub fn paint(&mut self, frame: &Frame, m: &[f64; 9], fx: f64, fy: f64, r_max: f64, codes: &CodeSet) -> usize {
-        let far = self.bounds.is_some_and(|b| (b[0] - fx).max(fx - b[2]).max(b[1] - fy).max(fy - b[3]) > NEW_MAP_CELLS);
         let now = std::time::Instant::now();
         if let Some((t, after)) = self.last_full {
-            if !far
-                && after >= SOLID_MIN
+            if after >= SOLID_MIN
                 && now.duration_since(t).as_secs_f64() < RESOLID_SECS
                 && self.solid_fraction(frame, m, fx, fy, r_max) >= SOLID_KEEP * after
             {
@@ -411,13 +406,6 @@ impl Map {
             }
         }
         let Some((rx0, ry0, rx1, ry1)) = region.cell_bounds() else { return 0 };
-        // Start a new map only once the dots confirm the far fix.
-        if far {
-            if region.count() < 12 {
-                return 0;
-            }
-            self.clear();
-        }
         let edge = edge_cells(&region, EDGE_CELLS);
         // This view's id; id 0 means "no view".
         if self.parent.is_empty() {
