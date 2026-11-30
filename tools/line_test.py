@@ -3,10 +3,13 @@
 carry one bit per cell, beside the current chart dots and the printer's own
 tone, to judge by eye and by phone camera which prints better.
 
-Usage: tools/line_test.py <dot-patch-dir> <out-dir> [light]
+Usage: tools/line_test.py <dot-patch-dir> <out-dir> [light|calib]
   <dot-patch-dir>: patches from astrolabe-cli/examples/calib_patches.rs.
 Writes <out-dir>/line-test.pdf (print in gray) and line-test-layout.json,
-or with `light` line-test-light.pdf and line-test-light-layout.json.
+or with `light` line-test-light.pdf and line-test-light-layout.json, or with
+`calib` line-calib.pdf and line-calib-layout.json: a black tone-calibration
+sheet for tools/calib_measure.py (sheet name `line-calib`), each pattern
+from 5 to 95 % between two plain ramps.
 
 Rows (each across tones 20, 40, 50, 60, 80 %; the light sheet 5-20 %, its
 lines wider apart and its cells larger, and dots only where patches exist):
@@ -84,14 +87,78 @@ def mask_image(m, images):
     return name
 
 
-def main():
-    patch_dir, out_dir = sys.argv[1], sys.argv[2]
-    sheet = sys.argv[3] if len(sys.argv) > 3 else ""
-    TONES, LINE_ROWS = SHEETS[sheet]
-    stem = "line-test" + (f"-{sheet}" if sheet else "")
+CALIB_ROWS = [("turn", 8, 16), ("turn", 12, 24), ("turn", 16, 24), ("phase", 8, 16), ("phase", 12, 24)]
+CALIB_TONES = [5, 10, 20, 30, 40, 50, 60, 70, 80, 90, 95]
+
+
+def load_pdf_writer():
     spec = importlib.util.spec_from_file_location("calib_sheet", os.path.join(os.path.dirname(os.path.abspath(__file__)), "calib_sheet.py"))
     cs = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(cs)
+    return cs
+
+
+def main_calib(patch_dir, out_dir):
+    """Plain ramp, the line patterns and 8 px dots, plain ramp again; corner
+    marks and paper spots for calib_measure's paper model."""
+    patch, pitch = 330, 370
+    x0, y0 = 650, 700
+    rng = np.random.default_rng(11)
+    ops, images = [], []
+    layout = {"patches": [], "paper": []}
+    ops.append(f"BT /F1 11 Tf 0 g {x0 * PT:.2f} {(PAGE[1] - y0 + 150) * PT:.2f} Td (Line screen calibration, black) Tj ET")
+    for col, t in enumerate(CALIB_TONES):
+        lab = {0: "5 (plain 0)", 10: "95 (plain 100)"}.get(col, str(t))
+        ops.append(f"BT /F1 7 Tf 0 g {(x0 + col * pitch + (60 if col in (0, 10) else 140)) * PT:.2f} {(PAGE[1] - y0 + 30) * PT:.2f} Td ({lab}) Tj ET")
+    rows = [("plain", None)] + [(f"{k} {L}/{C}", (k, L, C)) for k, L, C in CALIB_ROWS] + [("dots 8", "dots"), ("plain", None)]
+    y = y0
+    for label, what in rows:
+        ops.append(f"BT /F1 6 Tf 0 g {(x0 - 320) * PT:.2f} {(PAGE[1] - y - patch // 2) * PT:.2f} Td ({label}) Tj ET")
+        tones = list(range(0, 101, 10)) if what is None else CALIB_TONES
+        for t in tones:
+            col = t // 10 if what is None else CALIB_TONES.index(t)
+            x = x0 + col * pitch
+            if what is None:
+                ops.append(f"{1 - t / 100:.4f} g {x * PT:.4f} {(PAGE[1] - y - patch) * PT:.4f} {patch * PT:.4f} {patch * PT:.4f} re f")
+                layout["patches"].append({"toner": "k", "kind": "plain", "pct": t, "x": x, "y": y, "w": patch, "h": patch})
+                if t == 0:
+                    layout["paper"].append([x + patch / 2, y + patch / 2])
+                continue
+            if what == "dots":
+                path = f"{patch_dir}/k_8_{t}.pgm"
+                if not os.path.exists(path):
+                    continue
+                m = pgm(path)[:patch, :patch]
+            else:
+                m = line_patch(*what, t, rng)[:patch, :patch]
+            name = mask_image(m, images)
+            h, w = m.shape
+            ops.append(f"q 0 g {w * PT:.4f} 0 0 {h * PT:.4f} {x * PT:.4f} {(PAGE[1] - y - h) * PT:.4f} cm /{name} Do Q")
+            kind = "dots8" if what == "dots" else f"{what[0]}{what[1]}/{what[2]}"
+            layout["patches"].append({"toner": "k", "kind": kind, "pct": t, "coverage": round(float(m.mean()), 4), "x": x, "y": y, "w": w, "h": h})
+            print(f"{label:12s} {t:3d}%  coverage {m.mean():.3f}")
+        layout["paper"].append([x0 + 11 * pitch + 60, y + patch / 2])
+        y += pitch
+    bottom = y - (pitch - patch)
+    left, right = x0 - 330, x0 + 11 * pitch - 40
+    for x in np.linspace(left + 200, right - 200, 9):
+        layout["paper"] += [[float(x), y0 - 80], [float(x), bottom + 60]]
+    corners = [(left - 120, y0 - 330), (right + 100, y0 - 330), (left - 120, bottom + 130), (right + 100, bottom + 130)]
+    for cx, cy in corners:
+        ops.append(f"0 g {cx * PT:.4f} {(PAGE[1] - cy - FID) * PT:.4f} {FID * PT:.4f} {FID * PT:.4f} re f")
+    layout["fiducials"] = [[cx + FID / 2, cy + FID / 2] for cx, cy in corners]
+    load_pdf_writer().pdf(ops, images, f"{out_dir}/line-calib.pdf")
+    json.dump({"line-calib": layout}, open(f"{out_dir}/line-calib-layout.json", "w"), indent=1)
+
+
+def main():
+    patch_dir, out_dir = sys.argv[1], sys.argv[2]
+    sheet = sys.argv[3] if len(sys.argv) > 3 else ""
+    if sheet == "calib":
+        return main_calib(patch_dir, out_dir)
+    TONES, LINE_ROWS = SHEETS[sheet]
+    stem = "line-test" + (f"-{sheet}" if sheet else "")
+    cs = load_pdf_writer()
     rng = np.random.default_rng(7)
     ops, images, layout = [], [], {"patches": []}
     ops.append(f"BT /F1 11 Tf 0 g {X0 * PT:.2f} {(PAGE[1] - Y0 + 150) * PT:.2f} Td (Line screen test{' (light)' if sheet else ''}) Tj ET")

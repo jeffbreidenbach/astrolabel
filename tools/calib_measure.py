@@ -4,7 +4,7 @@ fits, per toner and cell size, the chart coverage that looks like each
 plain tone the printer screens itself.
 
 Usage: tools/calib_measure.py <layout.json> <sheet> <photo> <out.json> [x,y x,y x,y x,y]
-  <sheet>: calib-color or calib-black. The optional points are rough photo
+  <sheet>: calib-color or calib-black, or line-calib (tools/line_test.py). The optional points are rough photo
   positions of the corner marks (top-left, top-right, bottom-left,
   bottom-right), when the automatic guess finds something else.
 
@@ -117,15 +117,15 @@ def main():
     # maps a few pixels off (lens distortion).
     model = None
     if __import__("os").environ.get("CALIB_PAPER") == "model":
-        pts = []
-        for p in layout["patches"]:
+        pts = [tuple(q) for q in layout.get("paper", [])]
+        for p in layout["patches"] if not pts else []:
             if p["kind"] != "plain" or p["pct"] not in (0, 100):
                 continue
             for dy in (-400, 400):  # the chart rows' empty places at 0 and 100 %
                 pts.append((p["x"] + p["w"] / 2, p["y"] + p["h"] / 2 + dy))
         fx = [f[0] for f in layout["fiducials"]]
         fy = [f[1] for f in layout["fiducials"]]
-        for x in np.linspace(min(fx) + 200, max(fx) - 200, 9):
+        for x in np.linspace(min(fx) + 200, max(fx) - 200, 9) if "paper" not in layout else []:
             pts += [(x, min(fy) + 40), (x, max(fy) - 40)]
         pts = np.array(pts)
         vals = []
@@ -151,16 +151,21 @@ def main():
         A = np.stack([np.ones_like(x), x, y, x * x, x * y, y * y], 1)
         return float(np.mean(vals / (A @ model[:, ch])))
 
-    res = {}
+    # Reflectance per toner, kind and coverage (the patch's measured coverage
+    # in percent when the layout gives it); patches repeated on the sheet
+    # (two plain ramps) are averaged.
+    acc = {}
     for p in layout["patches"]:
-        res.setdefault(p["toner"], {}).setdefault(p["kind"], {})[p["pct"]] = read_model(p) if model is not None else read(p)
+        c = round(100 * p["coverage"], 1) if "coverage" in p else p["pct"]
+        acc.setdefault(p["toner"], {}).setdefault(p["kind"], {}).setdefault(c, []).append(read_model(p) if model is not None else read(p))
+    res = {t: {k: {c: float(np.mean(v)) for c, v in d.items()} for k, d in kinds.items()} for t, kinds in acc.items()}
     curves = {}
     for t, kinds in res.items():
         plain = kinds["plain"]
         pp = np.array(sorted(plain))
         pr = np.array([plain[k] for k in pp])
         print(f"{t} plain reflectance: " + " ".join(f"{k}:{plain[k]:.3f}" for k in pp))
-        for kind in ("chart12", "chart8"):
+        for kind in [k for k in kinds if k != "plain"]:
             chart = kinds[kind]
             row = []
             for c in sorted(chart):
@@ -168,7 +173,7 @@ def main():
                 # Plain coverage of the same reflectance (plain ramp falls with p).
                 eff = float(np.interp(-r, -pr, pp))
                 row.append((c, round(eff, 1)))
-            curves[f"{t}{kind[5:]}"] = row
+            curves[f"{t}{kind[5:]}" if kind.startswith("chart") else f"{t} {kind}"] = row
             print(f"  {kind}: chart % -> looks like plain %: " + "  ".join(f"{c}->{e:.0f}" for c, e in row))
     json.dump({"reflectance": res, "looks_like": curves}, open(out_path, "w"), indent=1)
 
