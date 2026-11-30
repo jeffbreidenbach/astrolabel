@@ -95,6 +95,11 @@ USAGE
   puzzle and screen take --credit too, store it in the PNG's Copyright field and
   print how to show the chart with screen/view.html, which captions it.
 
+  astrolabe gap-sheet <out-prefix> [--rgb] [--sim]
+      a test sheet of line chart patches, black lines with their gaps filled
+      with colored toner; --sim also writes <out-prefix>-gray.png, the sheet
+      as the camera's luminance sees it
+
   astrolabe codes <k> <d> <len1> <len2> [--seed <n>]   (lengths must be coprime)
 ";
 
@@ -114,6 +119,7 @@ fn main() -> ExitCode {
         "bench" => cmd_bench(&opts),
         "codes" => cmd_codes(&pos, &opts),
         "screen" => cmd_screen(&pos, &opts),
+        "gap-sheet" => cmd_gap_sheet(&pos, &opts),
         _ => Err(USAGE.to_string()),
     };
     match res {
@@ -135,7 +141,7 @@ fn parse(args: &[String]) -> (Vec<String>, Opts) {
             // `--tilt` is a switch for `bench` but takes a number for `simulate`.
             let numeric_next = args.get(i + 1).is_some_and(|v| v.parse::<f64>().is_ok());
             let takes_value = match name {
-                "mono" | "linear" | "grid" | "rgb" | "no-diffusion" | "track" | "print" | "lines" => false,
+                "mono" | "linear" | "grid" | "rgb" | "no-diffusion" | "track" | "print" | "lines" | "sim" => false,
                 "tilt" => numeric_next,
                 _ => true,
             };
@@ -429,7 +435,7 @@ fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
     img.write_data(&cmyk).map_err(|e| e.to_string())?;
 
     let pdf_path = format!("{prefix}.pdf");
-    std::fs::write(&pdf_path, pdf_page(&sep, dpi, mono, o.contains_key("rgb"), credit.as_deref())).map_err(|e| e.to_string())?;
+    std::fs::write(&pdf_path, pdf_page(&sep, dpi, mono, o.contains_key("rgb"), credit.as_deref(), &[])).map_err(|e| e.to_string())?;
 
     // Simulated print preview.
     let refl = render_print(&sep, 0.7);
@@ -521,7 +527,7 @@ fn cmd_encode_lines(input: Option<&str>, prefix: &str, o: &Opts) -> Result<(), S
     };
     let sep = astrolabe_core::encode::Separations { width: w, height: h, planes };
     let pdf_path = format!("{prefix}.pdf");
-    std::fs::write(&pdf_path, pdf_page(&sep, dpi, mono, o.contains_key("rgb"), credit.as_deref())).map_err(|e| e.to_string())?;
+    std::fs::write(&pdf_path, pdf_page(&sep, dpi, mono, o.contains_key("rgb"), credit.as_deref(), &[])).map_err(|e| e.to_string())?;
     // Preview at 1/4 scale: each toner's coverage over 4 × 4 px, overlapping
     // as filters.
     let (pw, ph) = (w / 4, h / 4);
@@ -551,6 +557,65 @@ fn cmd_encode_lines(input: Option<&str>, prefix: &str, o: &Opts) -> Result<(), S
     );
     std::fs::write(format!("{prefix}.txt"), &meta).map_err(|e| e.to_string())?;
     print!("wrote {pdf_path}, {prev_path}\n{meta}");
+    Ok(())
+}
+
+/// A test sheet for darkening line charts by filling the gaps between lines
+/// with colored toner. Every patch is part of one line chart (decodable
+/// anywhere), its lines black at the ceiling; rows fill the gaps with
+/// different toners, columns at different strengths (fill coverage: 7/8
+/// leaves one white device px per row, 1 fills the gap solid). The top row
+/// is unfilled, for reference.
+fn cmd_gap_sheet(pos: &[String], o: &Opts) -> Result<(), String> {
+    use astrolabe_core::lines::{CEILING, CELL};
+    let prefix = pos.first().ok_or("gap-sheet wants an output prefix")?;
+    let codes = CodeSet::lines();
+    let dpi = 600;
+    // Patches 90 x 45 cells, 10 cells apart across, 7 down (room for labels).
+    let (pw, ph, gx, gy) = (90 * CELL, 45 * CELL, 10 * CELL, 7 * CELL);
+    let (cols, rows) = (3, 7);
+    let (w, h) = (cols * pw + (cols - 1) * gx, rows * (gy + ph));
+    let fills: [(&str, [bool; 3]); 6] = [("yellow", [false, false, true]), ("magenta", [false, true, false]), ("cyan", [true, false, false]), ("yellow + magenta", [false, true, true]), ("cyan + yellow", [true, false, true]), ("cyan + magenta", [true, true, false])];
+    let strengths = [0.875f32, 0.9375, 1.0];
+    // Unfilled reference row: black lines; black lines over nested CMY lines
+    // of the same width (a richer black); black lines at 2/3.
+    let refs: [(&str, [f32; 4]); 3] = [("black lines, no fill", [0.0, 0.0, 0.0, CEILING]), ("black + CMY lines, no fill", [CEILING; 4]), ("black lines at 2/3, no fill", [0.0, 0.0, 0.0, 2.0 / 3.0])];
+    let patch = |x: usize, y: usize| -> Option<(usize, usize)> {
+        let (c, xr) = (x / (pw + gx), x % (pw + gx));
+        let (r, yr) = (y / (gy + ph), y % (gy + ph));
+        (xr < pw && yr >= gy).then_some((c, r))
+    };
+    let cov = |c: usize, r: usize| -> [f32; 4] {
+        if r == 0 {
+            return refs[c].1;
+        }
+        let (_, f) = fills[r - 1];
+        let s = strengths[c];
+        [f[0] as u8 as f32 * s, f[1] as u8 as f32 * s, f[2] as u8 as f32 * s, CEILING]
+    };
+    let origin = (0i64, 1200i64);
+    let planes = astrolabe_core::lines::encode_lines_cmyk(w, h, origin, &codes, &|x, y| patch(x, y).map_or([0.0; 4], |(c, r)| cov(c, r)));
+    let mut labels = Vec::new();
+    for r in 0..rows {
+        for c in 0..cols {
+            let t = if r == 0 { refs[c].0.to_string() } else { format!("gaps {} {:.1}%", fills[r - 1].0, 100.0 * strengths[c]) };
+            labels.push((c * (pw + gx), r * (gy + ph) + gy - 30, format!("{}{} {t}", (b'A' + r as u8) as char, c + 1)));
+        }
+    }
+    let sep = astrolabe_core::encode::Separations { width: w, height: h, planes };
+    let pdf_path = format!("{prefix}.pdf");
+    std::fs::write(&pdf_path, pdf_page(&sep, dpi, false, o.contains_key("rgb"), None, &labels)).map_err(|e| e.to_string())?;
+    // Full-resolution luminance (as the phone's Y plane sees it) for checking
+    // decodes in simulation.
+    if o.contains_key("sim") {
+        let mut g = image::GrayImage::new(w as u32, h as u32);
+        for (n, px) in g.pixels_mut().enumerate() {
+            let rgb: [f32; 3] = std::array::from_fn(|ch| (0..4).map(|c| 1.0 - astrolabe_core::sim::ABSORB[c][ch] * sep.planes[c][n] as f32).product());
+            *px = image::Luma([((0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]) * 255.0).round() as u8]);
+        }
+        g.save(format!("{prefix}-gray.png")).map_err(|e| e.to_string())?;
+    }
+    println!("wrote {pdf_path}: {} x {} cells, origin {} {}", w / CELL, h / CELL, origin.0, origin.1);
     Ok(())
 }
 
@@ -1142,7 +1207,7 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
     if let Some(sheet) = &sheet {
         // out is a prefix: out.pdf, out-preview.png, out.txt.
         let pdf_path = format!("{out}.pdf");
-        std::fs::write(&pdf_path, pdf_page(sheet, dpi, mono, o.contains_key("rgb"), credit.as_deref())).map_err(|e| e.to_string())?;
+        std::fs::write(&pdf_path, pdf_page(sheet, dpi, mono, o.contains_key("rgb"), credit.as_deref(), &[])).map_err(|e| e.to_string())?;
         let refl = render_print(sheet, 0.7);
         let mut prev = image::RgbImage::new(cw, ch);
         for (k, px) in prev.pixels_mut().enumerate() {
@@ -1594,7 +1659,9 @@ fn cmd_codes(pos: &[String], o: &Opts) -> Result<(), String> {
 /// grid when printed at actual size.
 /// One page holding the separations at `dpi`. A credit goes in the document
 /// info and as a small caption in the margin under the image, not on it.
-fn pdf_page(sep: &astrolabe_core::encode::Separations, dpi: u32, mono: bool, rgb: bool, credit: Option<&str>) -> Vec<u8> {
+/// `labels`: 7 pt text, each at a device px (x, y) of the image, its
+/// baseline there.
+fn pdf_page(sep: &astrolabe_core::encode::Separations, dpi: u32, mono: bool, rgb: bool, credit: Option<&str>, labels: &[(usize, usize, String)]) -> Vec<u8> {
     use std::io::Write;
     let (w, h) = (sep.width, sep.height);
     let rgb = rgb && !mono;
@@ -1664,6 +1731,9 @@ fn pdf_page(sep: &astrolabe_core::encode::Separations, dpi: u32, mono: bool, rgb
     if let Some(c) = credit {
         // 6 pt, its baseline 8 pt below the image.
         content += &format!("BT /F1 6 Tf 0 g {ox:.2} {:.2} Td ({}) Tj ET\n", oy - 8.0, lit(c));
+    }
+    for (x, y, t) in labels {
+        content += &format!("BT /F1 7 Tf 0 g {:.2} {:.2} Td ({}) Tj ET\n", ox + pt(*x as f64), oy + img_h - pt(*y as f64), lit(t));
     }
     let image_dict = if mono {
         format!("<< /Type /XObject /Subtype /Image /Width {w} /Height {h} /ImageMask true /BitsPerComponent 1 /Decode [0 1] /Interpolate false /Filter /FlateDecode /Length {} >>", data.len())
