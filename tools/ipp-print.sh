@@ -56,6 +56,7 @@ for try in $(seq 20); do
     fi
     printf '%s\n' "$out" | grep -E 'status-code|job-id|\[(PASS|FAIL)\]'
     printf '%s\n' "$out" | grep -q 'job-id' && exit 0
+    printf '%s\n' "$out" | tail -5 >&2
     exit 1
 done
 echo "printer still busy after 5 minutes" >&2
