@@ -7,10 +7,12 @@ here can be decoded). Line width follows the picture's tone through the
 tone curve measured for this pattern on the Brother HL-3170CDW
 (out/lines/line-calib.pdf), so the print looks like the picture's grays.
 
-Usage: tools/line_picture.py <picture> <out.pdf> [--floor <f>] [--dpi <n>]
+Usage: tools/line_picture.py <picture> <out.pdf> [--floor <f>] [--ceiling <f>] [--dpi <n>]
   The picture fills a US Letter sheet (crop to fill, centered).
-  --floor: least line coverage anywhere (default 0.05, the lightest patch
-    that still shows its lines; white paper below that would carry no code).
+  --floor: least line coverage anywhere (default 0.10: at 8 px apart,
+    lines thinner than that break into dots with no visible direction).
+  --ceiling: most line coverage anywhere (default 0.80: at 90 % the gaps
+    between lines are barely readable, at 95 % they close up).
 Writes <out.pdf> (print in gray) and <out>-preview.png.
 """
 import importlib.util
@@ -25,27 +27,32 @@ PERIOD, CELL = 8, 16
 # Plain gray that line coverage c looks like: a cubic fitted to the
 # measured patches (within 0.04 of each, 5 to 95 % coverage).
 LOOKS = (1.18935805, -1.15297477, 0.87891506)
-# The most coverage that still reads: at 95 % the gaps between lines close
-# up (unreadable), 90 % is borderline, 80 % reads well.
-MAX_COVERAGE = 0.85
 
 
-def coverage_for(plain):
-    """Line coverage that looks like plain gray `plain` (0-1)."""
-    c = np.linspace(0, MAX_COVERAGE, 2001)
-    looks = LOOKS[0] * c + LOOKS[1] * c**2 + LOOKS[2] * c**3
-    return np.interp(plain, looks, c)
+def looks_like(c):
+    return LOOKS[0] * c + LOOKS[1] * c**2 + LOOKS[2] * c**3
+
+
+def coverage_for(plain, floor, ceiling):
+    """Line coverage that looks like plain gray `plain` (0-1), the picture's
+    whole range of grays first fitted into the range the pattern can show
+    between its floor and ceiling, so no tones are clipped."""
+    lo, hi = looks_like(floor), looks_like(ceiling)
+    c = np.linspace(floor, ceiling, 2001)
+    return np.interp(lo + plain * (hi - lo), looks_like(c), c)
 
 
 def main():
     args = sys.argv[1:]
     opts = {}
-    while "--floor" in args or "--dpi" in args:
-        i = next(i for i, a in enumerate(args) if a in ("--floor", "--dpi"))
+    names = ("--floor", "--ceiling", "--dpi")
+    while any(a in names for a in args):
+        i = next(i for i, a in enumerate(args) if a in names)
         opts[args[i][2:]] = float(args[i + 1])
         del args[i : i + 2]
     src, out = args
-    floor = opts.get("floor", 0.05)
+    floor = opts.get("floor", 0.10)
+    ceiling = opts.get("ceiling", 0.80)
     dpi = int(opts.get("dpi", 600))
     W, H = int(8.5 * dpi), int(11 * dpi)
     pic = ImageOps.fit(Image.open(src).convert("L"), (W, H), Image.LANCZOS)
@@ -58,7 +65,7 @@ def main():
     for y0 in range(0, H, strip):
         y1 = min(H, y0 + strip)
         g = np.asarray(pic.crop((0, y0, W, y1)), np.float32) / 255.0
-        cov = np.maximum(coverage_for(1.0 - g), floor).astype(np.float32)
+        cov = coverage_for(1.0 - g, floor, ceiling).astype(np.float32)
         y, x = np.mgrid[y0:y1, 0:W]
         b = bits[y // CELL, x // CELL]
         u = np.where(b == 1, x + y, x - y)
