@@ -3,11 +3,10 @@
 pattern of tools/line_test.py), for judging how a picture looks in it: black
 45-degree lines 8 px apart along a row, each 16 x 16 px cell's lines turned
 +45 or -45 degrees by a random bit (a stand-in for a position code; nothing
-here can be decoded). Line width follows the picture's tone through the
-tone curve measured for this pattern on the Brother HL-3170CDW
-(out/lines/line-calib.pdf), so the print looks like the picture's grays.
+here can be decoded). Line coverage follows the picture's gray, between a
+floor and a ceiling where the lines still read (see coverage_for).
 
-Usage: tools/line_picture.py <picture> <out.pdf> [--floor <f>] [--ceiling <f>] [--dpi <n>]
+Usage: tools/line_picture.py <picture> <out.pdf> [--floor <f>] [--ceiling <f>] [--dpi <n>] [--camera-curve]
   The picture fills a US Letter sheet (crop to fill, centered).
   --floor: least line coverage anywhere (default 0.10: at 8 px apart,
     lines thinner than that break into dots with no visible direction).
@@ -33,18 +32,24 @@ def looks_like(c):
     return LOOKS[0] * c + LOOKS[1] * c**2 + LOOKS[2] * c**3
 
 
-def coverage_for(plain, floor, ceiling):
-    """Line coverage that looks like plain gray `plain` (0-1), the picture's
-    whole range of grays first fitted into the range the pattern can show
-    between its floor and ceiling, so no tones are clipped."""
-    lo, hi = looks_like(floor), looks_like(ceiling)
-    c = np.linspace(floor, ceiling, 2001)
-    return np.interp(lo + plain * (hi - lo), looks_like(c), c)
+def coverage_for(plain, floor, ceiling, camera_curve):
+    """Line coverage for plain gray `plain` (0-1), kept between the floor and
+    the ceiling. By eye, the pattern's coverage looks like the same plain
+    gray (80 % looks like 80-90 %), so by default coverage = gray. With
+    camera_curve, the curve measured from a phone photo instead (LOOKS),
+    which makes midtones and darks look lighter than the eye sees them,
+    perhaps from the phone's local tone mapping."""
+    if camera_curve:
+        c = np.linspace(0, 0.95, 2001)
+        plain = np.interp(plain, looks_like(c), c)
+    return np.clip(plain, floor, ceiling)
 
 
 def main():
     args = sys.argv[1:]
     opts = {}
+    camera_curve = "--camera-curve" in args
+    args = [a for a in args if a != "--camera-curve"]
     names = ("--floor", "--ceiling", "--dpi")
     while any(a in names for a in args):
         i = next(i for i, a in enumerate(args) if a in names)
@@ -65,7 +70,7 @@ def main():
     for y0 in range(0, H, strip):
         y1 = min(H, y0 + strip)
         g = np.asarray(pic.crop((0, y0, W, y1)), np.float32) / 255.0
-        cov = coverage_for(1.0 - g, floor, ceiling).astype(np.float32)
+        cov = coverage_for(1.0 - g, floor, ceiling, camera_curve).astype(np.float32)
         y, x = np.mgrid[y0:y1, 0:W]
         b = bits[y // CELL, x // CELL]
         u = np.where(b == 1, x + y, x - y)
