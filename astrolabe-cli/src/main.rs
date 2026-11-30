@@ -83,7 +83,9 @@ USAGE
                   [--origin <x>,<y>] [--anchor <0-1>] [--credit <text>] [--lines] [--deep-black]
       pieces of a chart (8 px cells at 600 dpi, 315 cells square by default) on
       white paper; --floor, --toner, --linear and --rgb as for encode. With
-      --lines, a line chart instead (black, 16 px cells, 158 cells square)
+      --lines, a line chart instead (16 px cells, 158 cells square, in color,
+      or black only with --mono), each piece turned so its lines print at
+      22.5 and 112.5 degrees
   astrolabe screen <picture> <out.png> [--cell <px>] [--origin <x>,<y>] [--strength <a>]
                   [--shift <f>] [--spot <f>] [--black <f>] [--canvas <w>x<h>]
                   [--fit contain|cover] [--anchor <0-1>]
@@ -502,7 +504,7 @@ fn cmd_encode_lines(input: Option<&str>, prefix: &str, o: &Opts) -> Result<(), S
     // picture), else the picture's colors as CMYK lines, yellow lifting the
     // highlights to the floor as for dot charts.
     let mono = o.contains_key("mono") || input.is_none();
-    let fill_planes = |cov: &dyn Fn(usize, usize) -> [f32; 4]| astrolabe_core::lines::encode_lines_cmyk(w, h, origin, &codes, cov);
+    let fill_planes = |cov: &dyn Fn(usize, usize) -> [f32; 4]| astrolabe_core::lines::encode_lines_cmyk_tilted(w, h, origin, &codes, cov);
     let planes = match input {
         Some(input) => {
             let src = image::open(input).map_err(|e| format!("{input}: {e}"))?.to_rgb8();
@@ -561,7 +563,8 @@ fn cmd_encode_lines(input: Option<&str>, prefix: &str, o: &Opts) -> Result<(), S
     let names = ["cyan", "magenta", "yellow", "black"];
     let cov = (0..4).map(|c| format!("{} {:.1}%", names[c], 100.0 * sep.planes[c].iter().map(|&v| v as f64).sum::<f64>() / (w * h) as f64)).collect::<Vec<_>>().join(", ");
     let meta = format!(
-        "pattern lines 8/16\ncells {} x {}\norigin {} {}\ncell_px {CELL}\ndpi {dpi}\nsize_mm {:.2} x {:.2}\ncoverage {cov}\n{}",
+        "pattern lines 8/16, turned {} deg\ncells {} x {}\norigin {} {}\ncell_px {CELL}\ndpi {dpi}\nsize_mm {:.2} x {:.2}\ncoverage {cov}\n{}",
+        astrolabe_core::lines::TILT_DEG,
         w / CELL,
         h / CELL,
         origin.0,
@@ -906,14 +909,15 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
     // white paper, for a printer, instead of a screen chart on a table.
     let print = o.contains_key("print");
     let dpi: u32 = opt(o, "dpi", 600)?;
-    // --lines (with --print): a line chart, black only, 16 px cells, the
-    // same printed size as the dot puzzle's 315 cells of 8 px.
+    // --lines (with --print): a line chart, 16 px cells, the same printed
+    // size as the dot puzzle's 315 cells of 8 px; in color as encode --lines
+    // makes it, or black only with --mono.
     let lines = o.contains_key("lines");
     let deep = lines && o.contains_key("deep-black");
     if lines && !print {
         return Err("--lines needs --print".into());
     }
-    let mono = o.contains_key("mono") || lines;
+    let mono = o.contains_key("mono");
     let cell: usize = if lines { astrolabe_core::lines::CELL } else { opt(o, "cell", if print { 8 } else { 6 })? };
     let strength: f64 = opt(o, "strength", 0.45)?;
     let shift: f64 = opt(o, "shift", 0.15)?;
@@ -983,14 +987,29 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
         c.map(|c| (black + (1.0 - black) * c) * (1.0 - dark))
     };
 
-    // Printed: the chart as toner dots, one tone per cell (box filter); or
-    // as lines, their coverage following the picture pixel by pixel.
-    let chart_sep = if lines {
-        let side = n * cell;
+    // Printed lines: each toner's line coverage per chart pixel, following
+    // the picture pixel by pixel. The lines themselves are drawn per sheet
+    // pixel, at the piece's turn (see the scatter below).
+    let line_cov: Option<Vec<[f32; 4]>> = lines.then(|| {
         let dark: Vec<f32> = pic.pixels().map(|p| 1.0 - (0.299 * p[0] as f32 + 0.587 * p[1] as f32 + 0.114 * p[2] as f32) / 255.0).collect();
         let gain = if deep { deep_gain(dark.iter().step_by(7).copied().collect()) } else { 1.0 };
-        let planes = astrolabe_core::lines::encode_lines_cmyk(side, side, origin, &codes, &|x, y| deep_coverage(dark[y * side + x] * gain, deep));
-        Some(astrolabe_core::encode::Separations { width: side, height: side, planes })
+        let linear = o.contains_key("linear");
+        pic.pixels()
+            .zip(&dark)
+            .map(|(p, &d)| {
+                if mono {
+                    return deep_coverage(d * gain, deep);
+                }
+                let [r, g, b] = p.0.map(|v| v as f32 / 255.0);
+                let t = rgb_to_cmyk(r, g, b, astrolabe_core::lines::LINE_GCR);
+                let t = if linear { t } else { astrolabe_core::lines::printer_coverages(t) };
+                astrolabe_core::lines::color_coverage(t, astrolabe_core::encode::YELLOW)
+            })
+            .collect()
+    });
+    // Printed dots: the chart as toner dots, one tone per cell (box filter).
+    let chart_sep = if lines {
+        None
     } else if print {
         let k: f32 = opt(o, "toner", 1.0)?;
         let mut tones = Vec::with_capacity(n * n);
@@ -1022,7 +1041,7 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
     } else {
         None
     };
-    let mut sheet = chart_sep.as_ref().map(|_| astrolabe_core::encode::Separations {
+    let mut sheet = (chart_sep.is_some() || lines).then(|| astrolabe_core::encode::Separations {
         width: cw as usize,
         height: ch as usize,
         planes: std::array::from_fn(|_| vec![0u8; cw as usize * ch as usize]),
@@ -1134,7 +1153,15 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
                 best = (x, y, d);
             }
         }
-        places.push((best.0, best.1, (rng.f64() * 360.0 - 180.0).to_radians()));
+        // Line pieces turn by TILT_DEG plus a quarter turn or more, so their
+        // lines print at the tilt's angles (see lines::TILT_DEG); others at
+        // random.
+        let ang = if lines {
+            astrolabe_core::lines::TILT_DEG + 90.0 * (rng.next_u64() % 4) as f64
+        } else {
+            rng.f64() * 360.0 - 180.0
+        };
+        places.push((best.0, best.1, ang.to_radians()));
     }
 
     // Table (--table): black (default), white, wood, or a hex color RRGGBB.
@@ -1179,6 +1206,26 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
         let (y0, y1) = ((py - reach).max(0.0) as u32, ((py + reach) as u32).min(ch - 1));
         for y in y0..=y1 {
             for x in x0..=x1 {
+                if let (Some(sheet), Some(lc)) = (sheet.as_mut(), line_cov.as_ref()) {
+                    // Printed lines: drawn from the line at this pixel's
+                    // chart point, so they stay straight at any turn.
+                    let (u, v) = to_chart(x as f64, y as f64);
+                    if owner(u, v) != Some((a, b)) {
+                        continue;
+                    }
+                    let (lx, ly) = ((u + 0.5) * cellf, (v + 0.5) * cellf);
+                    let side = n * cell;
+                    let (sx, sy) = ((lx.floor().max(0.0) as usize).min(side - 1), (ly.floor().max(0.0) as usize).min(side - 1));
+                    let (cx, cy) = (lx + (origin.0 * cell as i64) as f64, ly + (origin.1 * cell as i64) as f64);
+                    let bit = codes.cell_bits((cx / cellf).floor() as i64, (cy / cellf).floor() as i64).0;
+                    let di = y as usize * cw as usize + x as usize;
+                    for (q, &c) in lc[sy * side + sx].iter().enumerate() {
+                        if astrolabe_core::lines::line_at(cx, cy, bit, c * astrolabe_core::lines::PERIOD as f32) {
+                            sheet.planes[q][di] = 1;
+                        }
+                    }
+                    continue;
+                }
                 if let (Some(sheet), Some(sep)) = (sheet.as_mut(), chart_sep.as_ref()) {
                     // Printed: the nearest chart pixel (dots stay 1-bit).
                     let (u, v) = to_chart(x as f64, y as f64);

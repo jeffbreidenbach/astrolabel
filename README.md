@@ -398,9 +398,16 @@ app's map.
 
 ### Line charts
 
-`encode --lines` makes a different kind of chart, in black toner only: 45°
-lines 8 device px apart along a row, like a laser printer's own line screen,
-in 16 px cells whose lines run one way or the other by the cell's bit. Line
+`encode --lines` makes a different kind of chart: 45° lines 8 device px
+apart along a row, like a laser printer's own line screen, in 16 px cells
+whose lines run one way or the other by the cell's bit. Printed, the whole
+chart is turned 22.5° on the paper, so its lines run at 22.5° and 112.5°. On
+the Brother HL-3170CDW, black lines at 45° and 135° printed unequally (the
+ones running down to the right thicker, which blotched the chart cell by
+cell), while at 22.5° and 112.5° every width printed evenly both ways. The
+decoder reads a chart at any turn. The picture stays square to the sheet,
+so in the app's chart view the picture of a whole-sheet line chart appears
+turned 22.5°. Line
 width carries the tone. The tone is the picture's darkness, kept between
 12.5 % and 75 %. At 12.5 % a line is one device pixel per row, an unbroken
 staircase of single pixels; thinner lines must drop pixels and break up. At
@@ -425,7 +432,8 @@ black toner's lines alone give.
 ./target/release/astrolabe encode examples/full-moon.jpg out/moon-lines --lines --mono --origin 0,0
 ./target/release/astrolabe encode examples/full-moon.jpg out/moon-lines-deep --lines --mono --deep-black --rgb --origin 0,0
 ./target/release/astrolabe encode examples/pillars-of-creation.jpg out/pillars-lines --lines --rgb --origin 0,600
-./target/release/astrolabe puzzle examples/full-moon.jpg out/moon-lines-puzzle-deep --print --lines --deep-black --rgb --origin 0,420
+./target/release/astrolabe puzzle examples/full-moon.jpg out/moon-lines-puzzle-deep --print --lines --mono --deep-black --rgb --origin 0,420
+./target/release/astrolabe puzzle examples/pillars-of-creation.jpg out/pillars-lines-puzzle --print --lines --rgb --anchor 0.36 --origin 500,420
 ./target/release/astrolabe decode photo.jpg --lines
 ./target/release/astrolabe region photo.jpg overlay.png --lines
 ```
@@ -440,6 +448,11 @@ twice the size of a dot cell, and the lines are finer than the dot grid, so
 the camera must be closer: about 9 decoder pixels per cell. The Android app
 reads both kinds of chart. It tries the kind it last decoded first, and starts
 a new map when the kind changes.
+
+`puzzle --print --lines` cuts a line chart into pieces as above, in color (or
+black only with `--mono`). Each piece is turned 22.5° plus a whole number of
+quarter turns, so its lines print at 22.5° and 112.5° like a full chart, and
+they are drawn from the chart at each sheet pixel, so they stay straight.
 
 ### Android
 

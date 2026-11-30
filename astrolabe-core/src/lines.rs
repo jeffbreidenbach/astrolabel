@@ -2,6 +2,8 @@
 //! a row, in 16 × 16 px cells whose lines run along x + y (h-bit 1) or x − y
 //! (h-bit 0). The line width carries the tone; the line direction carries one
 //! bit per cell, from a code set with long h sequences ([`CodeSet::lines`]).
+//! Printed, the whole chart is turned [`TILT_DEG`] on the paper, so its lines
+//! run at 22.5° and 112.5° (see [`encode_lines_cmyk_tilted`]).
 //!
 //! Lines of the same direction share one global lattice (line centers at
 //! (x + y)/8 or (x − y)/8 integer, in device px with pixel centers at +0.5),
@@ -96,7 +98,7 @@ pub fn printer_coverage(toner: usize, plain: f32) -> f32 {
 /// quarter period wider, so equal tones meet without a step.
 pub fn printer_coverages(t: [f32; 4]) -> [f32; 4] {
     let alone: [f32; 4] = std::array::from_fn(|i| printer_coverage(i, t[i]));
-    std::array::from_fn(|i| {
+    let mut out: [f32; 4] = std::array::from_fn(|i| {
         if i == 3 {
             return alone[3];
         }
@@ -109,7 +111,36 @@ pub fn printer_coverages(t: [f32; 4]) -> [f32; 4] {
         // Never past the outer line: then it would no longer be inside it.
         let nested = nested.min(outer).max(alone[i]);
         alone[i] + w * (nested - alone[i])
-    })
+    });
+    // Gap fill. The printer's own screens place toners independently, so
+    // the paper left bare is the product of what each leaves, Π(1 − t): in
+    // dark blue space (cyan 82 %, magenta 78 %, yellow 64 %, black 30 %)
+    // about 1 %. Lines share centers, so here the bare paper is what the
+    // widest line leaves (there 14 %, the gaps mostly white). In colors dark
+    // enough to fill their gaps (black from FILL_BLACK, see color_coverage;
+    // partly below it), every color of the hue is widened by the same
+    // factor of its tone, the widest to leave only Π(1 − t) bare, so the
+    // gaps take the hue's colors in its own balance. (Widening each to the
+    // same tone instead turned orange red: magenta needs more coverage
+    // for its tone than yellow, so it caught up with yellow's width.)
+    let bare: f32 = t.iter().map(|&v| 1.0 - v.clamp(0.0, 1.0)).product();
+    let g = (out[3] / FILL_BLACK).clamp(0.0, 1.0);
+    let least = t[..3].iter().copied().fold(f32::INFINITY, f32::min);
+    let most = t[..3].iter().copied().fold(0.0f32, f32::max);
+    if g == 0.0 || most <= 0.0 {
+        return out;
+    }
+    for i in 0..3 {
+        // By how far the color stands above the least (fully from 0.15):
+        // the colors of the hue, never the gray all three share, and no
+        // jumps where two are nearly equal.
+        let weight = g * ((t[i] - least) / 0.15).clamp(0.0, 1.0);
+        let target = printer_coverage(i, t[i] * (1.0 - bare) / most);
+        if target > out[i] {
+            out[i] += weight * (target - out[i]);
+        }
+    }
+    out
 }
 
 /// Line coverage for a darkness (0 = white, 1 = black): the darkness itself,
@@ -180,9 +211,62 @@ pub fn color_coverage(cmyk: [f32; 4], floor_ink: usize) -> [f32; 4] {
 /// own screening (thin black lines, colored toner in the gaps).
 pub const LINE_GCR: f32 = 0.4;
 
+/// How far printed line charts are turned on the paper (counterclockwise as
+/// seen, degrees): the chart's 45° lines print at 22.5° and 112.5°. On a
+/// Brother HL-3170CDW, black lines at 45° and 135° print unequally (the
+/// lines running down to the right are thicker, which blotches a chart by
+/// its cells' directions), and the 45° staircases need [`START`] fringes for
+/// fractional widths, which line up from line to line into a visible
+/// texture. At 22.5° and 112.5° black lines of every width printed evenly
+/// in both directions, their widths coming from rasterizing alone. The
+/// decoder reads charts at any turn, so it needs no change.
+pub const TILT_DEG: f64 = 22.5;
+
+/// Whether continuous chart point (cx, cy) (device px of the chart, before
+/// any tilt) is on a line of width `w` px in a cell of direction `bit`.
+#[inline]
+pub fn line_at(cx: f64, cy: f64, bit: u8, w: f32) -> bool {
+    let u = if bit == 1 { cx + cy } else { cx - cy };
+    w > 0.0 && (u + w as f64 / 2.0).rem_euclid(PERIOD as f64) < w as f64
+}
+
+/// [`encode_lines_cmyk`], the chart turned [`TILT_DEG`] on the page about
+/// the page's top-left corner (the corner of global cell `origin`): each
+/// page pixel center is mapped into chart coordinates and drawn from the
+/// line there, so line edges fall wherever rasterizing puts them. `cov` is
+/// still per page pixel (the picture stays square to the page).
+pub fn encode_lines_cmyk_tilted(width: usize, height: usize, origin: (i64, i64), codes: &CodeSet, cov: &dyn Fn(usize, usize) -> [f32; 4]) -> [Vec<u8>; 4] {
+    let (sn, cs) = TILT_DEG.to_radians().sin_cos();
+    let (gx0, gy0) = ((origin.0 * CELL as i64) as f64, (origin.1 * CELL as i64) as f64);
+    let mut out: [Vec<u8>; 4] = std::array::from_fn(|_| vec![0u8; width * height]);
+    let mut cache = std::collections::HashMap::new();
+    for y in 0..height {
+        for x in 0..width {
+            let c = cov(x, y);
+            if c.iter().all(|&v| v <= 0.0) {
+                continue;
+            }
+            let (px, py) = (x as f64 + 0.5, y as f64 + 0.5);
+            let (cx, cy) = (gx0 + cs * px + sn * py, gy0 - sn * px + cs * py);
+            let cell = ((cx / CELL as f64).floor() as i64, (cy / CELL as f64).floor() as i64);
+            let bit = *cache.entry(cell).or_insert_with(|| codes.cell_bits(cell.0, cell.1).0);
+            for (plane, &ck) in out.iter_mut().zip(&c) {
+                if line_at(cx, cy, bit, ck * PERIOD as f32) {
+                    plane[y * width + x] = 1;
+                }
+            }
+        }
+        if y % CELL == CELL - 1 && cache.len() > 1 << 16 {
+            cache.clear();
+        }
+    }
+    out
+}
+
 /// [`encode_lines`] for four toners (C, M, Y, K): every toner's lines run
 /// the cell's way and share their centers; `cov(x, y)` gives each one's
-/// coverage. Returns the four planes.
+/// coverage. Returns the four planes. Square to the page, at 45° (see
+/// [`encode_lines_cmyk_tilted`] for printing).
 pub fn encode_lines_cmyk(width: usize, height: usize, origin: (i64, i64), codes: &CodeSet, cov: &dyn Fn(usize, usize) -> [f32; 4]) -> [Vec<u8>; 4] {
     let (gx0, gy0) = (origin.0 * CELL as i64, origin.1 * CELL as i64);
     let cells_x = width.div_ceil(CELL);
