@@ -25,8 +25,9 @@ PERIOD, CELL = 8, 16
 # Plain gray that line coverage c looks like: a cubic fitted to the
 # measured patches (within 0.04 of each, 5 to 95 % coverage).
 LOOKS = (1.18935805, -1.15297477, 0.87891506)
-# The darkest the pattern reaches (95 % coverage, gaps still open).
-MAX_COVERAGE = 0.95
+# The most coverage that still reads: at 95 % the gaps between lines close
+# up (unreadable), 90 % is borderline, 80 % reads well.
+MAX_COVERAGE = 0.85
 
 
 def coverage_for(plain):
