@@ -11,3 +11,4 @@ android/app/src/main/jniLibs
 !/screen/screen-input.png
 # Third-party test image (download separately).
 /ref
+__pycache__/
