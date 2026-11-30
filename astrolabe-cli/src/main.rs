@@ -38,6 +38,9 @@ USAGE
       --toner <f>           with a picture: scale all toner coverage by f (0-1;
                             default 1); 0.5 prints a lighter picture with half
                             the toner
+      --linear              with a picture: use its tones as dot coverage as
+                            is, without the laser tone curve (chart dots look
+                            lighter than the printer's own tones)
       --rgb                 PDF as pure RGB solids (each pixel one of the eight
                             toner overlaps) instead of CMYK, for printers that
                             take only RGB or gray raster (driverless / AirPrint)
@@ -126,7 +129,7 @@ fn parse(args: &[String]) -> (Vec<String>, Opts) {
             // `--tilt` is a switch for `bench` but takes a number for `simulate`.
             let numeric_next = args.get(i + 1).is_some_and(|v| v.parse::<f64>().is_ok());
             let takes_value = match name {
-                "mono" | "ky" | "rgb" | "no-diffusion" | "track" | "print" => false,
+                "mono" | "ky" | "linear" | "rgb" | "no-diffusion" | "track" | "print" => false,
                 "tilt" => numeric_next,
                 _ => true,
             };
@@ -375,6 +378,9 @@ fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
             if !(0.0..=1.0).contains(&k) {
                 return Err("--toner wants a factor from 0 to 1".into());
             }
+            if !o.contains_key("linear") {
+                t.iter_mut().for_each(|c| *c = printer_tones(*c, cell_px));
+            }
             t.iter_mut().for_each(|c| c.iter_mut().for_each(|v| *v *= k));
             (w, h, t)
         }
@@ -451,6 +457,13 @@ fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
 /// decodes best, far better than a picture; above 80 % it drops sharply, so
 /// the default sits at the light end, leaving room for the printer's dot gain.
 const GRAY_DEFAULT: f32 = 0.45;
+
+/// A picture's toner tones as chart dot coverage that looks like them on a
+/// laser printer (chart dots look lighter than the printer's own screening;
+/// see astrolabe_core::tone). --linear skips this.
+fn printer_tones(t: [f32; 4], cell_px: usize) -> [f32; 4] {
+    std::array::from_fn(|c| astrolabe_core::tone::chart_coverage(c, cell_px, t[c]))
+}
 
 /// The largest part of `src` with aspect `aspect` (width / height), placed
 /// at `anchor` (0 = top or left, 1 = bottom or right) along the axis cut.
@@ -748,6 +761,7 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
                 }
                 let [r, g, b] = acc.map(|v| (v / (cell * cell) as f64) as f32);
                 let t = if mono { [0.0, 0.0, 0.0, 1.0 - (0.299 * r + 0.587 * g + 0.114 * b)] } else { rgb_to_cmyk(r, g, b, 0.7) };
+                let t = if o.contains_key("linear") { t } else { printer_tones(t, cell) };
                 tones.push(t.map(|v| v * k));
             }
         }

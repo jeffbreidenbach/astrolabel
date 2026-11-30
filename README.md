@@ -288,7 +288,15 @@ nothing to change, provided the file reaches the engine unaltered:
    altered. A black and white picture on a color printer can take `--ky`
    instead: the picture in black toner, the floor dots in yellow, which are
    nearly invisible on white, so white areas stay white (use with `--rgb`).
-5. Photograph a patch with the app. If dots look ragged or merged, increase
+5. **Tone curve.** Chart dots look lighter than the same amount of toner
+   screened by the printer itself: on the Brother, 50 % black in 12 px cells
+   looks like a plain 33 % gray. So `encode` and `puzzle` give a picture's
+   tones the dot coverage that looks like them, measured per toner and cell
+   size (`astrolabe-core/src/tone.rs`). That darkens midtones and uses about
+   a quarter more toner. `--linear` turns it off. To measure another printer,
+   print the sheets from `tools/calib_sheet.py`, photograph them, and run
+   `tools/calib_measure.py`.
+6. Photograph a patch with the app. If dots look ragged or merged, increase
    `--cell` or `--floor`.
 
 ```bash
