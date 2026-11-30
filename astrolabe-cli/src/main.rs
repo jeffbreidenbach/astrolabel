@@ -542,6 +542,17 @@ fn cmd_encode_lines(input: Option<&str>, prefix: &str, o: &Opts) -> Result<(), S
             fill_planes(&|_, _| [0.0, 0.0, 0.0, g])
         }
     };
+    // Turned, the sheet covers more chart than its size: warn if it runs
+    // past the end of the code's period, where positions wrap to its start.
+    let (ex, ey) = astrolabe_core::lines::tilted_extent(w, h);
+    let (px, py) = (codes.period_x() as f64, codes.period_y() as f64);
+    let (endx, endy) = (origin.0 as f64 + ex, origin.1 as f64 + ey);
+    if origin.0 < 0 || origin.1 < 0 || endx > px || endy > py {
+        eprintln!(
+            "warning: the turned chart covers cells {}..{:.0} x {}..{:.0}, past the code's period ({px} x {py}): positions there wrap to the period's start",
+            origin.0, endx, origin.1, endy
+        );
+    }
     let sep = astrolabe_core::encode::Separations { width: w, height: h, planes };
     let pdf_path = format!("{prefix}.pdf");
     std::fs::write(&pdf_path, pdf_page(&sep, dpi, mono && !deep, o.contains_key("rgb"), credit.as_deref(), &[])).map_err(|e| e.to_string())?;
@@ -563,10 +574,14 @@ fn cmd_encode_lines(input: Option<&str>, prefix: &str, o: &Opts) -> Result<(), S
     let names = ["cyan", "magenta", "yellow", "black"];
     let cov = (0..4).map(|c| format!("{} {:.1}%", names[c], 100.0 * sep.planes[c].iter().map(|&v| v as f64).sum::<f64>() / (w * h) as f64)).collect::<Vec<_>>().join(", ");
     let meta = format!(
-        "pattern lines 8/16, turned {} deg\ncells {} x {}\norigin {} {}\ncell_px {CELL}\ndpi {dpi}\nsize_mm {:.2} x {:.2}\ncoverage {cov}\n{}",
+        "pattern lines 8/16, turned {} deg\ncells {} x {} (turned: chart cells {} to {:.0} x {} to {:.0})\norigin {} {}\ncell_px {CELL}\ndpi {dpi}\nsize_mm {:.2} x {:.2}\ncoverage {cov}\n{}",
         astrolabe_core::lines::TILT_DEG,
         w / CELL,
         h / CELL,
+        origin.0,
+        endx,
+        origin.1,
+        endy,
         origin.0,
         origin.1,
         w as f64 / dpi as f64 * 25.4,

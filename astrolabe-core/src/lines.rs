@@ -230,14 +230,27 @@ pub fn line_at(cx: f64, cy: f64, bit: u8, w: f32) -> bool {
     w > 0.0 && (u + w as f64 / 2.0).rem_euclid(PERIOD as f64) < w as f64
 }
 
-/// [`encode_lines_cmyk`], the chart turned [`TILT_DEG`] on the page about
-/// the page's top-left corner (the corner of global cell `origin`): each
-/// page pixel center is mapped into chart coordinates and drawn from the
-/// line there, so line edges fall wherever rasterizing puts them. `cov` is
-/// still per page pixel (the picture stays square to the page).
+/// Chart extent (cells, x and y) of a `width` × `height` px sheet turned
+/// [`TILT_DEG`]: from `origin` up to `origin` plus this, every cell the
+/// sheet touches.
+pub fn tilted_extent(width: usize, height: usize) -> (f64, f64) {
+    let (sn, cs) = TILT_DEG.to_radians().sin_cos();
+    let (w, h) = (width as f64 / CELL as f64, height as f64 / CELL as f64);
+    (cs * w + sn * h, sn * w + cs * h)
+}
+
+/// [`encode_lines_cmyk`], the chart turned [`TILT_DEG`] on the page, placed
+/// so the turned page's bounding box starts at the corner of global cell
+/// `origin` (the page's top-left corner lies on its left edge): every chart
+/// coordinate on the page is at least `origin`, so a chart at origin 0
+/// never reaches into the end of the code's period (see [`tilted_extent`]).
+/// Each page pixel center is mapped into chart coordinates and drawn from
+/// the line there, so line edges fall wherever rasterizing puts them. `cov`
+/// is still per page pixel (the picture stays square to the page).
 pub fn encode_lines_cmyk_tilted(width: usize, height: usize, origin: (i64, i64), codes: &CodeSet, cov: &dyn Fn(usize, usize) -> [f32; 4]) -> [Vec<u8>; 4] {
     let (sn, cs) = TILT_DEG.to_radians().sin_cos();
-    let (gx0, gy0) = ((origin.0 * CELL as i64) as f64, (origin.1 * CELL as i64) as f64);
+    // The page's top-right corner is the turned page's least y.
+    let (gx0, gy0) = ((origin.0 * CELL as i64) as f64, (origin.1 * CELL as i64) as f64 + sn * width as f64);
     let mut out: [Vec<u8>; 4] = std::array::from_fn(|_| vec![0u8; width * height]);
     let mut cache = std::collections::HashMap::new();
     for y in 0..height {
@@ -1376,6 +1389,48 @@ mod one {
         eprintln!("want ({:.2}, {:.2}) angle {:.3}: {:?}", s.x, s.y, cam.angle, r.map(|f| (f.x, f.y, f.angle, f.cell_px, f.strength, f.confidence)));
         if let Ok(p) = std::env::var("LINE_PNG") {
             let _ = std::fs::write(p, &s.rgb);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tilted {
+    use super::*;
+
+    /// A turned chart decodes to the chart position under the crop's center,
+    /// near the page's top-right corner too, where the turned page reaches
+    /// its least chart y: no position there falls below the origin (it would
+    /// wrap to the end of the code's period).
+    #[test]
+    fn tilted_chart_decodes_in_place() {
+        let codes = CodeSet::lines();
+        let (w, h) = (2400usize, 1200usize);
+        let origin = (3i64, 5i64);
+        let [_, _, _, k] = encode_lines_cmyk_tilted(w, h, origin, &codes, &|_, _| [0.0, 0.0, 0.0, 0.4]);
+        let (sn, cs) = TILT_DEG.to_radians().sin_cos();
+        let (ex, ey) = tilted_extent(w, h);
+        for &(x0, y0) in &[(w - 400, 0usize), (0, 0), (1000, 600)] {
+            // 400 px crop, box-filtered 2:1 (8 camera px per cell).
+            let n = 200;
+            let mut data = vec![0f32; n * n];
+            for y in 0..n {
+                for x in 0..n {
+                    let mut s = 0.0;
+                    for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                        s += k[(y0 + 2 * y + dy) * w + x0 + 2 * x + dx] as f32;
+                    }
+                    data[y * n + x] = 1.0 - s / 4.0;
+                }
+            }
+            let fix = decode_lines(&Image { width: n, height: n, data }, &codes, &DecodeParams::default()).expect("decodes");
+            // Crop center in page px → chart px → cells (centers at integers).
+            let (px, py) = ((x0 + 200) as f64, (y0 + 200) as f64);
+            let cx = origin.0 as f64 * CELL as f64 + cs * px + sn * py;
+            let cy = origin.1 as f64 * CELL as f64 + sn * w as f64 - sn * px + cs * py;
+            let (wx, wy) = (cx / CELL as f64 - 0.5, cy / CELL as f64 - 0.5);
+            assert!((fix.x - wx).abs() < 0.6 && (fix.y - wy).abs() < 0.6, "crop at {x0},{y0}: decoded {:.2},{:.2}, want {wx:.2},{wy:.2}", fix.x, fix.y);
+            assert!(fix.y >= origin.1 as f64 - 0.5 && fix.y <= origin.1 as f64 + ey, "y {:.1} outside the turned page", fix.y);
+            assert!(fix.x >= origin.0 as f64 - 0.5 && fix.x <= origin.0 as f64 + ex, "x {:.1} outside the turned page", fix.x);
         }
     }
 }

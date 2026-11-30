@@ -409,7 +409,11 @@ decoder reads a chart at any turn. The picture stays square to the sheet,
 and the app shows a line chart's map turned back by 22.5°, so the picture is
 upright and the chart's grid is turned, like a map's graticule. A line
 puzzle's pieces carry the picture turned with the chart, so their picture
-shows turned 22.5° there. Line
+shows turned 22.5° there. Turned, a sheet covers more of the code than its
+size: a whole letter sheet spans about 450 × 500 cells from its `--origin`
+(the metadata lists the range), so two fit across the code's 1024-cell
+period each way, and `encode` warns when a chart runs past the period's end,
+where positions wrap to its start. Line
 width carries the tone. The tone is the picture's darkness, kept between
 12.5 % and 75 %. At 12.5 % a line is one device pixel per row, an unbroken
 staircase of single pixels; thinner lines must drop pixels and break up. At
@@ -433,8 +437,8 @@ black toner's lines alone give.
 ```bash
 ./target/release/astrolabe encode examples/full-moon.jpg out/moon-lines --lines --mono --origin 0,0
 ./target/release/astrolabe encode examples/full-moon.jpg out/moon-lines-deep --lines --mono --deep-black --rgb --origin 0,0
-./target/release/astrolabe encode examples/pillars-of-creation.jpg out/pillars-lines --lines --rgb --origin 0,600
-./target/release/astrolabe puzzle examples/full-moon.jpg out/moon-lines-puzzle-deep --print --lines --mono --deep-black --rgb --origin 0,420
+./target/release/astrolabe encode examples/pillars-of-creation.jpg out/pillars-lines --lines --rgb --origin 0,512
+./target/release/astrolabe puzzle examples/full-moon.jpg out/moon-lines-puzzle-deep --print --lines --mono --deep-black --rgb --origin 500,600
 ./target/release/astrolabe puzzle examples/pillars-of-creation.jpg out/pillars-lines-puzzle --print --lines --rgb --anchor 0.36 --origin 500,420
 ./target/release/astrolabe decode photo.jpg --lines
 ./target/release/astrolabe region photo.jpg overlay.png --lines
