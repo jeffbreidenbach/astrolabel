@@ -730,6 +730,7 @@ pub fn decode_lines(img: &Image, codes: &CodeSet, p: &DecodeParams) -> Result<Fi
     if dbg {
         eprintln!("timing: lines total {:?}", t0.elapsed());
     }
+    let fix = fix.wrapped(codes);
     if fix.confidence < p.min_confidence || fix.strength < p.min_strength {
         return Err(DecodeError::LowConfidence(fix));
     }
@@ -914,6 +915,7 @@ pub fn decode_lines_tracked(img: &Image, codes: &CodeSet, p: &DecodeParams, prio
     if dbg {
         eprintln!("lines tracked: rot {rot} shift {:?} -> {:?}, strength {:.2} confidence {:.2}, {:?}", (t0i, t0j), arg, fix.strength, fix.confidence, t0.elapsed());
     }
+    let fix = fix.wrapped(codes);
     if fix.confidence < p.min_confidence || fix.strength < p.min_strength {
         return Err(DecodeError::LowConfidence(fix));
     }

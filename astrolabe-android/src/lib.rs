@@ -176,41 +176,6 @@ pub extern "system" fn Java_dev_astrolabe_app_AstrolabeDecoder_nativeDecode<'l>(
         if result.is_ok() {
             LINES.store(kind, std::sync::atomic::Ordering::Relaxed);
         }
-        // Addresses repeat every period: the decoders report any one of the
-        // equivalent positions (a full decode near the code's wrap, or a
-        // tracked one following a prior on the other side of it). Take the
-        // one nearest the prior, so motion between frames stays small (a
-        // jump of a whole period would be extrapolated into the next prior,
-        // and run away) and the map is not restarted as if far away.
-        // The position to stay near: the prior's (it came from this kind's
-        // last fix), else the middle of this kind's map, if any.
-        let reference = if have_prior && kind == first {
-            astrolabe_core::region::invert(&prior_frame).map(|inv| {
-                let (cx, cy) = ((w as f64 - 1.0) / 2.0, (h as f64 - 1.0) / 2.0);
-                let q = inv[6] * cx + inv[7] * cy + inv[8];
-                ((inv[0] * cx + inv[1] * cy + inv[2]) / q, (inv[3] * cx + inv[4] * cy + inv[5]) / q)
-            })
-        } else {
-            // Not while a paint holds the map: the decoder must not wait.
-            try_lock(the_map()).and_then(|m| m.bounds.filter(|_| m.lines == kind).map(|b| ((b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0)))
-        };
-        if let Some((px, py)) = reference {
-            let codes = if kind { line_codes() } else { codes() };
-            let near = |f: &mut astrolabe_core::decode::Fix| {
-                let wrap = |d: f64, period: usize| (d / period as f64).round() * period as f64;
-                let (dx, dy) = (wrap(px - f.x, codes.period_x()), wrap(py - f.y, codes.period_y()));
-                if dx == 0.0 && dy == 0.0 {
-                    return;
-                }
-                f.x += dx;
-                f.y += dy;
-                f.h = mat3_mul(&f.h, &[1.0, 0.0, -dx, 0.0, 1.0, -dy, 0.0, 0.0, 1.0]);
-            };
-            match &mut result {
-                Ok(f) | Err(DecodeError::LowConfidence(f)) => near(f),
-                _ => {}
-            }
-        }
         let off = 0.5 * scale - 0.5;
         let to_frame = [scale, 0.0, x0 as f64 + off, 0.0, scale, y0 as f64 + off, 0.0, 0.0, 1.0];
         let pack = |f: &astrolabe_core::decode::Fix| {

@@ -191,6 +191,24 @@ pub struct Fix {
     pub h: [f64; 9],
 }
 
+impl Fix {
+    /// The same fix with its position in the code's first period (0 ≤ x <
+    /// period_x, 0 ≤ y < period_y): addresses repeat every period, and the
+    /// decoders' arithmetic (a window's start plus an offset, a tracked
+    /// position following its prior) can land on any repeat.
+    pub fn wrapped(mut self, codes: &CodeSet) -> Self {
+        let (px, py) = (codes.period_x() as f64, codes.period_y() as f64);
+        let (dx, dy) = (self.x.div_euclid(px) * px, self.y.div_euclid(py) * py);
+        if dx != 0.0 || dy != 0.0 {
+            self.x -= dx;
+            self.y -= dy;
+            // Chart point X now is X + d before: H' = H · T(d).
+            self.h = mat3_mul(&self.h, &[1.0, 0.0, dx, 0.0, 1.0, dy, 0.0, 0.0, 1.0]);
+        }
+        self
+    }
+}
+
 /// Camera pose relative to the page, from a plane homography and the
 /// camera's focal length.
 #[derive(Clone, Copy, Debug)]
@@ -1096,7 +1114,7 @@ pub fn decode_tracked(img: &Image, codes: &CodeSet, p: &DecodeParams, prior: &[f
     if dbg {
         eprintln!("timing: tracked total {:?}", t0.elapsed());
     }
-    let fix = Fix { x: ci + ox, y: cj + oy, angle, cell_px, confidence, strength, cells: used.len(), h: chart_homography(&lat, rot, ox, oy) };
+    let fix = Fix { x: ci + ox, y: cj + oy, angle, cell_px, confidence, strength, cells: used.len(), h: chart_homography(&lat, rot, ox, oy) }.wrapped(codes);
     if fix.confidence < p.min_confidence || fix.strength < p.min_strength {
         return Err(DecodeError::LowConfidence(fix));
     }
@@ -1538,6 +1556,7 @@ pub fn decode(img: &Image, codes: &CodeSet, p: &DecodeParams) -> Result<Fix, Dec
     let Some((_, fix)) = best else {
         return Err(extent_err.unwrap_or(DecodeError::NoLattice));
     };
+    let fix = fix.wrapped(codes);
     if fix.confidence < p.min_confidence || fix.strength < p.min_strength {
         return Err(DecodeError::LowConfidence(fix));
     }
