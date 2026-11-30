@@ -512,12 +512,6 @@ impl CodeSet {
     pub fn builtin() -> Self {
         Self::from_text(include_str!("interleaved_codes.txt")).expect("built-in code set is valid")
     }
-
-    /// The earlier, non-interleaved code set (il = 1, 13-cell windows), for
-    /// charts printed with it.
-    pub fn classic() -> Self {
-        Self::from_text(include_str!("default_codes.txt")).expect("classic code set is valid")
-    }
 }
 
 /// A cyclic sequence of `len` symbols of `il` bits (symbol-major) in which
@@ -592,7 +586,7 @@ mod tests {
 
     #[test]
     fn builtin_codes_valid() {
-        for c in [CodeSet::builtin(), CodeSet::classic()] {
+        for c in [CodeSet::builtin()] {
             for s in [&c.hx, &c.hy, &c.vx, &c.vy] {
                 if c.il == 1 {
                     assert!(min_window_distance(s, c.k) >= c.d);

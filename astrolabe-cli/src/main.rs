@@ -25,16 +25,14 @@ USAGE
                             whole Letter sheet, edge to edge)
       --gray <f>            without a picture: black toner coverage (default 0.45;
                             darker decodes better in simulation but costs toner)
-      --dpi <n>             device resolution (default 1200)
-      --cell <px>           cell size in device pixels (default 8 → 150 lpi at 1200 dpi)
+      --dpi <n>             device resolution (default 600)
+      --cell <px>           cell size in device pixels (default 8 → 75 lpi at 600 dpi)
       --shift <f>           dot displacement, fraction of a cell (default 0.18)
-      --floor <f>           minimum minority coverage (default 0.08)
+      --floor <f>           minimum coverage in every cell (default 0.10 black
+                            with --mono, else 0.12 yellow)
       --origin <x>,<y>      global address of the top-left cell (default 0,0)
       --mono                black toner only (floor uses black instead of yellow);
                             always on without a picture
-      --ky                  the picture in black toner, floor dots in yellow
-                            (nearly invisible on white): black and white
-                            pictures on a color printer; use with --rgb
       --toner <f>           with a picture: scale all toner coverage by f (0-1;
                             default 1); 0.5 prints a lighter picture with half
                             the toner
@@ -73,8 +71,10 @@ USAGE
   astrolabe region <photo> <overlay.png> [--crop <px>] [--threshold <f>]
   astrolabe puzzle <picture> <out.png> [--canvas <w>x<h>] [--pieces <c>x<r>] [--chart-cells <n>]
   astrolabe puzzle <picture> <out-prefix> --print [--cell <px>] [--dpi <n>] [--mono] [--rgb]
-                  [--seed <n>] [--cell <px>] [--origin <x>,<y>] [--strength <a>]
-                  [--table black|white|wood|RRGGBB] [--anchor <0-1>] [--credit <text>]
+                  [--chart-cells <n>] [--floor <f>] [--toner <f>] [--linear] [--seed <n>]
+                  [--origin <x>,<y>] [--anchor <0-1>] [--credit <text>]
+      pieces of a chart (8 px cells at 600 dpi, 315 cells square by default) on
+      white paper; --floor, --toner, --linear and --rgb as for encode
   astrolabe screen <picture> <out.png> [--cell <px>] [--origin <x>,<y>] [--strength <a>]
                   [--shift <f>] [--spot <f>] [--black <f>] [--canvas <w>x<h>]
                   [--fit contain|cover] [--anchor <0-1>]
@@ -129,7 +129,7 @@ fn parse(args: &[String]) -> (Vec<String>, Opts) {
             // `--tilt` is a switch for `bench` but takes a number for `simulate`.
             let numeric_next = args.get(i + 1).is_some_and(|v| v.parse::<f64>().is_ok());
             let takes_value = match name {
-                "mono" | "ky" | "linear" | "grid" | "rgb" | "no-diffusion" | "track" | "print" => false,
+                "mono" | "linear" | "grid" | "rgb" | "no-diffusion" | "track" | "print" => false,
                 "tilt" => numeric_next,
                 _ => true,
             };
@@ -343,19 +343,15 @@ fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
         _ => return Err(USAGE.into()),
     };
     let codes = load_codes(o)?;
-    let dpi: u32 = opt(o, "dpi", 1200)?;
+    let dpi: u32 = opt(o, "dpi", 600)?;
     let cell_px: usize = opt(o, "cell", 8)?;
-    // --ky: the picture in black toner (as --mono) but the floor dots in
-    // yellow, nearly invisible on white: for a color printer, a black and
-    // white picture whose white areas stay white.
-    let ky = o.contains_key("ky");
-    let mono = o.contains_key("mono") || input.is_none() || ky;
+    let mono = o.contains_key("mono") || input.is_none();
     let params = ScreenParams {
         cell_px,
         shift: opt(o, "shift", 0.18)?,
-        floor: opt(o, "floor", 0.08)?,
+        floor: opt(o, "floor", default_floor(mono))?,
         error_diffusion: !o.contains_key("no-diffusion"),
-        floor_ink: if mono && !ky { 3 } else { 2 },
+        floor_ink: if mono { 3 } else { 2 },
     };
     let origin = match o.get("origin") {
         None => (0i64, 0i64),
@@ -423,7 +419,7 @@ fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
     img.write_data(&cmyk).map_err(|e| e.to_string())?;
 
     let pdf_path = format!("{prefix}.pdf");
-    std::fs::write(&pdf_path, pdf_page(&sep, dpi, mono && !ky, o.contains_key("rgb"), credit.as_deref())).map_err(|e| e.to_string())?;
+    std::fs::write(&pdf_path, pdf_page(&sep, dpi, mono, o.contains_key("rgb"), credit.as_deref())).map_err(|e| e.to_string())?;
 
     // Simulated print preview.
     let refl = render_print(&sep, 0.7);
@@ -457,6 +453,17 @@ fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
 /// decodes best, far better than a picture; above 80 % it drops sharply, so
 /// the default sits at the light end, leaving room for the printer's dot gain.
 const GRAY_DEFAULT: f32 = 0.45;
+
+/// Floor for 8 px cells at 600 dpi, where the 8 % that suits 12 px cells
+/// leaves the dots of light areas too small to read: 10 % black (a light,
+/// even gray on white), or 12 % yellow under a color picture.
+fn default_floor(mono: bool) -> f64 {
+    if mono {
+        0.10
+    } else {
+        0.12
+    }
+}
 
 /// A picture's toner tones as chart dot coverage that looks like them on a
 /// laser printer (chart dots look lighter than the printer's own screening;
@@ -695,14 +702,13 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
     // white paper, for a printer, instead of a screen chart on a table.
     let print = o.contains_key("print");
     let dpi: u32 = opt(o, "dpi", 600)?;
-    let ky = o.contains_key("ky");
-    let mono = o.contains_key("mono") || ky;
-    let cell: usize = opt(o, "cell", if print { 12 } else { 6 })?;
+    let mono = o.contains_key("mono");
+    let cell: usize = opt(o, "cell", if print { 8 } else { 6 })?;
     let strength: f64 = opt(o, "strength", 0.45)?;
     let shift: f64 = opt(o, "shift", 0.15)?;
     let spot: f64 = opt(o, "spot", 0.25)?;
     let black: f64 = opt(o, "black", 0.04)?;
-    let n: usize = opt(o, "chart-cells", if print { 210 } else { 240 })?;
+    let n: usize = opt(o, "chart-cells", if print { 315 } else { 240 })?;
     let seed: u64 = opt(o, "seed", 1)?;
     let wh = |k: &str, d: (u32, u32)| -> Result<(u32, u32), String> {
         match o.get(k) {
@@ -790,9 +796,9 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
         let params = ScreenParams {
             cell_px: cell,
             shift: opt(o, "shift", 0.18)?,
-            floor: opt(o, "floor", 0.08)?,
+            floor: opt(o, "floor", default_floor(mono))?,
             error_diffusion: !o.contains_key("no-diffusion"),
-            floor_ink: if mono && !ky { 3 } else { 2 },
+            floor_ink: if mono { 3 } else { 2 },
         };
         Some(encode(&ToneImage { width: n, height: n, tones }, origin, &codes, &Screen::new(params)))
     } else {
@@ -1014,7 +1020,7 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
     if let Some(sheet) = &sheet {
         // out is a prefix: out.pdf, out-preview.png, out.txt.
         let pdf_path = format!("{out}.pdf");
-        std::fs::write(&pdf_path, pdf_page(sheet, dpi, mono && !ky, o.contains_key("rgb"), credit.as_deref())).map_err(|e| e.to_string())?;
+        std::fs::write(&pdf_path, pdf_page(sheet, dpi, mono, o.contains_key("rgb"), credit.as_deref())).map_err(|e| e.to_string())?;
         let refl = render_print(sheet, 0.7);
         let mut prev = image::RgbImage::new(cw, ch);
         for (k, px) in prev.pixels_mut().enumerate() {

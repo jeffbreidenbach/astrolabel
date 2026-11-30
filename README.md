@@ -91,8 +91,8 @@ v(i, j) = vx[i][j mod 2] XOR vy[j][i mod 2] XOR mv[i mod 32][j mod 32]   (y-shif
 Each column carries a 2-bit symbol: even rows show one bit, odd rows the
 other (and likewise for rows). A window of the code therefore holds twice as
 many distinct code bits per cell of width, each repeated half as often, so a
-smaller patch suffices. Compared with one bit per column (`CodeSet::classic`,
-13-cell windows), it needs about two cells less per axis.
+smaller patch suffices. Compared with an earlier code of one bit per column
+(13-cell windows), it needs about two cells less per axis.
 
 * `len(hx) = 331` and `len(vx) = 330` are coprime, so the column index is
   known modulo 331 · 330 = 109,230 (Chinese remainder theorem). The same holds
@@ -143,7 +143,7 @@ it has a unique address.
   | cells across | 11 | 12 | 13 | 14 |
   |---|---|---|---|---|
   | interleaved (default) | 72% | 93% | 100% | 99% |
-  | classic | 0% | 13% | 54% | 91% |
+  | one bit per column (earlier) | 0% | 13% | 54% | 91% |
 
 * The decoder reports the position of the frame center to within about
   0.15 cell (25 µm), plus rotation and scale.
@@ -196,7 +196,7 @@ counts as correct when the position is within 0.5 cell. Results:
 | 256 | 8 | 1.2 | 6 | 0.3 | 86.0% | 0.0% | 14.0% | 146.9 |
 
 Default thresholds, 100 trials per row; two benches ran side by side, so the
-ms are inflated. Against the classic code in the same run, the interleaved
+ms are inflated. Against the earlier one-bit code in the same run, the interleaved
 code was within one trial of it on every row and much better on the last
 (86% against 68%), and about 35% slower; neither accepted a wrong answer.
 
@@ -260,10 +260,13 @@ match decode(&img, &codes, &DecodeParams::default()) {
 Every pixel is 0 % or 100 % of a toner, so the printer's own halftoning has
 nothing to change, provided the file reaches the engine unaltered:
 
-1. **Match the engine's resolution.** Most color lasers are 600 dpi. Use
-   `--dpi 600 --cell 12` (0.508 mm cells). Smaller cells (`--cell 6`) look
-   finer but need the phone closer than it can focus, and lasers can't hold
-   isolated 1–2 px dots reliably.
+1. **Match the engine's resolution.** Most color lasers are 600 dpi, the
+   default, with 8 px cells (0.339 mm). With the phone's zoom they read well.
+   12 px cells (`--cell 12`) read from farther away but look coarse; 6 px
+   cells need a floor so large that the picture suffers, and lasers can't
+   hold isolated 1–2 px dots reliably. Every cell keeps a minimum of toner
+   (the floor) so it has a dot to shift: 10 % black with `--mono`, which looks
+   like a light, even gray on white, or 12 % yellow under a color picture.
 2. **Print every pixel 1:1.** A printer handed a full-sheet raster may
    shrink it to fit inside its margins even when told not to scale (a
    Brother HL-3170CDW shrinks US Letter about 5 %). Resampled, the dots beat
@@ -285,12 +288,10 @@ nothing to change, provided the file reaches the engine unaltered:
    "CMYK simulation: none", or similar). If the driver converts 100 % cyan
    into a mix of toners, the mix gets re-screened and the dots break up.
 4. **Try `--mono` first.** A black image mask is the path least likely to be
-   altered. A black and white picture on a color printer can take `--ky`
-   instead: the picture in black toner, the floor dots in yellow, which are
-   nearly invisible on white, so white areas stay white (use with `--rgb`).
+   altered.
 5. **Tone curve.** Chart dots look lighter than the same amount of toner
-   screened by the printer itself: on the Brother, 50 % black in 12 px cells
-   looks like a plain 33 % gray. So `encode` and `puzzle` give a picture's
+   screened by the printer itself: on the Brother, 50 % black in 8 px cells
+   looks like a plain 37 % gray. So `encode` and `puzzle` give a picture's
    tones the dot coverage that looks like them, measured per toner and cell
    size (`astrolabe-core/src/tone.rs`). That darkens midtones and uses about
    a quarter more toner. `--linear` turns it off. To measure another printer,
@@ -300,8 +301,8 @@ nothing to change, provided the file reaches the engine unaltered:
    `--cell` or `--floor`.
 
 ```bash
-./target/release/astrolabe encode examples/pillars-of-creation.jpg out/pillars \
-    --dpi 600 --cell 12 --origin 0,3000
+./target/release/astrolabe encode examples/pillars-of-creation.jpg out/pillars --rgb --origin 0,30000
+tools/ipp-print.sh out/pillars.pdf 'ipp://PRINTER.local./ipp/print' color
 ```
 
 For a commercial press, hand over the TIFF and ask for a 1-bit
@@ -309,7 +310,7 @@ For a commercial press, hand over the TIFF and ask for a 1-bit
 
 ### Without a picture
 
-`astrolabe encode out/gray --dpi 600 --cell 6` (no input picture) makes a
+`astrolabe encode out/gray` (no input picture) makes a
 flat chart in black toner that looks like an even gray: just the code,
 200 × 258 mm by default, which fills US Letter (`--width-mm`, `--height-mm`).
 Its coverage is 45 % (`--gray`). In simulation (`astrolabe bench --gray`)
@@ -384,12 +385,12 @@ credit:
 
 ```bash
 ./target/release/astrolabe puzzle examples/pillars-of-creation.jpg out/pillars-puzzle \
-    --print --rgb --anchor 0.36 --origin 0,21000
+    --print --rgb --anchor 0.36 --origin 0,29000
 tools/ipp-print.sh out/pillars-puzzle.pdf 'ipp://PRINTER.local./ipp/print' color
 ```
 
 It writes `out/pillars-puzzle.pdf`, a preview PNG and a listing like the
-screen puzzle's. The defaults are 12 px cells at 600 dpi and a 210-cell chart
+screen puzzle's. The defaults are 8 px cells at 600 dpi and a 315-cell chart
 in 3 × 3 pieces (each about 36 mm square); `--mono` prints black toner only.
 Each piece gets the nearest chart pixel, so the dots stay 1-bit; turned, their
 edges are a pixel rougher, and every piece still decodes in simulation. Give

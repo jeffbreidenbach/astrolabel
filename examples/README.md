@@ -29,8 +29,20 @@ made the example: gray, its tones stretched to the full range with an
 S-curve and light sharpening (the darkest maria a deep gray, not solid
 toner), and the 190 mm disk centered on white paper in the shape of US
 Letter, so its chart fills the sheet edge to edge without cropping the
-Moon. The white sky keeps the toner low (black coverage 25 %):
+Moon. Its chart is black toner only; the sky prints as the floor, a light,
+even gray of small dots that still carries the code (black coverage 32 %).
+
+## The three examples
+
+All at 600 dpi with 8 px cells and the laser tone curve, the defaults; each
+has its own origin, so the charts don't overlap in the app's map:
 
 ```bash
-./target/release/astrolabe encode examples/full-moon.jpg out/moon --dpi 600 --cell 12 --mono --origin 0,9000
+./target/release/astrolabe encode examples/full-moon.jpg out/moon --mono --origin 0,28000
+./target/release/astrolabe encode examples/pillars-of-creation.jpg out/pillars --rgb --origin 0,30000
+./target/release/astrolabe puzzle examples/pillars-of-creation.jpg out/pillars-puzzle \
+    --print --rgb --anchor 0.36 --origin 0,29000
 ```
+
+Print the moon with `tools/ipp-print.sh ... gray`, the other two with
+`color` (see the main README).
