@@ -406,8 +406,10 @@ the Brother HL-3170CDW, black lines at 45° and 135° printed unequally (the
 ones running down to the right thicker, which blotched the chart cell by
 cell), while at 22.5° and 112.5° every width printed evenly both ways. The
 decoder reads a chart at any turn. The picture stays square to the sheet,
-so in the app's chart view the picture of a whole-sheet line chart appears
-turned 22.5°. Line
+and the app shows a line chart's map turned back by 22.5°, so the picture is
+upright and the chart's grid is turned, like a map's graticule. A line
+puzzle's pieces carry the picture turned with the chart, so their picture
+shows turned 22.5° there. Line
 width carries the tone. The tone is the picture's darkness, kept between
 12.5 % and 75 %. At 12.5 % a line is one device pixel per row, an unbroken
 staircase of single pixels; thinner lines must drop pixels and break up. At

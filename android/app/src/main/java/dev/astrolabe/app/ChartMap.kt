@@ -65,8 +65,9 @@ object ChartPainter {
     fun undoClear(): Boolean = nativeUndoClear()
 
     /**
-     * Map generation, painted bounds (NaN when empty) and [tx, ty, version, …]
-     * for every tile; null while a paint holds the map (keep the last state).
+     * Map generation, painted bounds (NaN when empty), 1 for a line chart's
+     * map (else 0) and [tx, ty, version, …] for every tile; null while a
+     * paint holds the map (keep the last state).
      */
     fun state(info: DoubleArray): IntArray? = nativeState(info)
 
@@ -126,7 +127,8 @@ class ChartView(ctx: Context) : View(ctx) {
     private val gestures = android.view.GestureDetector(ctx, object : android.view.GestureDetector.SimpleOnGestureListener() {
         override fun onScroll(e1: android.view.MotionEvent?, e2: android.view.MotionEvent, dx: Float, dy: Float): Boolean {
             if (cx.isNaN() || scaler.isInProgress) return false
-            cx += dx / scale; cy += dy / scale
+            val (ux, uy) = unturn(dx.toDouble(), dy.toDouble())
+            cx += ux / scale; cy += uy / scale
             userScale = scale
             mode = Mode.FREE
             invalidate()
@@ -159,7 +161,15 @@ class ChartView(ctx: Context) : View(ctx) {
     private fun toChart(x: Float, y: Float): Pair<Double, Double> {
         val midY = (topInset + height - bottomInset) / 2.0
         val midX = (leftInset + width - rightInset) / 2.0
-        return cx + (x - midX) / scale to cy + (y - midY) / scale
+        val (dx, dy) = unturn(x - midX, y - midY)
+        return cx + dx / scale to cy + dy / scale
+    }
+
+    /** A screen displacement as a chart displacement (same units), undoing [TileCache.turn]. */
+    private fun unturn(dx: Double, dy: Double): Pair<Double, Double> {
+        val r = Math.toRadians(TileCache.turn.toDouble())
+        val (c, s) = kotlin.math.cos(r) to kotlin.math.sin(r)
+        return (c * dx + s * dy) to (-s * dx + c * dy)
     }
 
     /** Screen pixels at the bottom covered by the HUD, kept clear of the map. */
@@ -233,10 +243,10 @@ class ChartView(ctx: Context) : View(ctx) {
         val b = doubleArrayOf(info[1], info[2], info[3], info[4])
         if (b[0].isNaN()) return
 
-        // Fit the painted extent (at least 60 cells, plus a margin) into the free area.
+        // Fit the painted extent (at least 60 cells, plus a margin), as turned, into the free area.
         val margin = 6.0
-        val spanX = max(b[2] - b[0] + 2 * margin, 60.0)
-        val spanY = max(b[3] - b[1] + 2 * margin, 60.0)
+        val turn = TileCache.turn
+        val (spanX, spanY) = TileCache.turnedSpan(max(b[2] - b[0] + 2 * margin, 60.0), max(b[3] - b[1] + 2 * margin, 60.0), turn)
         val tScale = min((right - left) / spanX, (bottom - top) / spanY)
         var tcx = (b[0] + b[2]) / 2
         var tcy = (b[1] + b[3]) / 2
@@ -257,6 +267,9 @@ class ChartView(ctx: Context) : View(ctx) {
         fun sx(x: Double) = (midX + (x - cx) * scale).toFloat()
         fun sy(y: Double) = (midY + (y - cy) * scale).toFloat()
 
+        // Everything in chart coordinates is drawn turned about the view's center.
+        canvas.save()
+        canvas.rotate(turn, midX, midY)
         // Tiles: map pixel g sits at chart (g + 0.5) / PPC − 0.5, so a tile's
         // left edge is chart x = tx·TILE_CELLS − 0.5.
         val ppc = ChartPainter.PPC
@@ -272,38 +285,78 @@ class ChartView(ctx: Context) : View(ctx) {
             canvas.restore()
         }
 
-        drawGrid(canvas, top, bottom, ::sx, ::sy)
+        drawGrid(canvas, midX, midY, ::sx, ::sy)
         // Where the crosshair last was (the camera is off here), hollow as on the thumbnail.
         last?.let { (x, y) ->
             val rad = 5f * density
             canvas.drawCircle(sx(x), sy(y), rad, markEdge)
             canvas.drawCircle(sx(x), sy(y), rad, markRing)
         }
-
+        canvas.restore()
+        drawGridLabels(canvas, top, left, midX, midY, turn)
     }
 
-    /** Grid lines every 10, 50, 100, 500… cells, whichever is at least ~90 dp apart. */
-    private fun drawGrid(canvas: Canvas, top: Float, bottom: Float, sx: (Double) -> Float, sy: (Double) -> Float) {
+    /** The grid step: every 10, 50, 100, 500… cells, whichever is at least ~90 dp apart. */
+    private fun gridStep(): Int {
         val steps = intArrayOf(10, 50, 100, 500, 1000, 5000, 10000, 50000)
-        val step = steps.firstOrNull { it * scale >= 90 * density } ?: steps.last()
-        val midX = (leftInset + width - rightInset) / 2.0
-        val x0 = cx - midX / scale
-        val x1 = cx + (width - midX) / scale
-        val y0 = cy - ((bottom - top) / 2.0) / scale
-        val y1 = cy + ((bottom - top) / 2.0) / scale
-        var gx = ceil(x0 / step) * step
-        while (gx <= x1) {
-            val p = sx(gx)
-            canvas.drawLine(p, top, p, bottom, gridPaint)
-            canvas.drawText(String.format(Locale.US, "%d", gx.toLong()), p + 3 * density, top + 13 * density, gridLabel)
+        return steps.firstOrNull { it * scale >= 90 * density } ?: steps.last()
+    }
+
+    /**
+     * Grid lines (in the turned canvas): every line within reach of any
+     * corner of the view, across its whole reach.
+     */
+    private fun drawGrid(canvas: Canvas, midX: Float, midY: Float, sx: (Double) -> Float, sy: (Double) -> Float) {
+        val step = gridStep()
+        val reach = kotlin.math.hypot(max(midX, width - midX).toDouble(), max(midY, height - midY).toDouble()) / scale
+        var gx = ceil((cx - reach) / step) * step
+        while (gx <= cx + reach) {
+            canvas.drawLine(sx(gx), sy(cy - reach), sx(gx), sy(cy + reach), gridPaint)
             gx += step
         }
-        var gy = ceil(y0 / step) * step
-        while (gy <= y1) {
-            val p = sy(gy)
-            canvas.drawLine(0f, p, width.toFloat(), p, gridPaint)
-            canvas.drawText(String.format(Locale.US, "%d", gy.toLong()), 3 * density, p - 3 * density, gridLabel)
+        var gy = ceil((cy - reach) / step) * step
+        while (gy <= cy + reach) {
+            canvas.drawLine(sx(cx - reach), sy(gy), sx(cx + reach), sy(gy), gridPaint)
             gy += step
+        }
+    }
+
+    /**
+     * Grid labels, upright: each x line's where it crosses the top of the
+     * free area, each y line's where it crosses the left edge (lines nearly
+     * parallel to that edge get none).
+     */
+    private fun drawGridLabels(canvas: Canvas, top: Float, left: Float, midX: Float, midY: Float, turn: Float) {
+        val step = gridStep()
+        val r = Math.toRadians(turn.toDouble())
+        val (c, s) = kotlin.math.cos(r) to kotlin.math.sin(r)
+        // Chart (x, y) → screen: mid + scale · R(turn) · (x − cx, y − cy).
+        val reach = kotlin.math.hypot(width.toDouble(), height.toDouble()) / scale
+        val ty = top + 13 * density
+        if (c > 0.3) {
+            var gx = ceil((cx - reach) / step) * step
+            while (gx <= cx + reach) {
+                val ax = gx - cx
+                // Screen y = midY + scale (s·ax + c·ay) = ty.
+                val ay = ((ty - midY) / scale - s * ax) / c
+                val px = (midX + scale * (c * ax - s * ay)).toFloat()
+                if (px > left && px < width - rightInset - 30 * density) {
+                    canvas.drawText(String.format(Locale.US, "%d", gx.toLong()), px + 3 * density, ty, gridLabel)
+                }
+                gx += step
+            }
+            val lx = left + 3 * density
+            var gy = ceil((cy - reach) / step) * step
+            while (gy <= cy + reach) {
+                val ay = gy - cy
+                // Screen x = midX + scale (c·ax − s·ay) = lx.
+                val ax = ((lx - midX) / scale + s * ay) / c
+                val py = (midY + scale * (s * ax + c * ay)).toFloat()
+                if (py > top + 20 * density && py < height - bottomInset) {
+                    canvas.drawText(String.format(Locale.US, "%d", gy.toLong()), lx, py - 3 * density, gridLabel)
+                }
+                gy += step
+            }
         }
     }
 }
@@ -314,8 +367,23 @@ class ChartView(ctx: Context) : View(ctx) {
  * the map is cleared.
  */
 object TileCache {
-    /** Generation, minX, minY, maxX, maxY (NaN when empty), as of the last [sync]. */
-    val info = doubleArrayOf(-1.0, Double.NaN, Double.NaN, Double.NaN, Double.NaN)
+    /** Generation, minX, minY, maxX, maxY (NaN when empty), line map (1 or 0), as of the last [sync]. */
+    val info = doubleArrayOf(-1.0, Double.NaN, Double.NaN, Double.NaN, Double.NaN, 0.0)
+
+    /**
+     * How far the map is shown turned, clockwise, degrees: line charts are
+     * printed turned 22.5° (astrolabe_core::lines::TILT_DEG) with the picture
+     * square to the sheet, so turning the map back by as much shows the
+     * picture upright, and the chart's grid turned, like a map's graticule.
+     */
+    val turn: Float get() = if (info[5] == 1.0) 22.5f else 0f
+
+    /** Width and height of a w × h box turned [deg]: what fitting it needs. */
+    fun turnedSpan(w: Double, h: Double, deg: Float): Pair<Double, Double> {
+        val r = Math.toRadians(deg.toDouble())
+        val (c, s) = kotlin.math.abs(kotlin.math.cos(r)) to kotlin.math.abs(kotlin.math.sin(r))
+        return (c * w + s * h) to (s * w + c * h)
+    }
     private var list = IntArray(0)
     private var generation = -1.0
     private val cache = HashMap<Long, Pair<Bitmap, Int>>()
@@ -516,13 +584,14 @@ class ChartThumb(ctx: Context) : View(ctx) {
         canvas.save()
         clip.reset(); clip.addRoundRect(box, r, r, Path.Direction.CW)
         canvas.clipPath(clip)
-        // Fit the painted extent (cells, plus a small margin) into the box.
+        // Fit the painted extent (cells, plus a small margin), turned as the chart view, into the box.
         val m = 4.0
-        val spanX = max(info[3] - info[1] + 2 * m, 40.0)
-        val spanY = max(info[4] - info[2] + 2 * m, 40.0)
+        val turn = TileCache.turn
+        val (spanX, spanY) = TileCache.turnedSpan(max(info[3] - info[1] + 2 * m, 40.0), max(info[4] - info[2] + 2 * m, 40.0), turn)
         val scale = min(width / spanX, height / spanY)
         val cx = (info[1] + info[3]) / 2
         val cy = (info[2] + info[4]) / 2
+        canvas.rotate(turn, width / 2f, height / 2f)
         val ppc = ChartPainter.PPC
         for (i in 0 until list.size / 3) {
             val tx = list[3 * i]; val ty = list[3 * i + 1]

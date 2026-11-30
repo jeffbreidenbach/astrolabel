@@ -327,7 +327,7 @@ pub extern "system" fn Java_dev_astrolabe_app_ChartPainter_nativeState<'l>(env: 
         let Some(m) = try_lock(the_map()) else { return std::ptr::null_mut() };
         let b = m.bounds.unwrap_or([f64::NAN; 4]);
         let list: Vec<jint> = m.tiles.iter().flat_map(|(&(x, y), t)| [x, y, t.version as jint]).collect();
-        ([m.generation as f64, b[0], b[1], b[2], b[3]], list)
+        ([m.generation as f64, b[0], b[1], b[2], b[3], if m.lines { 1.0 } else { 0.0 }], list)
     };
     let _ = env.set_double_array_region(&out, 0, &info);
     match env.new_int_array(list.len() as i32) {
