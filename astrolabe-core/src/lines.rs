@@ -89,21 +89,31 @@ pub fn encode_lines(width: usize, height: usize, origin: (i64, i64), codes: &Cod
     k
 }
 
-/// Line coverages for a color. Black is at most [`CEILING`]. In dark
-/// colors, cyan, magenta and yellow may go past it and fill the gaps between
-/// lines (up to solid), as far as black's own lines carry the contrast: by
-/// black's share of the ceiling, so colors with no black keep open gaps. At
-/// most two of the three fill; the least stays at the ceiling. The camera
-/// reads brightness, and black lines stay darker than gaps under any two
-/// colored toners: in a photo of printed patches (black lines at the
-/// ceiling, gaps filled with every one or two of cyan, magenta and yellow,
-/// at 7/8 to solid) the phone read 87-100 % of frames, as for plain black
-/// lines. Where no toner reaches [`FLOOR`], `floor_ink` gets it, so every
-/// cell keeps a line that shows its direction. All toners draw their lines
-/// centered on the same places, so the narrower lie inside the wider.
+/// Black line coverage from which cyan, magenta and yellow may fill the gaps
+/// solid: two device px per row. The camera reads the lines by the
+/// brightness step between black and the filled gap, and a narrow black line
+/// carries as much of the line frequency as a wide one (the fundamental of
+/// a square wave of duty d goes as sin(pi d): 0.71 at 3/4, 0.71 at 1/4).
+pub const FILL_BLACK: f32 = 0.25;
+
+/// Line coverages for a color. Black is at most [`CEILING`]. In colors with
+/// black in them (every dark color: black comes from darkness), cyan,
+/// magenta and yellow may go past the ceiling and fill the gaps between the
+/// black lines, up to solid once black reaches [`FILL_BLACK`] (less, in
+/// proportion, below it), so dark blues, browns and reds keep their color at
+/// full strength. Colors with no black (bright, saturated ones) keep open
+/// gaps: filled, their lines would show no brightness step. At most two of
+/// the three fill; the least stays at the ceiling, as three would leave the
+/// gap nearly as dark as the line. In a photo of printed patches (black
+/// lines at the ceiling, gaps filled with every one or two of cyan, magenta
+/// and yellow, at 7/8 to solid) the phone read 87-100 % of frames, as for
+/// plain black lines. Where no toner reaches [`FLOOR`], `floor_ink` gets it,
+/// so every cell keeps a line that shows its direction. All toners draw
+/// their lines centered on the same places, so the narrower lie inside the
+/// wider.
 pub fn color_coverage(cmyk: [f32; 4], floor_ink: usize) -> [f32; 4] {
     let k = cmyk[3].clamp(0.0, CEILING);
-    let fill = CEILING + (1.0 - CEILING) * k / CEILING;
+    let fill = CEILING + (1.0 - CEILING) * (k / FILL_BLACK).min(1.0);
     let least = (0..3).min_by(|&a, &b| cmyk[a].total_cmp(&cmyk[b])).unwrap();
     let mut c: [f32; 4] = std::array::from_fn(|i| match i {
         3 => k,
@@ -988,10 +998,11 @@ mod tests {
     fn colors_fill_gaps_only_under_black() {
         // No black: every toner at most the ceiling.
         assert_eq!(color_coverage([0.0, 1.0, 1.0, 0.0], 2), [0.0, CEILING, CEILING, 0.0]);
-        // Black at the ceiling: the two strongest colors may fill, the least may not.
+        // Black from FILL_BLACK: the two strongest colors may fill, the least may not.
         assert_eq!(color_coverage([0.9, 1.0, 1.0, 0.9], 2), [CEILING, 1.0, 1.0, CEILING]);
-        // Half the ceiling's black: fill up to halfway between ceiling and solid.
-        let c = color_coverage([0.0, 1.0, 1.0, CEILING / 2.0], 2);
+        assert_eq!(color_coverage([0.9, 1.0, 1.0, FILL_BLACK], 2), [CEILING, 1.0, 1.0, FILL_BLACK]);
+        // Half that black: fill up to halfway between ceiling and solid.
+        let c = color_coverage([0.0, 1.0, 1.0, FILL_BLACK / 2.0], 2);
         assert!((c[1] - (CEILING + 1.0) / 2.0).abs() < 1e-6 && c[0] == 0.0);
         // Light colors get the floor in yellow.
         assert_eq!(color_coverage([0.0; 4], 2), [0.0, 0.0, FLOOR, 0.0]);
