@@ -94,7 +94,17 @@ pub fn printer_coverage(toner: usize, plain: f32) -> f32 {
 /// measured for magenta inside yellow; taken alike for every pair): it gets
 /// that curve, blended in as the outer line grows from as wide as it to a
 /// quarter period wider, so equal tones meet without a step.
+///
+/// First, each colored tone is raised to its union with black,
+/// 1 − (1 − c)(1 − k). The printer's own screens place toners independently,
+/// so a colored toner shows on the paper outside black over c·(1 − k) of
+/// it. Line toners share centers, so the colored line shows only where it
+/// is wider than the black one: it must be that much wider (dark blue
+/// space: cyan 73 % under black 53 % would barely peek out beside the
+/// black lines, leaving a fifth of the paper white).
 pub fn printer_coverages(t: [f32; 4]) -> [f32; 4] {
+    let k = t[3].clamp(0.0, 1.0);
+    let t: [f32; 4] = std::array::from_fn(|i| if i < 3 { 1.0 - (1.0 - t[i].clamp(0.0, 1.0)) * (1.0 - k) } else { k });
     let alone: [f32; 4] = std::array::from_fn(|i| printer_coverage(i, t[i]));
     std::array::from_fn(|i| {
         if i == 3 {
