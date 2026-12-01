@@ -839,7 +839,14 @@ fn read_cells(b: &Blocks, pm: &PhaseMap, center: [f64; 2], dbg: bool) -> Option<
 }
 
 /// Radii (in cells) of the phase-map fit, and whether it is projective yet.
-const FIT_SCHEDULE: [(f64, bool, usize); 5] = [(4.0, false, 1), (7.0, false, 1), (12.0, false, 2), (20.0, true, 2), (f64::INFINITY, true, 2)];
+/// How far from the image center (cells) the last fits reach. The cells are
+/// read from a window of [`WINDOW`] cells around the center, so pixels
+/// farther out only cost time: a camera frame is smaller than this anyway,
+/// and in a large image (a whole-sheet scan) the region check follows the
+/// chart beyond it.
+const FIT_REACH: f64 = 40.0;
+
+const FIT_SCHEDULE: [(f64, bool, usize); 5] = [(4.0, false, 1), (7.0, false, 1), (12.0, false, 2), (20.0, true, 2), (FIT_REACH, true, 2)];
 
 /// Decodes a photo of a chart (see the module notes).
 pub fn decode_chart(img: &Image, codes: &CodeSet, p: &DecodeParams) -> Result<Fix, DecodeError> {
@@ -871,7 +878,7 @@ pub fn decode_chart(img: &Image, codes: &CodeSet, p: &DecodeParams) -> Result<Fi
             eprintln!("timing: fit r {r}: accumulate {:?} refit {:?}", tb, ta.elapsed() - tb);
         }
     }
-    let b = accumulate(img, &pm, f64::INFINITY, 1).ok_or(DecodeError::NoLattice)?;
+    let b = accumulate(img, &pm, FIT_REACH * cell_px, 1).ok_or(DecodeError::NoLattice)?;
     let t1 = t0.elapsed();
     let lc = read_cells(&b, &pm, center, dbg).ok_or(DecodeError::NoLattice)?;
     if dbg {
@@ -973,10 +980,10 @@ pub fn decode_chart_tracked(img: &Image, codes: &CodeSet, p: &DecodeParams, prio
         }
     };
     for _ in 0..2 {
-        let b = accumulate(img, &pm, f64::INFINITY, 2).ok_or(DecodeError::NoLattice)?;
+        let b = accumulate(img, &pm, FIT_REACH * s, 2).ok_or(DecodeError::NoLattice)?;
         pm = refit(&b, &pm, true).ok_or(DecodeError::NoLattice)?;
     }
-    let b = accumulate(img, &pm, f64::INFINITY, 1).ok_or(DecodeError::NoLattice)?;
+    let b = accumulate(img, &pm, FIT_REACH * s, 1).ok_or(DecodeError::NoLattice)?;
     tdbg("fit+accumulate");
     let lc = read_cells(&b, &pm, center, dbg).ok_or(DecodeError::NoLattice)?;
     tdbg("read cells");

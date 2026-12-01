@@ -895,21 +895,26 @@ pub struct LocatedCell {
 ///
 /// The fix comes from the cells around the image center, so the chart must
 /// cover it. The cells are those of the surface that fix is on, checked
-/// against the code block by block ([`verified_region`]) out to 200 cells
-/// from the fix; another piece or chart in the same image needs its own
-/// call, with the image cropped around it.
+/// against the code block by block ([`verified_region`]) across the whole
+/// image; another piece or chart in the same image needs its own call, with
+/// the image cropped around it.
 pub fn locate_cells(width: usize, height: usize, rgb: &[u8], codes: &CodeSet) -> Result<(Fix, Vec<LocatedCell>), DecodeError> {
     let img = Image::darkness_from_rgb8(width, height, rgb);
     let fix = decode_chart(&img, codes, &DecodeParams::default())?;
     let sample = |x: f64, y: f64| -> [f64; 3] {
         let (x, y) = (x.clamp(0.0, width as f64 - 1.0), y.clamp(0.0, height as f64 - 1.0));
-        let (x0, y0) = (x.floor() as usize, y.floor() as usize);
+        // Not negative, so truncating is flooring (and much cheaper than
+        // floor(), a library call without SSE4.1).
+        let (x0, y0) = (x as usize, y as usize);
         let (x1, y1) = ((x0 + 1).min(width - 1), (y0 + 1).min(height - 1));
         let (tx, ty) = (x - x0 as f64, y - y0 as f64);
         let p = |xx: usize, yy: usize, k: usize| rgb[3 * (yy * width + xx) + k] as f64;
         std::array::from_fn(|k| (p(x0, y0, k) * (1.0 - tx) + p(x1, y0, k) * tx) * (1.0 - ty) + (p(x0, y1, k) * (1.0 - tx) + p(x1, y1, k) * tx) * ty)
     };
-    let region = verified_region(width, height, sample, &fix.h, codes, fix.x, fix.y, &RegionParams::default());
+    // Reach the whole image: no cell in it is farther from the fix than this.
+    let reach = (width + height) as f64 / fix.cell_px.max(1.0) + 2.0;
+    let p = RegionParams { max_cells: reach, ..Default::default() };
+    let region = verified_region(width, height, sample, &fix.h, codes, fix.x, fix.y, &p);
     let mut cells = Vec::new();
     if let Some((i0, j0, i1, j1)) = region.cell_bounds() {
         for j in j0..=j1 {

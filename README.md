@@ -182,10 +182,10 @@ zoomed in where the pieces meet.*
   astrolabe tile, or Back, returns to Fix View. **Clear** empties the chart
   and turns into **Undo** until you go back.
 
-To paint a view, the app checks the fix's homography against the frame's own
-lines, block by block, growing outward from the fix while they agree with
-the code, and follows cut edges to the cell. Each pixel is blended into the
-chart, weighted by how well its block agreed.
+To paint the chart, the app checks the fix's homography against the frame's
+own lines, block by block, growing outward from the fix while they agree
+with the code, and follows cut edges to the cell. Each pixel is blended into
+the chart, weighted by how well its block agreed.
 
 Debug builds keep a telemetry log (`files/telemetry.log`) and save frames
 (long-press the status line) and the whole chart (long-press Chart View).
@@ -193,7 +193,7 @@ Debug builds keep a telemetry log (`files/telemetry.log`) and save frames
 ```bash
 rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
 cargo install cargo-ndk
-# NDK: Android Studio → SDK Manager → SDK Tools → NDK (Side by side)
+# and the Android NDK, from Android Studio: SDK Manager → SDK Tools → NDK (Side by side)
 cd android && ./gradlew assembleDebug     # runs cargo ndk first
 ```
 
@@ -240,9 +240,10 @@ for c in &cells {
 
 It decodes the fix, then checks the code cell by cell outward from it, and
 returns the cells that agree, each with the image position of its center
-(within a fraction of a pixel). It returns only the surface the fix is on,
-out to 200 cells from it: another piece or chart in the same image needs
-its own call, cropped around it.
+(within a fraction of a pixel). It returns only the surface the fix is on;
+another piece or chart in the same image needs its own call, cropped around
+it. A whole Letter chart scanned at 300 or 600 dpi (8 or 16 px cells), about
+118,000 cells, takes 7–8 s (`examples/scanbench.rs`).
 
 ## Development
 
