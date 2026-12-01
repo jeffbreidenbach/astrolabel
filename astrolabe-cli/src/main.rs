@@ -33,12 +33,14 @@ USAGE
                             magenta filling between the black hatch strokes
       --linear              skip the printer's measured tone curves
       --tiff                also write <out-prefix>.tif, CMYK for a press
-      --codes <file>        code set (default: built-in)
       --credit <text>       picture credit (default: <picture stem>.credit.txt)
     writes <out-prefix>.pdf, <out-prefix>-preview.png and <out-prefix>.txt.
     The credit goes in metadata and a caption under the picture, never on it.
 
-  astrolabe decode <photo> [--codes <file>] [--min-confidence <z>]
+  astrolabe decode <photo> [--min-confidence <z>] [--cells <out.html>]
+      --cells <out.html>    also find every cell in the photo and plot how far
+                            each sits from a perfect lattice fitted to them all
+                            (zoomable; open in a browser). Use a flat gray chart.
   astrolabe region <photo> <overlay.png> [--crop <px>] [--threshold <f>] [--grid]
 
   astrolabe screen <picture> <out.png> [--cell <px>] [--origin <x>,<y>]
@@ -118,13 +120,6 @@ fn opt<T: std::str::FromStr>(o: &Opts, k: &str, default: T) -> Result<T, String>
     }
 }
 
-fn load_codes(o: &Opts) -> Result<CodeSet, String> {
-    match o.get("codes") {
-        None => Ok(CodeSet::chart()),
-        Some(p) => CodeSet::from_text(&std::fs::read_to_string(p).map_err(|e| e.to_string())?),
-    }
-}
-
 /// Credit line for a chart made from `input`: --credit, or else the first
 /// line of `<input stem>.credit.txt` beside the picture. The credit travels
 /// with the chart as metadata and captions, never drawn into the picture.
@@ -167,7 +162,7 @@ fn print_view_hint(out: &str) {
 /// else the picture trimmed to whole cells.
 fn cmd_screen(pos: &[String], o: &Opts) -> Result<(), String> {
     let [input, out] = pos else { return Err(USAGE.into()) };
-    let codes = load_codes(o)?;
+    let codes = CodeSet::chart();
     let cell: usize = opt(o, "cell", 12)?;
     let origin = parse_origin(o)?;
     let canvas = match o.get("canvas") {
@@ -317,7 +312,7 @@ fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
         [prefix] => (None, prefix),
         _ => return Err(USAGE.into()),
     };
-    let codes = load_codes(o)?;
+    let codes = CodeSet::chart();
     let deep = o.contains_key("deep-black");
     let linear = o.contains_key("linear");
     let dpi: u32 = opt(o, "dpi", 600)?;
@@ -495,10 +490,7 @@ fn cmd_printer_check(pos: &[String], o: &Opts) -> Result<(), String> {
     let (w, h) = (mm(215.9), mm(279.4));
     let p = mm(11.0) / 2 * 2;
     let (step, row) = (mm(14.0), mm(14.0));
-    let codes = match o.get("codes") {
-        None => CodeSet::chart(),
-        Some(_) => load_codes(o)?,
-    };
+    let codes = CodeSet::chart();
     let origin = match o.get("origin") {
         None => (512i64, 0i64),
         Some(s) => {
@@ -787,7 +779,7 @@ const FILL_GRAY_MM: (f64, f64) = (215.9, 279.4);
 
 fn cmd_decode(pos: &[String], o: &Opts) -> Result<(), String> {
     let [input] = pos else { return Err(USAGE.into()) };
-    let codes = load_codes(o)?;
+    let codes = CodeSet::chart();
     let src = image::open(input).map_err(|e| format!("{input}: {e}"))?.to_rgb8();
     let img = Image::darkness_from_rgb8(src.width() as usize, src.height() as usize, src.as_raw());
     let p = DecodeParams { min_confidence: opt(o, "min-confidence", DecodeParams::default().min_confidence)?, ..Default::default() };
@@ -806,6 +798,9 @@ fn cmd_decode(pos: &[String], o: &Opts) -> Result<(), String> {
                 f.strength,
                 f.cells
             );
+            if let Some(out) = o.get("cells") {
+                write_cell_plot(input, &src, &codes, out)?;
+            }
             Ok(())
         }
         Err(DecodeError::LowConfidence(f)) => {
@@ -815,13 +810,137 @@ fn cmd_decode(pos: &[String], o: &Opts) -> Result<(), String> {
     }
 }
 
+/// Finds every cell in `src` and writes `out`, a zoomable HTML plot of each
+/// cell's deviation from the projective lattice that best fits them all.
+fn write_cell_plot(name: &str, src: &image::RgbImage, codes: &CodeSet, out: &str) -> Result<(), String> {
+    use astrolabe_core::region::{locate_cells, Pixels};
+    let (w, h) = (src.width() as usize, src.height() as usize);
+    let t = std::time::Instant::now();
+    let (fix, cells) = locate_cells(w, h, Pixels::Rgb(src.as_raw()), codes).map_err(|e| format!("locate_cells: {e:?}"))?;
+    let secs = t.elapsed().as_secs_f64();
+    if cells.len() < 8 {
+        return Err(format!("only {} cells found", cells.len()));
+    }
+    let lat = LatticeFit::new(&cells);
+    let dev: Vec<(f64, f64)> = cells
+        .iter()
+        .map(|c| {
+            let (px, py) = lat.at(c.i as f64, c.j as f64);
+            (c.x - px, c.y - py)
+        })
+        .collect();
+    let mut mags: Vec<f64> = dev.iter().map(|d| d.0.hypot(d.1)).collect();
+    let rms = (mags.iter().map(|m| m * m).sum::<f64>() / mags.len() as f64).sqrt();
+    mags.sort_by(f64::total_cmp);
+    let p95 = mags[(mags.len() - 1) * 95 / 100];
+    let mut data = String::with_capacity(cells.len() * 48);
+    for (c, d) in cells.iter().zip(&dev) {
+        data += &format!("{:.2},{:.2},{:.3},{:.3},{},{},", c.x, c.y, d.0, d.1, c.i, c.j);
+    }
+    data.pop();
+    let json = format!(
+        "{{\"name\":{:?},\"width\":{w},\"height\":{h},\"cell_px\":{:.3},\"fix_x\":{:.2},\"fix_y\":{:.2},\"rms\":{rms:.4},\"p95\":{p95:.4},\"full\":{:.4},\"cells\":[{data}]}}",
+        std::path::Path::new(name).file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default(),
+        fix.cell_px,
+        fix.x,
+        fix.y,
+        (2.0 * rms).max(0.01),
+    );
+    std::fs::write(out, include_str!("cells.html").replacen("/*DATA*/", &json, 1)).map_err(|e| format!("{out}: {e}"))?;
+    println!("{} cells in {secs:.1} s; deviation from the best-fit lattice: RMS {rms:.3} px, 95% under {p95:.3} px\nwrote {out}", cells.len());
+    Ok(())
+}
+
+/// The projective map from chart cells (i, j) to image pixels that best fits
+/// located cells, by least squares (linearized and reweighted), in
+/// normalized coordinates.
+struct LatticeFit {
+    /// a, b, c, d, e, f, g, h of x = (a i + b j + c) / (g i + h j + 1), y = (d i + e j + f) / (...).
+    p: [f64; 8],
+    /// Mean and scale of i, j and of x, y.
+    nij: (f64, f64, f64),
+    nxy: (f64, f64, f64),
+}
+
+impl LatticeFit {
+    fn new(cells: &[astrolabe_core::region::LocatedCell]) -> Self {
+        let n = cells.len() as f64;
+        let norm = |v: &mut dyn Iterator<Item = (f64, f64)>| {
+            let pts: Vec<(f64, f64)> = v.collect();
+            let (mx, my) = pts.iter().fold((0.0, 0.0), |a, p| (a.0 + p.0 / n, a.1 + p.1 / n));
+            let r = (pts.iter().map(|p| (p.0 - mx).powi(2) + (p.1 - my).powi(2)).sum::<f64>() / n).sqrt().max(1e-9);
+            (mx, my, r)
+        };
+        let nij = norm(&mut cells.iter().map(|c| (c.i as f64, c.j as f64)));
+        let nxy = norm(&mut cells.iter().map(|c| (c.x, c.y)));
+        let mut fit = LatticeFit { p: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0], nij, nxy };
+        // Each pass weights the linearized equations by 1 / denominator² of
+        // the last fit, which turns them into geometric residuals.
+        for _ in 0..4 {
+            let mut a = [[0.0f64; 8]; 8];
+            let mut b = [0.0f64; 8];
+            for c in cells {
+                let (u, v) = ((c.i as f64 - nij.0) / nij.2, (c.j as f64 - nij.1) / nij.2);
+                let (x, y) = ((c.x - nxy.0) / nxy.2, (c.y - nxy.1) / nxy.2);
+                let den = fit.p[6] * u + fit.p[7] * v + 1.0;
+                let wgt = 1.0 / (den * den).max(1e-6);
+                for (row, rhs) in [([u, v, 1.0, 0.0, 0.0, 0.0, -x * u, -x * v], x), ([0.0, 0.0, 0.0, u, v, 1.0, -y * u, -y * v], y)] {
+                    for r in 0..8 {
+                        b[r] += wgt * row[r] * rhs;
+                        for k in 0..8 {
+                            a[r][k] += wgt * row[r] * row[k];
+                        }
+                    }
+                }
+            }
+            match solve8(a, b) {
+                Some(p) => fit.p = p,
+                None => break,
+            }
+        }
+        fit
+    }
+
+    fn at(&self, i: f64, j: f64) -> (f64, f64) {
+        let (u, v) = ((i - self.nij.0) / self.nij.2, (j - self.nij.1) / self.nij.2);
+        let p = &self.p;
+        let den = p[6] * u + p[7] * v + 1.0;
+        let (x, y) = ((p[0] * u + p[1] * v + p[2]) / den, (p[3] * u + p[4] * v + p[5]) / den);
+        (x * self.nxy.2 + self.nxy.0, y * self.nxy.2 + self.nxy.1)
+    }
+}
+
+/// Solves an 8 × 8 linear system by Gaussian elimination with partial pivoting.
+fn solve8(mut a: [[f64; 8]; 8], mut b: [f64; 8]) -> Option<[f64; 8]> {
+    for col in 0..8 {
+        let piv = (col..8).max_by(|&r, &s| a[r][col].abs().total_cmp(&a[s][col].abs()))?;
+        if a[piv][col].abs() < 1e-12 {
+            return None;
+        }
+        a.swap(col, piv);
+        b.swap(col, piv);
+        for r in col + 1..8 {
+            let f = a[r][col] / a[col][col];
+            for k in col..8 {
+                a[r][k] -= f * a[col][k];
+            }
+            b[r] -= f * b[col];
+        }
+    }
+    let mut x = [0.0; 8];
+    for r in (0..8).rev() {
+        x[r] = (b[r] - (r + 1..8).map(|k| a[r][k] * x[k]).sum::<f64>()) / a[r][r];
+    }
+    Some(x)
+}
+
 /// Decodes the center --crop px of a photo, as the app does, then checks the
 /// fix cell by cell over the whole photo and writes an overlay: green blocks
 /// are the region the fix describes, red blocks were measured and rejected.
 fn cmd_region(pos: &[String], o: &Opts) -> Result<(), String> {
     use astrolabe_core::region::{verified_region, RegionParams};
     let [input, out] = pos else { return Err(USAGE.into()) };
-    let codes = load_codes(o)?;
+    let codes = CodeSet::chart();
     let src = image::open(input).map_err(|e| format!("{input}: {e}"))?.to_rgb8();
     let (w, h) = (src.width(), src.height());
     let crop: u32 = opt::<u32>(o, "crop", 216)?.min(w).min(h);
@@ -950,7 +1069,7 @@ fn cmd_region(pos: &[String], o: &Opts) -> Result<(), String> {
 /// angle.
 fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
     let [input, out] = pos else { return Err(USAGE.into()) };
-    let codes = load_codes(o)?;
+    let codes = CodeSet::chart();
     let print = o.contains_key("print");
     let dpi: u32 = opt(o, "dpi", 600)?;
     let hatch_turn: f64 = opt(o, "turn", astrolabe_core::chart::TILT_DEG)?;

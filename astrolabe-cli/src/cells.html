@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Astrolabe cells</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; color: #ccc; font: 13px system-ui, sans-serif; overflow: hidden; }
+  canvas { display: block; cursor: crosshair; }
+  #info { position: fixed; top: 8px; left: 10px; white-space: pre; pointer-events: none; text-shadow: 0 0 3px #000; }
+  #hover { position: fixed; top: 8px; right: 10px; white-space: pre; pointer-events: none; text-align: right; text-shadow: 0 0 3px #000; }
+  #legend { position: fixed; left: 10px; bottom: 10px; background: rgba(0,0,0,.7); padding: 8px; border: 1px solid #333; }
+  #legend canvas { cursor: default; }
+  input[type=range] { width: 120px; vertical-align: middle; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="info"></div>
+<div id="hover"></div>
+<div id="legend">
+  <canvas id="wheel" width="96" height="96"></canvas><br>
+  full color at <span id="fullv"></span> px<br>
+  <input id="full" type="range" min="-3" max="1.5" step="0.01"><br>
+  <label><input id="arrows" type="checkbox" checked> arrows when zoomed in</label>
+</div>
+<script>
+const D = /*DATA*/;
+const N = D.cells.length / 6;
+const X = i => D.cells[6 * i], Y = i => D.cells[6 * i + 1], DX = i => D.cells[6 * i + 2], DY = i => D.cells[6 * i + 3];
+const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+let full = D.full, s = 1, ox = 0, oy = 0, dpr = 1, hoverCell = -1;
+
+// Deviation → color: hue by direction (screen up is up), from gray at zero
+// to full saturation at `full` px.
+function color(dx, dy) {
+  const m = Math.min(Math.hypot(dx, dy) / full, 1);
+  const h = (Math.atan2(-dy, dx) / (2 * Math.PI) + 1) % 1;
+  const rgb = hsv(h);
+  const g = 110;
+  return [0, 1, 2].map(k => Math.round(g + (rgb[k] - g) * m));
+}
+function hsv(h) {
+  const f = (n) => { const k = (n + h * 6) % 6; return 255 * (1 - Math.max(0, Math.min(k, 4 - k, 1))); };
+  return [f(5), f(3), f(1)];
+}
+
+function fit() {
+  const w = innerWidth, h = innerHeight;
+  s = Math.min(w / D.width, h / D.height) * 0.95;
+  ox = (w - D.width * s) / 2; oy = (h - D.height * s) / 2;
+}
+
+function resize() {
+  dpr = devicePixelRatio || 1;
+  cv.width = innerWidth * dpr; cv.height = innerHeight * dpr;
+  cv.style.width = innerWidth + 'px'; cv.style.height = innerHeight + 'px';
+  draw();
+}
+
+let pending = false;
+function draw() {
+  if (pending) return;
+  pending = true;
+  requestAnimationFrame(() => { pending = false; render(); });
+}
+
+function render() {
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.fillStyle = '#000'; ctx.fillRect(0, 0, innerWidth, innerHeight);
+  ctx.strokeStyle = '#333'; ctx.lineWidth = 1;
+  ctx.strokeRect(ox, oy, D.width * s, D.height * s);
+  const side = Math.max(D.cell_px * 0.55 * s, 1.5);
+  const arrows = document.getElementById('arrows').checked && D.cell_px * s > 24;
+  // Arrows: full-color deviation drawn 0.45 cell long.
+  const mag = 0.45 * D.cell_px / full;
+  const W = innerWidth, H = innerHeight;
+  for (let i = 0; i < N; i++) {
+    const sx = ox + X(i) * s, sy = oy + Y(i) * s;
+    if (sx < -side || sy < -side || sx > W + side || sy > H + side) continue;
+    const c = color(DX(i), DY(i));
+    ctx.fillStyle = `rgb(${c[0]},${c[1]},${c[2]})`;
+    if (arrows) {
+      ctx.globalAlpha = 0.35;
+      ctx.fillRect(sx - side / 2, sy - side / 2, side, side);
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = ctx.fillStyle; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(sx + DX(i) * mag * s, sy + DY(i) * mag * s); ctx.stroke();
+      ctx.fillRect(sx - 2, sy - 2, 4, 4);
+    } else {
+      ctx.fillRect(sx - side / 2, sy - side / 2, side, side);
+    }
+  }
+  if (hoverCell >= 0) {
+    const sx = ox + X(hoverCell) * s, sy = oy + Y(hoverCell) * s, r = Math.max(side, 6);
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 1;
+    ctx.strokeRect(sx - r / 2 - 2, sy - r / 2 - 2, r + 4, r + 4);
+  }
+  document.getElementById('info').textContent =
+    `${D.name}\n${N} cells, ${D.cell_px.toFixed(2)} px each; fix at cell (${D.fix_x.toFixed(1)}, ${D.fix_y.toFixed(1)})\n` +
+    `deviation from the best-fit lattice: RMS ${D.rms.toFixed(3)} px, 95% under ${D.p95.toFixed(3)} px\n` +
+    `zoom ${Math.round(s * 100)}%  ·  scroll to zoom, drag to pan, double-click to fit` +
+    (arrows ? `\narrows: ${mag.toPrecision(2)}× the deviation` : '');
+}
+
+function drawWheel() {
+  const w = document.getElementById('wheel'), g = w.getContext('2d'), n = w.width, im = g.createImageData(n, n);
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    const dx = (x + 0.5 - n / 2) / (n / 2), dy = (y + 0.5 - n / 2) / (n / 2), k = 4 * (y * n + x);
+    if (Math.hypot(dx, dy) > 1) continue;
+    const c = color(dx * full, dy * full);
+    im.data[k] = c[0]; im.data[k + 1] = c[1]; im.data[k + 2] = c[2]; im.data[k + 3] = 255;
+  }
+  g.putImageData(im, 0, 0);
+  g.fillStyle = '#000'; g.font = '11px system-ui'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillText('up', n / 2, 9); g.fillText('down', n / 2, n - 9); g.fillText('left', 14, n / 2); g.fillText('right', n - 16, n / 2);
+  document.getElementById('fullv').textContent = full.toPrecision(2);
+}
+
+// Nearest cell under the mouse: a bucket grid in image px.
+const B = Math.max(D.cell_px * 2, 8), bw = Math.ceil(D.width / B) + 1, buckets = new Map();
+for (let i = 0; i < N; i++) {
+  const k = Math.floor(Y(i) / B) * bw + Math.floor(X(i) / B);
+  if (!buckets.has(k)) buckets.set(k, []);
+  buckets.get(k).push(i);
+}
+function nearest(x, y) {
+  const bx = Math.floor(x / B), by = Math.floor(y / B);
+  let best = -1, bd = (D.cell_px * 0.75) ** 2;
+  for (let v = by - 1; v <= by + 1; v++) for (let u = bx - 1; u <= bx + 1; u++) {
+    for (const i of buckets.get(v * bw + u) || []) {
+      const d = (X(i) - x) ** 2 + (Y(i) - y) ** 2;
+      if (d < bd) { bd = d; best = i; }
+    }
+  }
+  return best;
+}
+
+let drag = null;
+cv.addEventListener('mousedown', e => { drag = [e.clientX, e.clientY, ox, oy]; });
+addEventListener('mouseup', () => { drag = null; });
+addEventListener('mousemove', e => {
+  if (drag) { ox = drag[2] + e.clientX - drag[0]; oy = drag[3] + e.clientY - drag[1]; draw(); return; }
+  const i = nearest((e.clientX - ox) / s, (e.clientY - oy) / s);
+  if (i !== hoverCell) {
+    hoverCell = i;
+    document.getElementById('hover').textContent = i < 0 ? '' :
+      `cell (${D.cells[6 * i + 4]}, ${D.cells[6 * i + 5]})\nat pixel (${X(i).toFixed(2)}, ${Y(i).toFixed(2)})\n` +
+      `deviation (${DX(i).toFixed(3)}, ${DY(i).toFixed(3)}) px\n= (${(DX(i) / D.cell_px).toFixed(4)}, ${(DY(i) / D.cell_px).toFixed(4)}) cell`;
+    draw();
+  }
+});
+cv.addEventListener('wheel', e => {
+  e.preventDefault();
+  const f = Math.exp(-e.deltaY * (e.deltaMode ? 0.05 : 0.0015));
+  ox = e.clientX - (e.clientX - ox) * f; oy = e.clientY - (e.clientY - oy) * f; s *= f;
+  draw();
+}, { passive: false });
+cv.addEventListener('dblclick', () => { fit(); draw(); });
+const slider = document.getElementById('full');
+slider.value = Math.log2(full);
+slider.addEventListener('input', () => { full = 2 ** slider.value; drawWheel(); draw(); });
+document.getElementById('arrows').addEventListener('change', draw);
+addEventListener('resize', resize);
+fit(); drawWheel(); resize();
+</script>
+</body>
+</html>
