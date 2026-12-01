@@ -2,7 +2,7 @@
 //! confidence margins, decode time, and false fixes on charts made with a
 //! different code.
 //!
-//! cargo run --release -p astrolabe-core --example codebench -- 1024 4096
+//! cargo run --release -p astrolabe-core --example codebench -- 2048 4096
 //!
 //! N frames per condition (default 40); COND=<prefix> runs only matching
 //! conditions; FOREIGN=1 runs only the false-fix test.

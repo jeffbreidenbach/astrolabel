@@ -226,9 +226,9 @@ where the fix holds.
 ```
 
 also measures every cell of a scanned flat gray chart (`encode out/gray
---gray 0.25`) and writes **Astrolabe Positions**, a page that plots how far,
-and which way, each cell sits from a perfect lattice fitted to them all: hue
-for direction, brightness for size, arrows when zoomed in, a cell's numbers
+--gray 0.25`) and writes **Astrolabe Positions**, a plot of how far, and
+which way, each cell sits from a perfect lattice fitted to them all: hue for
+direction, color strength for size, arrows when zoomed in, a cell's numbers
 on hover. It shows the jitter of a printer or scanner.
 
 <img src="docs/cells-plot.jpg" alt="Astrolabe Positions: bands of cells shifted up and down" width="360"> &nbsp; <img src="docs/cells-zoom.jpg" alt="Zoomed in: each cell's shift as an arrow" width="360">
@@ -241,8 +241,8 @@ alone. Its shift along them, which its hatching can't show, comes from its
 neighbors hatched the other way, so it is smoothed over about three cells.
 In simulation the measurement's own error is about 0.015 px RMS at 600 dpi
 (0.6 µm, 1/1000 cell) and 0.02 px at 300 dpi (1.5 µm);
-`examples/jitterbench.rs` measures it and checks that known jitter comes
-back at its true size. A real scanner adds its own jitter: scanning the
+`jitterbench` measures it and checks that known jitter comes back at its
+true size. A real scanner adds its own jitter: scanning the
 sheet again, turned 90°, tells it from the printer's.
 
 ### Rust library
@@ -280,7 +280,9 @@ It decodes the fix, then checks the code cell by cell outward from it, and
 returns the cells that agree, each with the image position of its center,
 measured from its own hatching to about 1/1000 cell (see `--positions`
 above). It returns only the surface the fix is on; another piece or chart
-in the same image needs its own call, cropped around it. `Pixels::Gray` is
+in the same image needs its own call, cropped around it.
+`region::lattice_residuals` gives each cell's offset from the lattice that
+best fits them all, as `--positions` plots. `Pixels::Gray` is
 faster than `Pixels::Rgb`; color charts read better in RGB. A whole US Letter
 chart scanned at 300 or 600 dpi (8 or 16 px cells), about 130,000 cells,
 takes about 6 or 10 s.
@@ -292,6 +294,15 @@ cargo test --release
 cargo clippy --workspace --all-targets
 cargo fmt --all --check     # rustfmt.toml: 160 columns
 ```
+
+Benchmarks in `astrolabe-core/examples/`, run with
+`cargo run --release -p astrolabe-core --example <name>`:
+
+* `codebench`: code lengths on simulated camera frames: fixes, confidence,
+  speed, false fixes.
+* `jitterbench`: position precision on simulated scans, with and without
+  known jitter.
+* `scanbench`: `locate_cells` speed and lattice residuals on a real scan.
 
 ## License
 
