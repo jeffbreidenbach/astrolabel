@@ -73,7 +73,7 @@ def corner_guesses(gray, n=4):
     h, w = gray.shape
     step = 4
     small = gray[::step, ::step]
-    dark = (small < 0.35 * np.median(small)).astype(float)
+    dark = (small < 0.5 * np.median(small)).astype(float)
     k = max(3, int(0.010 * max(small.shape)))
     s = np.pad(dark, ((1, 0), (1, 0))).cumsum(0).cumsum(1)
 
@@ -113,9 +113,37 @@ def main():
     gray = rgb.mean(2)
     fids = find_fiducials(gray, given if len(given) == 4 else corner_guesses(gray))
     print("corner marks at", " ".join(f"{x:.0f},{y:.0f}" for x, y in fids))
-    # Layout corners: top-left, top-right, bottom-left, bottom-right.
-    h = homography(layout["fiducials"], fids)
     lrgb = lin(rgb)
+    # Layout corners: top-left, top-right, bottom-left, bottom-right. The
+    # page may be turned in the photo: of the four quarter turns, take the
+    # one under which the darkest plain patch reads darkest against the
+    # lightest (only the right one puts them on those patches).
+    plains = [p for p in layout["patches"] if p["kind"] == "plain"]
+    darkest = max(plains, key=lambda p: (p["toner"] == "k", p["pct"]))
+    lightest = min(plains, key=lambda p: p["pct"])
+
+    def center(h, p):
+        u, v = apply(h, np.array([p["x"] + p["w"] / 2]), np.array([p["y"] + p["h"] / 2]))
+        u, v = int(round(u[0])), int(round(v[0]))
+        if not (0 <= v < gray.shape[0] and 0 <= u < gray.shape[1]):
+            return None
+        return gray[max(0, v - 5):v + 6, max(0, u - 5):u + 6].mean()
+
+    ring = [0, 1, 3, 2]  # corners in order around the page
+    best = None
+    for r in range(4) if len(given) != 4 else [0]:
+        order = [fids[ring[(ring.index(i) + r) % 4]] for i in range(4)]
+        hh = homography(layout["fiducials"], order)
+        d, l = center(hh, darkest), center(hh, lightest)
+        if d is None or l is None:
+            continue
+        if best is None or d / l < best[0]:
+            best = (d / l, hh, r)
+    if best is None:
+        raise SystemExit("could not place the layout on the photo")
+    h = best[1]
+    if best[2]:
+        print(f"page turned {90 * best[2]} deg in the photo")
 
     def read(p):
         """Patch reflectance relative to the paper above and below it."""
