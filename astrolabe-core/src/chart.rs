@@ -1367,7 +1367,7 @@ mod bench {
     /// Success rates over conditions (run with --ignored --nocapture).
     #[test]
     #[ignore]
-    fn hatch_bench() {
+    fn bench() {
         let codes = CodeSet::chart();
         let conds: Vec<(&str, f32, f64, f64, f64, f64)> = vec![
             // name, tone, px/cell, blur, tilt deg, noise
@@ -1427,11 +1427,11 @@ mod one {
     use crate::codes::Rng;
     use crate::sim::{CameraModel, PrintModel};
 
-    /// One frame, conditions from HATCH_ONE="seed tone px_per_cell blur tilt noise".
+    /// One frame, conditions from ASTROLABE_ONE="seed tone px_per_cell blur tilt noise".
     #[test]
     #[ignore]
-    fn hatch_one() {
-        let v: Vec<f64> = std::env::var("HATCH_ONE").unwrap().split_whitespace().map(|s| s.parse().unwrap()).collect();
+    fn one_frame() {
+        let v: Vec<f64> = std::env::var("ASTROLABE_ONE").unwrap().split_whitespace().map(|s| s.parse().unwrap()).collect();
         let codes = CodeSet::chart();
         let mut rng = Rng::new(v[0] as u64 * 7 + 3);
         let cam = CameraModel {
@@ -1453,7 +1453,7 @@ mod one {
         let img = Image::darkness_from_rgb8(s.width, s.height, &s.rgb);
         let r = decode_chart(&img, &codes, &DecodeParams::default());
         eprintln!("want ({:.2}, {:.2}) angle {:.3}: {:?}", s.x, s.y, cam.angle, r.map(|f| (f.x, f.y, f.angle, f.cell_px, f.strength, f.confidence)));
-        if let Ok(p) = std::env::var("HATCH_PNG") {
+        if let Ok(p) = std::env::var("ASTROLABE_PNG") {
             let _ = std::fs::write(p, &s.rgb);
         }
     }

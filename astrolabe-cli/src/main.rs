@@ -93,7 +93,7 @@ fn parse(args: &[String]) -> (Vec<String>, Opts) {
     let mut i = 0;
     while i < args.len() {
         if let Some(name) = args[i].strip_prefix("--") {
-            // Switches (`--lines`, from when there were two kinds of chart, is ignored).
+            // Switches take no value.
             let takes_value = !matches!(name, "mono" | "linear" | "grid" | "tiff" | "print" | "deep-black");
             if takes_value && i + 1 < args.len() {
                 opts.insert(name.to_string(), args[i + 1].clone());

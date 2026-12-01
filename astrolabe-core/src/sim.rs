@@ -22,10 +22,6 @@ pub struct CameraModel {
     pub px_per_cell: f64,
     /// Rotation of the camera relative to the page, radians.
     pub angle: f64,
-    /// Legacy perspective warp (0 = none; 0.2 ≈ strong). It bends the image
-    /// away from the center but leaves the center unforeshortened; use
-    /// `tilt_deg` for a physical camera tilt.
-    pub tilt: [f64; 2],
     /// Physical tilt between the optical axis and the page normal (degrees),
     /// for a pinhole camera; 0 disables it.
     pub tilt_deg: f64,
@@ -50,7 +46,6 @@ impl Default for CameraModel {
             height: 128,
             px_per_cell: 5.0,
             angle: 0.3,
-            tilt: [0.0, 0.0],
             tilt_deg: 0.0,
             tilt_dir_deg: 0.0,
             fov_deg: 10.0,
@@ -128,7 +123,7 @@ pub struct Shot {
 /// Cells (each way) to render around the frame center so that a frame of
 /// `cam` sees only chart.
 pub fn render_radius(cam: &CameraModel) -> i64 {
-    let tilt_margin = (1.0 + 2.0 * (cam.tilt[0].abs() + cam.tilt[1].abs())) / cam.tilt_deg.to_radians().cos().max(0.2).powi(2);
+    let tilt_margin = 1.0 / cam.tilt_deg.to_radians().cos().max(0.2).powi(2);
     let radius_cells = ((cam.width * cam.width + cam.height * cam.height) as f64).sqrt() / 2.0 / cam.px_per_cell * tilt_margin + 4.0;
     radius_cells.ceil() as i64
 }
@@ -155,10 +150,7 @@ pub fn photograph(sep: &Separations, n: usize, origin: (i64, i64), center: (f64,
     let mut img = [vec![0.0f32; cw * chh], vec![0.0f32; cw * chh], vec![0.0f32; cw * chh]];
     for v in 0..chh {
         for u in 0..cw {
-            let du = (u as f64 + 0.5 - cw as f64 / 2.0) / cw as f64;
-            let dv = (v as f64 + 0.5 - chh as f64 / 2.0) / chh as f64;
-            let persp = 1.0 + cam.tilt[0] * du + cam.tilt[1] * dv;
-            let (x, y) = (du * cw as f64 / persp, dv * chh as f64 / persp);
+            let (x, y) = (u as f64 + 0.5 - cw as f64 / 2.0, v as f64 + 0.5 - chh as f64 / 2.0);
             let (x, y) = pin.map(x, y);
             let dx = (ca * x - sa * y) / scale + dev_c.0;
             let dy = (sa * x + ca * y) / scale + dev_c.1;

@@ -4,7 +4,7 @@
 #
 # Why: a printer given a full-page raster may shrink it to fit inside its
 # margins (a Brother HL-3170CDW shrinks Letter about 5%). Resampled, the
-# chart's dots beat against the printer's pixels in a faint grid, and the
+# chart's hatching beats against the printer's pixels in a faint grid, and the
 # code suffers. Cropped to the printable area, every pixel prints 1:1 and
 # only the strip under the margins is lost, which a chart does not mind.
 # Also, through CUPS a driverless queue may send Apple raster (URF), which
