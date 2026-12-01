@@ -310,7 +310,8 @@ nothing to change, provided the file reaches the engine unaltered:
    right; the halves should match. Color missing beside black in one half:
    color is out of register with black (run the printer's registration).
    The 22.5° chart turn was chosen on a Brother HL-3170CDW; the black rows
-   show whether another printer prefers another angle.
+   show whether another printer prefers another angle. Page 2 has the same
+   patches with position codes; each should decode in the app.
 
 ```bash
 ./target/release/astrolabe encode examples/pillars-of-creation.jpg out/pillars --origin 0,30000
