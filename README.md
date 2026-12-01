@@ -219,13 +219,14 @@ cargo build --release
 
 `encode` writes three files:
 * a CMYK TIFF whose samples are 0 or 255, tagged with the dpi;
-* a PDF holding the same pixels as a 1-bit DeviceCMYK image on a Letter
-  page (larger if needed), placed on whole device pixels. With `--mono` it is
+* a PDF holding the same pixels as solid RGB colors on Letter (larger if
+  needed), placed on whole device pixels. With `--mono` it is
   instead a black 1-bit image mask, which printers draw like text and never
   re-screen;
 * a simulated-print preview PNG.
 
-Ghostscript renders the PDF pixel-for-pixel identical to the TIFF.
+The PDF is for printers (they take RGB; CMYK would be converted and
+screened), the TIFF for a press.
 
 On Debian and Ubuntu, `cargo deb -p astrolabe-cli` (from
 [cargo-deb](https://crates.io/crates/cargo-deb)) builds
@@ -301,7 +302,7 @@ nothing to change, provided the file reaches the engine unaltered:
 7. **Check a new printer** for line charts:
 
    ```bash
-   ./target/release/astrolabe printer-check out/printer-check --rgb
+   ./target/release/astrolabe printer-check out/printer-check
    tools/ipp-print.sh out/printer-check.pdf 'ipp://PRINTER.local./ipp/print' color
    ```
 
@@ -312,7 +313,7 @@ nothing to change, provided the file reaches the engine unaltered:
    show whether another printer prefers another angle.
 
 ```bash
-./target/release/astrolabe encode examples/pillars-of-creation.jpg out/pillars --rgb --origin 0,30000
+./target/release/astrolabe encode examples/pillars-of-creation.jpg out/pillars --origin 0,30000
 tools/ipp-print.sh out/pillars.pdf 'ipp://PRINTER.local./ipp/print' color
 ```
 
@@ -396,7 +397,7 @@ credit:
 
 ```bash
 ./target/release/astrolabe puzzle examples/pillars-of-creation.jpg out/pillars-puzzle \
-    --print --rgb --anchor 0.36 --origin 0,29000
+    --print --anchor 0.36 --origin 0,29000
 tools/ipp-print.sh out/pillars-puzzle.pdf 'ipp://PRINTER.local./ipp/print' color
 ```
 
@@ -448,10 +449,10 @@ black toner's lines alone give.
 
 ```bash
 ./target/release/astrolabe encode examples/full-moon.jpg out/moon-lines --lines --mono --origin 0,0
-./target/release/astrolabe encode examples/full-moon.jpg out/moon-lines-deep --lines --mono --deep-black --rgb --origin 0,0
-./target/release/astrolabe encode examples/pillars-of-creation.jpg out/pillars-lines --lines --rgb --origin 0,512
-./target/release/astrolabe puzzle examples/full-moon.jpg out/moon-lines-puzzle-deep --print --lines --mono --deep-black --rgb --origin 500,600
-./target/release/astrolabe puzzle examples/pillars-of-creation.jpg out/pillars-lines-puzzle --print --lines --rgb --anchor 0.36 --origin 500,420
+./target/release/astrolabe encode examples/full-moon.jpg out/moon-lines-deep --lines --mono --deep-black --origin 0,0
+./target/release/astrolabe encode examples/pillars-of-creation.jpg out/pillars-lines --lines --origin 0,512
+./target/release/astrolabe puzzle examples/full-moon.jpg out/moon-lines-puzzle-deep --print --lines --mono --deep-black --origin 500,600
+./target/release/astrolabe puzzle examples/pillars-of-creation.jpg out/pillars-lines-puzzle --print --lines --anchor 0.36 --origin 500,420
 ./target/release/astrolabe decode photo.jpg --lines
 ./target/release/astrolabe region photo.jpg overlay.png --lines
 ```

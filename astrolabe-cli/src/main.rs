@@ -39,9 +39,6 @@ USAGE
       --linear              with a picture: use its tones as dot coverage as
                             is, without the laser tone curve (chart dots look
                             lighter than the printer's own tones)
-      --rgb                 PDF as pure RGB solids (each pixel one of the eight
-                            toner overlaps) instead of CMYK, for printers that
-                            take only RGB or gray raster (driverless / AirPrint)
       --no-diffusion        disable cell-level error diffusion
       --codes <file>        code set (default: built-in)
       --lines               a line chart instead of dots: black 45-degree lines,
@@ -55,7 +52,7 @@ USAGE
       --credit <text>       picture credit (default: <input stem>.credit.txt, if present)
     without <input-image>, makes a flat gray chart: no picture, just the code.
     writes <out-prefix>.tif (1-bit-valued CMYK, tagged with the dpi),
-           <out-prefix>.pdf (the same pixels as a 1-bit image on a Letter page, or
+           <out-prefix>.pdf (the same pixels as solid RGB colors on Letter, or
            larger if needed; with --mono a 1-bit image mask, which printers
            render as solid black and never re-screen),
            <out-prefix>-preview.png (simulated print) and <out-prefix>.txt (metadata).
@@ -78,11 +75,11 @@ USAGE
 
   astrolabe region <photo> <overlay.png> [--lines] [--crop <px>] [--threshold <f>]
   astrolabe puzzle <picture> <out.png> [--canvas <w>x<h>] [--pieces <c>x<r>] [--chart-cells <n>]
-  astrolabe puzzle <picture> <out-prefix> --print [--cell <px>] [--dpi <n>] [--mono] [--rgb]
+  astrolabe puzzle <picture> <out-prefix> --print [--cell <px>] [--dpi <n>] [--mono]
                   [--chart-cells <n>] [--floor <f>] [--toner <f>] [--linear] [--seed <n>]
                   [--origin <x>,<y>] [--anchor <0-1>] [--credit <text>] [--lines] [--deep-black]
       pieces of a chart (8 px cells at 600 dpi, 315 cells square by default) on
-      white paper; --floor, --toner, --linear and --rgb as for encode. With
+      white paper; --floor, --toner and --linear as for encode. With
       --lines, a line chart instead (16 px cells, 158 cells square, in color,
       or black only with --mono), each piece turned so its lines print at
       22.5 and 112.5 degrees
@@ -100,7 +97,7 @@ USAGE
   puzzle and screen take --credit too, store it in the PNG's Copyright field and
   print how to show the chart with screen/view.html, which captions it.
 
-  astrolabe printer-check <out-prefix> [--rgb]
+  astrolabe printer-check <out-prefix>
       a test sheet for line charts: each patch's halves have the two line
       directions and should match
 
@@ -439,7 +436,7 @@ fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
     img.write_data(&cmyk).map_err(|e| e.to_string())?;
 
     let pdf_path = format!("{prefix}.pdf");
-    std::fs::write(&pdf_path, pdf_page(&sep, dpi, mono, o.contains_key("rgb"), credit.as_deref(), &[])).map_err(|e| e.to_string())?;
+    std::fs::write(&pdf_path, pdf_page(&sep, dpi, mono, credit.as_deref(), &[])).map_err(|e| e.to_string())?;
 
     // Simulated print preview.
     let refl = render_print(&sep, 0.7);
@@ -550,7 +547,7 @@ fn cmd_encode_lines(input: Option<&str>, prefix: &str, o: &Opts) -> Result<(), S
     }
     let sep = astrolabe_core::encode::Separations { width: w, height: h, planes };
     let pdf_path = format!("{prefix}.pdf");
-    std::fs::write(&pdf_path, pdf_page(&sep, dpi, mono && !deep, o.contains_key("rgb"), credit.as_deref(), &[])).map_err(|e| e.to_string())?;
+    std::fs::write(&pdf_path, pdf_page(&sep, dpi, mono && !deep, credit.as_deref(), &[])).map_err(|e| e.to_string())?;
     // Preview at 1/4 scale: each toner's coverage over 4 × 4 px, overlapping
     // as filters.
     let (pw, ph) = (w / 4, h / 4);
@@ -741,7 +738,7 @@ fn cmd_printer_check(pos: &[String], o: &Opts) -> Result<(), String> {
 
     let sep = astrolabe_core::encode::Separations { width: w, height: h, planes };
     let pdf_path = format!("{prefix}.pdf");
-    std::fs::write(&pdf_path, pdf_page(&sep, dpi, false, o.contains_key("rgb"), None, &labels)).map_err(|e| e.to_string())?;
+    std::fs::write(&pdf_path, pdf_page(&sep, dpi, false, None, &labels)).map_err(|e| e.to_string())?;
     println!("wrote {pdf_path}");
     Ok(())
 }
@@ -1392,7 +1389,7 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
     if let Some(sheet) = &sheet {
         // out is a prefix: out.pdf, out-preview.png, out.txt.
         let pdf_path = format!("{out}.pdf");
-        std::fs::write(&pdf_path, pdf_page(sheet, dpi, mono && !deep, o.contains_key("rgb"), credit.as_deref(), &[])).map_err(|e| e.to_string())?;
+        std::fs::write(&pdf_path, pdf_page(sheet, dpi, mono && !deep, credit.as_deref(), &[])).map_err(|e| e.to_string())?;
         let refl = render_print(sheet, 0.7);
         let mut prev = image::RgbImage::new(cw, ch);
         for (k, px) in prev.pixels_mut().enumerate() {
@@ -1830,10 +1827,11 @@ fn cmd_codes(pos: &[String], o: &Opts) -> Result<(), String> {
 
 /// One-page PDF holding the separations as a 1-bit image at exactly `dpi`.
 ///
-/// Color: a DeviceCMYK image with 1 bit per component, no ICC profile and no
-/// interpolation. Every sample is 0 % or 100 %, so a printer that re-screens
-/// still reproduces it (a solid stays solid), provided nothing resamples it
-/// or converts its colors. Mono: an /ImageMask filled with DeviceGray 0,
+/// Color: a 1-bit DeviceRGB image, each pixel the overlap of the toners
+/// there as a solid color (black covering everything under it), no
+/// interpolation. Driverless printers take only sRGB or gray raster, and
+/// solid colors pass through to solid toner, where CMYK would be converted
+/// and screened. Mono: an /ImageMask filled with DeviceGray 0,
 /// which renderers treat like text, at device resolution with no halftoning
 /// at all. Gray 0, not CMYK (0, 0, 0, 1): driverless printers take sRGB or
 /// gray raster, and color management turns CMYK black into gray 32, which
@@ -1846,17 +1844,10 @@ fn cmd_codes(pos: &[String], o: &Opts) -> Result<(), String> {
 /// info and as a small caption in the margin under the image, not on it.
 /// `labels`: 7 pt text, each at a device px (x, y) of the image, its
 /// baseline there.
-fn pdf_page(sep: &astrolabe_core::encode::Separations, dpi: u32, mono: bool, rgb: bool, credit: Option<&str>, labels: &[(usize, usize, String)]) -> Vec<u8> {
+fn pdf_page(sep: &astrolabe_core::encode::Separations, dpi: u32, mono: bool, credit: Option<&str>, labels: &[(usize, usize, String)]) -> Vec<u8> {
     use std::io::Write;
     let (w, h) = (sep.width, sep.height);
-    let rgb = rgb && !mono;
-    let comps = if mono {
-        1
-    } else if rgb {
-        3
-    } else {
-        4
-    };
+    let comps = if mono { 1 } else { 3 };
     let row_bits = comps * w;
     let row_bytes = row_bits.div_ceil(8);
     let mut raw = vec![0u8; row_bytes * h];
@@ -1867,12 +1858,10 @@ fn pdf_page(sep: &astrolabe_core::encode::Separations, dpi: u32, mono: bool, rgb
             let samples: &[u8] = if mono {
                 // ImageMask: sample 0 paints (Decode [0 1]).
                 &[1 - p(3)]
-            } else if rgb {
+            } else {
                 // The overlap of the toners present, as an RGB solid; black
                 // covers everything under it.
                 &[1 - (p(0) | p(3)), 1 - (p(1) | p(3)), 1 - (p(2) | p(3))]
-            } else {
-                &[sep.planes[0][k], sep.planes[1][k], sep.planes[2][k], sep.planes[3][k]]
             };
             for (c, &v) in samples.iter().enumerate() {
                 if v != 0 {
@@ -1922,10 +1911,9 @@ fn pdf_page(sep: &astrolabe_core::encode::Separations, dpi: u32, mono: bool, rgb
     }
     let image_dict = if mono {
         format!("<< /Type /XObject /Subtype /Image /Width {w} /Height {h} /ImageMask true /BitsPerComponent 1 /Decode [0 1] /Interpolate false /Filter /FlateDecode /Length {} >>", data.len())
-    } else if rgb {
-        format!("<< /Type /XObject /Subtype /Image /Width {w} /Height {h} /ColorSpace /DeviceRGB /BitsPerComponent 1 /Interpolate false /Filter /FlateDecode /Length {} >>", data.len())
     } else {
-        format!("<< /Type /XObject /Subtype /Image /Width {w} /Height {h} /ColorSpace /DeviceCMYK /BitsPerComponent 1 /Interpolate false /Intent /RelativeColorimetric /Filter /FlateDecode /Length {} >>", data.len())
+        format!("<< /Type /XObject /Subtype /Image /Width {w} /Height {h} /ColorSpace /DeviceRGB /BitsPerComponent 1 /Interpolate false /Filter /FlateDecode /Length {} >>", data.len())
+
     };
 
     let mut out: Vec<u8> = b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n".to_vec();

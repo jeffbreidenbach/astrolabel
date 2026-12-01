@@ -39,9 +39,9 @@ has its own origin, so the charts don't overlap in the app's map:
 
 ```bash
 ./target/release/astrolabe encode examples/full-moon.jpg out/moon --mono --origin 0,28000
-./target/release/astrolabe encode examples/pillars-of-creation.jpg out/pillars --rgb --origin 0,30000
+./target/release/astrolabe encode examples/pillars-of-creation.jpg out/pillars --origin 0,30000
 ./target/release/astrolabe puzzle examples/pillars-of-creation.jpg out/pillars-puzzle \
-    --print --rgb --anchor 0.36 --origin 0,29000
+    --print --anchor 0.36 --origin 0,29000
 ```
 
 Print the moon with `tools/ipp-print.sh ... gray`, the other two with
