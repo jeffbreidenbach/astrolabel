@@ -173,9 +173,8 @@ zoomed in where the pieces meet.*
 
 To paint a view, the app checks the fix's homography against the frame's own
 lines, block by block, growing outward from the fix while they agree with
-the code, and follows cut edges to the cell. A table has no lines, and a
-neighboring piece's lines belong to other cells, so neither is painted. Each
-pixel is blended into the chart, weighted by how well its block agreed.
+the code, and follows cut edges to the cell. Each pixel is blended into the
+chart, weighted by how well its block agreed.
 
 Debug builds keep a telemetry log (`files/telemetry.log`) and save frames
 (long-press the status line) and the whole chart (long-press Chart View).
