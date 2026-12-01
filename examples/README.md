@@ -1,5 +1,7 @@
 # Example images
 
+## Color
+
 `pillars-of-creation.jpg`: the Pillars of Creation in the Eagle Nebula,
 photographed by the James Webb Space Telescope's NIRCam in 2022.
 
@@ -29,20 +31,22 @@ made the example: gray, its tones stretched to the full range with an
 S-curve and light sharpening (the darkest maria a deep gray, not solid
 toner), and the 190 mm disk centered on white paper in the shape of US
 Letter, so its chart fills the sheet edge to edge without cropping the
-Moon. Its chart is black toner only; the sky prints as the floor, a light,
-even gray of small dots that still carries the code (black coverage 32 %).
+Moon. Its chart is black toner only; `--deep-black` makes the darkest
+maria solid, adding cyan and magenta between the black lines.
 
-## The three examples
+## Making the charts
 
-All at 600 dpi with 8 px cells and the laser tone curve, the defaults; each
-has its own origin, so the charts don't overlap in the app's map:
+Each has its own `--origin` (in cells; addresses repeat every 1024), so the
+charts don't overlap in the app's map:
 
 ```bash
-./target/release/astrolabe encode examples/full-moon.jpg out/moon --mono --origin 0,28000
-./target/release/astrolabe encode examples/pillars-of-creation.jpg out/pillars --origin 0,30000
+./target/release/astrolabe encode examples/full-moon.jpg out/moon --lines --mono --origin 0,0
+./target/release/astrolabe encode examples/full-moon.jpg out/moon-deep --lines --mono --deep-black --origin 0,0
+./target/release/astrolabe encode examples/pillars-of-creation.jpg out/pillars --lines --origin 0,512
 ./target/release/astrolabe puzzle examples/pillars-of-creation.jpg out/pillars-puzzle \
-    --print --anchor 0.36 --origin 0,29000
+    --print --lines --anchor 0.36 --origin 500,420
 ```
 
-Print the moon with `tools/ipp-print.sh ... gray`, the other two with
-`color` (see the main README).
+Print the black-only moon with `tools/ipp-print.sh ... gray`; the rest,
+deep-black moon included, with `color` (see the main README). Both moons
+share an origin: they are one chart in two tones.

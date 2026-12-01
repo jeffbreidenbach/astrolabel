@@ -103,6 +103,9 @@ USAGE
       --canvas the picture is scaled to the largest whole-cell size that fits
       and centered on a black screen of that size; without it, it is trimmed
       to whole cells.
+      With --lines, a chart: soft lines (8 px cells, --strength 0.35,
+      --width 0.5, --black 0.06, --turn 22.5). puzzle --lines without
+      --print makes the same on screen.
   puzzle and screen take --credit too, store it in the PNG's Copyright field and
   print how to show the chart with screen/view.html, which captions it.
 
@@ -248,7 +251,8 @@ fn cmd_screen(pos: &[String], o: &Opts) -> Result<(), String> {
     use astrolabe_core::encode::{dir_index, dir_sign};
     let [input, out] = pos else { return Err(USAGE.into()) };
     let codes = load_codes(o)?;
-    let cell: usize = opt(o, "cell", 6)?;
+    let lines = o.contains_key("lines");
+    let cell: usize = opt(o, "cell", if lines { 8 } else { 6 })?;
     let strength: f64 = opt(o, "strength", 0.4)?;
     let shift: f64 = opt(o, "shift", 0.15)?;
     let spot: f64 = opt(o, "spot", 0.25)?;
@@ -294,7 +298,10 @@ fn cmd_screen(pos: &[String], o: &Opts) -> Result<(), String> {
     let (w, h) = (cols * cell, rows * cell);
     let mut img = image::RgbImage::new(w as u32, h as u32);
     let g = |dx: f64, dy: f64| (-(dx * dx + dy * dy) / (2.0 * spot * spot)).exp();
-    for j in 0..rows {
+    if lines {
+        screen_lines(&src, &mut img, cell, origin, &codes, o)?;
+    }
+    for j in (0..rows).filter(|_| !lines) {
         for i in 0..cols {
             let (hb, vb) = codes.cell_bits(origin.0 + i as i64, origin.1 + j as i64);
             let (sx, sy) = dir_sign(dir_index(hb, vb));
@@ -330,6 +337,56 @@ fn cmd_screen(pos: &[String], o: &Opts) -> Result<(), String> {
     save_png(&img, out, credit.as_deref())?;
     println!("wrote {out}: {cols} x {rows} cells of {cell} px, origin {} {}", origin.0, origin.1);
     print_view_hint(out, credit.as_deref());
+    Ok(())
+}
+
+/// Screen chart with lines: the picture in continuous tone, each cell's
+/// lines darkening it softly (--strength, default 0.35; --width, the line's
+/// share of the period, default 0.5), drawn as charts draw them, turned
+/// --turn (default as printed, so the app shows the picture upright), and
+/// anti-aliased from 4 x 4 samples per screen pixel. A screen shows any
+/// tone exactly, so nothing is screened and the lines need no fixed pixel
+/// widths. Darkening is proportional to the pixel's value, keeping the
+/// picture's color; --black (default 0.06) lifts pure black so the deepest
+/// shadows still carry lines.
+fn screen_lines(src: &image::RgbImage, img: &mut image::RgbImage, cell: usize, origin: (i64, i64), codes: &CodeSet, o: &Opts) -> Result<(), String> {
+    use astrolabe_core::lines::{line_at, tilted_map, CELL, PERIOD, TILT_DEG};
+    let strength: f64 = opt(o, "strength", 0.35)?;
+    let width: f32 = opt(o, "width", 0.5)?;
+    let black: f64 = opt(o, "black", 0.06)?;
+    let turn: f64 = opt(o, "turn", TILT_DEG)?;
+    let (w, h) = (img.width() as usize, img.height() as usize);
+    // Chart px per screen px.
+    let scale = CELL as f64 / cell as f64;
+    let map = tilted_map((w as f64 * scale).round() as usize, (h as f64 * scale).round() as usize, turn);
+    let (gx0, gy0) = ((origin.0 * CELL as i64) as f64, (origin.1 * CELL as i64) as f64);
+    let mut cache = HashMap::new();
+    const SS: usize = 4;
+    for y in 0..h {
+        for x in 0..w {
+            let mut on = 0usize;
+            for sy in 0..SS {
+                for sx in 0..SS {
+                    let (px, py) = ((x as f64 + (sx as f64 + 0.5) / SS as f64) * scale, (y as f64 + (sy as f64 + 0.5) / SS as f64) * scale);
+                    let (mx, my) = map(px, py);
+                    let (cx, cy) = (gx0 + mx, gy0 + my);
+                    let c = ((cx / CELL as f64).floor() as i64, (cy / CELL as f64).floor() as i64);
+                    let bit = *cache.entry(c).or_insert_with(|| codes.cell_bits(c.0, c.1).0);
+                    on += line_at(cx, cy, bit, width * PERIOD as f32) as usize;
+                }
+            }
+            let dark = strength * on as f64 / (SS * SS) as f64;
+            let p = src.get_pixel(x as u32, y as u32).0;
+            let q = p.map(|c| {
+                let c = c as f64 / 255.0;
+                ((black + (1.0 - black) * c) * (1.0 - dark) * 255.0).round().clamp(0.0, 255.0) as u8
+            });
+            img.put_pixel(x as u32, y as u32, image::Rgb(q));
+        }
+        if cache.len() > 1 << 16 {
+            cache.clear();
+        }
+    }
     Ok(())
 }
 
@@ -1145,22 +1202,20 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
     // white paper, for a printer, instead of a screen chart on a table.
     let print = o.contains_key("print");
     let dpi: u32 = opt(o, "dpi", 600)?;
-    // --lines (with --print): a line chart, 16 px cells, the same printed
-    // size as the dot puzzle's 315 cells of 8 px; in color as encode --lines
-    // makes it, or black only with --mono.
+    // --lines: a line chart. Printed: 16 px cells, the same size as the dot
+    // puzzle's 315 cells of 8 px, in color as encode --lines makes it, or
+    // black only with --mono. On screen: soft lines as `screen --lines`.
     let lines = o.contains_key("lines");
     let line_turn: f64 = opt(o, "turn", astrolabe_core::lines::TILT_DEG)?;
     let deep = lines && o.contains_key("deep-black");
-    if lines && !print {
-        return Err("--lines needs --print".into());
-    }
     let mono = o.contains_key("mono");
-    let cell: usize = if lines { astrolabe_core::lines::CELL } else { opt(o, "cell", if print { 8 } else { 6 })? };
-    let strength: f64 = opt(o, "strength", 0.45)?;
+    let cell: usize = if lines && print { astrolabe_core::lines::CELL } else { opt(o, "cell", if print || lines { 8 } else { 6 })? };
+    let strength: f64 = opt(o, "strength", if lines { 0.35 } else { 0.45 })?;
+    let width: f32 = opt(o, "width", 0.5)?;
     let shift: f64 = opt(o, "shift", 0.15)?;
     let spot: f64 = opt(o, "spot", 0.25)?;
-    let black: f64 = opt(o, "black", 0.04)?;
-    let n: usize = opt(o, "chart-cells", if lines { 158 } else if print { 315 } else { 240 })?;
+    let black: f64 = opt(o, "black", if lines { 0.06 } else { 0.04 })?;
+    let n: usize = opt(o, "chart-cells", if lines && print { 158 } else if print { 315 } else { 240 })?;
     let seed: u64 = opt(o, "seed", 1)?;
     let wh = |k: &str, d: (u32, u32)| -> Result<(u32, u32), String> {
         match o.get(k) {
@@ -1215,11 +1270,19 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
     // Chart color at continuous chart point (x, y), cells (cell centers at integers).
     let g = |dx: f64, dy: f64| (-(dx * dx + dy * dy) / (2.0 * spot * spot)).exp();
     let chart_at = |x: f64, y: f64| -> [f64; 3] {
-        let (i, j) = (x.round(), y.round());
-        let (u, v) = (x - i, y - j);
-        let (hb, vb) = codes.cell_bits(origin.0 + i as i64, origin.1 + j as i64);
-        let (sx, sy) = dir_sign(dir_index(hb, vb));
-        let dark = strength * g(u - sx * shift, v - sy * shift);
+        let dark = if lines {
+            // The line at this chart point, in chart px (as printed).
+            let cf = astrolabe_core::lines::CELL as f64;
+            let (cx, cy) = ((x + 0.5 + origin.0 as f64) * cf, (y + 0.5 + origin.1 as f64) * cf);
+            let bit = codes.cell_bits((cx / cf).floor() as i64, (cy / cf).floor() as i64).0;
+            strength * astrolabe_core::lines::line_at(cx, cy, bit, width * astrolabe_core::lines::PERIOD as f32) as u8 as f64
+        } else {
+            let (i, j) = (x.round(), y.round());
+            let (u, v) = (x - i, y - j);
+            let (hb, vb) = codes.cell_bits(origin.0 + i as i64, origin.1 + j as i64);
+            let (sx, sy) = dir_sign(dir_index(hb, vb));
+            strength * g(u - sx * shift, v - sy * shift)
+        };
         let c = pic_at((x + 0.5) * cell as f64 - 0.5, (y + 0.5) * cell as f64 - 0.5);
         c.map(|c| (black + (1.0 - black) * c) * (1.0 - dark))
     };
@@ -1227,7 +1290,7 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
     // Printed lines: each toner's line coverage per chart pixel, following
     // the picture pixel by pixel. The lines themselves are drawn per sheet
     // pixel, at the piece's turn (see the scatter below).
-    let line_cov: Option<Vec<[f32; 4]>> = lines.then(|| {
+    let line_cov: Option<Vec<[f32; 4]>> = (lines && print).then(|| {
         let dark: Vec<f32> = pic.pixels().map(|p| 1.0 - (0.299 * p[0] as f32 + 0.587 * p[1] as f32 + 0.114 * p[2] as f32) / 255.0).collect();
         let gain = if deep { deep_gain(dark.iter().step_by(7).copied().collect()) } else { 1.0 };
         let linear = o.contains_key("linear");
@@ -1276,7 +1339,7 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
     } else {
         None
     };
-    let mut sheet = (chart_sep.is_some() || lines).then(|| astrolabe_core::encode::Separations {
+    let mut sheet = (chart_sep.is_some() || (lines && print)).then(|| astrolabe_core::encode::Separations {
         width: cw as usize,
         height: ch as usize,
         planes: std::array::from_fn(|_| vec![0u8; cw as usize * ch as usize]),
