@@ -5,10 +5,10 @@
 //! table), a neighboring piece may sit at another place and angle, or the
 //! homography may simply drift far from where it was measured. Every cell's
 //! code is known, though, so the homography can be checked cell by cell: it
-//! predicts where each cell is and which way its lines should run.
+//! predicts where each cell is and which way its hatch lines should run.
 //!
 //! Cells are checked in blocks of `block × block`. A block passes when the
-//! measured line directions correlate with the code's (after removing the
+//! measured hatch line directions correlate with the code's (after removing the
 //! block's mean, which blur and tone gradients bias). The region grows from the block
 //! under the fix through passing neighbors. Away from the fix the homography
 //! drifts (it was measured over a small window; lenses distort), so each block
@@ -251,15 +251,15 @@ pub fn verified_region<const C: usize>(
     let (ci0, cj0) = (bx0 * bs, by0 * bs);
 
     // Each cell (None where not fully inside the image): 8 × 8 samples 2 px
-    // apart across its 16 px, and each line direction's energy over them (sums of a whole number of
+    // apart across its 16 px, and each hatch line direction's energy over them (sums of a whole number of
     // periods, so flat tone adds nothing). The measure is their normalized
-    // difference, +1 for lines along x + y (h-bit 1), along the first axis.
+    // difference, +1 for hatch lines along x + y (h-bit 1), along the first axis.
     const SL: usize = 8;
-    // Line energy (amplitude of the line frequency relative to the mean
+    // Hatch line energy (amplitude of the hatch line frequency relative to the mean
     // level) below which a cell is not chart. Simulated at the app's scale
     // (9.4 px per cell, blurred, noisy): blank paper 0.002-0.003, the
-    // lightest chart (floor lines) at least 0.028.
-    const MIN_LINE_ENERGY: f64 = 0.008;
+    // lightest chart (floor hatch lines) at least 0.028.
+    const MIN_HATCH_ENERGY: f64 = 0.008;
     let loffs: [f64; SL] = std::array::from_fn(|k| (k as f64 + 0.5) / SL as f64 - 0.5);
     let lphase: [[f64; 2]; SL] = std::array::from_fn(|k| {
         let a = std::f64::consts::TAU * 2.0 * k as f64 / 8.0;
@@ -302,10 +302,10 @@ pub fn verified_region<const C: usize>(
         let (e1, e2) = (e(0), e(1));
         let var = comb(vk);
         let lvl = comb(mean.map(|m| m / n)).max(1.0);
-        // Too little line energy to be chart: blank paper or table, where the
+        // Too little hatch line energy to be chart: blank paper or table, where the
         // direction measure is pure noise (and would agree with the code half
         // the time, enough to grow a region by chance).
-        if (e1 + e2).sqrt() / lvl / n < MIN_LINE_ENERGY {
+        if (e1 + e2).sqrt() / lvl / n < MIN_HATCH_ENERGY {
             return None;
         }
         Some(((e1 - e2) / (e1 + e2 + 1e-9), 0.0, var.sqrt() / lvl))
@@ -482,7 +482,7 @@ pub fn verified_region<const C: usize>(
         }
     }
     region.score = score;
-    // Blocks whose own lines agreed (before gaps and notches are filled):
+    // Blocks whose own hatch lines agreed (before gaps and notches are filled):
     // only these may be painted whole; filled blocks are judged cell by cell,
     // so a filled-in corner of table is not painted over a neighbor's chart.
     let earned = region.inside.clone();
@@ -650,20 +650,20 @@ pub fn verified_region<const C: usize>(
         return region;
     }
     let (ma, mb) = (sa / n as f64, sb / n as f64);
-    // Typical line contrast on the piece: the median measure in the region.
+    // Typical hatch line contrast on the piece: the median measure in the region.
     let amp = |k: usize| (mx[k] - ma).abs() + (my[k] - mb).abs();
     let mut amps: Vec<f64> = (0..crow * ccol).filter(|&k| region.inside[block_of(k / ccol, k % ccol)] && !mx[k].is_nan()).map(amp).collect();
     let mid = amps.len() / 2;
     let typical = *amps.select_nth_unstable_by(mid, |a, b| a.total_cmp(b)).1;
     // Flatness is judged on contrast, not on the nudge: flat table has no
     // nudge at all, but less the region's mean nudge (blur and picture
-    // gradient) it can look nearly as strong as the lines.
+    // gradient) it can look nearly as strong as the hatch lines.
     let contrast = |k: usize| ct[k];
     // Below this share of the typical contrast a cell is flat. On the test
     // scene, table cells reach 0.32 of it (noise) and chart cells never fall
     // below 0.74.
     const FLAT: f64 = 0.45;
-    // An enclosed gap of low contrast still joins the region if its lines
+    // An enclosed gap of low contrast still joins the region if its hatch lines
     // agree with the code: over at least GAP_MIN_CELLS cells, by GAP_AGREE
     // and by GAP_SIGMAS times what chance gives.
     const GAP_MIN_CELLS: usize = 9;
@@ -672,7 +672,7 @@ pub fn verified_region<const C: usize>(
     let mut cts: Vec<f64> = (0..crow * ccol).filter(|&k| region.inside[block_of(k / ccol, k % ccol)] && !mx[k].is_nan()).map(contrast).collect();
     let typical_contrast = *cts.select_nth_unstable_by(mid, |a, b| a.total_cmp(b)).1;
     // The same, locally: over region cells within LOCAL_BLOCKS blocks. A light
-    // part of a picture (sky of floor lines beside a dark moon) has much
+    // part of a picture (sky of floor hatch lines beside a dark moon) has much
     // less contrast than the frame's typical, yet it is chart, not table;
     // table beside a cut is judged against the chart beside it.
     const LOCAL_BLOCKS: i64 = 2;
@@ -726,7 +726,7 @@ pub fn verified_region<const C: usize>(
     }
     let typ = |k: usize| local_amp[block_of(k / ccol, k % ccol)];
     let typc = |k: usize| local_ct[block_of(k / ccol, k % ccol)];
-    // A block painted whole must also have the lines' contrast: in a socket
+    // A block painted whole must also have the hatch lines' contrast: in a socket
     // (piece on three sides) a block of table can reach the weak threshold
     // by chance, but it stays as flat as the table beyond the cut.
     for (bk, whole) in interior.iter_mut().enumerate() {
@@ -760,7 +760,7 @@ pub fn verified_region<const C: usize>(
             // Felt or table next to the piece has little contrast: it would
             // borrow agreement from the chart cells beside it.
             let a = ks.iter().map(|&k| amp(k)).sum::<f64>() / ks.len().max(1) as f64;
-            // The cell's own lines must have contrast and lean the code's way:
+            // The cell's own hatch lines must have contrast and lean the code's way:
             // table beside a cut agrees only by chance, half the time, so
             // borrowed agreement cannot carry it (the smoothing below fills
             // the odd chart cell this drops).
@@ -834,7 +834,7 @@ pub fn verified_region<const C: usize>(
         }
     }
     // Enclosed gaps join only if they look like chart: a gap inside a piece
-    // (a star, glare) still has line contrast, while a socket whose neck
+    // (a star, glare) still has hatch line contrast, while a socket whose neck
     // closed holds table, as flat as the table beyond the cut.
     let mut seen = vec![false; crow * ccol];
     for k0 in 0..crow * ccol {
@@ -860,8 +860,8 @@ pub fn verified_region<const C: usize>(
             let mid = a.len() / 2;
             *a.select_nth_unstable_by(mid, |x, y| x.total_cmp(y)).1 < 0.7 * typical_contrast
         };
-        // A light patch of picture (floor lines amid darker ones) has
-        // little contrast too, but its lines still follow the code; table
+        // A light patch of picture (floor hatch lines amid darker ones) has
+        // little contrast too, but its hatch lines still follow the code; table
         // agrees only by chance, within about 1/√n over n cells.
         // A gap of a few cells is chart however it looks (a bright speck of
         // picture): table enclosed by a closed socket is far larger.
@@ -970,12 +970,12 @@ fn locate<const C: usize>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::chart::{line_at, CELL, PERIOD};
+    use crate::chart::{hatch_at, CELL, PERIOD};
 
     /// A screen chart as the phone sees one jigsaw piece: chart cells 0..60
     /// square, with a round socket (radius 6 cells, center (54, 30)) cut out of
     /// its right side, so the table shows through. To the left lies a
-    /// neighboring piece whose lines belong elsewhere on the chart; everything
+    /// neighboring piece whose hatch lines belong elsewhere on the chart; everything
     /// else is table. 10 px per cell, rotated 12°, blurred and noisy.
     struct Scene {
         w: usize,
@@ -1004,13 +1004,13 @@ mod tests {
         let table = [0.42f32, 0.30, 0.18];
         // Color of the picture under chart point (u, v): smooth, saturated.
         let picture = |u: f64, v: f64| [0.55 + 0.35 * (u * 0.11).sin(), 0.45 + 0.3 * (v * 0.09).cos(), 0.6 + 0.3 * ((u + v) * 0.07).sin()];
-        // One screen-chart pixel: the picture darkened where a line runs
+        // One screen-chart pixel: the picture darkened where a hatch line runs
         // (as `astrolabe screen` draws it; cell centers at integers).
         let chart = |u: f64, v: f64, du: i64, dv: i64| {
             let cf = CELL as f64;
             let (cx, cy) = ((u + 0.5 + du as f64) * cf, (v + 0.5 + dv as f64) * cf);
             let bit = codes.cell_bits((cx / cf).floor() as i64, (cy / cf).floor() as i64).0;
-            let dark = if line_at(cx, cy, bit, 0.5 * PERIOD as f32) { 0.35 } else { 0.0 };
+            let dark = if hatch_at(cx, cy, bit, 0.5 * PERIOD as f32) { 0.35 } else { 0.0 };
             picture(u, v).map(|p| (p * (1.0 - dark)) as f32)
         };
         let mut px = vec![[0f32; 3]; w * h];
@@ -1098,7 +1098,7 @@ mod tests {
         assert!(coverage > 0.98, "piece interior coverage {coverage:.3}");
         assert_eq!(socket, 0, "socket cells claimed");
         assert_eq!(table, 0, "table cells claimed");
-        // A neighboring piece's lines near the shared cut can pass now and
+        // A neighboring piece's hatch lines near the shared cut can pass now and
         // then in small clumps (as on the phone: harmless strays). Keep it rare.
         assert!(stray <= 30, "{stray} neighbor cells claimed");
     }

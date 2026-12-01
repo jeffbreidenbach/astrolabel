@@ -2,7 +2,7 @@
 //!
 //! The chart uses four cyclic binary sequences:
 //!
-//! * `hx`, `hy` drive the h-bit (which way a cell's lines run): `h(i,j) = hx[i] ^ hy[j]`
+//! * `hx`, `hy` drive the h-bit (which way a cell's hatch lines run): `h(i,j) = hx[i] ^ hy[j]`
 //! * `vx`, `vy` drive a v-bit: `v(i,j) = vx[i] ^ vy[j]`; charts don't use it
 //!   (their code set has one-symbol placeholders).
 //!

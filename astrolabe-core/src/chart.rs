@@ -1,11 +1,11 @@
-//! Line-screen charts ("turn 8/16"): black 45° lines 8 device px apart along
-//! a row, in 16 × 16 px cells whose lines run along x + y (h-bit 1) or x − y
-//! (h-bit 0). The line width carries the tone; the line direction carries one
+//! Hatched charts ("turn 8/16"): black 45° hatch lines 8 device px apart along
+//! a row, in 16 × 16 px cells whose hatch lines run along x + y (h-bit 1) or x − y
+//! (h-bit 0). The hatch line width carries the tone; the hatch line direction carries one
 //! bit per cell, from a code set with long h sequences ([`CodeSet::chart`]).
-//! Printed, the whole chart is turned [`TILT_DEG`] on the paper, so its lines
+//! Printed, the whole chart is turned [`TILT_DEG`] on the paper, so its hatch lines
 //! run at 22.5° and 112.5° (see [`encode_chart_cmyk_tilted`]).
 //!
-//! Lines of the same direction share one global lattice (line centers at
+//! Hatch lines of the same direction share one global lattice (hatch line centers at
 //! (x + y)/8 or (x − y)/8 integer, in device px with pixel centers at +0.5),
 //! so a camera sees two carriers, perpendicular, of equal frequency, each
 //! present in about half the cells. The decoder
@@ -23,21 +23,21 @@ use crate::codes::{rank1_fraction_il, CodeSet};
 use crate::decode::{chart_homography, inv3, mul3, pair_agreement, rotate, solve, unmask_into, DecodeError, DecodeParams, Fix, Image, Lattice};
 use crate::fft::{fft2, C32};
 
-/// Device px between lines, along a row.
+/// Device px between hatch lines, along a row.
 pub const PERIOD: usize = 8;
 /// Cell side, device px.
 pub const CELL: usize = 16;
-/// Least and most line coverage. At 1/8, a line is exactly one device pixel
-/// per row: an unbroken 45° staircase of single pixels, the thinnest line the
-/// grid can draw. Thinner, rows must drop pixels and the line breaks into
+/// Least and most hatch coverage. At 1/8, a hatch line is exactly one device pixel
+/// per row: an unbroken 45° staircase of single pixels, the thinnest hatch line the
+/// grid can draw. Thinner, rows must drop pixels and the hatch line breaks into
 /// isolated pixels, which lasers print unreliably. At 3/4 the gap between
-/// lines is two white pixels per row: toner spreads into the gaps, and
+/// hatch lines is two white pixels per row: toner spreads into the gaps, and
 /// narrower ones read less reliably (cells read right 99 % of the time at
 /// 70 %, 83 % at 80 %, 57 % at 90 %, in a photo of printed patches).
 pub const FLOOR: f32 = 0.125;
 pub const CEILING: f32 = 0.75;
-/// Where along a line each pixel's edge falls, in 1/16 px: bit-reversed, so
-/// line edges are dithered evenly at any width.
+/// Where along a hatch line each pixel's edge falls, in 1/16 px: bit-reversed, so
+/// hatch line edges are dithered evenly at any width.
 const START: [u8; 16] = [0, 8, 4, 12, 2, 10, 6, 14, 1, 9, 5, 13, 3, 11, 7, 15];
 
 impl CodeSet {
@@ -49,28 +49,28 @@ impl CodeSet {
     }
 }
 
-/// Measured tone response of chart lines on a Brother HL-3170CDW at 600
+/// Measured tone response of chart hatch lines on a Brother HL-3170CDW at 600
 /// dpi, turned 22.5 deg (page 3 of `astrolabe printer-check`, photographed
-/// and measured with tools/calib_measure.py, 2026-11-30): per toner, line
+/// and measured with tools/calib_measure.py, 2026-11-30): per toner, hatch line
 /// coverage (%) and the plain tone (%) the printer's own screening needs to
-/// look the same, in the toner's camera channel. Lines look lighter than
-/// their coverage, colored toners more than black (50 % magenta lines look
+/// look the same, in the toner's camera channel. Hatch lines look lighter than
+/// their coverage, colored toners more than black (50 % magenta hatch lines look
 /// like 30 %, black like 44 %). Past the last measured point the curves run
 /// straight to solid. Yellow at 80 % keeps the earlier 84: the camera could
 /// not separate the darkest plain yellows.
-const LINE_COVERAGE: [[f32; 10]; 4] = [
+const HATCH_COVERAGE: [[f32; 10]; 4] = [
     [0.0, 10.0, 20.0, 30.0, 40.0, 50.0, 60.0, 70.0, 80.0, 100.0],
     [0.0, 10.0, 20.0, 30.0, 40.0, 50.0, 60.0, 70.0, 80.0, 100.0],
     [0.0, 10.0, 20.0, 30.0, 40.0, 50.0, 60.0, 70.0, 80.0, 100.0],
     [0.0, 10.0, 20.0, 30.0, 40.0, 50.0, 60.0, 70.0, 80.0, 100.0],
 ];
-const LINE_LOOKS: [[f32; 10]; 4] = [
+const HATCH_LOOKS: [[f32; 10]; 4] = [
     [0.0, 2.8, 10.6, 18.8, 25.0, 31.6, 41.6, 52.8, 68.8, 100.0],
     [0.0, 4.4, 13.6, 22.0, 26.4, 29.6, 38.1, 55.6, 76.9, 100.0],
     [0.0, 4.0, 14.2, 22.9, 32.4, 41.1, 48.2, 58.4, 84.0, 100.0],
     [0.0, 11.3, 23.4, 32.0, 37.8, 44.5, 55.2, 67.6, 84.4, 100.0],
 ];
-/// The same for magenta lines inside 75 % yellow lines (as orange is
+/// The same for magenta hatch lines inside 75 % yellow hatch lines (as orange is
 /// printed): lighter still at the middle (50 % looks like 29 %).
 const NESTED_COVERAGE: [f32; 9] = [0.0, 10.0, 20.0, 30.0, 40.0, 50.0, 60.0, 70.0, 100.0];
 const NESTED_LOOKS: [f32; 9] = [0.0, 8.8, 16.5, 22.8, 26.5, 29.4, 35.8, 45.7, 100.0];
@@ -88,16 +88,16 @@ fn invert_curve(cov: &[f32], looks: &[f32], plain: f32) -> f32 {
     1.0
 }
 
-/// Line coverage of toner `toner` (0 c, 1 m, 2 y, 3 k) that looks like
+/// Hatch coverage of toner `toner` (0 c, 1 m, 2 y, 3 k) that looks like
 /// plain tone `plain`.
 pub fn printer_coverage(toner: usize, plain: f32) -> f32 {
-    invert_curve(&LINE_COVERAGE[toner], &LINE_LOOKS[toner], plain)
+    invert_curve(&HATCH_COVERAGE[toner], &HATCH_LOOKS[toner], plain)
 }
 
-/// Line coverages for a color's plain toner tones (C, M, Y, K). A colored
-/// toner inside a wider line of another colored toner prints lighter (as
+/// Hatch coverages for a color's plain toner tones (C, M, Y, K). A colored
+/// toner inside a wider hatch line of another colored toner prints lighter (as
 /// measured for magenta inside yellow; taken alike for every pair): it gets
-/// that curve, blended in as the outer line grows from as wide as it to a
+/// that curve, blended in as the outer hatch line grows from as wide as it to a
 /// quarter period wider, so equal tones meet without a step.
 pub fn printer_coverages(t: [f32; 4]) -> [f32; 4] {
     let alone: [f32; 4] = std::array::from_fn(|i| printer_coverage(i, t[i]));
@@ -111,15 +111,15 @@ pub fn printer_coverages(t: [f32; 4]) -> [f32; 4] {
             return alone[i];
         }
         let nested = invert_curve(&NESTED_COVERAGE, &NESTED_LOOKS, t[i]);
-        // Never past the outer line: then it would no longer be inside it.
+        // Never past the outer hatch line: then it would no longer be inside it.
         let nested = nested.min(outer).max(alone[i]);
         alone[i] + w * (nested - alone[i])
     });
     // Gap fill. The printer's own screens place toners independently, so
     // the paper left bare is the product of what each leaves, Π(1 − t): in
     // dark blue space (cyan 82 %, magenta 78 %, yellow 64 %, black 30 %)
-    // about 1 %. Lines share centers, so here the bare paper is what the
-    // widest line leaves (there 14 %, the gaps mostly white). In colors dark
+    // about 1 %. Hatch lines share centers, so here the bare paper is what the
+    // widest hatch line leaves (there 14 %, the gaps mostly white). In colors dark
     // enough to fill their gaps (black from FILL_BLACK, see color_coverage;
     // partly below it), every color of the hue is widened by the same
     // factor of its tone, the widest to leave only Π(1 − t) bare, so the
@@ -146,41 +146,41 @@ pub fn printer_coverages(t: [f32; 4]) -> [f32; 4] {
     out
 }
 
-/// Line coverage for a darkness (0 = white, 1 = black): the darkness itself,
+/// Hatch coverage for a darkness (0 = white, 1 = black): the darkness itself,
 /// kept between [`FLOOR`] and [`CEILING`].
 pub fn coverage_for(dark: f32) -> f32 {
     dark.clamp(FLOOR, CEILING)
 }
 
 /// Renders a chart of `width` × `height` device px whose top-left pixel
-/// is the top-left corner of global cell `origin`. `cov(x, y)` is the line
+/// is the top-left corner of global cell `origin`. `cov(x, y)` is the hatch line
 /// coverage at local pixel (x, y). Returns 1 for toner, row-major.
 pub fn encode_chart(width: usize, height: usize, origin: (i64, i64), codes: &CodeSet, cov: &dyn Fn(usize, usize) -> f32) -> Vec<u8> {
     let [_, _, _, k] = encode_chart_cmyk(width, height, origin, codes, &|x, y| [0.0, 0.0, 0.0, cov(x, y)]);
     k
 }
 
-/// Black line coverage from which cyan, magenta and yellow may fill the gaps
-/// solid: two device px per row. The camera reads the lines by the
-/// brightness step between black and the filled gap, and a narrow black line
-/// carries as much of the line frequency as a wide one (the fundamental of
+/// Black hatch coverage from which cyan, magenta and yellow may fill the gaps
+/// solid: two device px per row. The camera reads the hatch lines by the
+/// brightness step between black and the filled gap, and a narrow black hatch line
+/// carries as much of the hatch line frequency as a wide one (the fundamental of
 /// a square wave of duty d goes as sin(pi d): 0.71 at 3/4, 0.71 at 1/4).
 pub const FILL_BLACK: f32 = 0.25;
 
-/// Line coverages for a color. Black is at most [`CEILING`]. In colors with
+/// Hatch coverages for a color. Black is at most [`CEILING`]. In colors with
 /// black in them (every dark color: black comes from darkness), cyan,
 /// magenta and yellow may go past the ceiling and fill the gaps between the
-/// black lines, up to solid once black reaches [`FILL_BLACK`] (less, in
+/// black hatch lines, up to solid once black reaches [`FILL_BLACK`] (less, in
 /// proportion, below it), so dark blues, browns and reds keep their color at
 /// full strength. Colors with no black (bright, saturated ones) keep open
-/// gaps: filled, their lines would show no brightness step. At most two of
+/// gaps: filled, their hatch lines would show no brightness step. At most two of
 /// the three fill; the least stays at the ceiling, as three would leave the
-/// gap nearly as dark as the line. In a photo of printed patches (black
-/// lines at the ceiling, gaps filled with every one or two of cyan, magenta
+/// gap nearly as dark as the hatch line. In a photo of printed patches (black
+/// hatch lines at the ceiling, gaps filled with every one or two of cyan, magenta
 /// and yellow, at 7/8 to solid) the phone read 87-100 % of frames, as for
-/// plain black lines. Where no toner reaches [`FLOOR`], `floor_ink` gets it,
-/// so every cell keeps a line that shows its direction. All toners draw
-/// their lines centered on the same places, so the narrower lie inside the
+/// plain black hatch lines. Where no toner reaches [`FLOOR`], `floor_ink` gets it,
+/// so every cell keeps a hatch line that shows its direction. All toners draw
+/// their hatch lines centered on the same places, so the narrower lie inside the
 /// wider.
 pub fn color_coverage(cmyk: [f32; 4], floor_ink: usize) -> [f32; 4] {
     let k = cmyk[3].clamp(0.0, CEILING);
@@ -188,9 +188,9 @@ pub fn color_coverage(cmyk: [f32; 4], floor_ink: usize) -> [f32; 4] {
     let mut order = [0usize, 1, 2];
     order.sort_by(|&a, &b| cmyk[a].total_cmp(&cmyk[b]));
     let (least, second) = (order[0], order[1]);
-    // Where all three colored lines overlap the paper is as dark as under
+    // Where all three colored hatch lines overlap the paper is as dark as under
     // black (and the printer, sent RGB black, prints black toner there): the
-    // least color past black only widens the black lines. It is kept in
+    // least color past black only widens the black hatch lines. It is kept in
     // proportion to how neutral the color is (its share of the second
     // color): whole for a gray, little for a saturated color, so the gaps
     // show the two colors that make its hue.
@@ -208,28 +208,28 @@ pub fn color_coverage(cmyk: [f32; 4], floor_ink: usize) -> [f32; 4] {
     c
 }
 
-/// Share of a color's darkness given to black lines in color charts
-/// (gray component replacement): less than the usual 0.7, so black lines
+/// Share of a color's darkness given to black hatch lines in color charts
+/// (gray component replacement): less than the usual 0.7, so black hatch lines
 /// stay thin and the colored toners carry the color, as in the printer's
-/// own screening (thin black lines, colored toner in the gaps).
-pub const LINE_GCR: f32 = 0.4;
+/// own screening (thin black hatch lines, colored toner in the gaps).
+pub const HATCH_GCR: f32 = 0.4;
 
 /// How far printed charts are turned on the paper by default
-/// (counterclockwise as seen, degrees): the chart's 45° lines print at 22.5°
+/// (counterclockwise as seen, degrees): the chart's 45° hatch lines print at 22.5°
 /// and 112.5°. The turn is a parameter of the encoder; this is its default. On a
-/// Brother HL-3170CDW, black lines at 45° and 135° print unequally (the
-/// lines running down to the right are thicker, which blotches a chart by
+/// Brother HL-3170CDW, black hatch lines at 45° and 135° print unequally (the
+/// hatch lines running down to the right are thicker, which blotches a chart by
 /// its cells' directions), and the 45° staircases need [`START`] fringes for
 /// fractional widths, which line up from line to line into a visible
-/// texture. At 22.5° and 112.5° black lines of every width printed evenly
+/// texture. At 22.5° and 112.5° black hatch lines of every width printed evenly
 /// in both directions, their widths coming from rasterizing alone. The
 /// decoder reads charts at any turn, so it needs no change.
 pub const TILT_DEG: f64 = 22.5;
 
 /// Whether continuous chart point (cx, cy) (device px of the chart, before
-/// any tilt) is on a line of width `w` px in a cell of direction `bit`.
+/// any tilt) is on a hatch line of width `w` px in a cell of direction `bit`.
 #[inline]
-pub fn line_at(cx: f64, cy: f64, bit: u8, w: f32) -> bool {
+pub fn hatch_at(cx: f64, cy: f64, bit: u8, w: f32) -> bool {
     let u = if bit == 1 { cx + cy } else { cx - cy };
     w > 0.0 && (u + w as f64 / 2.0).rem_euclid(PERIOD as f64) < w as f64
 }
@@ -266,7 +266,7 @@ pub fn tilted_map(width: usize, height: usize, turn: f64) -> impl Fn(f64, f64) -
 /// coordinate on the page is at least `origin`, so a chart at origin 0
 /// never reaches into the end of the code's period (see [`tilted_extent`]).
 /// Each page pixel center is mapped into chart coordinates and drawn from
-/// the line there, so line edges fall wherever rasterizing puts them. `cov`
+/// the hatch line there, so hatch line edges fall wherever rasterizing puts them. `cov`
 /// is still per page pixel (the picture stays square to the page).
 pub fn encode_chart_cmyk_tilted(
     width: usize,
@@ -281,7 +281,7 @@ pub fn encode_chart_cmyk_tilted(
 
 /// [`encode_chart_cmyk_tilted`] at another device resolution: `scale` chart
 /// px (the 600 dpi px a cell has [`CELL`] of) per device px, so the chart
-/// keeps its size on paper (at 2400 dpi, 0.25). Line edges fall on the
+/// keeps its size on paper (at 2400 dpi, 0.25). Hatch line edges fall on the
 /// finer device grid.
 pub fn encode_chart_cmyk_scaled(
     width: usize,
@@ -308,7 +308,7 @@ pub fn encode_chart_cmyk_scaled(
             let cell = ((cx / CELL as f64).floor() as i64, (cy / CELL as f64).floor() as i64);
             let bit = *cache.entry(cell).or_insert_with(|| codes.cell_bits(cell.0, cell.1).0);
             for (plane, &ck) in out.iter_mut().zip(&c) {
-                if line_at(cx, cy, bit, ck * PERIOD as f32) {
+                if hatch_at(cx, cy, bit, ck * PERIOD as f32) {
                     plane[y * width + x] = 1;
                 }
             }
@@ -320,7 +320,7 @@ pub fn encode_chart_cmyk_scaled(
     out
 }
 
-/// [`encode_chart`] for four toners (C, M, Y, K): every toner's lines run
+/// [`encode_chart`] for four toners (C, M, Y, K): every toner's hatch lines run
 /// the cell's way and share their centers; `cov(x, y)` gives each one's
 /// coverage. Returns the four planes. Square to the page, at 45° (see
 /// [`encode_chart_cmyk_tilted`] for printing).
@@ -342,9 +342,9 @@ pub fn encode_chart_cmyk(width: usize, height: usize, origin: (i64, i64), codes:
             if c.iter().all(|&v| v <= 0.0) {
                 continue;
             }
-            // u across the line (continuous, pixel centers at +0.5), v along it.
+            // u across the hatch line (continuous, pixel centers at +0.5), v along it.
             let (u, v) = if bits[x / CELL] == 1 { (gx + gy + 1, gx - gy) } else { (gx - gy, gx + gy + 1) };
-            // Centered so line centers average u ≡ 0.
+            // Centered so hatch line centers average u ≡ 0.
             let start = START[v.div_euclid(2).rem_euclid(16) as usize] as f32 / 16.0 - 15.0 / 32.0;
             let t = u as f32 + start;
             for (plane, &ck) in out.iter_mut().zip(&c) {
@@ -358,7 +358,7 @@ pub fn encode_chart_cmyk(width: usize, height: usize, origin: (i64, i64), codes:
     out
 }
 
-/// Photographs a simulated line chart; `tone(i, j)` is cell (i, j)'s
+/// Photographs a simulated chart; `tone(i, j)` is cell (i, j)'s
 /// darkness, and `cam.px_per_cell` is camera px per 16 px cell.
 pub fn shoot_chart(
     codes: &CodeSet,
@@ -378,7 +378,7 @@ pub fn shoot_chart(
     crate::sim::photograph(&sep, CELL, origin, center, print, cam, rng)
 }
 
-/// Line-chart carrier frequency range, cycles per camera px: cells of 64 px
+/// Hatch carrier frequency range, cycles per camera px: cells of 64 px
 /// down to near the sampling limit.
 const MIN_FREQ: f64 = 2.0 * std::f64::consts::SQRT_2 / 64.0;
 const MAX_FREQ: f64 = 0.47;
@@ -444,7 +444,7 @@ fn find_carriers(img: &Image, p: &DecodeParams, dbg: bool) -> Option<([f64; 2], 
         })
         .max_by(|a, b| pw[a.0].total_cmp(&pw[b.0]))?;
     if dbg {
-        eprintln!("lines: carriers {:.4},{:.4} and {:.4},{:.4}; peak power {:.0} and {:.0} x median", f1x, f1y, f2x, f2y, pw[k1] / median, pw[k2] / median);
+        eprintln!("chart: carriers {:.4},{:.4} and {:.4},{:.4}; peak power {:.0} and {:.0} x median", f1x, f1y, f2x, f2y, pw[k1] / median, pw[k2] / median);
     }
     if pw[k2] < MIN_PEAK_POWER * median {
         return None;
@@ -514,7 +514,7 @@ struct Blocks {
     sy: Vec<f64>,
 }
 
-/// Chart px of a phase pair: lines along x + y have u1 = (x + y)/8.
+/// Chart px of a phase pair: hatch lines along x + y have u1 = (x + y)/8.
 #[inline]
 fn chart_px(u1: f64, u2: f64) -> (f64, f64) {
     (4.0 * (u1 + u2), 4.0 * (u1 - u2))
@@ -747,7 +747,7 @@ fn refit(b: &Blocks, pm: &PhaseMap, projective: bool) -> Option<PhaseMap> {
         return None;
     }
     if std::env::var("ASTROLABE_DEBUG").is_ok() {
-        eprintln!("lines: refit {} samples, rms residual {:.3} cycles", rows, (res2 / wsum.max(1e-12)).sqrt());
+        eprintln!("chart: refit {} samples, rms residual {:.3} cycles", rows, (res2 / wsum.max(1e-12)).sqrt());
     }
     let s = solve(ata, atb)?;
     let (c6, c7) = if projective { (s[6], s[7]) } else { (0.0, 0.0) };
@@ -755,18 +755,18 @@ fn refit(b: &Blocks, pm: &PhaseMap, projective: bool) -> Option<PhaseMap> {
 }
 
 /// The 8 cell-grid offsets (in blocks) consistent with the carrier phases:
-/// whole line periods shift the chart by (4, 4) or (4, −4) px.
+/// whole hatch line periods shift the chart by (4, 4) or (4, −4) px.
 const OFFSETS: [(i64, i64); 8] = [(0, 0), (0, 2), (2, 0), (2, 2), (1, 1), (1, 3), (3, 1), (3, 3)];
 
 /// Per-cell soft bits on the chosen grid, and the lattice (cell centers at
 /// integers) mapping cells to image px.
-struct LineCells {
+struct HatchCells {
     lat: Lattice,
     m0: i64,
     n0: i64,
     cols: usize,
     rows: usize,
-    /// (E1 − E2)/(E1 + E2): +1 for lines along x + y, −1 along x − y, 0 unknown.
+    /// (E1 − E2)/(E1 + E2): +1 for hatch lines along x + y, −1 along x − y, 0 unknown.
     s: Vec<f64>,
     cells: usize,
 }
@@ -775,7 +775,7 @@ struct LineCells {
 /// the alignment (k = 10), whose cost grows with the rows read.
 const WINDOW: i64 = 28;
 
-fn read_cells(b: &Blocks, pm: &PhaseMap, center: [f64; 2], dbg: bool) -> Option<LineCells> {
+fn read_cells(b: &Blocks, pm: &PhaseMap, center: [f64; 2], dbg: bool) -> Option<HatchCells> {
     // With the phase map fitted, a carrier present in a cell adds up in
     // phase: its real part is the signal, the imaginary part only noise.
     let diff = |c: &CellSum| c.z1[0] - c.z2[0];
@@ -790,7 +790,7 @@ fn read_cells(b: &Blocks, pm: &PhaseMap, center: [f64; 2], dbg: bool) -> Option<
         }
         let score = num / cnt.max(1) as f64;
         if dbg {
-            eprintln!("lines: grid offset ({ox},{oy}) score {score:.3}");
+            eprintln!("chart: grid offset ({ox},{oy}) score {score:.3}");
         }
         if best.is_none_or(|b| score > b.0) {
             best = Some((score, (ox, oy)));
@@ -835,7 +835,7 @@ fn read_cells(b: &Blocks, pm: &PhaseMap, center: [f64; 2], dbg: bool) -> Option<
     mags.sort_by(|a, b| a.total_cmp(b));
     let lim = 3.0 * mags[mags.len() / 2];
     s.iter_mut().for_each(|v| *v = v.clamp(-lim, lim));
-    Some(LineCells { lat, m0, n0, cols, rows, s, cells: n_used })
+    Some(HatchCells { lat, m0, n0, cols, rows, s, cells: n_used })
 }
 
 /// Radii (in cells) of the phase-map fit, and whether it is projective yet.
@@ -882,7 +882,7 @@ pub fn decode_chart(img: &Image, codes: &CodeSet, p: &DecodeParams) -> Result<Fi
     let t1 = t0.elapsed();
     let lc = read_cells(&b, &pm, center, dbg).ok_or(DecodeError::NoLattice)?;
     if dbg {
-        eprintln!("timing: lines front end {:?}, cell {:.2} px, {} cells", t1, cell_px, lc.cells);
+        eprintln!("timing: front end {:?}, cell {:.2} px, {} cells", t1, cell_px, lc.cells);
     }
     let t2 = t0.elapsed();
     let fix = align_cells(&lc, img, codes, dbg)?;
@@ -890,7 +890,7 @@ pub fn decode_chart(img: &Image, codes: &CodeSet, p: &DecodeParams) -> Result<Fi
         eprintln!("timing: read cells {:?} align {:?}", t2 - t1, t0.elapsed() - t2);
     }
     if dbg {
-        eprintln!("timing: lines total {:?}", t0.elapsed());
+        eprintln!("timing: total {:?}", t0.elapsed());
     }
     let fix = fix.wrapped(codes);
     if fix.confidence < p.min_confidence || fix.strength < p.min_strength {
@@ -1075,14 +1075,7 @@ pub fn decode_chart_tracked(img: &Image, codes: &CodeSet, p: &DecodeParams, prio
         cells: lc.cells,
     };
     if dbg {
-        eprintln!(
-            "lines tracked: rot {rot} shift {:?} -> {:?}, strength {:.2} confidence {:.2}, {:?}",
-            (t0i, t0j),
-            arg,
-            fix.strength,
-            fix.confidence,
-            t0.elapsed()
-        );
+        eprintln!("tracked: rot {rot} shift {:?} -> {:?}, strength {:.2} confidence {:.2}, {:?}", (t0i, t0j), arg, fix.strength, fix.confidence, t0.elapsed());
     }
     let fix = fix.wrapped(codes);
     if fix.confidence < p.min_confidence || fix.strength < p.min_strength {
@@ -1095,7 +1088,7 @@ pub fn decode_chart_tracked(img: &Image, codes: &CodeSet, p: &DecodeParams, prio
 /// phase, then the alignment of h against the code. The code's length is a
 /// multiple of the mask side, so a mask phase fixes the address modulo the
 /// mask side, and only those addresses are scored.
-fn align_cells(lc: &LineCells, img: &Image, codes: &CodeSet, dbg: bool) -> Result<Fix, DecodeError> {
+fn align_cells(lc: &HatchCells, img: &Image, codes: &CodeSet, dbg: bool) -> Result<Fix, DecodeError> {
     let lh = codes.len_of(&codes.hx);
     assert!(lh.is_multiple_of(codes.m) && codes.len_of(&codes.hy) == lh);
     let mut extent_err = None;
@@ -1106,7 +1099,7 @@ fn align_cells(lc: &LineCells, img: &Image, codes: &CodeSet, dbg: bool) -> Resul
     let mut noise = 1e-12f64;
     let mut screened = Vec::new();
     for rot in 0..4 {
-        // A quarter turn swaps the two line directions: the bit flips.
+        // A quarter turn swaps the two hatch line directions: the bit flips.
         let sign = if rot % 2 == 0 { 1.0 } else { -1.0 };
         let (mut imin, mut jmin, mut imax, mut jmax) = (i64::MAX, i64::MAX, i64::MIN, i64::MIN);
         let mut used = Vec::new();
@@ -1189,7 +1182,7 @@ fn align_cells(lc: &LineCells, img: &Image, codes: &CodeSet, dbg: bool) -> Resul
     let strength = hb / noise;
     let conf = (hb - second) / noise;
     if dbg {
-        eprintln!("lines rot {rot} at ({hi}, {hj}) strength {strength:.2} confidence {conf:.2}");
+        eprintln!("rot {rot} at ({hi}, {hj}) strength {strength:.2} confidence {conf:.2}");
     }
     let (gi, gj) = (hi as f64, hj as f64);
     let (ci, cj) = rotate(rot, qc[0], qc[1]);
@@ -1218,7 +1211,7 @@ mod tests {
     use crate::codes::Rng;
     use crate::sim::{CameraModel, PrintModel};
 
-    /// Prints a new line code set (run with --ignored --nocapture).
+    /// Prints a new code set (run with --ignored --nocapture).
     #[test]
     fn printer_curves() {
         // Measured points come back, ends stay put, curves rise.
@@ -1374,7 +1367,7 @@ mod bench {
     /// Success rates over conditions (run with --ignored --nocapture).
     #[test]
     #[ignore]
-    fn line_bench() {
+    fn hatch_bench() {
         let codes = CodeSet::chart();
         let conds: Vec<(&str, f32, f64, f64, f64, f64)> = vec![
             // name, tone, px/cell, blur, tilt deg, noise
@@ -1434,11 +1427,11 @@ mod one {
     use crate::codes::Rng;
     use crate::sim::{CameraModel, PrintModel};
 
-    /// One frame, conditions from LINE_ONE="seed tone px_per_cell blur tilt noise".
+    /// One frame, conditions from HATCH_ONE="seed tone px_per_cell blur tilt noise".
     #[test]
     #[ignore]
-    fn line_one() {
-        let v: Vec<f64> = std::env::var("LINE_ONE").unwrap().split_whitespace().map(|s| s.parse().unwrap()).collect();
+    fn hatch_one() {
+        let v: Vec<f64> = std::env::var("HATCH_ONE").unwrap().split_whitespace().map(|s| s.parse().unwrap()).collect();
         let codes = CodeSet::chart();
         let mut rng = Rng::new(v[0] as u64 * 7 + 3);
         let cam = CameraModel {
@@ -1460,7 +1453,7 @@ mod one {
         let img = Image::darkness_from_rgb8(s.width, s.height, &s.rgb);
         let r = decode_chart(&img, &codes, &DecodeParams::default());
         eprintln!("want ({:.2}, {:.2}) angle {:.3}: {:?}", s.x, s.y, cam.angle, r.map(|f| (f.x, f.y, f.angle, f.cell_px, f.strength, f.confidence)));
-        if let Ok(p) = std::env::var("LINE_PNG") {
+        if let Ok(p) = std::env::var("HATCH_PNG") {
             let _ = std::fs::write(p, &s.rgb);
         }
     }
@@ -1474,7 +1467,7 @@ mod tilted {
     /// near the page's corners too, where the turned page reaches its least
     /// chart x or y: no position there falls below the origin (it would wrap
     /// to the end of the code's period). At the default turn and others whose
-    /// lines are not square to the pixels (45 deg lines decode less often).
+    /// hatch lines are not square to the pixels (45 deg hatch lines decode less often).
     #[test]
     fn tilted_chart_decodes_in_place() {
         let codes = CodeSet::chart();

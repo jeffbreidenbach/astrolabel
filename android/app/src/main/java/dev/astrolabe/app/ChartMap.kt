@@ -48,7 +48,7 @@ object ChartPainter {
 
     /**
      * Paints from homography [h] around chart point ([x], [y]), within [rMax]
-     * cells, where the frame's lines confirm it; returns map pixels written.
+     * cells, where the frame's hatching confirms it; returns map pixels written.
      * [out] gets the region's size in blocks, the correction (cells) found at
      * that point and the extent written (minX, minY, maxX, maxY).
      */
@@ -420,7 +420,7 @@ object TileCache {
 
     /**
      * How far the map is shown turned, clockwise, degrees: charts are
-     * printed turned 22.5° (astrolabe_core::lines::TILT_DEG) with the picture
+     * printed turned 22.5° (astrolabe_core::chart::TILT_DEG) with the picture
      * square to the sheet, so turning the map back by as much shows the
      * picture upright, and the chart's grid turned, like a map's graticule.
      */

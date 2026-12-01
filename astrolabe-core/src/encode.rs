@@ -1,5 +1,5 @@
 //! What chart encoding shares: toner separations and color conversion. The
-//! chart itself is drawn in [`crate::lines`].
+//! chart itself is drawn in [`crate::chart`].
 
 /// Toner channels, in output order.
 pub const CHANNELS: [&str; 4] = ["cyan", "magenta", "yellow", "black"];

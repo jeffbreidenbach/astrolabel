@@ -4,7 +4,7 @@
 //! every map pixel the camera can see looks up the frame pixel that shows it;
 //! that undoes the perspective. Views are blended: each map pixel keeps a
 //! running weight, and every view adds its color in proportion to how sure
-//! it is there — how strongly the lines in that block agree with the code,
+//! it is there — how strongly the hatch lines in that block agree with the code,
 //! less with distance from the fix (where the homography drifts), and less
 //! again for a fix the decoder did not accept. Where views disagree, the
 //! more confident one dominates the blend; but a painted pixel is drawn
@@ -89,7 +89,7 @@ fn table_test(region: &astrolabe_core::region::Region, frame: &RgbFrame, m: &[f6
     }
 }
 
-/// Weight of one view of a block from its line correlation `s`.
+/// Weight of one view of a block from its hatch line correlation `s`.
 fn score_weight(s: f32) -> f64 {
     // Filled-in gaps (unmeasured) count a little; 0.3 → 0.25, ≥ 0.8 → 1.
     if !s.is_finite() {
@@ -101,7 +101,7 @@ fn score_weight(s: f32) -> f64 {
 
 /// Per block of the region: the weight one view gives it (None outside).
 /// A block inside a verified region is registered by its neighbors, so weak
-/// lines there (dark or saturated picture, a filled gap) mean little was
+/// hatch lines there (dark or saturated picture, a filled gap) mean little was
 /// readable, not that the geometry is wrong: it takes at least 0.8 × its
 /// region neighbors' mean, instead of staying faint as a dark square.
 fn block_weights(region: &astrolabe_core::region::Region) -> Vec<Option<f64>> {
@@ -312,7 +312,7 @@ impl Map {
 
     /// Paints what `frame` shows within `r_max` cells (square) of the fix at
     /// (fx, fy), given the homography `m` (chart cells → frame pixels), but
-    /// only the cells where the fix is confirmed by the lines themselves (see
+    /// only the cells where the fix is confirmed by the hatch lines themselves (see
     /// astrolabe_core::region): the piece of chart the fix was read from, not
     /// the table, other pieces, or areas where the homography has drifted.
     /// Returns the number of map pixels written.

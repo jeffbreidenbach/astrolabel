@@ -1,4 +1,4 @@
-//! What the chart decoder (`lines`) shares: the camera image, decode
+//! What the chart decoder (`chart`) shares: the camera image, decode
 //! parameters, the fix and its pose, the lattice (cell grid ↔ image) and
 //! the code alignment helpers.
 

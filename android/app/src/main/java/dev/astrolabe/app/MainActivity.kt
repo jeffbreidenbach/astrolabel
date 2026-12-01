@@ -791,7 +791,7 @@ class MainActivity : ComponentActivity() {
             val fr = frame ?: return
             // FILL_CENTER: the upright frame is scaled to cover the view and centered.
             val s = maxOf(width.toDouble() / fr.displayW, height.toDouble() / fr.displayH)
-            // What is being charted: the region the lines confirmed, tinted green.
+            // What is being charted: the region the hatching confirmed, tinted green.
             quads?.let { q ->
                 val path = android.graphics.Path()
                 for (k in 0 until q.size / 8) {

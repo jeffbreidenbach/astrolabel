@@ -229,17 +229,17 @@ fn parse_origin(o: &Opts) -> Result<(i64, i64), String> {
     }
 }
 
-/// Screen chart with lines: the picture in continuous tone, each cell's
-/// lines darkening it softly (--strength, default 0.5; --width, the line's
+/// Screen chart: the picture in continuous tone, each cell's
+/// hatch lines darkening it softly (--strength, default 0.5; --width, the hatch line's
 /// share of the period, default 0.5), drawn as charts draw them, turned
 /// --turn (default as printed, so the app shows the picture upright), and
 /// anti-aliased from 4 x 4 samples per screen pixel. A screen shows any
-/// tone exactly, so nothing is screened and the lines need no fixed pixel
+/// tone exactly, so nothing is screened and the hatch lines need no fixed pixel
 /// widths. Darkening is proportional to the pixel's value, keeping the
 /// picture's color; --black (default 0.06) lifts pure black so the deepest
-/// shadows still carry lines.
+/// shadows still carry hatch lines.
 fn screen_chart(src: &image::RgbImage, img: &mut image::RgbImage, cell: usize, origin: (i64, i64), codes: &CodeSet, o: &Opts) -> Result<(), String> {
-    use astrolabe_core::chart::{line_at, tilted_map, CELL, PERIOD, TILT_DEG};
+    use astrolabe_core::chart::{hatch_at, tilted_map, CELL, PERIOD, TILT_DEG};
     let strength: f64 = opt(o, "strength", 0.5)?;
     let width: f32 = opt(o, "width", 0.5)?;
     let black: f64 = opt(o, "black", 0.06)?;
@@ -261,7 +261,7 @@ fn screen_chart(src: &image::RgbImage, img: &mut image::RgbImage, cell: usize, o
                     let (cx, cy) = (gx0 + mx, gy0 + my);
                     let c = ((cx / CELL as f64).floor() as i64, (cy / CELL as f64).floor() as i64);
                     let bit = *cache.entry(c).or_insert_with(|| codes.cell_bits(c.0, c.1).0);
-                    on += line_at(cx, cy, bit, width * PERIOD as f32) as usize;
+                    on += hatch_at(cx, cy, bit, width * PERIOD as f32) as usize;
                 }
             }
             let dark = strength * on as f64 / (SS * SS) as f64;
@@ -306,8 +306,8 @@ fn fit_picture(src: &image::RgbImage, cw: u32, ch: u32, cell: usize) -> image::R
     out
 }
 
-/// A chart (see astrolabe_core::lines) filling the sheet: the picture's
-/// colors as toner lines, black only with --mono; without a picture, a flat
+/// A chart (see astrolabe_core::chart) filling the sheet: the picture's
+/// colors as toner hatch lines, black only with --mono; without a picture, a flat
 /// gray chart in black toner (--gray).
 fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
     use astrolabe_core::chart::{coverage_for, CELL};
@@ -349,7 +349,7 @@ fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
         return Err("output would be empty".into());
     }
     // Toner coverage per device pixel: black only with --mono (or without a
-    // picture), else the picture's colors as CMYK lines, yellow lifting the
+    // picture), else the picture's colors as CMYK hatch lines, yellow lifting the
     // highlights to the floor.
     let mono = o.contains_key("mono") || input.is_none();
     let turn: f64 = opt(o, "turn", astrolabe_core::chart::TILT_DEG)?;
@@ -376,7 +376,7 @@ fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
             } else {
                 fill_planes(&|x, y| {
                     let [r, g, b] = px(x, y);
-                    line_color(r, g, b, linear)
+                    hatch_color(r, g, b, linear)
                 })
             }
         }
@@ -445,12 +445,12 @@ fn preview(sep: &astrolabe_core::encode::Separations) -> image::RgbImage {
     prev
 }
 
-/// Line coverages (C, M, Y, K) for a color in color charts: its toner
+/// Hatch coverages (C, M, Y, K) for a color in color charts: its toner
 /// tones, through the printer's measured curves (unless `linear`), then
 /// [`astrolabe_core::chart::color_coverage`].
-fn line_color(r: f32, g: f32, b: f32, linear: bool) -> [f32; 4] {
-    use astrolabe_core::chart::{color_coverage, printer_coverages, LINE_GCR};
-    let t = rgb_to_cmyk(r, g, b, LINE_GCR);
+fn hatch_color(r: f32, g: f32, b: f32, linear: bool) -> [f32; 4] {
+    use astrolabe_core::chart::{color_coverage, printer_coverages, HATCH_GCR};
+    let t = rgb_to_cmyk(r, g, b, HATCH_GCR);
     let t = if linear { t } else { printer_coverages(t) };
     color_coverage(t, astrolabe_core::encode::YELLOW)
 }
@@ -478,16 +478,16 @@ fn today() -> String {
 }
 
 /// A Letter sheet for checking how a printer prints charts. Every patch
-/// is drawn by the encoder's own line function at the chart's spacing and
-/// turn, its left half with one line direction (22.5 deg as seen), its right
+/// is drawn by the encoder's own hatch line function at the chart's spacing and
+/// turn, its left half with one hatch line direction (22.5 deg as seen), its right
 /// half with the other (112.5 deg), so the two can be compared side by side.
-/// Left: each colored toner at five coverages, alone and with black lines at
+/// Left: each colored toner at five coverages, alone and with black hatch lines at
 /// 0.15, 0.25 and 0.40 (color fills around the black, as in dark colors).
 /// Right: black alone at every pair of directions (0 / 90, 22.5 / 112.5,
 /// 45 / 135, 67.5 / 157.5), to compare printers; below it, dark colors
-/// through the color line encoder, as charts print them.
+/// through the color hatch line encoder, as charts print them.
 fn cmd_printer_check(pos: &[String], o: &Opts) -> Result<(), String> {
-    use astrolabe_core::chart::{line_at, CELL, PERIOD, TILT_DEG};
+    use astrolabe_core::chart::{hatch_at, CELL, PERIOD, TILT_DEG};
     let prefix = pos.first().ok_or("printer-check wants an output prefix")?;
     let dpi = 600;
     let mm = |v: f64| (v * dpi as f64 / 25.4).round() as usize;
@@ -520,7 +520,7 @@ fn cmd_printer_check(pos: &[String], o: &Opts) -> Result<(), String> {
         let mut planes: [Vec<u8>; 4] = std::array::from_fn(|_| vec![0u8; w * h]);
         let mut labels: Vec<Label> = Vec::new();
         let mut cache = std::collections::HashMap::new();
-        // A patch's lines turned by `turn` deg: left half at 45 - turn, right
+        // A patch's hatch lines turned by `turn` deg: left half at 45 - turn, right
         // half at 135 - turn (as seen); charts are turned by --turn.
         let mut patch = |x0: usize, y0: usize, cov: [f32; 4], turn: f64| {
             // The chart's mapping, as for a chart filling the sheet.
@@ -538,13 +538,13 @@ fn cmd_printer_check(pos: &[String], o: &Opts) -> Result<(), String> {
                         (x < x0 + p / 2) as u8
                     };
                     for (plane, &c) in planes.iter_mut().zip(&cov) {
-                        // Lines square to the pixels (0 / 90) at the chart's
+                        // Hatch lines square to the pixels (0 / 90) at the chart's
                         // 5.66 px spacing: one thinner than a pixel can miss
                         // every pixel center and vanish, so each keeps at
                         // least the pixel nearest its center (√2 in u).
                         let wu = c * PERIOD as f32;
                         let wu = if square && c > 0.0 { wu.max(std::f32::consts::SQRT_2) } else { wu };
-                        if line_at(cx, cy, bit, wu) {
+                        if hatch_at(cx, cy, bit, wu) {
                             plane[y * w + x] = 1;
                         }
                     }
@@ -587,7 +587,7 @@ fn cmd_printer_check(pos: &[String], o: &Opts) -> Result<(), String> {
             y += mm(3.0);
         }
 
-        // Right, top: black alone at every pair of line directions 22.5 deg
+        // Right, top: black alone at every pair of hatch line directions 22.5 deg
         // apart (charts: 22.5 / 112.5), to compare printers.
         let (rx, x1) = (mm(112.0), mm(130.0));
         let ks = [0.15f32, 0.25, 0.40, 0.60, 0.75];
@@ -633,17 +633,17 @@ fn cmd_printer_check(pos: &[String], o: &Opts) -> Result<(), String> {
             row_label(&mut labels, rx, y, hue.into());
             for (i, &l) in levels.iter().enumerate() {
                 let [r, g, b] = rgb.map(|v| v * l);
-                patch(x1 + i * step, y, line_color(r, g, b, linear), chart_turn);
+                patch(x1 + i * step, y, hatch_color(r, g, b, linear), chart_turn);
             }
             y += row;
         }
         pages.push((astrolabe_core::encode::Separations { width: w, height: h, planes }, Vec::<Rect>::new(), labels));
     }
     // Page 3: tone calibration. Per toner a plain ramp the printer screens
-    // itself (0-100 %) and chart lines at 10-80 % coverage below it, then
-    // magenta lines inside 75 % yellow lines (as in oranges); a photo of it,
+    // itself (0-100 %) and chart hatch lines at 10-80 % coverage below it, then
+    // magenta hatch lines inside 75 % yellow hatch lines (as in oranges); a photo of it,
     // measured with tools/calib_measure.py, gives the coverage that looks
-    // like each plain tone (chart::LINE_COVERAGE / LINE_LOOKS).
+    // like each plain tone (chart::HATCH_COVERAGE / HATCH_LOOKS).
     let (cal, layout) = {
         let mut planes: [Vec<u8>; 4] = std::array::from_fn(|_| vec![0u8; w * h]);
         let mut rects: Vec<Rect> = Vec::new();
@@ -659,7 +659,7 @@ fn cmd_printer_check(pos: &[String], o: &Opts) -> Result<(), String> {
         }
         let map = astrolabe_core::chart::tilted_map(w, h, chart_turn);
         let mut cache = std::collections::HashMap::new();
-        // Lines of coverages `cov` in a patch, as the chart draws them;
+        // Hatch lines of coverages `cov` in a patch, as the chart draws them;
         // returns each toner's share of the patch's pixels.
         let mut lines = |x0: usize, y0: usize, cov: [f32; 4]| -> [f64; 4] {
             let mut n = [0usize; 4];
@@ -670,7 +670,7 @@ fn cmd_printer_check(pos: &[String], o: &Opts) -> Result<(), String> {
                     let cell = ((cx / CELL as f64).floor() as i64, (cy / CELL as f64).floor() as i64);
                     let bit = *cache.entry(cell).or_insert_with(|| codes.cell_bits(cell.0, cell.1).0);
                     for t in 0..4 {
-                        if line_at(cx, cy, bit, cov[t] * PERIOD as f32) {
+                        if hatch_at(cx, cy, bit, cov[t] * PERIOD as f32) {
                             planes[t][y * w + x] = 1;
                             n[t] += 1;
                         }
@@ -751,9 +751,9 @@ fn deep_gain(mut dark: Vec<f32>) -> f32 {
     1.0 / dark[dark.len() * 995 / 1000].max(0.05)
 }
 
-/// Line coverages (C, M, Y, K) for a black-only darkness: black lines
+/// Hatch coverages (C, M, Y, K) for a black-only darkness: black hatch lines
 /// through the printer's measured black curve (unless `linear`), and with
-/// `deep`, darks past the ceiling also get cyan and magenta lines that fill
+/// `deep`, darks past the ceiling also get cyan and magenta hatch lines that fill
 /// the gaps (narrower ones would lie hidden under the black).
 fn deep_coverage(dark: f32, deep: bool, linear: bool) -> [f32; 4] {
     use astrolabe_core::chart::{coverage_for, printer_coverage, CEILING};
@@ -939,12 +939,12 @@ fn cmd_region(pos: &[String], o: &Opts) -> Result<(), String> {
 }
 
 /// A chart cut into jigsaw pieces and scattered, for testing the app's map:
-/// on a --canvas screen over a --table (soft lines, as `screen` draws them),
-/// or with --print on a sheet (toner lines, as `encode` prints them). The
+/// on a --canvas screen over a --table (soft hatch lines, as `screen` draws them),
+/// or with --print on a sheet (toner hatch lines, as `encode` prints them). The
 /// picture becomes a --chart-cells square chart, cut into --pieces CxR
 /// pieces with tabs and blanks, each placed at a random spot (seed --seed)
 /// and turned --turn plus a random quarter turn. Every pixel is drawn from
-/// its chart point, so turned pieces keep straight lines. Writes the image
+/// its chart point, so turned pieces keep straight hatch lines. Writes the image
 /// (or PDF and preview) and a .txt listing each piece's cells, center and
 /// angle.
 fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
@@ -952,7 +952,7 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
     let codes = load_codes(o)?;
     let print = o.contains_key("print");
     let dpi: u32 = opt(o, "dpi", 600)?;
-    let line_turn: f64 = opt(o, "turn", astrolabe_core::chart::TILT_DEG)?;
+    let hatch_turn: f64 = opt(o, "turn", astrolabe_core::chart::TILT_DEG)?;
     let deep = o.contains_key("deep-black");
     let mono = o.contains_key("mono");
     // Printed: 16 px cells at 600 dpi. On screen: --cell screen px.
@@ -1007,20 +1007,20 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
         std::array::from_fn(|k| ((1.0 - fy) * ((1.0 - fx) * a[k] as f64 + fx * b[k] as f64) + fy * ((1.0 - fx) * c[k] as f64 + fx * d[k] as f64)) / 255.0)
     };
     // Screen color at continuous chart point (x, y), cells (cell centers at
-    // integers): the picture, darkened where a line runs (as printed).
+    // integers): the picture, darkened where a hatch line runs (as printed).
     let chart_at = |x: f64, y: f64| -> [f64; 3] {
         let cf = astrolabe_core::chart::CELL as f64;
         let (cx, cy) = ((x + 0.5 + origin.0 as f64) * cf, (y + 0.5 + origin.1 as f64) * cf);
         let bit = codes.cell_bits((cx / cf).floor() as i64, (cy / cf).floor() as i64).0;
-        let dark = strength * astrolabe_core::chart::line_at(cx, cy, bit, width * astrolabe_core::chart::PERIOD as f32) as u8 as f64;
+        let dark = strength * astrolabe_core::chart::hatch_at(cx, cy, bit, width * astrolabe_core::chart::PERIOD as f32) as u8 as f64;
         let c = pic_at((x + 0.5) * cell as f64 - 0.5, (y + 0.5) * cell as f64 - 0.5);
         c.map(|c| (black + (1.0 - black) * c) * (1.0 - dark))
     };
 
-    // Printed lines: each toner's line coverage per chart pixel, following
-    // the picture pixel by pixel. The lines themselves are drawn per sheet
+    // Printed hatch lines: each toner's hatch coverage per chart pixel, following
+    // the picture pixel by pixel. The hatch lines themselves are drawn per sheet
     // pixel, at the piece's turn (see the scatter below).
-    let line_cov: Option<Vec<[f32; 4]>> = print.then(|| {
+    let hatch_cov: Option<Vec<[f32; 4]>> = print.then(|| {
         let dark: Vec<f32> = pic.pixels().map(|p| 1.0 - (0.299 * p[0] as f32 + 0.587 * p[1] as f32 + 0.114 * p[2] as f32) / 255.0).collect();
         let gain = if deep { deep_gain(dark.iter().step_by(7).copied().collect()) } else { 1.0 };
         let linear = o.contains_key("linear");
@@ -1031,7 +1031,7 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
                     return deep_coverage(d * gain, deep, linear);
                 }
                 let [r, g, b] = p.0.map(|v| v as f32 / 255.0);
-                line_color(r, g, b, linear)
+                hatch_color(r, g, b, linear)
             })
             .collect()
     });
@@ -1147,9 +1147,9 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
                 best = (x, y, d);
             }
         }
-        // Pieces turn by --turn plus quarter turns, so their lines print at
+        // Pieces turn by --turn plus quarter turns, so their hatch lines print at
         // the chart's angles (see chart::TILT_DEG).
-        let ang = line_turn + 90.0 * (rng.next_u64() % 4) as f64;
+        let ang = hatch_turn + 90.0 * (rng.next_u64() % 4) as f64;
         places.push((best.0, best.1, ang.to_radians()));
     }
 
@@ -1195,8 +1195,8 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
         let (y0, y1) = ((py - reach).max(0.0) as u32, ((py + reach) as u32).min(ch - 1));
         for y in y0..=y1 {
             for x in x0..=x1 {
-                if let (Some(sheet), Some(lc)) = (sheet.as_mut(), line_cov.as_ref()) {
-                    // Printed lines: drawn from the line at this pixel's
+                if let (Some(sheet), Some(lc)) = (sheet.as_mut(), hatch_cov.as_ref()) {
+                    // Printed hatch lines: drawn from the hatch line at this pixel's
                     // chart point, so they stay straight at any turn.
                     let (u, v) = to_chart(x as f64, y as f64);
                     if owner(u, v) != Some((a, b)) {
@@ -1209,7 +1209,7 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
                     let bit = codes.cell_bits((cx / cellf).floor() as i64, (cy / cellf).floor() as i64).0;
                     let di = y as usize * cw as usize + x as usize;
                     for (q, &c) in lc[sy * side + sx].iter().enumerate() {
-                        if astrolabe_core::chart::line_at(cx, cy, bit, c * astrolabe_core::chart::PERIOD as f32) {
+                        if astrolabe_core::chart::hatch_at(cx, cy, bit, c * astrolabe_core::chart::PERIOD as f32) {
                             sheet.planes[q][di] = 1;
                         }
                     }
