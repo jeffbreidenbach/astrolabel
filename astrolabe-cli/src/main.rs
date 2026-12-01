@@ -3,7 +3,7 @@
 
 #![forbid(unsafe_code)]
 
-use astrolabe_core::chart::decode_chart;
+use astrolabe_core::chart::{decode_chart, SYMBOLOGY_VERSION};
 use astrolabe_core::codes::{CodeSet, Rng};
 use astrolabe_core::decode::{DecodeError, DecodeParams, Image};
 use astrolabe_core::encode::{rgb_to_cmyk, CHANNELS};
@@ -65,6 +65,7 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let Some(cmd) = args.first() else {
         eprint!("{USAGE}");
+        eprintln!("\nSymbology {SYMBOLOGY_VERSION} (not final: charts may need reprinting for a later version)");
         return ExitCode::FAILURE;
     };
     let (pos, opts) = parse(&args[1..]);
@@ -146,9 +147,9 @@ fn save_png(img: &image::RgbImage, out: &str, credit: Option<&str>) -> Result<()
     let mut enc = png::Encoder::new(std::io::BufWriter::new(f), img.width(), img.height());
     enc.set_color(png::ColorType::Rgb);
     enc.set_depth(png::BitDepth::Eight);
+    enc.add_itxt_chunk("Software".into(), format!("astrolabe, symbology {SYMBOLOGY_VERSION}")).map_err(|e| e.to_string())?;
     if let Some(c) = credit {
         enc.add_itxt_chunk("Copyright".into(), c.into()).map_err(|e| e.to_string())?;
-        enc.add_itxt_chunk("Software".into(), "astrolabe".into()).map_err(|e| e.to_string())?;
     }
     let mut w = enc.write_header().map_err(|e| e.to_string())?;
     w.write_image_data(img.as_raw()).map_err(|e| e.to_string())?;
@@ -410,7 +411,7 @@ fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
         .collect::<Vec<_>>()
         .join(", ");
     let meta = format!(
-        "turned {} deg\ncells {} x {} (turned: chart cells {} to {:.0} x {} to {:.0})\norigin {} {}\ncell_px {CELL}\ndpi {dpi}\nsize_mm {:.2} x {:.2}\ncoverage {cov}\n",
+        "symbology {SYMBOLOGY_VERSION}\nturned {} deg\ncells {} x {} (turned: chart cells {} to {:.0} x {} to {:.0})\norigin {} {}\ncell_px {CELL}\ndpi {dpi}\nsize_mm {:.2} x {:.2}\ncoverage {cov}\n",
         turn,
         (w as f64 * scale / CELL as f64).round(),
         (h as f64 * scale / CELL as f64).round(),
@@ -1180,7 +1181,7 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
             px.0 = paint(x, y);
         }
     }
-    let mut listing = String::new();
+    let mut listing = format!("symbology {SYMBOLOGY_VERSION}\n");
     const SS: usize = 3;
     for (k, &(a, b)) in order.iter().enumerate() {
         let (px, py, ang) = places[k];
@@ -1388,8 +1389,8 @@ fn pdf_pages(pages: &[Page], dpi: u32, mono: bool, credit: Option<&str>) -> Vec<
     let page_obj = |i: usize| 6 + 3 * i;
     let kids: Vec<String> = (0..pages.len()).map(|i| format!("{} 0 R", page_obj(i))).collect();
     let info = match credit {
-        Some(c) => format!("<< /Producer (astrolabe) /Copyright ({0}) /Subject (Picture credit: {0}) >>", lit(c)),
-        None => "<< /Producer (astrolabe) >>".into(),
+        Some(c) => format!("<< /Producer (astrolabe, symbology {SYMBOLOGY_VERSION}) /Copyright ({0}) /Subject (Picture credit: {0}) >>", lit(c)),
+        None => format!("<< /Producer (astrolabe, symbology {SYMBOLOGY_VERSION}) >>"),
     };
     let mut objs: Vec<Vec<u8>> = vec![
         b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),

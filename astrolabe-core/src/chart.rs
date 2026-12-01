@@ -23,6 +23,11 @@ use crate::codes::{rank1_fraction_il, CodeSet};
 use crate::decode::{chart_homography, inv3, mul3, pair_agreement, rotate, solve, unmask_into, DecodeError, DecodeParams, Fix, Image, Lattice};
 use crate::fft::{fft2, C32};
 
+/// Version of the Astrolabe symbology: the cells, hatching and position code
+/// together. Below 1.0 it is not final: a new version may not read charts
+/// printed under an older one.
+pub const SYMBOLOGY_VERSION: &str = "0.1";
+
 /// Device px between hatch lines, along a row.
 pub const PERIOD: usize = 8;
 /// Cell side, device px.

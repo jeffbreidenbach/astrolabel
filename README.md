@@ -27,6 +27,10 @@ tools/              printing (ipp-print.sh), tone measurement, example preparati
 
 ## The chart
 
+The symbology (cells, hatching and position code) is **version 0.1**. It is
+not final: until 1.0, a new version may not read charts printed under an
+older one. Charts record their version in their metadata.
+
 * **Hatching.** Hatch strokes 8 px apart in 16 × 16 px cells (0.68 mm at 600
   dpi). A cell is hatched one of two ways, at right angles: its bit.
 * **Tone.** Hatch stroke width carries the tone, from 12.5 % (one pixel per
