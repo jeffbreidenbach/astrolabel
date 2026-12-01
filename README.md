@@ -110,7 +110,9 @@ match decode_chart(&img, &codes, &DecodeParams::default()) {
    ```
 
    Use `gray` for `--mono` charts. Find the address with `ippfind`.
-2. **Turn off color management** in the driver, if it has one.
+2. **Set up the printer.** Run its color registration and calibration
+   routines, if it has them (usually in its menu or maintenance tool), and
+   turn off color management in the driver.
 3. **Check a new printer:**
 
    ```bash
@@ -125,9 +127,13 @@ match decode_chart(&img, &codes, &DecodeParams::default()) {
    * **Sheet 3:** tone calibration. Photograph it and run
      `tools/calib_measure.py out/printer-check-layout.json printer-check photo.jpg out/tone.json`
      for the curves in `chart.rs`.
-4. **A press:** make the chart at the press's resolution with `--tiff` (for
-   example `--dpi 2400 --tiff`; cells keep their size on paper) and ask for a
-   1-bit "copydot" pass-through. Each press needs its own tone curves.
+4. **Commercial printing.** A print shop's offset or digital press normally
+   re-screens images with its own halftone, which would erase the lines.
+   Make the chart at the press's resolution with `--tiff` (for example
+   `--dpi 2400 --tiff`; cells keep their size on paper): CMYK separations,
+   one 1-bit image per ink. Ask the shop to output them as is, a
+   "copydot" pass-through, with no re-screening. Each press needs its own
+   tone curves.
 
 ### Screens
 
