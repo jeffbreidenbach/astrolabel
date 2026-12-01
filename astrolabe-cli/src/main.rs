@@ -523,7 +523,7 @@ fn cmd_encode_lines(input: Option<&str>, prefix: &str, o: &Opts) -> Result<(), S
             let gain = if deep { deep_gain((0..w * h).step_by(7).map(|n| 1.0 - luma(n % w, n / w)).collect()) } else { 1.0 };
             if mono {
                 fill_planes(&|x, y| {
-                    deep_coverage((1.0 - luma(x, y)) * gain, deep)
+                    deep_coverage((1.0 - luma(x, y)) * gain, deep, linear)
                 })
             } else {
                 fill_planes(&|x, y| {
@@ -877,13 +877,16 @@ fn deep_gain(mut dark: Vec<f32>) -> f32 {
     1.0 / dark[dark.len() * 995 / 1000].max(0.05)
 }
 
-/// Line coverages (C, M, Y, K) for a black-only darkness: black lines, and
-/// with `deep`, darks past the ceiling also get cyan and magenta lines that
-/// fill the gaps (narrower ones would lie hidden under the black).
-fn deep_coverage(dark: f32, deep: bool) -> [f32; 4] {
-    let dark = dark.min(1.0);
-    let fill = if deep && dark > astrolabe_core::lines::CEILING { dark } else { 0.0 };
-    [fill, fill, 0.0, astrolabe_core::lines::coverage_for(dark)]
+/// Line coverages (C, M, Y, K) for a black-only darkness: black lines
+/// through the printer's measured black curve (unless `linear`), and with
+/// `deep`, darks past the ceiling also get cyan and magenta lines that fill
+/// the gaps (narrower ones would lie hidden under the black).
+fn deep_coverage(dark: f32, deep: bool, linear: bool) -> [f32; 4] {
+    use astrolabe_core::lines::{coverage_for, printer_coverage, CEILING};
+    let dark = dark.clamp(0.0, 1.0);
+    let fill = if deep && dark > CEILING { dark } else { 0.0 };
+    let k = if linear { dark } else { printer_coverage(3, dark) };
+    [fill, fill, 0.0, coverage_for(k)]
 }
 
 /// Black-toner coverage of a chart made without a picture. Measured with
@@ -1232,7 +1235,7 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
             .zip(&dark)
             .map(|(p, &d)| {
                 if mono {
-                    return deep_coverage(d * gain, deep);
+                    return deep_coverage(d * gain, deep, linear);
                 }
                 let [r, g, b] = p.0.map(|v| v as f32 / 255.0);
                 line_color(r, g, b, linear)
