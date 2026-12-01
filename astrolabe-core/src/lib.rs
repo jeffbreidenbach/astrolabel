@@ -17,10 +17,10 @@
 //!
 //! ```no_run
 //! # fn main() -> Result<(), astrolabe_core::decode::DecodeError> {
-//! use astrolabe_core::{codes::CodeSet, region::locate_cells};
+//! use astrolabe_core::{codes::CodeSet, region::{locate_cells, Pixels}};
 //!
 //! # let (width, height, rgb_bytes) = (0usize, 0usize, Vec::<u8>::new());
-//! let (fix, cells) = locate_cells(width, height, &rgb_bytes, &CodeSet::chart())?;
+//! let (fix, cells) = locate_cells(width, height, Pixels::Rgb(&rgb_bytes), &CodeSet::chart())?;
 //! for c in &cells {
 //!     println!("cell ({}, {}) at pixel ({:.1}, {:.1})", c.i, c.j, c.x, c.y);
 //! }

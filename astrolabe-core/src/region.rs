@@ -211,12 +211,14 @@ pub fn invert(m: &[f64; 9]) -> Option<[f64; 9]> {
 
 /// Finds the region of a `width × height` image where the homography `h`
 /// (chart cells → image pixels) of a fix at chart (fx, fy) holds.
-/// `rgb(x, y)` samples the image's red, green and blue (0–255) at pixel (x, y).
+/// `rgb(x, y)` samples the image's `C` channels (0–255) at pixel (x, y): red,
+/// green and blue, or one for a gray image (the same result as three equal
+/// channels, a third of the work).
 #[allow(clippy::too_many_arguments)] // the image, the fix and the parameters
-pub fn verified_region(
+pub fn verified_region<const C: usize>(
     width: usize,
     height: usize,
-    rgb: impl Fn(f64, f64) -> [f64; 3],
+    rgb: impl Fn(f64, f64) -> [f64; C],
     h: &[f64; 9],
     codes: &CodeSet,
     fx: f64,
@@ -273,14 +275,14 @@ pub fn verified_region(
             return None;
         }
         // z[k][dir] = Σ darkness · e^{−2πi u}, u = (x ± y)/8 over sample px (2u, 2v).
-        let (mut z, mut mean, mut sq) = ([[[0.0f64; 2]; 2]; 3], [0.0; 3], [0.0; 3]);
+        let (mut z, mut mean, mut sq) = ([[[0.0f64; 2]; 2]; C], [0.0; C], [0.0; C]);
         for (vi, &v) in loffs.iter().enumerate() {
             for (ui, &u) in loffs.iter().enumerate() {
                 let c = rgb(cc.0 + u * ax + v * bx, cc.1 + u * ay + v * by);
                 // Samples 2 px apart: a quarter period of u per step.
                 let p1 = lphase[(ui + vi) % SL];
                 let p2 = lphase[(ui + SL - vi) % SL];
-                for k in 0..3 {
+                for k in 0..C {
                     let d = -c[k];
                     z[k][0][0] += d * p1[0];
                     z[k][0][1] -= d * p1[1];
@@ -292,10 +294,10 @@ pub fn verified_region(
             }
         }
         let n = (SL * SL) as f64;
-        let vk: [f64; 3] = std::array::from_fn(|k| (sq[k] / n - (mean[k] / n).powi(2)).max(0.0));
+        let vk: [f64; C] = std::array::from_fn(|k| (sq[k] / n - (mean[k] / n).powi(2)).max(0.0));
         let wk = vk.map(|v| v + 1.0);
         let wsum = wk.iter().sum::<f64>().max(1e-9);
-        let comb = |s: [f64; 3]| (0..3).map(|k| s[k] * wk[k]).sum::<f64>() / wsum;
+        let comb = |s: [f64; C]| (0..C).map(|k| s[k] * wk[k]).sum::<f64>() / wsum;
         let e = |dir: usize| comb(std::array::from_fn(|k| z[k][dir][0].powi(2) + z[k][dir][1].powi(2)));
         let (e1, e2) = (e(0), e(1));
         let var = comb(vk);
@@ -889,26 +891,72 @@ pub struct LocatedCell {
     pub y: f64,
 }
 
-/// Decodes an RGB image (`width × height`, 3 bytes per pixel, row-major) and
-/// returns the fix and every chart cell the image shows, each with the image
-/// position of its center.
+/// An image's pixels, `width × height`, row-major.
+#[derive(Clone, Copy, Debug)]
+pub enum Pixels<'a> {
+    /// 3 bytes per pixel: red, green, blue.
+    Rgb(&'a [u8]),
+    /// 1 byte per pixel, 0 (black) to 255 (white).
+    Gray(&'a [u8]),
+    /// 1 bit per pixel, 1 = black, most significant bit first, each row
+    /// padded to whole bytes (as in PBM and 1-bit TIFF).
+    Bits(&'a [u8]),
+}
+
+/// Decodes an image and returns the fix and every chart cell the image
+/// shows, each with the image position of its center.
 ///
 /// The fix comes from the cells around the image center, so the chart must
 /// cover it. The cells are those of the surface that fix is on, checked
 /// against the code block by block ([`verified_region`]) across the whole
 /// image; another piece or chart in the same image needs its own call, with
-/// the image cropped around it.
-pub fn locate_cells(width: usize, height: usize, rgb: &[u8], codes: &CodeSet) -> Result<(Fix, Vec<LocatedCell>), DecodeError> {
-    let img = Image::darkness_from_rgb8(width, height, rgb);
-    let fix = decode_chart(&img, codes, &DecodeParams::default())?;
-    let sample = |x: f64, y: f64| -> [f64; 3] {
+/// the image cropped around it. Gray is faster than RGB and as accurate for
+/// black charts; color charts read better in RGB.
+///
+/// Panics if `pixels` is shorter than the image.
+pub fn locate_cells(width: usize, height: usize, pixels: Pixels, codes: &CodeSet) -> Result<(Fix, Vec<LocatedCell>), DecodeError> {
+    match pixels {
+        Pixels::Rgb(rgb) => {
+            assert!(rgb.len() >= 3 * width * height, "RGB image too short");
+            let img = Image::darkness_from_rgb8(width, height, rgb);
+            locate::<3>(width, height, &img, |x, y, k| rgb[3 * (y * width + x) + k], codes)
+        }
+        Pixels::Gray(gray) => {
+            assert!(gray.len() >= width * height, "gray image too short");
+            let img = Image::darkness_from_luma8(width, height, width, gray);
+            locate::<1>(width, height, &img, |x, y, _| gray[y * width + x], codes)
+        }
+        Pixels::Bits(bits) => {
+            let gray = bits_to_gray(width, height, bits);
+            locate_cells(width, height, Pixels::Gray(&gray), codes)
+        }
+    }
+}
+
+/// A 1-bit image (see [`Pixels::Bits`]) as gray: 1 is black (0), 0 white (255).
+fn bits_to_gray(width: usize, height: usize, bits: &[u8]) -> Vec<u8> {
+    let stride = width.div_ceil(8);
+    assert!(bits.len() >= stride * height, "1-bit image too short");
+    (0..height).flat_map(|y| (0..width).map(move |x| if bits[y * stride + x / 8] & (0x80 >> (x % 8)) != 0 { 0 } else { 255 })).collect()
+}
+
+/// [`locate_cells`] for `C` channels; `px(x, y, k)` is channel k at pixel (x, y).
+fn locate<const C: usize>(
+    width: usize,
+    height: usize,
+    img: &Image,
+    px: impl Fn(usize, usize, usize) -> u8,
+    codes: &CodeSet,
+) -> Result<(Fix, Vec<LocatedCell>), DecodeError> {
+    let fix = decode_chart(img, codes, &DecodeParams::default())?;
+    let sample = |x: f64, y: f64| -> [f64; C] {
         let (x, y) = (x.clamp(0.0, width as f64 - 1.0), y.clamp(0.0, height as f64 - 1.0));
         // Not negative, so truncating is flooring (and much cheaper than
         // floor(), a library call without SSE4.1).
         let (x0, y0) = (x as usize, y as usize);
         let (x1, y1) = ((x0 + 1).min(width - 1), (y0 + 1).min(height - 1));
         let (tx, ty) = (x - x0 as f64, y - y0 as f64);
-        let p = |xx: usize, yy: usize, k: usize| rgb[3 * (yy * width + xx) + k] as f64;
+        let p = |xx: usize, yy: usize, k: usize| px(xx, yy, k) as f64;
         std::array::from_fn(|k| (p(x0, y0, k) * (1.0 - tx) + p(x1, y0, k) * tx) * (1.0 - ty) + (p(x0, y1, k) * (1.0 - tx) + p(x1, y1, k) * tx) * ty)
     };
     // Reach the whole image: no cell in it is farther from the fix than this.
@@ -1019,7 +1067,7 @@ mod tests {
         let codes = CodeSet::chart();
         let sc = scene(&codes);
         // Bilinear, as the app samples camera frames.
-        let rgb = |x: f64, y: f64| {
+        let rgb = |x: f64, y: f64| -> [f64; 3] {
             let (x, y) = (x.clamp(0.0, sc.w as f64 - 1.001), y.clamp(0.0, sc.h as f64 - 1.001));
             let (x0, y0) = (x.floor() as usize, y.floor() as usize);
             let (fx, fy) = (x - x0 as f64, y - y0 as f64);
@@ -1074,7 +1122,14 @@ mod tests {
         let codes = CodeSet::chart();
         let sc = scene(&codes);
         let rgb: Vec<u8> = sc.px.iter().flat_map(|p| p.map(|v| (v * 255.0).round().clamp(0.0, 255.0) as u8)).collect();
-        let (_fix, cells) = locate_cells(sc.w, sc.h, &rgb, &codes).expect("fix");
+        let gray: Vec<u8> = rgb.chunks(3).map(|p| ((p[0] as u32 * 77 + p[1] as u32 * 150 + p[2] as u32 * 29) >> 8) as u8).collect();
+        for pixels in [Pixels::Rgb(&rgb), Pixels::Gray(&gray)] {
+            check_located(&sc, &codes, pixels);
+        }
+    }
+
+    fn check_located(sc: &Scene, codes: &CodeSet, pixels: Pixels) {
+        let (_fix, cells) = locate_cells(sc.w, sc.h, pixels, codes).expect("fix");
         assert!(cells.len() > 3000, "{} cells", cells.len());
         // The scene's chart is at its own origin. Cells on the piece (or a
         // couple of cells from its edge) are where the scene's homography
@@ -1108,5 +1163,14 @@ mod tests {
         assert!(sd < 0.5, "jitter {sd:.2} px");
         assert!(worst < 1.5, "position off by {worst:.2} px");
         assert!(stray <= 30, "{stray} neighbor cells claimed");
+    }
+
+    #[test]
+    fn bits_unpack_msb_first_one_is_black() {
+        // 10 px wide: 2 bytes per row, the last 6 bits padding (ignored).
+        let bits = [0b1000_0001, 0b0100_0000, 0b0000_0000, 0b0011_1111];
+        let g = bits_to_gray(10, 2, &bits);
+        assert_eq!(&g[..10], &[0, 255, 255, 255, 255, 255, 255, 0, 255, 0]);
+        assert_eq!(&g[10..], &[255; 10]);
     }
 }

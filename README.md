@@ -230,9 +230,9 @@ other pixel; `decode_chart_tracked` decodes faster near a previous fix.
 To find every cell in an image, with its position:
 
 ```rust
-use astrolabe_core::{codes::CodeSet, region::locate_cells};
+use astrolabe_core::{codes::CodeSet, region::{locate_cells, Pixels}};
 
-let (fix, cells) = locate_cells(width, height, &rgb_bytes, &CodeSet::chart())?;
+let (fix, cells) = locate_cells(width, height, Pixels::Rgb(&rgb_bytes), &CodeSet::chart())?;
 for c in &cells {
     println!("cell ({}, {}) at pixel ({:.1}, {:.1})", c.i, c.j, c.x, c.y);
 }
@@ -242,8 +242,11 @@ It decodes the fix, then checks the code cell by cell outward from it, and
 returns the cells that agree, each with the image position of its center
 (within a fraction of a pixel). It returns only the surface the fix is on;
 another piece or chart in the same image needs its own call, cropped around
-it. A whole Letter chart scanned at 300 or 600 dpi (8 or 16 px cells), about
-118,000 cells, takes 7–8 s (`examples/scanbench.rs`).
+it. `Pixels::Gray` is about twice as fast as `Pixels::Rgb`; color charts
+read better in RGB. `Pixels::Bits` takes 1-bit images: fine for black and
+gray charts, but thresholding erases the lines in a color picture's darks and
+lights. A whole Letter chart scanned at 300 or 600 dpi (8 or 16 px cells),
+about 120,000 cells, takes 3–8 s (`examples/scanbench.rs`).
 
 ## Development
 
