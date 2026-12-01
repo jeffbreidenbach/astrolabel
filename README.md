@@ -30,7 +30,7 @@ examples/           the example picture used throughout this README, and its cre
 screen/view.html    shows a screen chart one image pixel per screen pixel
 debian/             Debian copyright and changelog for the package
 docs/               images for this README
-tools/variants.py   print-appearance study of code layouts (needs a Kodak test image in ref/)
+tools/              printing (ipp-print.sh), tone calibration sheets, example preparation
 ```
 
 ### The example picture
@@ -298,6 +298,24 @@ nothing to change, provided the file reaches the engine unaltered:
    `tools/calib_measure.py`.
 6. Photograph a patch with the app. If dots look ragged or merged, increase
    `--cell` or `--floor`.
+7. **Check line charts on a new printer** with a test sheet:
+
+   ```bash
+   ./target/release/astrolabe printer-check out/printer-check --rgb
+   tools/ipp-print.sh out/printer-check.pdf 'ipp://PRINTER.local./ipp/print' color
+   ```
+
+   Every patch is drawn the way line charts draw their lines, its left half
+   with one line direction and its right half with the other: each colored
+   toner from 0.30 to solid, alone and around black lines at 0.15 to 0.40;
+   red, green and blue likewise; dark colors as charts print them; and black
+   alone at 0/90, 22.5/112.5 (as charts print), 45/135 and 67.5/157.5
+   degrees. The two halves of a patch should look alike. Where color goes
+   missing beside the black lines in one half, the printer's color is out of
+   register with its black (run its registration); a printer that prints
+   one direction of black darker shows it in the black rows. The chart turn
+   of 22.5 degrees was chosen on a Brother HL-3170CDW, where it printed most
+   evenly; another printer may favor another pair.
 
 ```bash
 ./target/release/astrolabe encode examples/pillars-of-creation.jpg out/pillars --rgb --origin 0,30000
@@ -428,7 +446,7 @@ do with theirs; `--linear` skips it. In dark colors, cyan, magenta
 and yellow may fill the gaps between black lines, up to solid, as far as the
 color has black in it; at most two of them fill. The phone reads brightness,
 and black lines stay darker than gaps under any two colored toners: on a
-printed test sheet (`astrolabe gap-sheet`) the phone read 87–100 % of frames
+printed test sheet the phone read 87–100 % of frames
 on every combination, as on plain black lines. `--mono` prints black only;
 `--mono --deep-black` makes the picture's darkest tone solid, filling the
 gaps of the darks past 75 % with cyan and magenta, for deeper blacks than
