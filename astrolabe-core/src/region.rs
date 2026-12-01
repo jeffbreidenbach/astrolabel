@@ -990,11 +990,11 @@ pub fn lattice_residuals(cells: &[LocatedCell]) -> Vec<(f64, f64)> {
 ///
 /// A cell's hatch strokes lie at whole phases of one carrier, (x ± y)/8 in
 /// chart px, so the phase of that carrier over the cell (tapered toward its
-/// edges) gives the cell's shift across its strokes. The shift along them
-/// comes from the neighbors hatched the other way: each cell's position is
-/// the least-squares shift of its 3 × 3 neighborhood, its own cell weighted
-/// most. Cells whose neighborhood is all one way, or runs off the image, are
-/// left out. Slower than [`locate_cells`]; meant for flat gray charts.
+/// edges) gives the cell's own shift across its strokes. Its hatching shows
+/// nothing of a shift along them; that comes from the neighbors (3 × 3)
+/// hatched the other way, so it is smoothed over about three cells. Cells
+/// with no such neighbor, or near the image's edge, are left out. Slower
+/// than [`locate_cells`]; meant for flat gray charts.
 pub fn measure_cells(width: usize, height: usize, pixels: Pixels, codes: &CodeSet) -> Result<(Fix, Vec<LocatedCell>), DecodeError> {
     let (fix, cells) = locate_cells(width, height, pixels, codes)?;
     if cells.len() < 8 {
@@ -1103,6 +1103,19 @@ pub fn measure_cells(width: usize, height: usize, pixels: Pixels, codes: &CodeSe
                     // pos[n] and pos[k] differ from the lattice differently,
                     // so carry the difference.
                     let s = if plus { 1.0 } else { -1.0 };
+                    let own_s = match meas[k] {
+                        Some((p, _, _)) => {
+                            if p {
+                                1.0
+                            } else {
+                                -1.0
+                            }
+                        }
+                        None => 0.0,
+                    };
+                    // Across its own strokes a cell is measured by itself
+                    // alone; along them, by its neighbors hatched the other way.
+                    let w = if (di, dj) != (0, 0) && s == own_s { 0.0 } else { w };
                     let off = {
                         // (pos[n] − lattice(n)) − (pos[k] − lattice(k)) in chart px.
                         let ln = lat.at(cells[n].i as f64, cells[n].j as f64);
