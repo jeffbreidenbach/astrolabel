@@ -97,6 +97,7 @@ object ChartPainter {
  * is aimed) and the decoded position.
  */
 class ChartView(ctx: Context) : View(ctx) {
+    private companion object { const val TWIST_START = 12f }
     /** Called on a single tap (the activity refocuses the camera). */
     var onTap: () -> Unit = {}
 
@@ -109,6 +110,14 @@ class ChartView(ctx: Context) : View(ctx) {
     private enum class Mode { FIT, FOLLOW, FREE }
     private var mode = Mode.FIT
     private var userScale = 0.0
+
+    /** The user's turn (two-finger twist), degrees clockwise; a double-tap clears it. */
+    var userTurn = 0f
+        private set(v) { field = v; onTurn(v) }
+    /** Called when [userTurn] changes (the Sight tile turns its hand). */
+    var onTurn: (Float) -> Unit = {}
+    /** The map's turn as shown: the chart's own ([TileCache.turn]) plus the user's. */
+    private val turn get() = TileCache.turn + userTurn
 
     private val scaler = android.view.ScaleGestureDetector(ctx, object : android.view.ScaleGestureDetector.SimpleOnScaleGestureListener() {
         override fun onScale(d: android.view.ScaleGestureDetector): Boolean {
@@ -136,6 +145,7 @@ class ChartView(ctx: Context) : View(ctx) {
         }
         override fun onDoubleTap(e: android.view.MotionEvent): Boolean {
             mode = Mode.FIT
+            userTurn = 0f
             invalidate()
             return true
         }
@@ -154,8 +164,43 @@ class ChartView(ctx: Context) : View(ctx) {
     @android.annotation.SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: android.view.MotionEvent): Boolean {
         scaler.onTouchEvent(event)
+        twist(event)
         gestures.onTouchEvent(event)
         return true
+    }
+
+    // Two-finger twist. It starts only past TWIST_START degrees, so a pinch
+    // doesn't turn the map by accident; then the map follows the fingers,
+    // the chart point between them staying put.
+    private var twistFrom = Float.NaN
+    private var twisting = false
+    private fun fingerAngle(e: android.view.MotionEvent) =
+        Math.toDegrees(kotlin.math.atan2((e.getY(1) - e.getY(0)).toDouble(), (e.getX(1) - e.getX(0)).toDouble())).toFloat()
+    private fun twist(e: android.view.MotionEvent) {
+        if (e.pointerCount != 2 || e.actionMasked == android.view.MotionEvent.ACTION_POINTER_UP) {
+            twistFrom = Float.NaN; twisting = false
+            return
+        }
+        val a = fingerAngle(e)
+        if (twistFrom.isNaN()) { twistFrom = a; return }
+        var d = a - twistFrom
+        d -= 360f * kotlin.math.round(d / 360f)
+        if (!twisting) {
+            if (kotlin.math.abs(d) < TWIST_START) return
+            twisting = true; twistFrom = a
+            return
+        }
+        if (d == 0f || cx.isNaN()) return
+        val fx = (e.getX(0) + e.getX(1)) / 2; val fy = (e.getY(0) + e.getY(1)) / 2
+        val (ax, ay) = toChart(fx, fy)
+        var t = userTurn + d
+        t -= 360f * kotlin.math.round(t / 360f)
+        userTurn = t
+        val (bx, by) = toChart(fx, fy)
+        cx += ax - bx; cy += ay - by
+        twistFrom = a
+        if (mode == Mode.FIT) { mode = Mode.FOLLOW; userScale = scale }
+        invalidate()
     }
 
     private fun toChart(x: Float, y: Float): Pair<Double, Double> {
@@ -165,9 +210,9 @@ class ChartView(ctx: Context) : View(ctx) {
         return cx + dx / scale to cy + dy / scale
     }
 
-    /** A screen displacement as a chart displacement (same units), undoing [TileCache.turn]. */
+    /** A screen displacement as a chart displacement (same units), undoing [turn]. */
     private fun unturn(dx: Double, dy: Double): Pair<Double, Double> {
-        val r = Math.toRadians(TileCache.turn.toDouble())
+        val r = Math.toRadians(turn.toDouble())
         val (c, s) = kotlin.math.cos(r) to kotlin.math.sin(r)
         return (c * dx + s * dy) to (-s * dx + c * dy)
     }
@@ -245,7 +290,7 @@ class ChartView(ctx: Context) : View(ctx) {
 
         // Fit the painted extent (at least 60 cells, plus a margin), as turned, into the free area.
         val margin = 6.0
-        val turn = TileCache.turn
+        val turn = this.turn
         val (spanX, spanY) = TileCache.turnedSpan(max(b[2] - b[0] + 2 * margin, 60.0), max(b[3] - b[1] + 2 * margin, 60.0), turn)
         val tScale = min((right - left) / spanX, (bottom - top) / spanY)
         var tcx = (b[0] + b[2]) / 2
@@ -333,31 +378,34 @@ class ChartView(ctx: Context) : View(ctx) {
         // Chart (x, y) → screen: mid + scale · R(turn) · (x − cx, y − cy).
         val reach = kotlin.math.hypot(width.toDouble(), height.toDouble()) / scale
         val ty = top + 13 * density
-        if (c > 0.3) {
-            var gx = ceil((cx - reach) / step) * step
-            while (gx <= cx + reach) {
-                val ax = gx - cx
-                // Screen y = midY + scale (s·ax + c·ay) = ty.
-                val ay = ((ty - midY) / scale - s * ax) / c
-                val px = (midX + scale * (c * ax - s * ay)).toFloat()
-                if (px > left && px < width - rightInset - 30 * density) {
-                    canvas.drawText(String.format(Locale.US, "%d", gx.toLong()), px + 3 * density, ty, gridLabel)
-                }
-                gx += step
-            }
-            val lx = left + 3 * density
-            var gy = ceil((cy - reach) / step) * step
-            while (gy <= cy + reach) {
-                val ay = gy - cy
-                // Screen x = midX + scale (c·ax − s·ay) = lx.
-                val ax = ((lx - midX) / scale + s * ay) / c
-                val py = (midY + scale * (s * ax + c * ay)).toFloat()
-                if (py > top + 20 * density && py < height - bottomInset) {
-                    canvas.drawText(String.format(Locale.US, "%d", gy.toLong()), lx, py - 3 * density, gridLabel)
-                }
-                gy += step
+        val lx = left + 3 * density
+        // Each family of lines is labeled on the edge it crosses more steeply:
+        // x lines on the top while the map is nearer upright than sideways.
+        val upright = kotlin.math.abs(c) >= kotlin.math.abs(s)
+        fun label(v: Double, px: Float, py: Float) {
+            if (px > left && px < width - rightInset - 30 * density && py > top + 12 * density && py < height - bottomInset) {
+                canvas.drawText(String.format(Locale.US, "%d", v.toLong()), px, py, gridLabel)
             }
         }
+        fun family(center: Double, xLine: Boolean) {
+            var g = ceil((center - reach) / step) * step
+            while (g <= center + reach) {
+                val k = g - center
+                if (xLine == upright) {
+                    // On the top edge: screen y = midY + scale (s·ax + c·ay) = ty.
+                    val (ax, ay) = if (xLine) k to ((ty - midY) / scale - s * k) / c else ((ty - midY) / scale - c * k) / s to k
+                    label(g, (midX + scale * (c * ax - s * ay)).toFloat() + 3 * density, ty)
+                } else {
+                    // On the left edge: screen x = midX + scale (c·ax − s·ay) = lx.
+                    val (ax, ay) = if (xLine) k to (c * k - (lx - midX) / scale) / s else ((lx - midX) / scale + s * k) / c to k
+                    val py = (midY + scale * (s * ax + c * ay)).toFloat() - 3 * density
+                    if (py > top + 20 * density) label(g, lx, py)
+                }
+                g += step
+            }
+        }
+        family(cx, true)
+        family(cy, false)
     }
 }
 
@@ -624,7 +672,12 @@ class ChartThumb(ctx: Context) : View(ctx) {
 class SightTile(ctx: Context) : View(ctx) {
     private val dp = ctx.resources.displayMetrics.density
     private val bg = androidx.core.content.ContextCompat.getDrawable(ctx, R.drawable.ic_bg)!!
-    private val fg = androidx.core.content.ContextCompat.getDrawable(ctx, R.drawable.ic_fg)!!
+    private val fg = androidx.core.content.ContextCompat.getDrawable(ctx, R.drawable.ic_plate)!!
+    private val hand = androidx.core.content.ContextCompat.getDrawable(ctx, R.drawable.ic_hand)!!
+
+    /** Extra turn of the hand, degrees clockwise: the chart view's user turn. */
+    var turn = 0f
+        set(v) { field = v; invalidate() }
     private val box = android.graphics.RectF()
     private val clip = Path()
     private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -654,6 +707,12 @@ class SightTile(ctx: Context) : View(ctx) {
         val top = (6 * dp - 21f * s / 108f).toInt()
         fg.setBounds(cx - s / 2, top, cx + s / 2, top + s)
         fg.draw(canvas)
+        // The hand turns about its hub at (54, 57) of the 108 units.
+        hand.bounds = fg.bounds
+        canvas.save()
+        canvas.rotate(turn, cx - s / 2 + 54f * s / 108f, top + 57f * s / 108f)
+        hand.draw(canvas)
+        canvas.restore()
         canvas.restore()
         canvas.drawRoundRect(box, r, r, edge)
     }

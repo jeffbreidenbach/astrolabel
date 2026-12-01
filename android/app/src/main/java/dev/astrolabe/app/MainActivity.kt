@@ -184,6 +184,7 @@ class MainActivity : ComponentActivity() {
         // the chart; the chart has a plain way back (button or Back).
         chartThumb = ChartThumb(this).apply { setOnClickListener { setMapMode(true) } }
         sightButton = SightTile(this).apply { setOnClickListener { setMapMode(false) } }
+        chartView.onTurn = { sightButton.turn = it }
         // Clear is the one destructive control. It lives in the chart, where
         // what it erases is in view (Sight is for aiming, and aiming at a
         // different chart starts a new one anyway), in the corner opposite

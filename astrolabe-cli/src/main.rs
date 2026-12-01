@@ -1215,7 +1215,7 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
     let shift: f64 = opt(o, "shift", 0.15)?;
     let spot: f64 = opt(o, "spot", 0.25)?;
     let black: f64 = opt(o, "black", if lines { 0.06 } else { 0.04 })?;
-    let n: usize = opt(o, "chart-cells", if lines && print { 158 } else if print { 315 } else { 240 })?;
+    let n: usize = opt(o, "chart-cells", if lines && print { 158 } else if print { 315 } else if lines { 180 } else { 240 })?;
     let seed: u64 = opt(o, "seed", 1)?;
     let wh = |k: &str, d: (u32, u32)| -> Result<(u32, u32), String> {
         match o.get(k) {
