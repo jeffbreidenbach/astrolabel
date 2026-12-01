@@ -1,3 +1,5 @@
+<img src="docs/logo.svg" alt="Astrolabe logo" width="96" align="right">
+
 # Astrolabe: a self-locating halftone
 
 A halftone that is also a 2-D position code. The picture is printed as fine
@@ -8,6 +10,12 @@ print can tell exactly where on the page it is looking.
 Vocabulary: a printed pattern is a **chart**; positions on it are **chart
 coordinates**, in **cells**; one decoded reading is a **fix**. Every chart
 occupies its own region of a shared **address space**, set by its origin.
+
+<img src="docs/chart.png" alt="A chart of the Pillars of Creation, and a 5 mm patch of it at printer resolution">
+
+*A chart, and a 5 mm patch of it as the printer draws it: each cell's lines
+run one way or the other. Picture: NASA, ESA, CSA, STScI; J. DePasquale,
+A. Koekemoer, A. Pagan (STScI), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).*
 
 ```
 astrolabe-core/     Rust library: code, chart encoder and decoder, region check, simulator (no dependencies)
@@ -69,7 +77,8 @@ holds every device pixel as a solid RGB color (or, with `--mono`, a black
 image mask) so the printer has nothing to re-screen. `--tiff` adds CMYK
 separations for a press. Without a picture, `encode out/gray` makes a flat
 gray chart in black toner (`--gray`, default 45 %). Run `astrolabe` alone
-for every option. Picture credits (`<picture>.credit.txt` or `--credit`) go
+for every option. A light gray chart, every line 2 px wide (25 %), is the
+easiest to print and decode: `encode out/gray --gray 0.25`. Picture credits (`<picture>.credit.txt` or `--credit`) go
 in the metadata and a caption under the picture, never on it.
 
 As a library:
@@ -122,7 +131,7 @@ match decode_lines(&img, &codes, &DecodeParams::default()) {
 ### Screens
 
 A screen shows any tone exactly, so a screen chart is the picture in
-continuous tone with soft lines darkening it:
+continuous tone with soft lines darkening it (12 px cells):
 
 ```bash
 ./target/release/astrolabe screen examples/pillars-of-creation.jpg screen/pillars.png --canvas 3840x2160 --origin 700,0
@@ -134,6 +143,8 @@ adds the credit caption. Click once for fullscreen. Fitting it to a window
 resamples the lines.
 
 ### Puzzles
+
+<img src="docs/puzzle.png" alt="A chart cut into nine jigsaw pieces, scattered on a black screen">
 
 `puzzle` cuts a chart into jigsaw pieces and scatters them, each turned by a
 quarter turn or more, to test the app's map: on a screen (`--table

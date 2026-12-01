@@ -45,13 +45,13 @@ USAGE
                   [--canvas <w>x<h>] [--fit contain|cover] [--anchor <0-1>]
                   [--strength <a>] [--width <f>] [--black <f>] [--turn <deg>]
       a chart for a screen: the picture in continuous tone, soft lines
-      darkening it (8 px cells, --strength 0.35, --width 0.5, pure black
+      darkening it (12 px cells, --strength 0.5, --width 0.5, pure black
       lifted to --black 0.06). --canvas centers it on a black screen.
 
   astrolabe puzzle <picture> <out.png> [--canvas <w>x<h>] [--pieces <c>x<r>]
                   [--chart-cells <n>] [--table black|white|wood|RRGGBB] [--seed <n>]
   astrolabe puzzle <picture> <out-prefix> --print [--mono] [--deep-black] [--linear]
-      a chart cut into jigsaw pieces and scattered: on a screen (180 cells
+      a chart cut into jigsaw pieces and scattered: on a screen (120 cells
       square), or printed (158 cells), each piece at the chart's turn plus
       quarter turns. Both take --origin, --anchor, --turn and --credit.
   screen and puzzle print how to show the result with screen/view.html.
@@ -167,7 +167,7 @@ fn print_view_hint(out: &str) {
 fn cmd_screen(pos: &[String], o: &Opts) -> Result<(), String> {
     let [input, out] = pos else { return Err(USAGE.into()) };
     let codes = load_codes(o)?;
-    let cell: usize = opt(o, "cell", 8)?;
+    let cell: usize = opt(o, "cell", 12)?;
     let origin = parse_origin(o)?;
     let canvas = match o.get("canvas") {
         None => None,
@@ -230,7 +230,7 @@ fn parse_origin(o: &Opts) -> Result<(i64, i64), String> {
 }
 
 /// Screen chart with lines: the picture in continuous tone, each cell's
-/// lines darkening it softly (--strength, default 0.35; --width, the line's
+/// lines darkening it softly (--strength, default 0.5; --width, the line's
 /// share of the period, default 0.5), drawn as charts draw them, turned
 /// --turn (default as printed, so the app shows the picture upright), and
 /// anti-aliased from 4 x 4 samples per screen pixel. A screen shows any
@@ -240,7 +240,7 @@ fn parse_origin(o: &Opts) -> Result<(i64, i64), String> {
 /// shadows still carry lines.
 fn screen_lines(src: &image::RgbImage, img: &mut image::RgbImage, cell: usize, origin: (i64, i64), codes: &CodeSet, o: &Opts) -> Result<(), String> {
     use astrolabe_core::lines::{line_at, tilted_map, CELL, PERIOD, TILT_DEG};
-    let strength: f64 = opt(o, "strength", 0.35)?;
+    let strength: f64 = opt(o, "strength", 0.5)?;
     let width: f32 = opt(o, "width", 0.5)?;
     let black: f64 = opt(o, "black", 0.06)?;
     let turn: f64 = opt(o, "turn", TILT_DEG)?;
@@ -956,11 +956,11 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
     let deep = o.contains_key("deep-black");
     let mono = o.contains_key("mono");
     // Printed: 16 px cells at 600 dpi. On screen: --cell screen px.
-    let cell: usize = if print { astrolabe_core::lines::CELL } else { opt(o, "cell", 8)? };
-    let strength: f64 = opt(o, "strength", 0.35)?;
+    let cell: usize = if print { astrolabe_core::lines::CELL } else { opt(o, "cell", 12)? };
+    let strength: f64 = opt(o, "strength", 0.5)?;
     let width: f32 = opt(o, "width", 0.5)?;
     let black: f64 = opt(o, "black", 0.06)?;
-    let n: usize = opt(o, "chart-cells", if print { 158 } else { 180 })?;
+    let n: usize = opt(o, "chart-cells", if print { 158 } else { 120 })?;
     let seed: u64 = opt(o, "seed", 1)?;
     let wh = |k: &str, d: (u32, u32)| -> Result<(u32, u32), String> {
         match o.get(k) {
