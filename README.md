@@ -153,10 +153,13 @@ resamples the lines.
 
 <img src="docs/puzzle.png" alt="A chart cut into nine jigsaw pieces, scattered on a black screen">
 
-`puzzle` cuts a chart into jigsaw pieces and scatters them, each turned by a
-quarter turn or more, to test the app's Chart View: on a screen (`--table
-black|white|wood|RRGGBB`), or with `--print` on a sheet. `puzzle.txt` lists
-each piece's cells, center and angle.
+`puzzle` makes a test, not a real puzzle: a square chart cut into nine
+jigsaw pieces and scattered, each turned by a quarter turn or more, to check
+that Chart View puts them back together. It goes on a screen (`--table
+black|white|wood|RRGGBB`), or with `--print` on a sheet. A picture that isn't
+square is cropped to a square; `--anchor` picks which part is kept, from 0
+(top or left) to 1 (bottom or right), default 0.5. `puzzle.txt` lists each
+piece's cells, center and angle.
 
 ```bash
 ./target/release/astrolabe puzzle examples/pillars-of-creation.jpg screen/puzzle.png --origin 700,300
