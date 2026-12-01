@@ -1,5 +1,5 @@
 //! Self-locating halftone charts: the position code, the chart encoder and
-//! decoder (`lines`), the region check and a print/camera simulator.
+//! decoder (`chart`), the region check and a print/camera simulator.
 //!
 //! ```no_run
 //! use astrolabe_core::{codes::CodeSet, decode::{DecodeParams, Image}, chart::decode_chart};
@@ -11,6 +11,21 @@
 //!     Ok(fix) => println!("chart cell ({:.2}, {:.2}), {:.1} px per cell", fix.x, fix.y, fix.cell_px),
 //!     Err(e) => println!("no fix: {e:?}"),
 //! }
+//! ```
+//!
+//! Every cell in an image, with the image position of its center:
+//!
+//! ```no_run
+//! # fn main() -> Result<(), astrolabe_core::decode::DecodeError> {
+//! use astrolabe_core::{codes::CodeSet, region::locate_cells};
+//!
+//! # let (width, height, rgb_bytes) = (0usize, 0usize, Vec::<u8>::new());
+//! let (fix, cells) = locate_cells(width, height, &rgb_bytes, &CodeSet::chart())?;
+//! for c in &cells {
+//!     println!("cell ({}, {}) at pixel ({:.1}, {:.1})", c.i, c.j, c.x, c.y);
+//! }
+//! # Ok(())
+//! # }
 //! ```
 
 #![forbid(unsafe_code)]

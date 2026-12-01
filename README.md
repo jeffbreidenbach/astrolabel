@@ -225,8 +225,24 @@ match decode_chart(&img, &codes, &DecodeParams::default()) {
 The decoder reads the cells around the image center, so the chart must cover
 it; `fix.x`, `fix.y` is the cell there. `Fix` also has the angle, scale and
 `h`, the homography from chart cells to image pixels, which locates any
-other pixel; `decode_chart_tracked` decodes faster near a previous fix;
-`region::verified_region` finds the part of a frame where a fix holds.
+other pixel; `decode_chart_tracked` decodes faster near a previous fix.
+
+To find every cell in an image, with its position:
+
+```rust
+use astrolabe_core::{codes::CodeSet, region::locate_cells};
+
+let (fix, cells) = locate_cells(width, height, &rgb_bytes, &CodeSet::chart())?;
+for c in &cells {
+    println!("cell ({}, {}) at pixel ({:.1}, {:.1})", c.i, c.j, c.x, c.y);
+}
+```
+
+It decodes the fix, then checks the code cell by cell outward from it, and
+returns the cells that agree, each with the image position of its center
+(within a fraction of a pixel). It returns only the surface the fix is on,
+out to 200 cells from it: another piece or chart in the same image needs
+its own call, cropped around it.
 
 ## Development
 

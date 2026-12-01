@@ -17,7 +17,9 @@
 //! the region can follow the chart far past where the bare homography holds,
 //! and `Region::to_image` gives the corrected image position for painting.
 
+use crate::chart::decode_chart;
 use crate::codes::CodeSet;
+use crate::decode::{DecodeError, DecodeParams, Fix, Image};
 
 #[derive(Clone, Debug)]
 pub struct RegionParams {
@@ -319,7 +321,7 @@ pub fn verified_region(
         d
     };
     // A block's correlation at shift (du, dv), after removing its mean nudge.
-    let block_score = |c: usize, r: usize, du: f64, dv: f64| -> Option<f64> {
+    let block_score = |c: usize, r: usize, du: f64, dv: f64| -> Option<(f64, f64)> {
         let mut v = [(0.0, 0.0, (0.0, 0.0)); 64];
         let mut len = 0;
         for dj in 0..bs {
@@ -345,20 +347,26 @@ pub fn verified_region(
             num += a * s.0 + b * s.1;
             den += a.abs() + b.abs();
         }
-        Some(if den > 0.0 { num / den } else { 0.0 })
+        // The score (normalized: 1 when every cell agrees) decides whether
+        // the block is chart. It saturates within about a third of a cell of
+        // the true shift, so the shift is chosen by the strength (the mean
+        // agreement, weighted by each cell's contrast), which peaks there.
+        Some((if den > 0.0 { num / den } else { 0.0 }, num / n))
     };
     // Best shift around (du, dv): on a 3 × 3 grid of `step`, or (`cross`)
     // just the center and its four neighbors.
     let search = |c: usize, r: usize, du: f64, dv: f64, step: f64, cross: bool| -> (f64, (f64, f64)) {
         let mut best = (f64::NEG_INFINITY, (du, dv));
+        let mut strongest = f64::NEG_INFINITY;
         for a in -1i32..=1 {
             for b in -1i32..=1 {
                 if cross && a != 0 && b != 0 {
                     continue;
                 }
                 let (u, v) = (du + a as f64 * step, dv + b as f64 * step);
-                if let Some(s) = block_score(c, r, u, v) {
-                    if s > best.0 {
+                if let Some((s, g)) = block_score(c, r, u, v) {
+                    if g > strongest {
+                        strongest = g;
                         best = (s, (u, v));
                     }
                 }
@@ -384,22 +392,23 @@ pub fn verified_region(
     if let Some(k0) = region.index(start, start_y) {
         let (c0, r0) = (k0 % cols, k0 / cols);
         // The fix's own block: a coarse look around zero shift, then finer.
-        let mut s1 = f64::NEG_INFINITY;
+        let (mut s1, mut g1) = (f64::NEG_INFINITY, f64::NEG_INFINITY);
         let mut o1 = (0.0, 0.0);
         let n = (p.seed_search / 0.25).round().max(1.0) as i32;
         for a in -n..=n {
             for b in -n..=n {
                 let (u, v) = (a as f64 * 0.25, b as f64 * 0.25);
-                if let Some(s) = block_score(c0, r0, u, v) {
-                    if s > s1 {
-                        s1 = s;
+                if let Some((s, g)) = block_score(c0, r0, u, v) {
+                    if g > g1 {
+                        (s1, g1) = (s, g);
                         o1 = (u, v);
                     }
                 }
             }
         }
-        let (s2, o2) = search(c0, r0, o1.0, o1.1, 0.08, false);
-        let (s0, o0) = if s2 >= s1 { (s2, o2) } else { (s1, o1) };
+        // The finer search includes o1 itself, so it keeps o1 unless a
+        // neighbor is stronger.
+        let (s0, o0) = if s1.is_finite() { search(c0, r0, o1.0, o1.1, 0.08, false) } else { (s1, o1) };
         done[k0] = true;
         if s0.is_finite() {
             score[k0] = s0 as f32;
@@ -870,6 +879,55 @@ pub fn verified_region(
     region
 }
 
+/// A chart cell found in an image: its chart coordinates (i, j) and the
+/// image position (x, y) of its center, in pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LocatedCell {
+    pub i: i64,
+    pub j: i64,
+    pub x: f64,
+    pub y: f64,
+}
+
+/// Decodes an RGB image (`width × height`, 3 bytes per pixel, row-major) and
+/// returns the fix and every chart cell the image shows, each with the image
+/// position of its center.
+///
+/// The fix comes from the cells around the image center, so the chart must
+/// cover it. The cells are those of the surface that fix is on, checked
+/// against the code block by block ([`verified_region`]) out to 200 cells
+/// from the fix; another piece or chart in the same image needs its own
+/// call, with the image cropped around it.
+pub fn locate_cells(width: usize, height: usize, rgb: &[u8], codes: &CodeSet) -> Result<(Fix, Vec<LocatedCell>), DecodeError> {
+    let img = Image::darkness_from_rgb8(width, height, rgb);
+    let fix = decode_chart(&img, codes, &DecodeParams::default())?;
+    let sample = |x: f64, y: f64| -> [f64; 3] {
+        let (x, y) = (x.clamp(0.0, width as f64 - 1.0), y.clamp(0.0, height as f64 - 1.0));
+        let (x0, y0) = (x.floor() as usize, y.floor() as usize);
+        let (x1, y1) = ((x0 + 1).min(width - 1), (y0 + 1).min(height - 1));
+        let (tx, ty) = (x - x0 as f64, y - y0 as f64);
+        let p = |xx: usize, yy: usize, k: usize| rgb[3 * (yy * width + xx) + k] as f64;
+        std::array::from_fn(|k| (p(x0, y0, k) * (1.0 - tx) + p(x1, y0, k) * tx) * (1.0 - ty) + (p(x0, y1, k) * (1.0 - tx) + p(x1, y1, k) * tx) * ty)
+    };
+    let region = verified_region(width, height, sample, &fix.h, codes, fix.x, fix.y, &RegionParams::default());
+    let mut cells = Vec::new();
+    if let Some((i0, j0, i1, j1)) = region.cell_bounds() {
+        for j in j0..=j1 {
+            for i in i0..=i1 {
+                if !region.contains(i, j) {
+                    continue;
+                }
+                if let Some((x, y)) = region.to_image(&fix.h, i as f64, j as f64) {
+                    if (0.0..width as f64).contains(&x) && (0.0..height as f64).contains(&y) {
+                        cells.push(LocatedCell { i, j, x, y });
+                    }
+                }
+            }
+        }
+    }
+    Ok((fix, cells))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1003,6 +1061,47 @@ mod tests {
         assert_eq!(table, 0, "table cells claimed");
         // A neighboring piece's lines near the shared cut can pass now and
         // then in small clumps (as on the phone: harmless strays). Keep it rare.
+        assert!(stray <= 30, "{stray} neighbor cells claimed");
+    }
+
+    #[test]
+    fn locate_cells_finds_the_piece() {
+        let codes = CodeSet::chart();
+        let sc = scene(&codes);
+        let rgb: Vec<u8> = sc.px.iter().flat_map(|p| p.map(|v| (v * 255.0).round().clamp(0.0, 255.0) as u8)).collect();
+        let (_fix, cells) = locate_cells(sc.w, sc.h, &rgb, &codes).expect("fix");
+        assert!(cells.len() > 3000, "{} cells", cells.len());
+        // The scene's chart is at its own origin. Cells on the piece (or a
+        // couple of cells from its edge) are where the scene's homography
+        // puts them; a few strays on the neighboring piece are allowed, as
+        // in `region_follows_the_piece`, but none on the table.
+        let (mut worst, mut stray): (f64, usize) = (0.0, 0);
+        for c in &cells {
+            let (u, v) = (c.i as f64, c.j as f64);
+            if (-2.5..61.5).contains(&u) && (-2.5..61.5).contains(&v) {
+                let (x, y) = apply(&sc.hom, u, v).unwrap();
+                worst = worst.max((x - c.x).hypot(y - c.y));
+            } else {
+                assert!(on_neighbor(u, v), "table cell ({}, {}) claimed", c.i, c.j);
+                stray += 1;
+            }
+        }
+        // No bias and little jitter: within a tenth of a cell (1 px here) on
+        // average, and every cell within 1.5 px.
+        let e: Vec<(f64, f64)> = cells
+            .iter()
+            .filter(|c| (-2..62).contains(&c.i) && (-2..62).contains(&c.j))
+            .map(|c| {
+                let (x, y) = apply(&sc.hom, c.i as f64, c.j as f64).unwrap();
+                (c.x - x, c.y - y)
+            })
+            .collect();
+        let n = e.len() as f64;
+        let (mx, my) = (e.iter().map(|v| v.0).sum::<f64>() / n, e.iter().map(|v| v.1).sum::<f64>() / n);
+        let sd = (e.iter().map(|v| (v.0 - mx).powi(2) + (v.1 - my).powi(2)).sum::<f64>() / n).sqrt();
+        assert!(mx.hypot(my) < 0.3, "bias ({mx:.2}, {my:.2}) px");
+        assert!(sd < 0.5, "jitter {sd:.2} px");
+        assert!(worst < 1.5, "position off by {worst:.2} px");
         assert!(stray <= 30, "{stray} neighbor cells claimed");
     }
 }
