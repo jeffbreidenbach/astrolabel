@@ -20,7 +20,7 @@ A. Koekemoer, A. Pagan (STScI), [CC BY 4.0](https://creativecommons.org/licenses
 ```
 astrolabe-core/     Rust library: code, chart encoder and decoder, region check, simulator (no dependencies)
 astrolabe-cli/      `astrolabe` command: charts for paper and screens, puzzles, decode, printer check
-astrolabe-android/  JNI bridge (cdylib) and the chart map used by the Android app
+astrolabe-android/  JNI bridge (cdylib) and the store behind the app's Chart View
 android/            Kotlin + CameraX app
 examples/           example pictures and their credits
 screen/view.html    shows a screen chart one image pixel per screen pixel
@@ -45,7 +45,7 @@ tools/              printing (ipp-print.sh), tone measurement, example preparati
 * **Turn.** Printed, the chart is turned 22.5°, so its lines run at 22.5° and
   112.5°: on a Brother HL-3170CDW, lines at 45° and 135° printed unequally,
   while these printed evenly both ways. The picture stays square to the
-  sheet; the app shows the map turned back by 22.5°, so the picture is
+  sheet; Chart View shows the chart turned back by 22.5°, so the picture is
   upright.
 
 ## The code
@@ -147,7 +147,7 @@ resamples the lines.
 <img src="docs/puzzle.png" alt="A chart cut into nine jigsaw pieces, scattered on a black screen">
 
 `puzzle` cuts a chart into jigsaw pieces and scatters them, each turned by a
-quarter turn or more, to test the app's map: on a screen (`--table
+quarter turn or more, to test the app's Chart View: on a screen (`--table
 black|white|wood|RRGGBB`), or with `--print` on a sheet. `puzzle.txt` lists
 each piece's cells, center and angle.
 
@@ -158,27 +158,27 @@ each piece's cells, center and angle.
 
 ### Android
 
-<img src="docs/camera.jpg" alt="The camera view locked on one screen puzzle piece" width="350"> &nbsp; <img src="docs/map.jpg" alt="The map zoomed in where pieces meet" width="350">
+<img src="docs/fix-view.jpg" alt="Fix View locked on one screen puzzle piece" width="350"> &nbsp; <img src="docs/chart-view.jpg" alt="Chart View zoomed in where pieces meet" width="350">
 
-*Left: the camera view locked on one piece of the screen puzzle. Right: the
-map, zoomed in where the pieces meet.*
+*Left: Fix View locked on one piece of the screen puzzle. Right: Chart View,
+zoomed in where the pieces meet.*
 
-* The **camera view** has a small crosshair. Aim at a chart: once a fix is
+* **Fix View** has a small crosshair. Aim at a chart: once a fix is
   accepted the status line says *Locked* with the cell under the crosshair,
-  and the view is painted into the map. The map's thumbnail sits in the
+  and the view is painted into Chart View, whose thumbnail sits in the
   corner; tap it to open it.
-* The **map** pans, zooms and turns (two fingers); double-tap to fit. The
-  astrolabe tile, or Back, returns to the camera. **Clear** empties the map
+* **Chart View** pans, zooms and turns (two fingers); double-tap to fit. The
+  astrolabe tile, or Back, returns to Fix View. **Clear** empties the chart
   and turns into **Undo** until you go back.
 
 To paint a view, the app checks the fix's homography against the frame's own
 lines, block by block, growing outward from the fix while they agree with
 the code, and follows cut edges to the cell. A table has no lines, and a
 neighboring piece's lines belong to other cells, so neither is painted. Each
-pixel is blended into the map, weighted by how well its block agreed.
+pixel is blended into the chart, weighted by how well its block agreed.
 
 Debug builds keep a telemetry log (`files/telemetry.log`) and save frames
-(long-press the status line) and the whole map (long-press the map).
+(long-press the status line) and the whole chart (long-press Chart View).
 
 ```bash
 rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
