@@ -27,16 +27,15 @@ tools/              printing (ipp-print.sh), tone measurement, example preparati
 
 ## The chart
 
-* **Hatching.** Strokes 8 px apart in 16 × 16 px cells (0.68 mm at 600
+* **Hatching.** Hatch strokes 8 px apart in 16 × 16 px cells (0.68 mm at 600
   dpi). A cell is hatched one of two ways, at right angles: its bit.
-* **Tone.** Stroke width carries the tone, from 12.5 % (one pixel per row,
-  the thinnest unbroken stroke) to 75 % (two white pixels per row between
-  strokes). With color, every toner hatches in the same places, each as wide
-  as its own coverage; where no toner reaches the floor, yellow hatching
-  lifts it there.
-  In dark colors cyan, magenta and yellow may fill the gaps between black
-  strokes; black strokes stay darker than any two colored toners, so the
-  camera still reads them.
+* **Tone.** Hatch stroke width carries the tone, from 12.5 % (one pixel per
+  row, the thinnest unbroken hatch stroke) to 75 % (two white pixels per row
+  between hatch strokes). With color, every toner hatches in the same
+  places, each as wide as its own coverage; where no toner reaches the
+  floor, yellow hatching lifts it there. In dark colors cyan, magenta and
+  yellow may fill the gaps between black hatch strokes; black hatch strokes
+  stay darker than any two colored toners, so the camera still reads them.
 * **Tone curves.** Hatching looks lighter than its coverage (50 % black looks
   like a plain 44 %), so each toner goes through a curve measured on the
   printer (`astrolabe-core/src/chart.rs`); `--linear` skips it.
@@ -73,10 +72,10 @@ holds every device pixel as a solid RGB color (or, with `--mono`, a black
 image mask) so the printer has nothing to re-screen. `--tiff` adds CMYK
 separations for commercial printing. Without a picture, `encode out/gray`
 makes a flat gray chart in black toner (`--gray`, default 45 %). A light
-gray chart, every stroke 2 px wide (25 %), is the easiest to print and decode:
-`encode out/gray --gray 0.25`. Picture credits (`<picture>.credit.txt` or
-`--credit`) go in the metadata and a caption under the picture, never on it.
-Run `astrolabe` alone for every option.
+gray chart, every hatch stroke 2 px wide (25 %), is the easiest to print and
+decode: `encode out/gray --gray 0.25`. Picture credits
+(`<picture>.credit.txt` or `--credit`) go in the metadata and a caption
+under the picture, never on it. Run `astrolabe` alone for every option.
 
 As a library, `astrolabe-core` renders a chart as one 1-bit raster per toner
 (1 = toner), from the hatch coverage you give each pixel:

@@ -30,7 +30,7 @@ USAGE
                             22.5; Chart View turns it back)
       --mono                black toner only (always without a picture)
       --deep-black          with --mono, the darkest tone solid, cyan and
-                            magenta filling between the black strokes
+                            magenta filling between the black hatch strokes
       --linear              skip the printer's measured tone curves
       --tiff                also write <out-prefix>.tif, CMYK for a press
       --codes <file>        code set (default: built-in)
