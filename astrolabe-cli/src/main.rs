@@ -686,11 +686,11 @@ fn cmd_printer_check(pos: &[String], o: &Opts) -> Result<(), String> {
         };
         let row_label = |labels: &mut Vec<Label>, x: usize, y: usize, t: String| labels.push((x, y + p / 2 + 20, 7.0, t));
         if coded {
-            labels.push((mm(12.0), mm(30.0), 16.0, format!("Astrolabe Printer Check: Decoding   {}", today())));
-            labels.push((mm(12.0), mm(37.0), 7.0, "The same patches with position codes. Each should decode in the app.".into()));
+            labels.push((mm(12.0), mm(30.0), 16.0, format!("Astrolabe Printer Check   {}", today())));
+            labels.push((mm(12.0), mm(37.0), 7.0, "Every patch should decode in the app.".into()));
         } else {
             labels.push((mm(12.0), mm(30.0), 16.0, format!("Astrolabe Printer Check   {}", today())));
-            labels.push((mm(12.0), mm(37.0), 7.0, "Each patch: left and right halves have the two line directions, and should match.".into()));
+            labels.push((mm(12.0), mm(37.0), 7.0, "Visual test, every patch should be even with no banding.".into()));
             labels.push((mm(12.0), mm(41.0), 7.0, "For best results, run printer's color registration.".into()));
         }
 
