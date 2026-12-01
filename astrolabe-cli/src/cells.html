@@ -161,7 +161,15 @@ slider.value = Math.log2(full);
 slider.addEventListener('input', () => { full = 2 ** slider.value; drawWheel(); draw(); });
 document.getElementById('arrows').addEventListener('change', draw);
 addEventListener('resize', resize);
-fit(); drawWheel(); resize();
+fit();
+// A view from the address: #x=<px>&y=<px>&zoom=<screen px per image px>.
+const q = new URLSearchParams(location.hash.slice(1));
+if (q.has('zoom')) {
+  s = +q.get('zoom');
+  ox = innerWidth / 2 - (+q.get('x') || D.width / 2) * s;
+  oy = innerHeight / 2 - (+q.get('y') || D.height / 2) * s;
+}
+drawWheel(); resize();
 </script>
 </body>
 </html>

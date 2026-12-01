@@ -228,8 +228,23 @@ where the fix holds.
 also finds every cell in the image and writes a plot to open in a browser:
 each cell colored by how far, and which way, it sits from a perfect lattice
 fitted to them all (scroll to zoom, drag to pan, hover for a cell's
-numbers). It shows the jitter of a printer, scanner or camera; use a flat
-gray chart, since a picture's tones also shift the measured centers.
+numbers). It shows the jitter of a printer, scanner or camera. Use a flat
+gray chart (`encode out/gray --gray 0.25`), since a picture's tones also
+shift the measured centers.
+
+<img src="docs/cells-plot.jpg" alt="Cell deviations across a scanned flat gray chart" width="400"> &nbsp; <img src="docs/cells-zoom.jpg" alt="Zoomed in: each cell's deviation as an arrow" width="311">
+
+*A flat gray chart, printed without any jitter and scanned at 600 dpi, in
+simulation: all that shows is the measurement's own error. Right: zoomed
+in, with arrows 19 times the deviation.*
+
+Each cell's position comes from the 4 × 4-cell blocks around it (each
+block's shift is measured, and cells between blocks are interpolated), so
+the plot shows how the lattice bends over a few cells, not one misplaced
+cell. In simulation the measurement's own error is about 1/100 cell RMS
+(0.17 px, 7 µm on paper) in scans at 600 or 1200 dpi, and 1/40 cell (0.2 px,
+17 µm) at 300 dpi; noise and the gray level make little difference
+(`examples/jitterbench.rs`). Smaller jitter is below what it can show.
 
 ### Rust library
 

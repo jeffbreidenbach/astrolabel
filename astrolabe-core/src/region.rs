@@ -967,6 +967,107 @@ fn locate<const C: usize>(
     Ok((fix, cells))
 }
 
+/// Each cell's offset (image px) from the projective lattice, chart cells to
+/// image pixels, that best fits all of `cells` (least squares). On a flat
+/// chart, scanned or photographed, what is left is the jitter of the print,
+/// the scan and the measurement.
+pub fn lattice_residuals(cells: &[LocatedCell]) -> Vec<(f64, f64)> {
+    if cells.len() < 8 {
+        return vec![(f64::NAN, f64::NAN); cells.len()];
+    }
+    let lat = LatticeFit::new(cells);
+    cells
+        .iter()
+        .map(|c| {
+            let (px, py) = lat.at(c.i as f64, c.j as f64);
+            (c.x - px, c.y - py)
+        })
+        .collect()
+}
+
+/// The projective map from chart cells (i, j) to image pixels that best fits
+/// located cells, by least squares (linearized and reweighted), in
+/// normalized coordinates.
+struct LatticeFit {
+    /// a, b, c, d, e, f, g, h of x = (a i + b j + c) / (g i + h j + 1), y = (d i + e j + f) / (...).
+    p: [f64; 8],
+    /// Mean and scale of i, j and of x, y.
+    nij: (f64, f64, f64),
+    nxy: (f64, f64, f64),
+}
+
+impl LatticeFit {
+    fn new(cells: &[LocatedCell]) -> Self {
+        let n = cells.len() as f64;
+        let norm = |v: &mut dyn Iterator<Item = (f64, f64)>| {
+            let pts: Vec<(f64, f64)> = v.collect();
+            let (mx, my) = pts.iter().fold((0.0, 0.0), |a, p| (a.0 + p.0 / n, a.1 + p.1 / n));
+            let r = (pts.iter().map(|p| (p.0 - mx).powi(2) + (p.1 - my).powi(2)).sum::<f64>() / n).sqrt().max(1e-9);
+            (mx, my, r)
+        };
+        let nij = norm(&mut cells.iter().map(|c| (c.i as f64, c.j as f64)));
+        let nxy = norm(&mut cells.iter().map(|c| (c.x, c.y)));
+        let mut fit = LatticeFit { p: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0], nij, nxy };
+        // Each pass weights the linearized equations by 1 / denominator² of
+        // the last fit, which turns them into geometric residuals.
+        for _ in 0..4 {
+            let mut a = [[0.0f64; 8]; 8];
+            let mut b = [0.0f64; 8];
+            for c in cells {
+                let (u, v) = ((c.i as f64 - nij.0) / nij.2, (c.j as f64 - nij.1) / nij.2);
+                let (x, y) = ((c.x - nxy.0) / nxy.2, (c.y - nxy.1) / nxy.2);
+                let den = fit.p[6] * u + fit.p[7] * v + 1.0;
+                let wgt = 1.0 / (den * den).max(1e-6);
+                for (row, rhs) in [([u, v, 1.0, 0.0, 0.0, 0.0, -x * u, -x * v], x), ([0.0, 0.0, 0.0, u, v, 1.0, -y * u, -y * v], y)] {
+                    for r in 0..8 {
+                        b[r] += wgt * row[r] * rhs;
+                        for k in 0..8 {
+                            a[r][k] += wgt * row[r] * row[k];
+                        }
+                    }
+                }
+            }
+            match solve8(a, b) {
+                Some(p) => fit.p = p,
+                None => break,
+            }
+        }
+        fit
+    }
+
+    fn at(&self, i: f64, j: f64) -> (f64, f64) {
+        let (u, v) = ((i - self.nij.0) / self.nij.2, (j - self.nij.1) / self.nij.2);
+        let p = &self.p;
+        let den = p[6] * u + p[7] * v + 1.0;
+        let (x, y) = ((p[0] * u + p[1] * v + p[2]) / den, (p[3] * u + p[4] * v + p[5]) / den);
+        (x * self.nxy.2 + self.nxy.0, y * self.nxy.2 + self.nxy.1)
+    }
+}
+
+/// Solves an 8 × 8 linear system by Gaussian elimination with partial pivoting.
+fn solve8(mut a: [[f64; 8]; 8], mut b: [f64; 8]) -> Option<[f64; 8]> {
+    for col in 0..8 {
+        let piv = (col..8).max_by(|&r, &s| a[r][col].abs().total_cmp(&a[s][col].abs()))?;
+        if a[piv][col].abs() < 1e-12 {
+            return None;
+        }
+        a.swap(col, piv);
+        b.swap(col, piv);
+        for r in col + 1..8 {
+            let f = a[r][col] / a[col][col];
+            for k in col..8 {
+                a[r][k] -= f * a[col][k];
+            }
+            b[r] -= f * b[col];
+        }
+    }
+    let mut x = [0.0; 8];
+    for r in (0..8).rev() {
+        x[r] = (b[r] - (r + 1..8).map(|k| a[r][k] * x[k]).sum::<f64>()) / a[r][r];
+    }
+    Some(x)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
