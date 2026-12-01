@@ -64,39 +64,22 @@ direction, screens the mask phases and rotations, and aligns the cells
 against the code by maximum likelihood. It needs about 9 decoder pixels per
 cell and reads a chart at any turn.
 
-## Usage
+## Making charts
 
 ```bash
 cargo build --release
 ./target/release/astrolabe encode examples/pillars-of-creation.jpg out/pillars --origin 0,512
-./target/release/astrolabe decode photo.jpg
 ```
 
 `encode` writes a PDF, a preview PNG and a `.txt` of its metadata. The PDF
 holds every device pixel as a solid RGB color (or, with `--mono`, a black
 image mask) so the printer has nothing to re-screen. `--tiff` adds CMYK
-separations for a press. Without a picture, `encode out/gray` makes a flat
-gray chart in black toner (`--gray`, default 45 %). Run `astrolabe` alone
-for every option. A light gray chart, every line 2 px wide (25 %), is the
-easiest to print and decode: `encode out/gray --gray 0.25`. Picture credits (`<picture>.credit.txt` or `--credit`) go
-in the metadata and a caption under the picture, never on it.
-
-As a library:
-
-```rust
-use astrolabe_core::{codes::CodeSet, decode::{DecodeParams, Image}, chart::decode_chart};
-
-let codes = CodeSet::chart();
-let img = Image::darkness_from_rgb8(width, height, &rgb_bytes);
-match decode_chart(&img, &codes, &DecodeParams::default()) {
-    Ok(fix) => println!("chart cell ({:.2}, {:.2})", fix.x, fix.y),
-    Err(e) => println!("no fix: {e:?}"),
-}
-```
-
-`Fix::h` is the homography from chart cells to image pixels;
-`decode_chart_tracked` decodes faster near a previous fix;
-`region::verified_region` finds the part of a frame where a fix holds.
+separations for commercial printing. Without a picture, `encode out/gray`
+makes a flat gray chart in black toner (`--gray`, default 45 %). A light
+gray chart, every line 2 px wide (25 %), is the easiest to print and decode:
+`encode out/gray --gray 0.25`. Picture credits (`<picture>.credit.txt` or
+`--credit`) go in the metadata and a caption under the picture, never on it.
+Run `astrolabe` alone for every option.
 
 ### Printing
 
@@ -166,17 +149,23 @@ part is kept, from 0 (top or left) to 1 (bottom or right), default 0.5.
 ./target/release/astrolabe puzzle examples/pillars-of-creation.jpg out/pillars-puzzle --print --anchor 0.36 --origin 540,300
 ```
 
-### Android
+## Decoding
+
+### The Astrolabe app
+
+**Astrolabe** for Android decodes in real time: point the phone at a chart
+and it shows where you are, then paints what it sees into a picture of the
+whole chart as you move.
 
 <img src="docs/fix-view.jpg" alt="Fix View locked on one screen puzzle piece" width="350"> &nbsp; <img src="docs/chart-view.jpg" alt="Chart View zoomed in where pieces meet" width="350">
 
 *Left: Fix View locked on one piece of the screen puzzle. Right: Chart View,
 zoomed in where the pieces meet.*
 
-* **Fix View** has a small crosshair. Aim at a chart: once a fix is
-  accepted the status line says *Locked* with the cell under the crosshair,
-  and the view is painted into Chart View, whose thumbnail sits in the
-  corner; tap it to open it.
+* **Fix View** shows the camera with a small crosshair. Aim at a chart:
+  once a fix is accepted the status line says *Locked* with the cell under
+  the crosshair, and the view is painted into Chart View, whose thumbnail
+  sits in the corner; tap it to open it.
 * **Chart View** pans, zooms and turns (two fingers); double-tap to fit. The
   astrolabe tile, or Back, returns to Fix View. **Clear** empties the chart
   and turns into **Undo** until you go back.
@@ -195,6 +184,35 @@ cargo install cargo-ndk
 # NDK: Android Studio → SDK Manager → SDK Tools → NDK (Side by side)
 cd android && ./gradlew assembleDebug     # runs cargo ndk first
 ```
+
+### Command line
+
+```bash
+./target/release/astrolabe decode photo.jpg
+```
+
+prints the chart cell at the photo's center, the chart's angle and scale,
+and the confidence. `astrolabe region photo.jpg overlay.png` also marks the
+part of the photo where the fix holds.
+
+### Rust library
+
+`astrolabe-core` has no dependencies. One call decodes a frame:
+
+```rust
+use astrolabe_core::{codes::CodeSet, decode::{DecodeParams, Image}, chart::decode_chart};
+
+let codes = CodeSet::chart();
+let img = Image::darkness_from_rgb8(width, height, &rgb_bytes);
+match decode_chart(&img, &codes, &DecodeParams::default()) {
+    Ok(fix) => println!("chart cell ({:.2}, {:.2})", fix.x, fix.y),
+    Err(e) => println!("no fix: {e:?}"),
+}
+```
+
+`Fix` also has the angle, scale and `h`, the homography from chart cells to
+image pixels; `decode_chart_tracked` decodes faster near a previous fix;
+`region::verified_region` finds the part of a frame where a fix holds.
 
 ## Development
 
