@@ -101,13 +101,8 @@ USAGE
   print how to show the chart with screen/view.html, which captions it.
 
   astrolabe printer-check <out-prefix> [--rgb]
-      a test sheet of line patches drawn as line charts draw them, each
-      patch half one line direction, half the other: colored toners with
-      black lines (one toner, and red, green, blue), dark colors as charts
-      print them, and black alone at
-      0/90, 22.5/112.5, 45/135 and 67.5/157.5 deg. Halves that differ show a printer
-      that favors one direction (most often color misregistered against
-      black).
+      a test sheet for line charts: each patch's halves have the two line
+      directions and should match
 
   astrolabe codes <k> <d> <len1> <len2> [--seed <n>]   (lengths must be coprime)
 ";
@@ -666,8 +661,8 @@ fn cmd_printer_check(pos: &[String], o: &Opts) -> Result<(), String> {
     };
     let row_label = |labels: &mut Vec<(usize, usize, String)>, x: usize, y: usize, t: String| labels.push((x, y + p / 2 + 20, t));
     labels.push((mm(12.0), mm(30.0), format!("Sheet: {name}   {}", today())));
-    labels.push((mm(12.0), mm(35.0), "Each patch: left half lines at 22.5 deg, right half at 112.5 deg, as line charts print (black alone: as labeled).".into()));
-    labels.push((mm(12.0), mm(39.0), "The halves should match. Color missing beside black in one half: color misregistered against black (run the printer's registration).".into()));
+    labels.push((mm(12.0), mm(35.0), "Each patch: left and right halves have the two line directions, and should match.".into()));
+    labels.push((mm(12.0), mm(39.0), "Color lost beside black in one half: run the printer's registration.".into()));
 
     // Left block: toners with black.
     let (lx, x0) = (mm(12.0), mm(36.0));

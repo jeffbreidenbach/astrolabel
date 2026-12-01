@@ -298,24 +298,18 @@ nothing to change, provided the file reaches the engine unaltered:
    `tools/calib_measure.py`.
 6. Photograph a patch with the app. If dots look ragged or merged, increase
    `--cell` or `--floor`.
-7. **Check line charts on a new printer** with a test sheet:
+7. **Check a new printer** for line charts:
 
    ```bash
    ./target/release/astrolabe printer-check out/printer-check --rgb
    tools/ipp-print.sh out/printer-check.pdf 'ipp://PRINTER.local./ipp/print' color
    ```
 
-   Every patch is drawn the way line charts draw their lines, its left half
-   with one line direction and its right half with the other: each colored
-   toner from 0.30 to solid, alone and around black lines at 0.15 to 0.40;
-   red, green and blue likewise; dark colors as charts print them; and black
-   alone at 0/90, 22.5/112.5 (as charts print), 45/135 and 67.5/157.5
-   degrees. The two halves of a patch should look alike. Where color goes
-   missing beside the black lines in one half, the printer's color is out of
-   register with its black (run its registration); a printer that prints
-   one direction of black darker shows it in the black rows. The chart turn
-   of 22.5 degrees was chosen on a Brother HL-3170CDW, where it printed most
-   evenly; another printer may favor another pair.
+   Each patch has one line direction in its left half and the other in its
+   right; the halves should match. Color missing beside black in one half:
+   color is out of register with black (run the printer's registration).
+   The 22.5° chart turn was chosen on a Brother HL-3170CDW; the black rows
+   show whether another printer prefers another angle.
 
 ```bash
 ./target/release/astrolabe encode examples/pillars-of-creation.jpg out/pillars --rgb --origin 0,30000
