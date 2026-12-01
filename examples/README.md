@@ -28,16 +28,16 @@ maria solid, adding cyan and magenta between the black lines.
 
 ## Making the charts
 
-A 100 mm plain gray chart (no picture; lines 2 px wide), then the pictures. Each has its own `--origin` (in cells; addresses repeat every 1024), so the
+A plain gray chart filling the Letter sheet (no picture; lines 2 px wide), then the pictures. Each has its own `--origin` (in cells; addresses repeat every 1024), so the
 charts don't overlap in the app's map:
 
 ```bash
-./target/release/astrolabe encode out/gray --gray 0.25 --width-mm 100 --height-mm 100 --origin 760,700
+./target/release/astrolabe encode out/gray --gray 0.25 --origin 540,512
 ./target/release/astrolabe encode examples/full-moon.jpg out/moon --mono --origin 0,0
 ./target/release/astrolabe encode examples/full-moon.jpg out/moon-deep --mono --deep-black --origin 0,0
 ./target/release/astrolabe encode examples/pillars-of-creation.jpg out/pillars --origin 0,512
 ./target/release/astrolabe puzzle examples/pillars-of-creation.jpg out/pillars-puzzle \
-    --print --anchor 0.36 --origin 500,420
+    --print --anchor 0.36 --origin 540,300
 ```
 
 Print the black-only moon with `tools/ipp-print.sh ... gray`; the rest,
