@@ -873,7 +873,7 @@ pub fn verified_region(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::lines::{line_at, CELL, PERIOD};
+    use crate::chart::{line_at, CELL, PERIOD};
 
     /// A screen chart as the phone sees one jigsaw piece: chart cells 0..60
     /// square, with a round socket (radius 6 cells, center (54, 30)) cut out of
@@ -953,7 +953,7 @@ mod tests {
 
     #[test]
     fn region_follows_the_piece() {
-        let codes = CodeSet::lines();
+        let codes = CodeSet::chart();
         let sc = scene(&codes);
         // Bilinear, as the app samples camera frames.
         let rgb = |x: f64, y: f64| {

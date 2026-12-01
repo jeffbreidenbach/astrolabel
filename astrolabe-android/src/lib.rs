@@ -2,9 +2,9 @@
 //!
 //! Kotlin side: `dev.astrolabe.app.AstrolabeDecoder.nativeDecode(...)`.
 
+use astrolabe_core::chart::{decode_chart, decode_chart_tracked};
 use astrolabe_core::codes::CodeSet;
 use astrolabe_core::decode::{mat3_mul, pose_from_homography, DecodeError, DecodeParams, Image};
-use astrolabe_core::lines::{decode_lines, decode_lines_tracked};
 use jni::objects::{JByteBuffer, JClass, JDoubleArray, JIntArray};
 use jni::sys::{jdouble, jint};
 use jni::JNIEnv;
@@ -27,7 +27,7 @@ fn try_lock<T>(m: &Mutex<T>) -> Option<MutexGuard<'_, T>> {
 
 fn codes() -> &'static CodeSet {
     static CODES: OnceLock<CodeSet> = OnceLock::new();
-    CODES.get_or_init(CodeSet::lines)
+    CODES.get_or_init(CodeSet::chart)
 }
 
 /// Status codes returned to Kotlin.
@@ -128,12 +128,12 @@ pub extern "system" fn Java_dev_astrolabe_app_AstrolabeDecoder_nativeDecode<'l>(
         if have_prior {
             let from_frame = [1.0 / scale, 0.0, -(x0 as f64 + off) / scale, 0.0, 1.0 / scale, -(y0 as f64 + off) / scale, 0.0, 0.0, 1.0];
             let prior_img = mat3_mul(&from_frame, &prior_frame);
-            tracked = decode_lines_tracked(&img, codes(), &params, &prior_img, radius.max(1) as i64).ok();
+            tracked = decode_chart_tracked(&img, codes(), &params, &prior_img, radius.max(1) as i64).ok();
         }
         let is_tracked = tracked.is_some();
         let result = match tracked {
             Some(f) => Ok(f),
-            None => decode_lines(&img, codes(), &params),
+            None => decode_chart(&img, codes(), &params),
         };
         let to_frame = [scale, 0.0, x0 as f64 + off, 0.0, scale, y0 as f64 + off, 0.0, 0.0, 1.0];
         let pack = |f: &astrolabe_core::decode::Fix| {

@@ -540,7 +540,7 @@ mod tests {
 
     #[test]
     fn fast_pair_agreement_matches_reference() {
-        let codes = CodeSet::lines();
+        let codes = CodeSet::chart();
         let (cols, rows) = (37, 29);
         let mut st = 12345u64;
         let d: Vec<f64> = (0..cols * rows)

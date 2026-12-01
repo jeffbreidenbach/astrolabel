@@ -3,10 +3,10 @@
 
 #![forbid(unsafe_code)]
 
+use astrolabe_core::chart::decode_chart;
 use astrolabe_core::codes::{CodeSet, Rng};
 use astrolabe_core::decode::{DecodeError, DecodeParams, Image};
 use astrolabe_core::encode::{rgb_to_cmyk, CHANNELS};
-use astrolabe_core::lines::decode_lines;
 use std::collections::HashMap;
 use std::process::ExitCode;
 
@@ -94,7 +94,7 @@ fn parse(args: &[String]) -> (Vec<String>, Opts) {
     while i < args.len() {
         if let Some(name) = args[i].strip_prefix("--") {
             // Switches (`--lines`, from when there were two kinds of chart, is ignored).
-            let takes_value = !matches!(name, "mono" | "linear" | "grid" | "tiff" | "print" | "lines" | "deep-black");
+            let takes_value = !matches!(name, "mono" | "linear" | "grid" | "tiff" | "print" | "deep-black");
             if takes_value && i + 1 < args.len() {
                 opts.insert(name.to_string(), args[i + 1].clone());
                 i += 2;
@@ -119,7 +119,7 @@ fn opt<T: std::str::FromStr>(o: &Opts, k: &str, default: T) -> Result<T, String>
 
 fn load_codes(o: &Opts) -> Result<CodeSet, String> {
     match o.get("codes") {
-        None => Ok(CodeSet::lines()),
+        None => Ok(CodeSet::chart()),
         Some(p) => CodeSet::from_text(&std::fs::read_to_string(p).map_err(|e| e.to_string())?),
     }
 }
@@ -162,7 +162,7 @@ fn print_view_hint(out: &str) {
     println!("show 1:1 with screen/view.html?img={name} (served over http)");
 }
 
-/// A chart for a screen (see `screen_lines`), fitted to --canvas if given,
+/// A chart for a screen (see `screen_chart`), fitted to --canvas if given,
 /// else the picture trimmed to whole cells.
 fn cmd_screen(pos: &[String], o: &Opts) -> Result<(), String> {
     let [input, out] = pos else { return Err(USAGE.into()) };
@@ -201,7 +201,7 @@ fn cmd_screen(pos: &[String], o: &Opts) -> Result<(), String> {
     let (cols, rows) = (src.width() as usize / cell, src.height() as usize / cell);
     let (w, h) = (cols * cell, rows * cell);
     let mut img = image::RgbImage::new(w as u32, h as u32);
-    screen_lines(&src, &mut img, cell, origin, &codes, o)?;
+    screen_chart(&src, &mut img, cell, origin, &codes, o)?;
     let img = match canvas {
         None => img,
         Some((cw, ch)) => {
@@ -238,8 +238,8 @@ fn parse_origin(o: &Opts) -> Result<(i64, i64), String> {
 /// widths. Darkening is proportional to the pixel's value, keeping the
 /// picture's color; --black (default 0.06) lifts pure black so the deepest
 /// shadows still carry lines.
-fn screen_lines(src: &image::RgbImage, img: &mut image::RgbImage, cell: usize, origin: (i64, i64), codes: &CodeSet, o: &Opts) -> Result<(), String> {
-    use astrolabe_core::lines::{line_at, tilted_map, CELL, PERIOD, TILT_DEG};
+fn screen_chart(src: &image::RgbImage, img: &mut image::RgbImage, cell: usize, origin: (i64, i64), codes: &CodeSet, o: &Opts) -> Result<(), String> {
+    use astrolabe_core::chart::{line_at, tilted_map, CELL, PERIOD, TILT_DEG};
     let strength: f64 = opt(o, "strength", 0.5)?;
     let width: f32 = opt(o, "width", 0.5)?;
     let black: f64 = opt(o, "black", 0.06)?;
@@ -310,7 +310,7 @@ fn fit_picture(src: &image::RgbImage, cw: u32, ch: u32, cell: usize) -> image::R
 /// colors as toner lines, black only with --mono; without a picture, a flat
 /// gray chart in black toner (--gray).
 fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
-    use astrolabe_core::lines::{coverage_for, CELL};
+    use astrolabe_core::chart::{coverage_for, CELL};
     let (input, prefix) = match pos {
         [input, prefix] => (Some(input.as_str()), prefix),
         [prefix] => (None, prefix),
@@ -352,8 +352,8 @@ fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
     // picture), else the picture's colors as CMYK lines, yellow lifting the
     // highlights to the floor.
     let mono = o.contains_key("mono") || input.is_none();
-    let turn: f64 = opt(o, "turn", astrolabe_core::lines::TILT_DEG)?;
-    let fill_planes = |cov: &dyn Fn(usize, usize) -> [f32; 4]| astrolabe_core::lines::encode_lines_cmyk_scaled(w, h, origin, turn, scale, &codes, cov);
+    let turn: f64 = opt(o, "turn", astrolabe_core::chart::TILT_DEG)?;
+    let fill_planes = |cov: &dyn Fn(usize, usize) -> [f32; 4]| astrolabe_core::chart::encode_chart_cmyk_scaled(w, h, origin, turn, scale, &codes, cov);
     let planes = match input {
         Some(input) => {
             let src = image::open(input).map_err(|e| format!("{input}: {e}"))?.to_rgb8();
@@ -387,7 +387,7 @@ fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
     };
     // Turned, the sheet covers more chart than its size: warn if it runs
     // past the end of the code's period, where positions wrap to its start.
-    let (ex, ey) = astrolabe_core::lines::tilted_extent((w as f64 * scale).round() as usize, (h as f64 * scale).round() as usize, turn);
+    let (ex, ey) = astrolabe_core::chart::tilted_extent((w as f64 * scale).round() as usize, (h as f64 * scale).round() as usize, turn);
     let (px, py) = (codes.period_x() as f64, codes.period_y() as f64);
     let (endx, endy) = (origin.0 as f64 + ex, origin.1 as f64 + ey);
     if origin.0 < 0 || origin.1 < 0 || endx > px || endy > py {
@@ -445,11 +445,11 @@ fn preview(sep: &astrolabe_core::encode::Separations) -> image::RgbImage {
     prev
 }
 
-/// Line coverages (C, M, Y, K) for a color in color line charts: its toner
+/// Line coverages (C, M, Y, K) for a color in color charts: its toner
 /// tones, through the printer's measured curves (unless `linear`), then
-/// [`astrolabe_core::lines::color_coverage`].
+/// [`astrolabe_core::chart::color_coverage`].
 fn line_color(r: f32, g: f32, b: f32, linear: bool) -> [f32; 4] {
-    use astrolabe_core::lines::{color_coverage, printer_coverages, LINE_GCR};
+    use astrolabe_core::chart::{color_coverage, printer_coverages, LINE_GCR};
     let t = rgb_to_cmyk(r, g, b, LINE_GCR);
     let t = if linear { t } else { printer_coverages(t) };
     color_coverage(t, astrolabe_core::encode::YELLOW)
@@ -477,7 +477,7 @@ fn today() -> String {
     format!("{:04}-{m:02}-{d:02}", yoe + era * 400 + (m <= 2) as i64)
 }
 
-/// A Letter sheet for checking how a printer prints line charts. Every patch
+/// A Letter sheet for checking how a printer prints charts. Every patch
 /// is drawn by the encoder's own line function at the chart's spacing and
 /// turn, its left half with one line direction (22.5 deg as seen), its right
 /// half with the other (112.5 deg), so the two can be compared side by side.
@@ -487,7 +487,7 @@ fn today() -> String {
 /// 45 / 135, 67.5 / 157.5), to compare printers; below it, dark colors
 /// through the color line encoder, as charts print them.
 fn cmd_printer_check(pos: &[String], o: &Opts) -> Result<(), String> {
-    use astrolabe_core::lines::{line_at, CELL, PERIOD, TILT_DEG};
+    use astrolabe_core::chart::{line_at, CELL, PERIOD, TILT_DEG};
     let prefix = pos.first().ok_or("printer-check wants an output prefix")?;
     let dpi = 600;
     let mm = |v: f64| (v * dpi as f64 / 25.4).round() as usize;
@@ -495,7 +495,7 @@ fn cmd_printer_check(pos: &[String], o: &Opts) -> Result<(), String> {
     let p = mm(11.0) / 2 * 2;
     let (step, row) = (mm(14.0), mm(14.0));
     let codes = match o.get("codes") {
-        None => CodeSet::lines(),
+        None => CodeSet::chart(),
         Some(_) => load_codes(o)?,
     };
     let origin = match o.get("origin") {
@@ -524,7 +524,7 @@ fn cmd_printer_check(pos: &[String], o: &Opts) -> Result<(), String> {
         // half at 135 - turn (as seen); charts are turned by --turn.
         let mut patch = |x0: usize, y0: usize, cov: [f32; 4], turn: f64| {
             // The chart's mapping, as for a chart filling the sheet.
-            let map = astrolabe_core::lines::tilted_map(w, h, turn);
+            let map = astrolabe_core::chart::tilted_map(w, h, turn);
             let square = same_pair(turn, 45.0);
             for y in y0..y0 + p {
                 for x in x0..x0 + p {
@@ -643,7 +643,7 @@ fn cmd_printer_check(pos: &[String], o: &Opts) -> Result<(), String> {
     // itself (0-100 %) and chart lines at 10-80 % coverage below it, then
     // magenta lines inside 75 % yellow lines (as in oranges); a photo of it,
     // measured with tools/calib_measure.py, gives the coverage that looks
-    // like each plain tone (lines::LINE_COVERAGE / LINE_LOOKS).
+    // like each plain tone (chart::LINE_COVERAGE / LINE_LOOKS).
     let (cal, layout) = {
         let mut planes: [Vec<u8>; 4] = std::array::from_fn(|_| vec![0u8; w * h]);
         let mut rects: Vec<Rect> = Vec::new();
@@ -657,7 +657,7 @@ fn cmd_printer_check(pos: &[String], o: &Opts) -> Result<(), String> {
         for i in 0..=10 {
             labels.push((x0 + i * pitch, top - mm(3.0), 7.0, format!("{}%", i * 10)));
         }
-        let map = astrolabe_core::lines::tilted_map(w, h, chart_turn);
+        let map = astrolabe_core::chart::tilted_map(w, h, chart_turn);
         let mut cache = std::collections::HashMap::new();
         // Lines of coverages `cov` in a patch, as the chart draws them;
         // returns each toner's share of the patch's pixels.
@@ -756,7 +756,7 @@ fn deep_gain(mut dark: Vec<f32>) -> f32 {
 /// `deep`, darks past the ceiling also get cyan and magenta lines that fill
 /// the gaps (narrower ones would lie hidden under the black).
 fn deep_coverage(dark: f32, deep: bool, linear: bool) -> [f32; 4] {
-    use astrolabe_core::lines::{coverage_for, printer_coverage, CEILING};
+    use astrolabe_core::chart::{coverage_for, printer_coverage, CEILING};
     let dark = dark.clamp(0.0, 1.0);
     let fill = if deep && dark > CEILING { dark } else { 0.0 };
     let k = if linear { dark } else { printer_coverage(3, dark) };
@@ -791,7 +791,7 @@ fn cmd_decode(pos: &[String], o: &Opts) -> Result<(), String> {
     let img = Image::darkness_from_rgb8(src.width() as usize, src.height() as usize, src.as_raw());
     let p = DecodeParams { min_confidence: opt(o, "min-confidence", DecodeParams::default().min_confidence)?, ..Default::default() };
     let t = std::time::Instant::now();
-    let r = decode_lines(&img, &codes, &p);
+    let r = decode_chart(&img, &codes, &p);
     let ms = t.elapsed().as_secs_f64() * 1e3;
     match r {
         Ok(f) => {
@@ -827,7 +827,7 @@ fn cmd_region(pos: &[String], o: &Opts) -> Result<(), String> {
     let (ox, oy) = ((w - crop) / 2, (h - crop) / 2);
     let sub = image::imageops::crop_imm(&src, ox, oy, crop, crop).to_image();
     let img = Image::darkness_from_rgb8(crop as usize, crop as usize, sub.as_raw());
-    let r = decode_lines(&img, &codes, &DecodeParams::default());
+    let r = decode_chart(&img, &codes, &DecodeParams::default());
     let f = match r {
         Ok(f) => f,
         Err(DecodeError::LowConfidence(f)) => return Err(format!("rejected: confidence {:.2}", f.confidence)),
@@ -952,11 +952,11 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
     let codes = load_codes(o)?;
     let print = o.contains_key("print");
     let dpi: u32 = opt(o, "dpi", 600)?;
-    let line_turn: f64 = opt(o, "turn", astrolabe_core::lines::TILT_DEG)?;
+    let line_turn: f64 = opt(o, "turn", astrolabe_core::chart::TILT_DEG)?;
     let deep = o.contains_key("deep-black");
     let mono = o.contains_key("mono");
     // Printed: 16 px cells at 600 dpi. On screen: --cell screen px.
-    let cell: usize = if print { astrolabe_core::lines::CELL } else { opt(o, "cell", 12)? };
+    let cell: usize = if print { astrolabe_core::chart::CELL } else { opt(o, "cell", 12)? };
     let strength: f64 = opt(o, "strength", 0.5)?;
     let width: f32 = opt(o, "width", 0.5)?;
     let black: f64 = opt(o, "black", 0.06)?;
@@ -1009,10 +1009,10 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
     // Screen color at continuous chart point (x, y), cells (cell centers at
     // integers): the picture, darkened where a line runs (as printed).
     let chart_at = |x: f64, y: f64| -> [f64; 3] {
-        let cf = astrolabe_core::lines::CELL as f64;
+        let cf = astrolabe_core::chart::CELL as f64;
         let (cx, cy) = ((x + 0.5 + origin.0 as f64) * cf, (y + 0.5 + origin.1 as f64) * cf);
         let bit = codes.cell_bits((cx / cf).floor() as i64, (cy / cf).floor() as i64).0;
-        let dark = strength * astrolabe_core::lines::line_at(cx, cy, bit, width * astrolabe_core::lines::PERIOD as f32) as u8 as f64;
+        let dark = strength * astrolabe_core::chart::line_at(cx, cy, bit, width * astrolabe_core::chart::PERIOD as f32) as u8 as f64;
         let c = pic_at((x + 0.5) * cell as f64 - 0.5, (y + 0.5) * cell as f64 - 0.5);
         c.map(|c| (black + (1.0 - black) * c) * (1.0 - dark))
     };
@@ -1148,7 +1148,7 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
             }
         }
         // Pieces turn by --turn plus quarter turns, so their lines print at
-        // the chart's angles (see lines::TILT_DEG).
+        // the chart's angles (see chart::TILT_DEG).
         let ang = line_turn + 90.0 * (rng.next_u64() % 4) as f64;
         places.push((best.0, best.1, ang.to_radians()));
     }
@@ -1209,7 +1209,7 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
                     let bit = codes.cell_bits((cx / cellf).floor() as i64, (cy / cellf).floor() as i64).0;
                     let di = y as usize * cw as usize + x as usize;
                     for (q, &c) in lc[sy * side + sx].iter().enumerate() {
-                        if astrolabe_core::lines::line_at(cx, cy, bit, c * astrolabe_core::lines::PERIOD as f32) {
+                        if astrolabe_core::chart::line_at(cx, cy, bit, c * astrolabe_core::chart::PERIOD as f32) {
                             sheet.planes[q][di] = 1;
                         }
                     }

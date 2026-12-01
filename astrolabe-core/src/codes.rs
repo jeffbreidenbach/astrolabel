@@ -579,8 +579,8 @@ mod tests {
 
     #[test]
     fn builtin_codes_valid() {
-        // Charts use the h bit only; v is a placeholder (see CodeSet::lines).
-        for c in [CodeSet::lines()] {
+        // Charts use the h bit only; v is a placeholder (see CodeSet::chart).
+        for c in [CodeSet::chart()] {
             for s in [&c.hx, &c.hy] {
                 if c.il == 1 {
                     assert!(min_window_distance(s, c.k) >= c.d);

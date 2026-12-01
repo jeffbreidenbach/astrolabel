@@ -41,7 +41,7 @@ tools/              printing (ipp-print.sh), tone measurement, example preparati
   still reads them.
 * **Tone curves.** Lines look lighter than their coverage (50 % black looks
   like a plain 44 %), so each toner goes through a curve measured on the
-  printer (`astrolabe-core/src/lines.rs`); `--linear` skips it.
+  printer (`astrolabe-core/src/chart.rs`); `--linear` skips it.
 * **Turn.** Printed, the chart is turned 22.5°, so its lines run at 22.5° and
   112.5°: on a Brother HL-3170CDW, lines at 45° and 135° printed unequally,
   while these printed evenly both ways. The picture stays square to the
@@ -58,7 +58,7 @@ every 1024 cells (about 69 cm at 600 dpi) each way; give each chart its own
 `--origin`. Turned, a Letter sheet spans about 450 × 500 cells; `encode`
 warns when a chart runs past the period.
 
-The decoder (`astrolabe-core/src/lines.rs`) finds the two line directions in
+The decoder (`astrolabe-core/src/chart.rs`) finds the two line directions in
 the spectrum, fits a projective map to their phases, reads each cell's
 direction, screens the mask phases and rotations, and aligns the cells
 against the code by maximum likelihood. It needs about 9 decoder pixels per
@@ -84,18 +84,18 @@ in the metadata and a caption under the picture, never on it.
 As a library:
 
 ```rust
-use astrolabe_core::{codes::CodeSet, decode::{DecodeParams, Image}, lines::decode_lines};
+use astrolabe_core::{codes::CodeSet, decode::{DecodeParams, Image}, chart::decode_chart};
 
-let codes = CodeSet::lines();
+let codes = CodeSet::chart();
 let img = Image::darkness_from_rgb8(width, height, &rgb_bytes);
-match decode_lines(&img, &codes, &DecodeParams::default()) {
+match decode_chart(&img, &codes, &DecodeParams::default()) {
     Ok(fix) => println!("chart cell ({:.2}, {:.2})", fix.x, fix.y),
     Err(e) => println!("no fix: {e:?}"),
 }
 ```
 
 `Fix::h` is the homography from chart cells to image pixels;
-`decode_lines_tracked` decodes faster near a previous fix;
+`decode_chart_tracked` decodes faster near a previous fix;
 `region::verified_region` finds the part of a frame where a fix holds.
 
 ### Printing
@@ -124,7 +124,7 @@ match decode_lines(&img, &codes, &DecodeParams::default()) {
    * **Sheet 2:** the same patches with codes; each should decode in the app.
    * **Sheet 3:** tone calibration. Photograph it and run
      `tools/calib_measure.py out/printer-check-layout.json printer-check photo.jpg out/tone.json`
-     for the curves in `lines.rs`.
+     for the curves in `chart.rs`.
 4. **A press:** make the chart at the press's resolution with `--tiff` (for
    example `--dpi 2400 --tiff`; cells keep their size on paper) and ask for a
    1-bit "copydot" pass-through. Each press needs its own tone curves.

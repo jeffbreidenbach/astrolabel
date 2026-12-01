@@ -1,9 +1,9 @@
 //! Line-screen charts ("turn 8/16"): black 45° lines 8 device px apart along
 //! a row, in 16 × 16 px cells whose lines run along x + y (h-bit 1) or x − y
 //! (h-bit 0). The line width carries the tone; the line direction carries one
-//! bit per cell, from a code set with long h sequences ([`CodeSet::lines`]).
+//! bit per cell, from a code set with long h sequences ([`CodeSet::chart`]).
 //! Printed, the whole chart is turned [`TILT_DEG`] on the paper, so its lines
-//! run at 22.5° and 112.5° (see [`encode_lines_cmyk_tilted`]).
+//! run at 22.5° and 112.5° (see [`encode_chart_cmyk_tilted`]).
 //!
 //! Lines of the same direction share one global lattice (line centers at
 //! (x + y)/8 or (x − y)/8 integer, in device px with pixel centers at +0.5),
@@ -41,11 +41,11 @@ pub const CEILING: f32 = 0.75;
 const START: [u8; 16] = [0, 8, 4, 12, 2, 10, 6, 14, 1, 9, 5, 13, 3, 11, 7, 15];
 
 impl CodeSet {
-    /// The code set for line charts: one bit per cell (h), sequences of 1024
+    /// The code set for charts: one bit per cell (h), sequences of 1024
     /// symbols, so addresses repeat every 1024 cells (16384 device px, about
     /// 69 cm at 600 dpi) each way. The v sequences are unused placeholders.
-    pub fn lines() -> Self {
-        Self::from_text(include_str!("line_codes.txt")).expect("built-in line code set is valid")
+    pub fn chart() -> Self {
+        Self::from_text(include_str!("codes.txt")).expect("built-in code set is valid")
     }
 }
 
@@ -152,11 +152,11 @@ pub fn coverage_for(dark: f32) -> f32 {
     dark.clamp(FLOOR, CEILING)
 }
 
-/// Renders a line chart of `width` × `height` device px whose top-left pixel
+/// Renders a chart of `width` × `height` device px whose top-left pixel
 /// is the top-left corner of global cell `origin`. `cov(x, y)` is the line
 /// coverage at local pixel (x, y). Returns 1 for toner, row-major.
-pub fn encode_lines(width: usize, height: usize, origin: (i64, i64), codes: &CodeSet, cov: &dyn Fn(usize, usize) -> f32) -> Vec<u8> {
-    let [_, _, _, k] = encode_lines_cmyk(width, height, origin, codes, &|x, y| [0.0, 0.0, 0.0, cov(x, y)]);
+pub fn encode_chart(width: usize, height: usize, origin: (i64, i64), codes: &CodeSet, cov: &dyn Fn(usize, usize) -> f32) -> Vec<u8> {
+    let [_, _, _, k] = encode_chart_cmyk(width, height, origin, codes, &|x, y| [0.0, 0.0, 0.0, cov(x, y)]);
     k
 }
 
@@ -208,13 +208,13 @@ pub fn color_coverage(cmyk: [f32; 4], floor_ink: usize) -> [f32; 4] {
     c
 }
 
-/// Share of a color's darkness given to black lines in color line charts
+/// Share of a color's darkness given to black lines in color charts
 /// (gray component replacement): less than the usual 0.7, so black lines
 /// stay thin and the colored toners carry the color, as in the printer's
 /// own screening (thin black lines, colored toner in the gaps).
 pub const LINE_GCR: f32 = 0.4;
 
-/// How far printed line charts are turned on the paper by default
+/// How far printed charts are turned on the paper by default
 /// (counterclockwise as seen, degrees): the chart's 45° lines print at 22.5°
 /// and 112.5°. The turn is a parameter of the encoder; this is its default. On a
 /// Brother HL-3170CDW, black lines at 45° and 135° print unequally (the
@@ -259,7 +259,7 @@ pub fn tilted_map(width: usize, height: usize, turn: f64) -> impl Fn(f64, f64) -
     }
 }
 
-/// [`encode_lines_cmyk`], the chart turned `turn` degrees on the page (see
+/// [`encode_chart_cmyk`], the chart turned `turn` degrees on the page (see
 /// [`TILT_DEG`]), placed
 /// so the turned page's bounding box starts at the corner of global cell
 /// `origin` (see [`tilted_map`]): every chart
@@ -268,7 +268,7 @@ pub fn tilted_map(width: usize, height: usize, turn: f64) -> impl Fn(f64, f64) -
 /// Each page pixel center is mapped into chart coordinates and drawn from
 /// the line there, so line edges fall wherever rasterizing puts them. `cov`
 /// is still per page pixel (the picture stays square to the page).
-pub fn encode_lines_cmyk_tilted(
+pub fn encode_chart_cmyk_tilted(
     width: usize,
     height: usize,
     origin: (i64, i64),
@@ -276,14 +276,14 @@ pub fn encode_lines_cmyk_tilted(
     codes: &CodeSet,
     cov: &dyn Fn(usize, usize) -> [f32; 4],
 ) -> [Vec<u8>; 4] {
-    encode_lines_cmyk_scaled(width, height, origin, turn, 1.0, codes, cov)
+    encode_chart_cmyk_scaled(width, height, origin, turn, 1.0, codes, cov)
 }
 
-/// [`encode_lines_cmyk_tilted`] at another device resolution: `scale` chart
+/// [`encode_chart_cmyk_tilted`] at another device resolution: `scale` chart
 /// px (the 600 dpi px a cell has [`CELL`] of) per device px, so the chart
 /// keeps its size on paper (at 2400 dpi, 0.25). Line edges fall on the
 /// finer device grid.
-pub fn encode_lines_cmyk_scaled(
+pub fn encode_chart_cmyk_scaled(
     width: usize,
     height: usize,
     origin: (i64, i64),
@@ -320,11 +320,11 @@ pub fn encode_lines_cmyk_scaled(
     out
 }
 
-/// [`encode_lines`] for four toners (C, M, Y, K): every toner's lines run
+/// [`encode_chart`] for four toners (C, M, Y, K): every toner's lines run
 /// the cell's way and share their centers; `cov(x, y)` gives each one's
 /// coverage. Returns the four planes. Square to the page, at 45° (see
-/// [`encode_lines_cmyk_tilted`] for printing).
-pub fn encode_lines_cmyk(width: usize, height: usize, origin: (i64, i64), codes: &CodeSet, cov: &dyn Fn(usize, usize) -> [f32; 4]) -> [Vec<u8>; 4] {
+/// [`encode_chart_cmyk_tilted`] for printing).
+pub fn encode_chart_cmyk(width: usize, height: usize, origin: (i64, i64), codes: &CodeSet, cov: &dyn Fn(usize, usize) -> [f32; 4]) -> [Vec<u8>; 4] {
     let (gx0, gy0) = (origin.0 * CELL as i64, origin.1 * CELL as i64);
     let cells_x = width.div_ceil(CELL);
     let mut out: [Vec<u8>; 4] = std::array::from_fn(|_| vec![0u8; width * height]);
@@ -360,7 +360,7 @@ pub fn encode_lines_cmyk(width: usize, height: usize, origin: (i64, i64), codes:
 
 /// Photographs a simulated line chart; `tone(i, j)` is cell (i, j)'s
 /// darkness, and `cam.px_per_cell` is camera px per 16 px cell.
-pub fn shoot_lines(
+pub fn shoot_chart(
     codes: &CodeSet,
     tone: &dyn Fn(i64, i64) -> f32,
     center: (f64, f64),
@@ -373,7 +373,7 @@ pub fn shoot_lines(
     let origin = (ci - r, cj - r);
     let side = (2 * r + 1) as usize * CELL;
     let cov = |x: usize, y: usize| coverage_for(tone(origin.0 + (x / CELL) as i64, origin.1 + (y / CELL) as i64));
-    let k = encode_lines(side, side, origin, codes, &cov);
+    let k = encode_chart(side, side, origin, codes, &cov);
     let sep = crate::encode::Separations { width: side, height: side, planes: [vec![0; side * side], vec![0; side * side], vec![0; side * side], k] };
     crate::sim::photograph(&sep, CELL, origin, center, print, cam, rng)
 }
@@ -841,8 +841,8 @@ fn read_cells(b: &Blocks, pm: &PhaseMap, center: [f64; 2], dbg: bool) -> Option<
 /// Radii (in cells) of the phase-map fit, and whether it is projective yet.
 const FIT_SCHEDULE: [(f64, bool, usize); 5] = [(4.0, false, 1), (7.0, false, 1), (12.0, false, 2), (20.0, true, 2), (f64::INFINITY, true, 2)];
 
-/// Decodes a photo of a line chart (see the module notes).
-pub fn decode_lines(img: &Image, codes: &CodeSet, p: &DecodeParams) -> Result<Fix, DecodeError> {
+/// Decodes a photo of a chart (see the module notes).
+pub fn decode_chart(img: &Image, codes: &CodeSet, p: &DecodeParams) -> Result<Fix, DecodeError> {
     if img.width < 32 || img.height < 32 {
         return Err(DecodeError::TooSmall);
     }
@@ -925,14 +925,14 @@ fn scores(s: &[f64], cols: usize, rows: usize, codes: &CodeSet, a: usize, b: usi
     }
 }
 
-/// Decodes a line chart frame starting from a prediction, much cheaper than
-/// [`decode_lines`]: `prior` maps chart cells to this image's pixels
+/// Decodes a chart frame starting from a prediction, much cheaper than
+/// [`decode_chart`]: `prior` maps chart cells to this image's pixels
 /// (typically the last fix moved by the phone's motion). The spectrum search
 /// and the first fit stages are skipped, the rotation comes from the prior,
 /// and only addresses within `radius` cells of the predicted one are scored.
 /// The same acceptance thresholds apply; on any error, fall back to
-/// [`decode_lines`].
-pub fn decode_lines_tracked(img: &Image, codes: &CodeSet, p: &DecodeParams, prior: &[f64; 9], radius: i64) -> Result<Fix, DecodeError> {
+/// [`decode_chart`].
+pub fn decode_chart_tracked(img: &Image, codes: &CodeSet, p: &DecodeParams, prior: &[f64; 9], radius: i64) -> Result<Fix, DecodeError> {
     if img.width < 32 || img.height < 32 {
         return Err(DecodeError::TooSmall);
     }
@@ -1251,8 +1251,8 @@ mod tests {
 
     #[test]
     #[ignore]
-    fn search_line_codes() {
-        let masks = CodeSet::lines();
+    fn search_codes() {
+        let masks = CodeSet::chart();
         let (k, d, il, len) = (10, 2, 2, 1024);
         let hx = crate::codes::search_interleaved(len, il, k, d, 101, 2_000_000).expect("hx");
         let hy = crate::codes::search_interleaved(len, il, k, d, 202, 2_000_000).expect("hy");
@@ -1261,18 +1261,18 @@ mod tests {
     }
 
     #[test]
-    fn line_codes_valid() {
-        let c = CodeSet::lines();
+    fn codes_valid() {
+        let c = CodeSet::chart();
         assert_eq!(c.period_x(), 1024);
         assert_eq!(CodeSet::from_text(&c.to_text()).unwrap(), c);
     }
 
     #[test]
     fn coverage_and_direction() {
-        let codes = CodeSet::lines();
+        let codes = CodeSet::chart();
         for &cov in &[0.1f32, 0.3, 0.5, 0.8] {
             let (w, h) = (16 * 32, 16 * 32);
-            let k = encode_lines(w, h, (40, 70), &codes, &|_, _| cov);
+            let k = encode_chart(w, h, (40, 70), &codes, &|_, _| cov);
             let got = k.iter().map(|&v| v as f64).sum::<f64>() / (w * h) as f64;
             assert!((got - cov as f64).abs() < 0.01, "coverage {got} for {cov}");
             // Within a cell, toner along x + y (bit 1) repeats down the anti-diagonal.
@@ -1294,11 +1294,11 @@ mod tests {
     }
 
     fn shot(seed: u64, cam: &CameraModel, tone: f32) -> crate::sim::Shot {
-        let codes = CodeSet::lines();
+        let codes = CodeSet::chart();
         let mut rng = Rng::new(seed);
         let c = (rng.f64() * 1024.0, rng.f64() * 1024.0);
         let t = move |i: i64, j: i64| tone + 0.25 * ((i as f32 * 0.11).sin() * (j as f32 * 0.07).cos());
-        shoot_lines(&codes, &t, c, &PrintModel::default(), cam, &mut rng)
+        shoot_chart(&codes, &t, c, &PrintModel::default(), cam, &mut rng)
     }
 
     /// Distance between a decoded and a true position, cells, modulo the code period.
@@ -1309,7 +1309,7 @@ mod tests {
 
     #[test]
     fn tracks_moving_frames() {
-        let codes = CodeSet::lines();
+        let codes = CodeSet::chart();
         let p = DecodeParams::default();
         let (mut ok, mut fast) = (0, std::time::Duration::ZERO);
         let n = 10;
@@ -1318,16 +1318,16 @@ mod tests {
             let cam = CameraModel { width: 282, height: 282, px_per_cell: 9.0, angle: rng.f64() * std::f64::consts::TAU, blur_px: 0.6, ..Default::default() };
             let c = (rng.f64() * 1024.0, rng.f64() * 1024.0);
             let tone = |i: i64, j: i64| 0.45 + 0.25 * ((i as f32 * 0.11).sin() * (j as f32 * 0.07).cos());
-            let a = shoot_lines(&codes, &tone, c, &PrintModel::default(), &cam, &mut rng);
-            let fa = decode_lines(&Image::darkness_from_rgb8(a.width, a.height, &a.rgb), &codes, &p).expect("first frame decodes");
+            let a = shoot_chart(&codes, &tone, c, &PrintModel::default(), &cam, &mut rng);
+            let fa = decode_chart(&Image::darkness_from_rgb8(a.width, a.height, &a.rgb), &codes, &p).expect("first frame decodes");
             // The camera moves 0.5–4 cells; the prior is the last fix as is.
             let step = 0.5 + 3.5 * rng.f64();
             let dir = rng.f64() * std::f64::consts::TAU;
             let c2 = (c.0 + step * dir.cos(), c.1 + step * dir.sin());
-            let b = shoot_lines(&codes, &tone, c2, &PrintModel::default(), &cam, &mut rng);
+            let b = shoot_chart(&codes, &tone, c2, &PrintModel::default(), &cam, &mut rng);
             let img = Image::darkness_from_rgb8(b.width, b.height, &b.rgb);
             let t = std::time::Instant::now();
-            let r = decode_lines_tracked(&img, &codes, &p, &fa.h, 12);
+            let r = decode_chart_tracked(&img, &codes, &p, &fa.h, 12);
             fast += t.elapsed();
             match r {
                 Ok(f) if err(f.x, b.x) < 0.2 && err(f.y, b.y) < 0.2 => ok += 1,
@@ -1340,7 +1340,7 @@ mod tests {
 
     #[test]
     fn decodes_simulated_frames() {
-        let codes = CodeSet::lines();
+        let codes = CodeSet::chart();
         let mut ok = 0;
         let n = 12;
         for seed in 0..n {
@@ -1349,7 +1349,7 @@ mod tests {
                 CameraModel { width: 320, height: 240, px_per_cell: 7.0 + 4.0 * rng.f64(), angle: rng.f64() * std::f64::consts::TAU, ..Default::default() };
             let s = shot(seed, &cam, 0.45);
             let img = Image::darkness_from_rgb8(s.width, s.height, &s.rgb);
-            match decode_lines(&img, &codes, &DecodeParams::default()) {
+            match decode_chart(&img, &codes, &DecodeParams::default()) {
                 Ok(f) if err(f.x, s.x) < 0.3 && err(f.y, s.y) < 0.3 => ok += 1,
                 r => eprintln!("seed {seed}: {:?} want ({:.2}, {:.2})", r.map(|f| (f.x, f.y, f.strength, f.confidence)), s.x, s.y),
             }
@@ -1368,7 +1368,7 @@ mod bench {
     #[test]
     #[ignore]
     fn line_bench() {
-        let codes = CodeSet::lines();
+        let codes = CodeSet::chart();
         let conds: Vec<(&str, f32, f64, f64, f64, f64)> = vec![
             // name, tone, px/cell, blur, tilt deg, noise
             ("mid 9px", 0.45, 9.0, 0.6, 0.0, 4.0),
@@ -1400,10 +1400,10 @@ mod bench {
                 };
                 let c = (rng.f64() * 1024.0, rng.f64() * 1024.0);
                 let tt = move |i: i64, j: i64| (tone + 0.15 * ((i as f32 * 0.11).sin() * (j as f32 * 0.07).cos())).clamp(0.0, 1.0);
-                let s = shoot_lines(&codes, &tt, c, &PrintModel::default(), &cam, &mut rng);
+                let s = shoot_chart(&codes, &tt, c, &PrintModel::default(), &cam, &mut rng);
                 let img = Image::darkness_from_rgb8(s.width, s.height, &s.rgb);
                 let t0 = std::time::Instant::now();
-                let r = decode_lines(&img, &codes, &DecodeParams::default());
+                let r = decode_chart(&img, &codes, &DecodeParams::default());
                 t += t0.elapsed();
                 let e = |a: f64, b: f64| {
                     let d = (a - b).rem_euclid(1024.0);
@@ -1432,7 +1432,7 @@ mod one {
     #[ignore]
     fn line_one() {
         let v: Vec<f64> = std::env::var("LINE_ONE").unwrap().split_whitespace().map(|s| s.parse().unwrap()).collect();
-        let codes = CodeSet::lines();
+        let codes = CodeSet::chart();
         let mut rng = Rng::new(v[0] as u64 * 7 + 3);
         let cam = CameraModel {
             width: 480,
@@ -1449,9 +1449,9 @@ mod one {
         let c = (rng.f64() * 1024.0, rng.f64() * 1024.0);
         let tone = v[1] as f32;
         let tt = move |i: i64, j: i64| (tone + 0.15 * ((i as f32 * 0.11).sin() * (j as f32 * 0.07).cos())).clamp(0.0, 1.0);
-        let s = shoot_lines(&codes, &tt, c, &PrintModel::default(), &cam, &mut rng);
+        let s = shoot_chart(&codes, &tt, c, &PrintModel::default(), &cam, &mut rng);
         let img = Image::darkness_from_rgb8(s.width, s.height, &s.rgb);
-        let r = decode_lines(&img, &codes, &DecodeParams::default());
+        let r = decode_chart(&img, &codes, &DecodeParams::default());
         eprintln!("want ({:.2}, {:.2}) angle {:.3}: {:?}", s.x, s.y, cam.angle, r.map(|f| (f.x, f.y, f.angle, f.cell_px, f.strength, f.confidence)));
         if let Ok(p) = std::env::var("LINE_PNG") {
             let _ = std::fs::write(p, &s.rgb);
@@ -1470,11 +1470,11 @@ mod tilted {
     /// lines are not square to the pixels (45 deg lines decode less often).
     #[test]
     fn tilted_chart_decodes_in_place() {
-        let codes = CodeSet::lines();
+        let codes = CodeSet::chart();
         let (w, h) = (2400usize, 1200usize);
         let origin = (3i64, 5i64);
         for turn in [TILT_DEG, -22.5, 67.5] {
-            let [_, _, _, k] = encode_lines_cmyk_tilted(w, h, origin, turn, &codes, &|_, _| [0.0, 0.0, 0.0, 0.4]);
+            let [_, _, _, k] = encode_chart_cmyk_tilted(w, h, origin, turn, &codes, &|_, _| [0.0, 0.0, 0.0, 0.4]);
             let map = tilted_map(w, h, turn);
             let (ex, ey) = tilted_extent(w, h, turn);
             for &(x0, y0) in &[(w - 400, 0usize), (0, 0), (0, h - 400), (w - 400, h - 400), (1000, 600)] {
@@ -1490,7 +1490,7 @@ mod tilted {
                         data[y * n + x] = 1.0 - s / 4.0;
                     }
                 }
-                let fix = decode_lines(&Image { width: n, height: n, data }, &codes, &DecodeParams::default())
+                let fix = decode_chart(&Image { width: n, height: n, data }, &codes, &DecodeParams::default())
                     .unwrap_or_else(|e| panic!("turn {turn}, crop at {x0},{y0}: {e:?}"));
                 // Crop center in page px → chart px → cells (centers at integers).
                 let (px, py) = ((x0 + 200) as f64, (y0 + 200) as f64);

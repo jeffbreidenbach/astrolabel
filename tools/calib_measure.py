@@ -3,7 +3,7 @@
 chart coverage that looks like each plain tone the printer screens itself.
 
 Usage: tools/calib_measure.py <layout.json> <sheet> <photo> <out.json> [x,y x,y x,y x,y]
-  <layout.json>, <sheet>: for line charts, <prefix>-layout.json from
+  <layout.json>, <sheet>: for charts, <prefix>-layout.json from
   `astrolabe printer-check <prefix>` and sheet printer-check (its third
   page). The optional points are rough photo
   positions of the corner marks (top-left, top-right, bottom-left,
