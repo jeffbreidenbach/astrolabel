@@ -28,7 +28,6 @@ astrolabe-android/  JNI bridge (cdylib) and the chart map used by the Android ap
 android/            Kotlin + CameraX app
 examples/           the example picture used throughout this README, and its credit
 screen/view.html    shows a screen chart one image pixel per screen pixel
-debian/             Debian copyright and changelog for the package
 docs/               images for this README
 tools/              printing (ipp-print.sh), tone calibration sheets, example preparation
 ```
@@ -227,11 +226,6 @@ cargo build --release
 
 The PDF is for printers (they take RGB; CMYK would be converted and
 screened), the TIFF for a press.
-
-On Debian and Ubuntu, `cargo deb -p astrolabe-cli` (from
-[cargo-deb](https://crates.io/crates/cargo-deb)) builds
-`target/debian/astrolabe_*.deb`, which installs the command, the viewer
-(`/usr/share/astrolabe/view.html`) and the example picture.
 
 ### As a library
 

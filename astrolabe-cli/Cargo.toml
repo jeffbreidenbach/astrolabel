@@ -16,26 +16,3 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 tiff = "0.11.3"
 flate2 = "1"
 png = "0.18"
-
-[package.metadata.deb]
-name = "astrolabe"
-maintainer = "Jeff Breidenbach <jab@debian.org>"
-copyright = "2026 Jeff Breidenbach"
-license-file = ["../debian/copyright", "0"]
-changelog = "../debian/changelog"
-section = "graphics"
-priority = "optional"
-extended-description = """\
-Makes self-locating halftone charts: color pictures whose halftone dots \
-also carry a 2-D position code, so a camera that sees a few millimeters of \
-the print can tell where it is looking. Encodes pictures for color laser \
-printers (1-bit CMYK TIFF and PDF) and for screens, decodes photos, and \
-simulates and benchmarks the decoder."""
-assets = [
-    ["target/release/astrolabe", "usr/bin/", "755"],
-    ["../README.md", "usr/share/doc/astrolabe/README.md", "644"],
-    ["../screen/view.html", "usr/share/astrolabe/view.html", "644"],
-    ["../examples/pillars-of-creation.jpg", "usr/share/doc/astrolabe/examples/", "644"],
-    ["../examples/pillars-of-creation.credit.txt", "usr/share/doc/astrolabe/examples/", "644"],
-    ["../examples/README.md", "usr/share/doc/astrolabe/examples/README.md", "644"],
-]

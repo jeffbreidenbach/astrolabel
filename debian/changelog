@@ -1,6 +1,0 @@
-astrolabe (0.1.0-1) unstable; urgency=medium
-
-  * First package: the astrolabe command, the screen viewer and the example
-    picture.
-
- -- Jeff Breidenbach <jab@debian.org>  Sat, 28 Nov 2026 12:00:00 -0800
