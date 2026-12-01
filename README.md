@@ -27,9 +27,8 @@ tools/              printing (ipp-print.sh), tone measurement, example preparati
 
 ## The chart
 
-* **Lines.** 45° lines 8 device px apart along a row, like a laser printer's
-  own line screen, in 16 × 16 px cells (0.68 mm at 600 dpi). A cell's lines
-  run along x + y or x − y: its bit.
+* **Lines.** Lines 8 px apart in 16 × 16 px cells (0.68 mm at 600 dpi). A
+  cell's lines run one of two ways, at right angles: its bit.
 * **Tone.** Line width carries the tone, from 12.5 % (one pixel per row, the
   thinnest unbroken line) to 75 % (two white pixels per row between lines).
   With color, every toner draws lines in the same places, each as wide as its
@@ -40,11 +39,10 @@ tools/              printing (ipp-print.sh), tone measurement, example preparati
 * **Tone curves.** Lines look lighter than their coverage (50 % black looks
   like a plain 44 %), so each toner goes through a curve measured on the
   printer (`astrolabe-core/src/chart.rs`); `--linear` skips it.
-* **Turn.** Printed, the chart is turned 22.5°, so its lines run at 22.5° and
-  112.5°: on a Brother HL-3170CDW, lines at 45° and 135° printed unequally,
-  while these printed evenly both ways. The picture stays square to the
-  sheet; Chart View shows the chart turned back by 22.5°, so the picture is
-  upright.
+* **Turn.** The lines run at 22.5° and 112.5° to the sheet, which the
+  printer draws evenly both ways (`--turn` sets another angle). The picture
+  stays square to the sheet; Chart View turns the chart to match, so the
+  picture is upright.
 
 ## The position code
 
