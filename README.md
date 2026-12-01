@@ -25,11 +25,15 @@ screen/view.html    shows a screen chart one image pixel per screen pixel
 tools/              printing (ipp-print.sh), tone measurement, example preparation
 ```
 
-## The chart
+## Version
 
 This is **Astrolabe symbology 0.1**: the cells, hatching and position code
 together. It is not final: until 1.0, a new version may not read charts
-printed under an older one. Charts record the version in their metadata.
+printed under an older one, and any change to them bumps it. Each chart
+records its version in its PDF, PNG and `.txt`; `astrolabe` alone shows the
+version it makes and reads.
+
+## The chart
 
 * **Hatching.** Hatch strokes 8 px apart in 16 × 16 px cells (0.68 mm at 600
   dpi). A cell is hatched one of two ways, at right angles: its bit.
