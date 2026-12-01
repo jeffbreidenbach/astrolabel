@@ -907,26 +907,38 @@ pub enum Pixels<'a> {
 /// cover it. The cells are those of the surface that fix is on, checked
 /// against the code block by block ([`verified_region`]) across the whole
 /// image; another piece or chart in the same image needs its own call, with
-/// the image cropped around it. Gray is faster than RGB and as accurate for
-/// black charts; color charts read better in RGB.
+/// the image cropped around it.
+///
+/// Each cell is then measured on its own. Its hatch strokes lie at whole
+/// phases of one carrier, (x ± y)/8 in chart px, so that carrier's phase over
+/// the cell (tapered toward its edges) gives the cell's shift across its
+/// strokes. Its hatching shows nothing of a shift along them; that comes
+/// from its neighbors hatched the other way (3 × 3, or 5 × 5 if none is), so
+/// it is smoothed over about three cells. Cells too near the image's edge
+/// for a whole window are left out. Gray is faster than RGB and as accurate
+/// for black charts; color charts read better in RGB.
 ///
 /// Panics if `pixels` is shorter than the image.
 pub fn locate_cells(width: usize, height: usize, pixels: Pixels, codes: &CodeSet) -> Result<(Fix, Vec<LocatedCell>), DecodeError> {
-    match pixels {
+    let (fix, cells) = match pixels {
         Pixels::Rgb(rgb) => {
             assert!(rgb.len() >= 3 * width * height, "RGB image too short");
             let img = Image::darkness_from_rgb8(width, height, rgb);
-            locate::<3>(width, height, &img, |x, y, k| rgb[3 * (y * width + x) + k], codes)
+            locate::<3>(width, height, &img, |x, y, k| rgb[3 * (y * width + x) + k], codes)?
         }
         Pixels::Gray(gray) => {
             assert!(gray.len() >= width * height, "gray image too short");
             let img = Image::darkness_from_luma8(width, height, width, gray);
-            locate::<1>(width, height, &img, |x, y, _| gray[y * width + x], codes)
+            locate::<1>(width, height, &img, |x, y, _| gray[y * width + x], codes)?
         }
-    }
+    };
+    let cells = measure(width, height, pixels, codes, cells);
+    Ok((fix, cells))
 }
 
-/// [`locate_cells`] for `C` channels; `px(x, y, k)` is channel k at pixel (x, y).
+/// The cells of [`locate_cells`] where the region check puts them (to about
+/// a hundredth of a cell), for `C` channels; `px(x, y, k)` is channel k at
+/// pixel (x, y).
 fn locate<const C: usize>(
     width: usize,
     height: usize,
@@ -985,192 +997,177 @@ pub fn lattice_residuals(cells: &[LocatedCell]) -> Vec<(f64, f64)> {
         .collect()
 }
 
-/// [`locate_cells`], then each cell measured on its own, for metrology: how
-/// far its hatching sits from where the lattice puts it.
-///
-/// A cell's hatch strokes lie at whole phases of one carrier, (x ± y)/8 in
-/// chart px, so the phase of that carrier over the cell (tapered toward its
-/// edges) gives the cell's own shift across its strokes. Its hatching shows
-/// nothing of a shift along them; that comes from the neighbors (3 × 3)
-/// hatched the other way, so it is smoothed over about three cells. Cells
-/// with no such neighbor, or near the image's edge, are left out. Slower
-/// than [`locate_cells`]; meant for flat gray charts.
-pub fn measure_cells(width: usize, height: usize, pixels: Pixels, codes: &CodeSet) -> Result<(Fix, Vec<LocatedCell>), DecodeError> {
-    let (fix, cells) = locate_cells(width, height, pixels, codes)?;
+/// Each located cell measured on its own (see [`locate_cells`]).
+fn measure(width: usize, height: usize, pixels: Pixels, codes: &CodeSet, cells: Vec<LocatedCell>) -> Vec<LocatedCell> {
+    use std::f64::consts::TAU;
     if cells.len() < 8 {
-        return Ok((fix, cells));
+        return vec![];
     }
-    let darkness = |x: usize, y: usize| -> f64 {
-        let k = y * width + x;
+    let darkness = |k: usize| -> f64 {
         255.0
             - match pixels {
-                Pixels::Rgb(d) => (0.299 * d[3 * k] as f64) + 0.587 * d[3 * k + 1] as f64 + 0.114 * d[3 * k + 2] as f64,
+                Pixels::Rgb(d) => 0.299 * d[3 * k] as f64 + 0.587 * d[3 * k + 1] as f64 + 0.114 * d[3 * k + 2] as f64,
                 Pixels::Gray(d) => d[k] as f64,
             }
     };
     let lat = LatticeFit::new(&cells);
     let index: std::collections::HashMap<(i64, i64), usize> = cells.iter().enumerate().map(|(k, c)| ((c.i, c.j), k)).collect();
-    // Per cell: its carrier (true: strokes along x − y, phase (x + y)/8),
-    // its measured shift across the strokes (chart px, along (1, ±1)/√2 ·
-    // √2, i.e. Dx ± Dy), and the weight of that measurement.
-    let mut pos: Vec<(f64, f64)> = cells.iter().map(|c| (c.x, c.y)).collect();
-    let mut meas: Vec<Option<(bool, f64, f64)>> = vec![None; cells.len()];
     let cf = crate::chart::CELL as f64;
+    let period = crate::chart::PERIOD as f64;
+    // Per cell, once: the lattice's position and its local map, chart cell
+    // offset (a, b) → image px: columns (ax, ay) and (bx, by).
+    let ideal: Vec<(f64, f64)> = cells.iter().map(|c| lat.at(c.i as f64, c.j as f64)).collect();
+    let jac: Vec<[f64; 4]> = cells
+        .iter()
+        .map(|c| {
+            let (i, j) = (c.i as f64, c.j as f64);
+            let (p, m) = (lat.at(i + 0.5, j), lat.at(i - 0.5, j));
+            let (q, n) = (lat.at(i, j + 0.5), lat.at(i, j - 0.5));
+            [p.0 - m.0, p.1 - m.1, q.0 - n.0, q.1 - n.1]
+        })
+        .collect();
+    let plus: Vec<bool> = cells.iter().map(|c| codes.cell_bits(c.i, c.j).0 == 1).collect();
+    let mut pos: Vec<(f64, f64)> = cells.iter().map(|c| (c.x, c.y)).collect();
+    // Per cell: its shift across its strokes (chart px, Dx ± Dy: + for
+    // strokes whose phase is (x + y)/8) and that measurement's weight.
+    let mut meas: Vec<Option<(f64, f64)>> = vec![None; cells.len()];
     for pass in 0..2 {
         for (k, c) in cells.iter().enumerate() {
-            let (i, j) = (c.i as f64, c.j as f64);
-            // Local map: chart cell offset (a, b) → image px, about the cell's
-            // current position.
-            let (x0, y0) = pos[k];
-            let (ax, ay) = {
-                let p = lat.at(i + 0.5, j);
-                let m = lat.at(i - 0.5, j);
-                (p.0 - m.0, p.1 - m.1)
-            };
-            let (bx, by) = {
-                let p = lat.at(i, j + 0.5);
-                let m = lat.at(i, j - 0.5);
-                (p.0 - m.0, p.1 - m.1)
-            };
+            meas[k] = None;
+            let [ax, ay, bx, by] = jac[k];
             let det = ax * by - ay * bx;
             if det.abs() < 1e-9 {
-                meas[k] = None;
                 continue;
             }
+            let (x0, y0) = pos[k];
             let half = 0.5 * (ax.abs() + bx.abs()).max(ay.abs() + by.abs()) + 1.0;
             let (xa, xb) = ((x0 - half).floor(), (x0 + half).ceil());
             let (ya, yb) = ((y0 - half).floor(), (y0 + half).ceil());
             if xa < 0.0 || ya < 0.0 || xb >= width as f64 || yb >= height as f64 {
-                meas[k] = None;
                 continue;
             }
-            let bit = codes.cell_bits(c.i, c.j).0;
-            // Sums for the weighted mean and the carrier.
+            let (xa, xb, ya, yb) = (xa as usize, xb as usize, ya as usize, yb as usize);
+            // Pixel (x, y) is centered at (x, y), as everywhere here.
+            // Image offset (dx, dy) → cell offset (a, b), linear; so are the
+            // carrier phase u and the taper's phases 2πa, 2πb: step them
+            // along each row as rotations.
+            let (a_x, a_y, b_x, b_y) = (by / det, -bx / det, -ay / det, ax / det);
+            let s = if plus[k] { 1.0 } else { -1.0 };
+            // u = (gx ± gy)/period, g = (i + 0.5 + a, j + 0.5 + b)·cf.
+            let (u_a, u_b) = (cf / period, s * cf / period);
+            let u0 = ((c.i as f64 + 0.5) + s * (c.j as f64 + 0.5)) * cf / period;
+            let rot = |t: f64| (t.cos(), t.sin());
+            let step_u = rot(-TAU * (u_a * a_x + u_b * b_x));
+            let (step_a, step_b) = (rot(TAU * a_x), rot(TAU * b_x));
             let (mut sw, mut sd, mut zr, mut zi, mut sc, mut ss) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
-            for y in ya as usize..=yb as usize {
-                for x in xa as usize..=xb as usize {
-                    let (dx, dy) = (x as f64 + 0.5 - x0, y as f64 + 0.5 - y0);
-                    // Image offset → chart cell offset (a, b).
-                    let a = (dx * by - dy * bx) / det;
-                    let b = (ax * dy - ay * dx) / det;
-                    if a.abs() >= 0.5 || b.abs() >= 0.5 {
-                        continue;
+            for y in ya..=yb {
+                let dy = y as f64 - y0;
+                let dx = xa as f64 - x0;
+                let (mut a, mut b) = (dx * a_x + dy * a_y, dx * b_x + dy * b_y);
+                let mut e = rot(-TAU * (u0 + u_a * a + u_b * b));
+                let mut ta = rot(TAU * a);
+                let mut tb = rot(TAU * b);
+                let row = y * width;
+                for x in xa..=xb {
+                    if a.abs() < 0.5 && b.abs() < 0.5 {
+                        // cos²(πa) cos²(πb) = (1 + cos 2πa)(1 + cos 2πb)/4.
+                        let w = (1.0 + ta.0) * (1.0 + tb.0);
+                        let d = darkness(row + x);
+                        sw += w;
+                        sd += w * d;
+                        zr += w * d * e.0;
+                        zi += w * d * e.1;
+                        sc += w * e.0;
+                        ss += w * e.1;
                     }
-                    let w = (std::f64::consts::PI * a).cos().powi(2) * (std::f64::consts::PI * b).cos().powi(2);
-                    // Chart px of this point, cell (i, j) spanning 16 i .. 16 i + 16.
-                    let (gx, gy) = ((c.i as f64 + 0.5 + a) * cf, (c.j as f64 + 0.5 + b) * cf);
-                    let u = if bit == 1 { gx + gy } else { gx - gy } / crate::chart::PERIOD as f64;
-                    let (sn, cs) = (std::f64::consts::TAU * u).sin_cos();
-                    let d = darkness(x, y);
-                    sw += w;
-                    sd += w * d;
-                    zr += w * d * cs;
-                    zi -= w * d * sn;
-                    sc += w * cs;
-                    ss -= w * sn;
+                    a += a_x;
+                    b += b_x;
+                    e = (e.0 * step_u.0 - e.1 * step_u.1, e.0 * step_u.1 + e.1 * step_u.0);
+                    ta = (ta.0 * step_a.0 - ta.1 * step_a.1, ta.0 * step_a.1 + ta.1 * step_a.0);
+                    tb = (tb.0 * step_b.0 - tb.1 * step_b.1, tb.0 * step_b.1 + tb.1 * step_b.0);
                 }
             }
             if sw <= 0.0 {
-                meas[k] = None;
                 continue;
             }
             // Take out the mean tone's share of the carrier sum.
             let m = sd / sw;
             let (zr, zi) = (zr - m * sc, zi - m * ss);
-            let phase = zi.atan2(zr) / std::f64::consts::TAU;
             // Strokes at whole phases; a shift D (chart px) moves the phase by
-            // −(Dx ± Dy)/8.
-            meas[k] = Some((bit == 1, -phase * crate::chart::PERIOD as f64, zr * zr + zi * zi));
+            // −(Dx ± Dy)/period.
+            meas[k] = Some((-zi.atan2(zr) / TAU * period, zr * zr + zi * zi));
         }
-        // Each cell's 2-D shift from its 3 × 3 neighborhood.
-        let mut next = pos.clone();
-        for (k, c) in cells.iter().enumerate() {
-            let (mut a11, mut a12, mut a22, mut b1, mut b2) = (0.0, 0.0, 0.0, 0.0, 0.0);
-            for dj in -1..=1i64 {
-                for di in -1..=1i64 {
-                    let Some(&n) = index.get(&(c.i + di, c.j + dj)) else { continue };
-                    let Some((plus, v, amp)) = meas[n] else { continue };
-                    let w = amp
-                        * if di == 0 && dj == 0 {
-                            4.0
-                        } else if di == 0 || dj == 0 {
-                            2.0
-                        } else {
-                            1.0
-                        };
-                    // Its shift relative to the neighbor's own reference, in
-                    // this cell's frame: v is Dx ± Dy measured about pos[n];
-                    // pos[n] and pos[k] differ from the lattice differently,
-                    // so carry the difference.
-                    let s = if plus { 1.0 } else { -1.0 };
-                    let own_s = match meas[k] {
-                        Some((p, _, _)) => {
-                            if p {
-                                1.0
-                            } else {
-                                -1.0
-                            }
-                        }
-                        None => 0.0,
-                    };
-                    // Across its own strokes a cell is measured by itself
-                    // alone; along them, by its neighbors hatched the other way.
-                    let w = if (di, dj) != (0, 0) && s == own_s { 0.0 } else { w };
-                    let off = {
-                        // (pos[n] − lattice(n)) − (pos[k] − lattice(k)) in chart px.
-                        let ln = lat.at(cells[n].i as f64, cells[n].j as f64);
-                        let lk = lat.at(c.i as f64, c.j as f64);
-                        let (ex, ey) = ((pos[n].0 - ln.0) - (pos[k].0 - lk.0), (pos[n].1 - ln.1) - (pos[k].1 - lk.1));
-                        to_chart(&lat, c.i, c.j, ex, ey, cf)
-                    };
-                    let v = v + off.0 + s * off.1;
-                    a11 += w;
-                    a12 += w * s;
-                    a22 += w;
-                    b1 += w * v;
-                    b2 += w * s * v;
+        // A cell whose own hatching is weak (table or another piece past a
+        // cut edge, which the region check may keep) has nothing to measure.
+        let mut amps: Vec<f64> = meas.iter().flatten().map(|m| m.1).collect();
+        if !amps.is_empty() {
+            amps.sort_by(f64::total_cmp);
+            // Power: a quarter of the median amplitude.
+            let floor = amps[amps.len() / 2] / 16.0;
+            for m in meas.iter_mut() {
+                if m.is_some_and(|m| m.1 < floor) {
+                    *m = None;
                 }
             }
-            let det = a11 * a22 - a12 * a12;
-            if det <= 1e-6 * a11 * a22 {
+        }
+        // Each cell's 2-D shift: across its strokes its own measurement; along
+        // them its neighbors' hatched the other way, carried into its frame.
+        let dev: Vec<(f64, f64)> = pos.iter().zip(&ideal).map(|(p, l)| (p.0 - l.0, p.1 - l.1)).collect();
+        let mut next = pos.clone();
+        for (k, c) in cells.iter().enumerate() {
+            let [ax, ay, bx, by] = jac[k];
+            let det = ax * by - ay * bx;
+            let own = if plus[k] { 1.0 } else { -1.0 };
+            let mut solved = None;
+            if meas[k].is_none() {
                 next[k] = (f64::NAN, f64::NAN);
                 continue;
             }
-            // Rows [1, s] · (Dx, Dy) = v.
-            let dx = (a22 * b1 - a12 * b2) / det;
-            let dy = (a11 * b2 - a12 * b1) / det;
-            let (ix, iy) = to_image(&lat, c.i, c.j, dx, dy, cf);
-            next[k] = (pos[k].0 + ix, pos[k].1 + iy);
+            for reach in 1..=2i64 {
+                let (mut a11, mut a12, mut a22, mut b1, mut b2) = (0.0, 0.0, 0.0, 0.0, 0.0);
+                for dj in -reach..=reach {
+                    for di in -reach..=reach {
+                        let Some(&n) = index.get(&(c.i + di, c.j + dj)) else { continue };
+                        let Some((v, amp)) = meas[n] else { continue };
+                        let s = if plus[n] { 1.0 } else { -1.0 };
+                        let w = amp
+                            * match (di.abs().max(dj.abs()), di == 0 || dj == 0) {
+                                (0, _) => 4.0,
+                                _ if s == own => continue,
+                                (2, _) => 0.5,
+                                (_, true) => 2.0,
+                                _ => 1.0,
+                            };
+                        // v was measured about pos[n]; this cell's frame differs
+                        // by (dev[n] − dev[k]), in chart px.
+                        let (ex, ey) = (dev[n].0 - dev[k].0, dev[n].1 - dev[k].1);
+                        let (ox, oy) = ((ex * by - ey * bx) / det * cf, (ax * ey - ay * ex) / det * cf);
+                        let v = v + ox + s * oy;
+                        a11 += w;
+                        a12 += w * s;
+                        a22 += w;
+                        b1 += w * v;
+                        b2 += w * s * v;
+                    }
+                }
+                let d = a11 * a22 - a12 * a12;
+                if d > 1e-6 * a11 * a22 {
+                    // Rows [1, s] · (Dx, Dy) = v.
+                    solved = Some(((a22 * b1 - a12 * b2) / d, (a11 * b2 - a12 * b1) / d));
+                    break;
+                }
+            }
+            next[k] = match solved {
+                Some((dx, dy)) => (pos[k].0 + (ax * dx + bx * dy) / cf, pos[k].1 + (ay * dx + by * dy) / cf),
+                None => (f64::NAN, f64::NAN),
+            };
         }
         // Where no shift could be measured, the first pass keeps the old
         // position (to measure again around it); the last drops the cell.
         let last = pass == 1;
         pos = next.iter().zip(&pos).map(|(n, o)| if n.0.is_nan() && !last { *o } else { *n }).collect();
     }
-    let out = cells.iter().zip(&pos).filter(|(_, p)| p.0.is_finite() && p.1.is_finite()).map(|(c, p)| LocatedCell { i: c.i, j: c.j, x: p.0, y: p.1 }).collect();
-    Ok((fix, out))
-}
-
-/// Image px offset (ex, ey) near cell (i, j) → chart px offset, by the
-/// lattice's local map.
-fn to_chart(lat: &LatticeFit, i: i64, j: i64, ex: f64, ey: f64, cf: f64) -> (f64, f64) {
-    let (i, j) = (i as f64, j as f64);
-    let (p, m) = (lat.at(i + 0.5, j), lat.at(i - 0.5, j));
-    let (ax, ay) = (p.0 - m.0, p.1 - m.1);
-    let (p, m) = (lat.at(i, j + 0.5), lat.at(i, j - 0.5));
-    let (bx, by) = (p.0 - m.0, p.1 - m.1);
-    let det = ax * by - ay * bx;
-    ((ex * by - ey * bx) / det * cf, (ax * ey - ay * ex) / det * cf)
-}
-
-/// Chart px offset near cell (i, j) → image px offset.
-fn to_image(lat: &LatticeFit, i: i64, j: i64, dx: f64, dy: f64, cf: f64) -> (f64, f64) {
-    let (i, j) = (i as f64, j as f64);
-    let (p, m) = (lat.at(i + 0.5, j), lat.at(i - 0.5, j));
-    let (ax, ay) = (p.0 - m.0, p.1 - m.1);
-    let (p, m) = (lat.at(i, j + 0.5), lat.at(i, j - 0.5));
-    let (bx, by) = (p.0 - m.0, p.1 - m.1);
-    (ax * dx / cf + bx * dy / cf, ay * dx / cf + by * dy / cf)
+    cells.iter().zip(&pos).filter(|(_, p)| p.0.is_finite() && p.1.is_finite()).map(|(c, p)| LocatedCell { i: c.i, j: c.j, x: p.0, y: p.1 }).collect()
 }
 
 /// The projective map from chart cells (i, j) to image pixels that best fits
@@ -1421,8 +1418,8 @@ mod tests {
                 stray += 1;
             }
         }
-        // No bias and little jitter: within a tenth of a cell (1 px here) on
-        // average, and every cell within 1.5 px.
+        // No bias and little jitter (cells are 10 px here; the picture's
+        // tones and the blur and noise leave a few hundredths of a px).
         let e: Vec<(f64, f64)> = cells
             .iter()
             .filter(|c| (-2..62).contains(&c.i) && (-2..62).contains(&c.j))
@@ -1434,9 +1431,9 @@ mod tests {
         let n = e.len() as f64;
         let (mx, my) = (e.iter().map(|v| v.0).sum::<f64>() / n, e.iter().map(|v| v.1).sum::<f64>() / n);
         let sd = (e.iter().map(|v| (v.0 - mx).powi(2) + (v.1 - my).powi(2)).sum::<f64>() / n).sqrt();
-        assert!(mx.hypot(my) < 0.3, "bias ({mx:.2}, {my:.2}) px");
-        assert!(sd < 0.5, "jitter {sd:.2} px");
-        assert!(worst < 1.5, "position off by {worst:.2} px");
+        assert!(mx.hypot(my) < 0.05, "bias ({mx:.3}, {my:.3}) px");
+        assert!(sd < 0.1, "jitter {sd:.3} px");
+        assert!(worst < 0.6, "position off by {worst:.2} px");
         assert!(stray <= 30, "{stray} neighbor cells claimed");
     }
 }

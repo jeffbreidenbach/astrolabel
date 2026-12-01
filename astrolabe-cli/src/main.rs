@@ -37,10 +37,11 @@ USAGE
     writes <out-prefix>.pdf, <out-prefix>-preview.png and <out-prefix>.txt.
     The credit goes in metadata and a caption under the picture, never on it.
 
-  astrolabe decode <photo> [--min-confidence <z>] [--cells <out.html>]
-      --cells <out.html>    also find every cell in the photo and plot how far
-                            each sits from a perfect lattice fitted to them all
-                            (zoomable; open in a browser). Use a flat gray chart.
+  astrolabe decode <photo> [--min-confidence <z>] [--positions <out.html>]
+      --positions <out.html>
+                            also measure every cell and plot how far each sits
+                            from a perfect lattice (open in a browser); for a
+                            scanned flat gray chart
   astrolabe region <photo> <overlay.png> [--crop <px>] [--threshold <f>] [--grid]
 
   astrolabe screen <picture> <out.png> [--cell <px>] [--origin <x>,<y>]
@@ -798,7 +799,7 @@ fn cmd_decode(pos: &[String], o: &Opts) -> Result<(), String> {
                 f.strength,
                 f.cells
             );
-            if let Some(out) = o.get("cells") {
+            if let Some(out) = o.get("positions") {
                 write_cell_plot(input, &src, &codes, out)?;
             }
             Ok(())
@@ -829,7 +830,7 @@ fn write_cell_plot(name: &str, src: &image::RgbImage, codes: &CodeSet, out: &str
     let p95 = mags[(mags.len() - 1) * 95 / 100];
     let mut data = String::with_capacity(cells.len() * 48);
     for (c, d) in cells.iter().zip(&dev) {
-        data += &format!("{:.2},{:.2},{:.3},{:.3},{},{},", c.x, c.y, d.0, d.1, c.i, c.j);
+        data += &format!("{:.2},{:.2},{:.4},{:.4},{},{},", c.x, c.y, d.0, d.1, c.i, c.j);
     }
     data.pop();
     let json = format!(
@@ -838,10 +839,10 @@ fn write_cell_plot(name: &str, src: &image::RgbImage, codes: &CodeSet, out: &str
         fix.cell_px,
         fix.x,
         fix.y,
-        (2.0 * rms).max(0.01),
+        (2.0 * rms).max(0.002),
     );
     std::fs::write(out, include_str!("cells.html").replacen("/*DATA*/", &json, 1)).map_err(|e| format!("{out}: {e}"))?;
-    println!("{} cells in {secs:.1} s; deviation from the best-fit lattice: RMS {rms:.3} px, 95% under {p95:.3} px\nwrote {out}", cells.len());
+    println!("{} cells in {secs:.1} s; off the lattice: RMS {rms:.3} px, 95% under {p95:.3} px\nwrote {out}", cells.len());
     Ok(())
 }
 

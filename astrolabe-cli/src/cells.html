@@ -2,26 +2,32 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Astrolabe cells</title>
+<title>Astrolabe Positions</title>
 <style>
   html, body { margin: 0; height: 100%; background: #000; color: #ccc; font: 13px system-ui, sans-serif; overflow: hidden; }
   canvas { display: block; cursor: crosshair; }
-  #info { position: fixed; top: 8px; left: 10px; white-space: pre; pointer-events: none; text-shadow: 0 0 3px #000; }
-  #hover { position: fixed; top: 8px; right: 10px; white-space: pre; pointer-events: none; text-align: right; text-shadow: 0 0 3px #000; }
-  #legend { position: fixed; left: 10px; bottom: 10px; background: rgba(0,0,0,.7); padding: 8px; border: 1px solid #333; }
-  #legend canvas { cursor: default; }
-  input[type=range] { width: 120px; vertical-align: middle; }
+  .panel { position: fixed; background: rgba(0,0,0,.72); padding: 8px 11px; border-radius: 6px; pointer-events: none; line-height: 1.45; }
+  #info { top: 10px; left: 10px; }
+  #info b { display: block; color: #fff; font-size: 16px; font-weight: 600; letter-spacing: .02em; margin-bottom: 2px; }
+  #hover { top: 10px; right: 10px; text-align: right; white-space: pre; }
+  #hover:empty, #hint:empty { display: none; }
+  #hint { right: 10px; bottom: 10px; color: #888; font-size: 12px; }
+  #legend { left: 10px; bottom: 10px; pointer-events: auto; text-align: center; }
+  #legend canvas { cursor: default; display: block; margin: 0 auto 4px; }
+  .dim { color: #888; }
+  input[type=range] { width: 96px; vertical-align: middle; }
 </style>
 </head>
 <body>
 <canvas id="c"></canvas>
-<div id="info"></div>
-<div id="hover"></div>
-<div id="legend">
-  <canvas id="wheel" width="96" height="96"></canvas><br>
-  full color at <span id="fullv"></span> px<br>
+<div id="info" class="panel"></div>
+<div id="hover" class="panel"></div>
+<div id="hint" class="panel">scroll to zoom · drag · double-click to fit</div>
+<div id="legend" class="panel">
+  <canvas id="wheel" width="84" height="84"></canvas>
+  <span id="fullv"></span> px<br>
   <input id="full" type="range" min="-3" max="1.5" step="0.01"><br>
-  <label><input id="arrows" type="checkbox" checked> arrows when zoomed in</label>
+  <label class="dim"><input id="arrows" type="checkbox" checked> arrows</label>
 </div>
 <script>
 const D = /*DATA*/;
@@ -46,7 +52,7 @@ function hsv(h) {
 
 function fit() {
   const w = innerWidth, h = innerHeight;
-  s = Math.min(w / D.width, h / D.height) * 0.95;
+  s = Math.min(w / D.width, h / D.height) * 0.98;
   ox = (w - D.width * s) / 2; oy = (h - D.height * s) / 2;
 }
 
@@ -95,12 +101,14 @@ function render() {
     ctx.strokeStyle = '#fff'; ctx.lineWidth = 1;
     ctx.strokeRect(sx - r / 2 - 2, sy - r / 2 - 2, r + 4, r + 4);
   }
-  document.getElementById('info').textContent =
-    `${D.name}\n${N} cells, ${D.cell_px.toFixed(2)} px each; fix at cell (${D.fix_x.toFixed(1)}, ${D.fix_y.toFixed(1)})\n` +
-    `deviation from the best-fit lattice: RMS ${D.rms.toFixed(3)} px, 95% under ${D.p95.toFixed(3)} px\n` +
-    `zoom ${Math.round(s * 100)}%  ·  scroll to zoom, drag to pan, double-click to fit` +
-    (arrows ? `\narrows: ${mag.toPrecision(2)}× the deviation` : '');
+  document.getElementById('info').innerHTML =
+    `<b>Astrolabe Positions</b>${esc(D.name)} · ${N.toLocaleString('en-US')} cells · ${D.cell_px.toFixed(1)} px<br>` +
+    `off the lattice: RMS ${D.rms.toFixed(3)} px · 95% &lt; ${D.p95.toFixed(3)} px` +
+    (arrows ? `<br><span class="dim">arrows ×${Math.round(mag)}</span>` : '');
 }
+
+const sgn = v => (v < 0 ? '−' : '+') + Math.abs(v).toFixed(3);
+const esc = t => t.replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);
 
 function drawWheel() {
   const w = document.getElementById('wheel'), g = w.getContext('2d'), n = w.width, im = g.createImageData(n, n);
@@ -111,8 +119,6 @@ function drawWheel() {
     im.data[k] = c[0]; im.data[k + 1] = c[1]; im.data[k + 2] = c[2]; im.data[k + 3] = 255;
   }
   g.putImageData(im, 0, 0);
-  g.fillStyle = '#000'; g.font = '11px system-ui'; g.textAlign = 'center'; g.textBaseline = 'middle';
-  g.fillText('up', n / 2, 9); g.fillText('down', n / 2, n - 9); g.fillText('left', 14, n / 2); g.fillText('right', n - 16, n / 2);
   document.getElementById('fullv').textContent = full.toPrecision(2);
 }
 
@@ -144,8 +150,7 @@ addEventListener('mousemove', e => {
   if (i !== hoverCell) {
     hoverCell = i;
     document.getElementById('hover').textContent = i < 0 ? '' :
-      `cell (${D.cells[6 * i + 4]}, ${D.cells[6 * i + 5]})\nat pixel (${X(i).toFixed(2)}, ${Y(i).toFixed(2)})\n` +
-      `deviation (${DX(i).toFixed(3)}, ${DY(i).toFixed(3)}) px\n= (${(DX(i) / D.cell_px).toFixed(4)}, ${(DY(i) / D.cell_px).toFixed(4)}) cell`;
+      `cell ${D.cells[6 * i + 4]}, ${D.cells[6 * i + 5]}\nΔ ${sgn(DX(i))}, ${sgn(DY(i))} px`;
     draw();
   }
 });

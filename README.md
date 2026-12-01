@@ -222,29 +222,28 @@ and the confidence. The chart must cover the center of the photo.
 where the fix holds.
 
 ```bash
-./target/release/astrolabe decode scan.png --cells cells.html
+./target/release/astrolabe decode scan.png --positions positions.html
 ```
 
-also finds every cell in the image and writes a plot to open in a browser:
-each cell colored by how far, and which way, it sits from a perfect lattice
-fitted to them all (scroll to zoom, drag to pan, hover for a cell's
-numbers). It shows the jitter of a printer, scanner or camera. Use a flat
-gray chart (`encode out/gray --gray 0.25`), since a picture's tones also
-shift the measured centers.
+also measures every cell of a scanned flat gray chart (`encode out/gray
+--gray 0.25`) and writes **Astrolabe Positions**, a page that plots how far,
+and which way, each cell sits from a perfect lattice fitted to them all: hue
+for direction, brightness for size, arrows when zoomed in, a cell's numbers
+on hover. It shows the jitter of a printer or scanner.
 
-<img src="docs/cells-plot.jpg" alt="Cell deviations across a scanned flat gray chart" width="400"> &nbsp; <img src="docs/cells-zoom.jpg" alt="Zoomed in: each cell's deviation as an arrow" width="311">
+<img src="docs/cells-plot.jpg" alt="Astrolabe Positions: bands of cells shifted up and down" width="360"> &nbsp; <img src="docs/cells-zoom.jpg" alt="Zoomed in: each cell's shift as an arrow" width="360">
 
-*A flat gray chart, printed without any jitter and scanned at 600 dpi, in
-simulation: all that shows is the measurement's own error. Right: zoomed
-in, with arrows 19 times the deviation.*
+*A simulated print with 4 µm banding down the sheet (an 11 mm sine),
+scanned at 600 dpi. Right: zoomed in, arrows 51 times the shift.*
 
-Each cell's position comes from the 4 × 4-cell blocks around it (each
-block's shift is measured, and cells between blocks are interpolated), so
-the plot shows how the lattice bends over a few cells, not one misplaced
-cell. In simulation the measurement's own error is about 1/100 cell RMS
-(0.17 px, 7 µm on paper) in scans at 600 or 1200 dpi, and 1/40 cell (0.2 px,
-17 µm) at 300 dpi; noise and the gray level make little difference
-(`examples/jitterbench.rs`). Smaller jitter is below what it can show.
+A cell's shift across its own hatch strokes is measured from that cell
+alone. Its shift along them, which its hatching can't show, comes from its
+neighbors hatched the other way, so it is smoothed over about three cells.
+In simulation the measurement's own error is about 0.015 px RMS at 600 dpi
+(0.6 µm, 1/1000 cell) and 0.02 px at 300 dpi (1.5 µm);
+`examples/jitterbench.rs` measures it and checks that known jitter comes
+back at its true size. A real scanner adds its own jitter: scanning the
+sheet again, turned 90°, tells it from the printer's.
 
 ### Rust library
 
@@ -278,12 +277,13 @@ for c in &cells {
 ```
 
 It decodes the fix, then checks the code cell by cell outward from it, and
-returns the cells that agree, each with the image position of its center
-(within a fraction of a pixel). It returns only the surface the fix is on;
-another piece or chart in the same image needs its own call, cropped around
-it. `Pixels::Gray` is about twice as fast as `Pixels::Rgb`; color charts
-read better in RGB. A whole Letter chart scanned at 300 or 600 dpi (8 or 16
-px cells), about 120,000 cells, takes 3–8 s (`examples/scanbench.rs`).
+returns the cells that agree, each with the image position of its center,
+measured from its own hatching to about 1/1000 cell (see `--positions`
+above). It returns only the surface the fix is on; another piece or chart
+in the same image needs its own call, cropped around it. `Pixels::Gray` is
+faster than `Pixels::Rgb`; color charts read better in RGB. A whole Letter
+chart scanned at 300 or 600 dpi (8 or 16 px cells), about 130,000 cells,
+takes about 6 or 10 s.
 
 ## Development
 

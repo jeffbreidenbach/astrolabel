@@ -11,11 +11,11 @@
 //! JITTERS=band:0.1:80,cell:0.1 instead prints with known jitter (device px):
 //! `band:<amplitude>:<period>` moves toner along the sheet's y by a sine of y,
 //! `cell:<sigma>` moves each cell by a random offset; then compares
-//! `measure_cells` with the truth: the gain (measured / true) and the error
+//! `locate_cells` with the truth: the gain (measured / true) and the error
 //! left, across and along each cell's strokes.
 use astrolabe_core::chart::{encode_chart_cmyk_tilted, tilted_map, CELL, TILT_DEG};
 use astrolabe_core::codes::{CodeSet, Rng};
-use astrolabe_core::region::{lattice_residuals, locate_cells, measure_cells, LocatedCell, Pixels};
+use astrolabe_core::region::{lattice_residuals, locate_cells, LocatedCell, Pixels};
 use astrolabe_core::sim::gaussian_blur;
 
 fn list(name: &str, default: &str) -> Vec<f64> {
@@ -134,7 +134,12 @@ fn jitter_main(specs: &str) {
             for noise in list("NOISES", "3") {
                 let f = dpi / 600.0;
                 let (n, img, (ox, oy)) = scan_at(&refl, side, dpi, noise, &mut rng);
-                let Ok((_, cells)) = measure_cells(n, n, Pixels::Gray(&img), &codes) else {
+                if let Ok(p) = std::env::var("PGM") {
+                    let mut f = format!("P5\n{n} {n}\n255\n").into_bytes();
+                    f.extend_from_slice(&img);
+                    std::fs::write(p, f).unwrap();
+                }
+                let Ok((_, cells)) = locate_cells(n, n, Pixels::Gray(&img), &codes) else {
                     println!("{spec:16}  {dpi:4}  {noise:5}  no fix");
                     continue;
                 };
@@ -216,10 +221,9 @@ fn main() {
         return;
     }
     let codes = CodeSet::chart();
-    let side = 2400; // 4 inches, about 150 cells each way
+    let side: usize = std::env::var("SIDE").ok().and_then(|v| v.parse().ok()).unwrap_or(2400); // device px: 4 inches, about 150 cells each way
     let mut rng = Rng::new(7);
-    println!("                          locate_cells               measure_cells");
-    println!("gray  dpi  cell px  noise   cells  rms px  p95 px  rms cell   cells  rms px  p95 px  rms cell  time");
+    println!("gray  dpi  cell px  noise   cells  rms px  p95 px  rms cell  time");
     for gray in list("GRAYS", "0.25,0.45,0.6,0.75") {
         let refl = print(side, gray as f32, &codes);
         for dpi in list("DPIS", "300,600,1200") {
@@ -237,16 +241,12 @@ fn main() {
                     let rms = (r.iter().map(|v| v * v).sum::<f64>() / r.len() as f64).sqrt();
                     format!("{:6}  {rms:6.3}  {:6.3}  {:7.4}", r.len(), r[(r.len() - 1) * 95 / 100], rms / cell)
                 };
-                let a = match locate_cells(n, n, Pixels::Gray(&img), &codes) {
-                    Ok((_, cells)) => stats(&cells),
-                    Err(e) => format!("no fix: {e:?}").chars().take(36).collect(),
-                };
                 let t = std::time::Instant::now();
-                let b = match measure_cells(n, n, Pixels::Gray(&img), &codes) {
+                let b = match locate_cells(n, n, Pixels::Gray(&img), &codes) {
                     Ok((_, cells)) => stats(&cells),
                     Err(e) => format!("no fix: {e:?}").chars().take(36).collect(),
                 };
-                println!("{gray:.2}  {dpi:4}  {cell:5.1}  {noise:5}  {a}   {b}  {:.1} s", t.elapsed().as_secs_f64());
+                println!("{gray:.2}  {dpi:4}  {cell:5.1}  {noise:5}  {b}  {:.1} s", t.elapsed().as_secs_f64());
             }
         }
     }
