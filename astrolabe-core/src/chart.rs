@@ -715,6 +715,18 @@ fn refit(b: &Blocks, pm: &PhaseMap, projective: bool) -> Option<PhaseMap> {
     let mut rows = 0;
     let (mut res2, mut wsum) = (0.0, 0.0);
     let pmax = cells.iter().map(|c| (c.z1[0].hypot(c.z1[1])).max(c.z2[0].hypot(c.z2[1]))).fold(0.0, f64::max).max(1e-12);
+    // Each carrier's mean residual phase (cycles). The map's constant phase
+    // starts as a guess, so residuals may sit anywhere; unwrapping them about
+    // their mean keeps cells near ±½ cycle from splitting across the wrap.
+    let stronger = |c: &CellSum| if c.z1[0].hypot(c.z1[1]) >= c.z2[0].hypot(c.z2[1]) { 0 } else { 1 };
+    let mut zsum = [[0.0f64; 2]; 2];
+    for c in cells.iter().filter(|c| c.n as f64 >= 0.6 * full) {
+        let k = stronger(c);
+        let z = if k == 0 { c.z1 } else { c.z2 };
+        zsum[k][0] += z[0];
+        zsum[k][1] += z[1];
+    }
+    let mean_phase = zsum.map(|z| z[1].atan2(z[0]) / std::f64::consts::TAU);
     for c in &cells {
         if (c.n as f64) < 0.6 * full {
             continue;
@@ -722,13 +734,17 @@ fn refit(b: &Blocks, pm: &PhaseMap, projective: bool) -> Option<PhaseMap> {
         let (px, py) = (c.sx / c.n as f64, c.sy / c.n as f64);
         let (qx, qy) = ((px - pm.center[0]) / pm.scale, (py - pm.center[1]) / pm.scale);
         let (u1, u2) = pm.u(px, py);
-        for (k, z, u) in [(0usize, c.z1, u1), (1, c.z2, u2)] {
+        // Only the cell's own hatching: the other carrier is absent there,
+        // its phase noise.
+        let (k, z, u) = if stronger(c) == 0 { (0usize, c.z1, u1) } else { (1, c.z2, u2) };
+        {
             let amp = z[0].hypot(z[1]) / pmax;
             let wgt = amp * amp;
             if wgt < 1e-4 {
                 continue;
             }
-            let t = u + z[1].atan2(z[0]) / std::f64::consts::TAU;
+            let d = z[1].atan2(z[0]) / std::f64::consts::TAU - mean_phase[k];
+            let t = u + mean_phase[k] + (d - d.round());
             res2 += wgt * (t - u) * (t - u);
             wsum += wgt;
             let mut a = vec![0.0; nu];
