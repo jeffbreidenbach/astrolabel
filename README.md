@@ -113,7 +113,7 @@ match decode_chart(&img, &codes, &DecodeParams::default()) {
 2. **Set up the printer.** Run its color registration and calibration
    routines, if it has them (usually in its menu or maintenance tool), and
    turn off color management in the driver.
-3. **Check a new printer:**
+3. **Check a new printer.**
 
    ```bash
    ./target/release/astrolabe printer-check out/printer-check
