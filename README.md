@@ -1,6 +1,6 @@
-<img src="docs/logo.svg" alt="Astrolabe logo" width="96" align="right">
-
 # Astrolabe: a self-locating halftone
+
+<img src="docs/logo.svg" alt="Astrolabe logo" width="96" align="right">
 
 A halftone that is also a 2-D position code. The picture is printed as fine
 lines; each small cell's lines run one way or the other, and that direction
