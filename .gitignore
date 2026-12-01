@@ -12,3 +12,11 @@ android/app/src/main/jniLibs
 # Third-party test image (download separately).
 /ref
 __pycache__/
+
+# Release signing: keys and their settings stay out of the repository.
+android/keystore.properties
+android/app/release
+*.jks
+*.keystore
+*.apk
+*.aab

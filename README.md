@@ -185,14 +185,24 @@ own hatching, block by block, growing outward from the fix while they agree
 with the code, and follows cut edges to the cell. Each pixel is blended into
 the chart, weighted by how well its block agreed.
 
-Debug builds keep a telemetry log (`files/telemetry.log`) and save frames
-(long-press the status line) and the whole chart (long-press Chart View).
+Debug builds (`dev.astrolabe.app.debug`, installable beside the release)
+keep a telemetry log (`files/telemetry.log`) and save frames (long-press the
+status line) and the whole chart (long-press Chart View).
 
 ```bash
 rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
 cargo install cargo-ndk
 # and the Android NDK, from Android Studio: SDK Manager → SDK Tools → NDK (Side by side)
 cd android && ./gradlew assembleDebug     # runs cargo ndk first
+```
+
+A signed release reads the key's path and alias from `android/keystore.properties`
+(`storeFile=…`, `keyAlias=…`; not checked in) and the password from the
+environment:
+
+```bash
+read -rs KEYSTORE_PASSWORD && export KEYSTORE_PASSWORD
+cd android && ./gradlew assembleRelease   # app/build/outputs/apk/release/app-release.apk
 ```
 
 ### Command line

@@ -1,6 +1,23 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
 }
+
+// Release signing is read from android/keystore.properties (not checked in):
+//   storeFile=/path/to/release.jks
+//   keyAlias=...
+// Supply the password only for the build:
+//   read -rs KEYSTORE_PASSWORD && export KEYSTORE_PASSWORD
+//   ./gradlew assembleRelease
+// KEY_PASSWORD defaults to the store password (the norm for PKCS12 keystores).
+val keystoreProps = Properties().apply {
+    val f = rootProject.file("keystore.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
+}
+val storePass: String? = keystoreProps.getProperty("storePassword") ?: System.getenv("KEYSTORE_PASSWORD")
+val keyPass: String? = keystoreProps.getProperty("keyPassword") ?: System.getenv("KEY_PASSWORD") ?: storePass
+val canSignRelease = keystoreProps.getProperty("storeFile") != null && storePass != null
 
 android {
     namespace = "dev.astrolabe.app"
@@ -11,15 +28,33 @@ android {
         applicationId = "dev.astrolabe.app"
         minSdk = 26
         targetSdk = 37
-        versionCode = 102
-        versionName = "0.102"
+        versionCode = 103
+        versionName = "0.103"
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
         }
     }
 
+    signingConfigs {
+        create("release") {
+            if (canSignRelease) {
+                storeFile = file(keystoreProps.getProperty("storeFile"))
+                storePassword = storePass
+                keyAlias = keystoreProps.getProperty("keyAlias")
+                keyPassword = keyPass
+            }
+        }
+    }
+
     buildTypes {
+        debug {
+            // Lets a debug build be installed alongside the release app.
+            applicationIdSuffix = ".debug"
+        }
         release {
+            if (canSignRelease) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             isMinifyEnabled = false
         }
     }
