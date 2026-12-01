@@ -62,7 +62,7 @@ The decoder (`astrolabe-core/src/chart.rs`) finds the two line directions in
 the spectrum, fits a projective map to their phases, reads each cell's
 direction, screens the mask phases and rotations, and aligns the cells
 against the code by maximum likelihood. It needs about 9 decoder pixels per
-cell and reads a chart at any turn.
+cell and reads a chart in any orientation.
 
 ## Making charts
 
