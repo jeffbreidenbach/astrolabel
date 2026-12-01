@@ -622,11 +622,10 @@ fn today() -> String {
 /// turn, its left half with one line direction (22.5 deg as seen), its right
 /// half with the other (112.5 deg), so the two can be compared side by side.
 /// Left: each colored toner at five coverages, alone and with black lines at
-/// 0.15, 0.25 and 0.40 (color fills around the black, as in dark colors);
-/// along the bottom, red, green and blue (two toners) likewise.
-/// Right: dark colors through the color line encoder, as charts print them;
-/// then black alone at every pair of directions (0 / 90, 22.5 / 112.5,
-/// 45 / 135, 67.5 / 157.5), to compare printers.
+/// 0.15, 0.25 and 0.40 (color fills around the black, as in dark colors).
+/// Right: black alone at every pair of directions (0 / 90, 22.5 / 112.5,
+/// 45 / 135, 67.5 / 157.5), to compare printers; below it, dark colors
+/// through the color line encoder, as charts print them.
 fn cmd_printer_check(pos: &[String], o: &Opts) -> Result<(), String> {
     use astrolabe_core::lines::{line_at, PERIOD, TILT_DEG};
     let prefix = pos.first().ok_or("printer-check wants an output prefix")?;
@@ -682,25 +681,29 @@ fn cmd_printer_check(pos: &[String], o: &Opts) -> Result<(), String> {
         y += mm(3.0);
     }
 
-    // Bottom row: red, green and blue (two toners each, solid), alone and
-    // with black lines.
-    y += mm(3.0);
-    let rgb_rows: [(&str, [f32; 3]); 3] = [("red", [0.0, 1.0, 1.0]), ("green", [1.0, 0.0, 1.0]), ("blue", [1.0, 1.0, 0.0])];
-    row_label(&mut labels, lx, y, "two toners".into());
-    for (g, (cname, cmy)) in rgb_rows.iter().enumerate() {
-        for (j, &k) in blacks.iter().enumerate() {
-            let x = x0 + (g * blacks.len() + j) * step;
-            labels.push((x, y - mm(1.5), 7.0, if k == 0.0 { format!("{cname} alone") } else { format!("K{k:.2}") }));
-            patch(x, y, [cmy[0], cmy[1], cmy[2], k], TILT_DEG);
+    // Right, top: black alone at every pair of line directions 22.5 deg
+    // apart (charts: 22.5 / 112.5), to compare printers.
+    let (rx, x1) = (mm(112.0), mm(130.0));
+    let ks = [0.15f32, 0.25, 0.40, 0.60, 0.75];
+    let mut y = mm(50.0);
+    labels.push((rx, y - mm(5.5), 7.0, "Black alone, line angles left / right half, at coverage:".into()));
+    for (i, k) in ks.iter().enumerate() {
+        labels.push((x1 + i * step, y - mm(1.5), 7.0, format!("{k:.2}")));
+    }
+    for turn in [45.0, TILT_DEG, 0.0, -22.5] {
+        let a = |v: f64| format!("{v}").replace(".0", "");
+        row_label(&mut labels, rx, y, format!("{}° / {}°", a(45.0 - turn), a(135.0 - turn)));
+        for (i, &k) in ks.iter().enumerate() {
+            patch(x1 + i * step, y, [0.0, 0.0, 0.0, k], turn);
         }
+        y += row;
     }
 
-    // Right block: dark colors as charts print them.
-    let (rx, x1) = (mm(112.0), mm(130.0));
+    // Right, below: dark colors as charts print them.
     let hues: [(&str, [f32; 3]); 8] = [("red", [1.0, 0.0, 0.0]), ("orange", [1.0, 0.5, 0.0]), ("yellow", [1.0, 1.0, 0.0]), ("green", [0.0, 1.0, 0.0]), ("teal", [0.0, 1.0, 1.0]), ("blue", [0.0, 0.0, 1.0]), ("purple", [0.6, 0.0, 1.0]), ("gray", [1.0, 1.0, 1.0])];
     let levels = [0.8f32, 0.6, 0.4, 0.2];
     let linear = o.contains_key("linear");
-    let mut y = mm(50.0);
+    y += mm(6.0);
     for (i, l) in levels.iter().enumerate() {
         labels.push((x1 + i * step, y - mm(1.5), 7.0, format!("{l:.1}")));
     }
@@ -709,23 +712,6 @@ fn cmd_printer_check(pos: &[String], o: &Opts) -> Result<(), String> {
         for (i, &l) in levels.iter().enumerate() {
             let [r, g, b] = rgb.map(|v| v * l);
             patch(x1 + i * step, y, line_color(r, g, b, linear), TILT_DEG);
-        }
-        y += row;
-    }
-
-    // Black alone, at every pair of line directions 22.5 deg apart (charts:
-    // 22.5 / 112.5), to compare printers.
-    let ks = [0.15f32, 0.25, 0.40, 0.60, 0.75];
-    y += mm(6.0);
-    labels.push((rx, y - mm(5.5), 7.0, "Black alone, line angles left / right half, at coverage:".into()));
-    for (i, k) in ks.iter().enumerate() {
-        labels.push((x1 + i * step, y - mm(1.5), 7.0, format!("{k:.2}")));
-    }
-    for turn in [TILT_DEG, 45.0, 0.0, -22.5] {
-        let a = |v: f64| format!("{v}").replace(".0", "");
-        row_label(&mut labels, rx, y, format!("{}° / {}°", a(45.0 - turn), a(135.0 - turn)));
-        for (i, &k) in ks.iter().enumerate() {
-            patch(x1 + i * step, y, [0.0, 0.0, 0.0, k], turn);
         }
         y += row;
     }
