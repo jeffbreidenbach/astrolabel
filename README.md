@@ -317,8 +317,11 @@ nothing to change, provided the file reaches the engine unaltered:
 tools/ipp-print.sh out/pillars.pdf 'ipp://PRINTER.local./ipp/print' color
 ```
 
-For a commercial press, hand over the TIFF and ask for a 1-bit
-"copydot" / pre-screened pass-through.
+For a commercial press, make the chart at the press's resolution with
+`--tiff` (for example `--lines --dpi 2400 --tiff`; cells keep their size
+on paper) and ask for a 1-bit "copydot" / pre-screened pass-through. The
+TIFF keeps each toner's own pixels, so color runs on under black, as a
+press prints it. Each press needs its own tone calibration.
 
 ### Without a picture
 

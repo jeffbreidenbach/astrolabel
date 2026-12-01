@@ -268,7 +268,15 @@ pub fn tilted_map(width: usize, height: usize, turn: f64) -> impl Fn(f64, f64) -
 /// the line there, so line edges fall wherever rasterizing puts them. `cov`
 /// is still per page pixel (the picture stays square to the page).
 pub fn encode_lines_cmyk_tilted(width: usize, height: usize, origin: (i64, i64), turn: f64, codes: &CodeSet, cov: &dyn Fn(usize, usize) -> [f32; 4]) -> [Vec<u8>; 4] {
-    let map = tilted_map(width, height, turn);
+    encode_lines_cmyk_scaled(width, height, origin, turn, 1.0, codes, cov)
+}
+
+/// [`encode_lines_cmyk_tilted`] at another device resolution: `scale` chart
+/// px (the 600 dpi px a cell has [`CELL`] of) per device px, so the chart
+/// keeps its size on paper (at 2400 dpi, 0.25). Line edges fall on the
+/// finer device grid.
+pub fn encode_lines_cmyk_scaled(width: usize, height: usize, origin: (i64, i64), turn: f64, scale: f64, codes: &CodeSet, cov: &dyn Fn(usize, usize) -> [f32; 4]) -> [Vec<u8>; 4] {
+    let map = tilted_map((width as f64 * scale).round() as usize, (height as f64 * scale).round() as usize, turn);
     let (gx0, gy0) = ((origin.0 * CELL as i64) as f64, (origin.1 * CELL as i64) as f64);
     let mut out: [Vec<u8>; 4] = std::array::from_fn(|_| vec![0u8; width * height]);
     let mut cache = std::collections::HashMap::new();
@@ -278,7 +286,7 @@ pub fn encode_lines_cmyk_tilted(width: usize, height: usize, origin: (i64, i64),
             if c.iter().all(|&v| v <= 0.0) {
                 continue;
             }
-            let (px, py) = (x as f64 + 0.5, y as f64 + 0.5);
+            let (px, py) = ((x as f64 + 0.5) * scale, (y as f64 + 0.5) * scale);
             let (mx, my) = map(px, py);
             let (cx, cy) = (gx0 + mx, gy0 + my);
             let cell = ((cx / CELL as f64).floor() as i64, (cy / CELL as f64).floor() as i64);

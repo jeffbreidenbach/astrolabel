@@ -49,6 +49,11 @@ USAGE
       --turn <deg>          with --lines, how far the chart is turned on the
                             paper (default 22.5: lines at 22.5 and 112.5 deg;
                             the app shows line maps turned back by 22.5)
+      --tiff                with --lines, also write <out-prefix>.tif: CMYK
+                            separations at --dpi for a press (color runs on
+                            under black, which a press prints over it)
+      --cell-mm <mm>        with --lines, cell size on paper (default 0.677:
+                            16 px at 600 dpi), kept at any --dpi
       --deep-black          with --lines --mono, the picture's darkest tone made
                             solid black: darks past 75 % get cyan and magenta
                             filling the gaps between the black lines
@@ -148,7 +153,7 @@ fn parse(args: &[String]) -> (Vec<String>, Opts) {
             // `--tilt` is a switch for `bench` but takes a number for `simulate`.
             let numeric_next = args.get(i + 1).is_some_and(|v| v.parse::<f64>().is_ok());
             let takes_value = match name {
-                "mono" | "linear" | "grid" | "rgb" | "no-diffusion" | "track" | "print" | "lines" | "sim" | "deep-black" => false,
+                "mono" | "linear" | "grid" | "rgb" | "tiff" | "no-diffusion" | "track" | "print" | "lines" | "sim" | "deep-black" => false,
                 "tilt" => numeric_next,
                 _ => true,
             };
@@ -419,27 +424,13 @@ fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
     let screen = Screen::new(params.clone());
     let sep = encode(&ToneImage { width: cells_w, height: cells_h, tones }, origin, &codes, &screen);
 
-    // CMYK TIFF with 0/255 samples, so a RIP passes dots through unscreened.
     let (w, h) = (sep.width, sep.height);
-    let mut cmyk = vec![0u8; w * h * 4];
-    for (c, plane) in sep.planes.iter().enumerate() {
-        for (k, &v) in plane.iter().enumerate() {
-            cmyk[k * 4 + c] = v * 255;
-        }
-    }
-    let tif_path = format!("{prefix}.tif");
-    let f = std::fs::File::create(&tif_path).map_err(|e| e.to_string())?;
-    let mut enc = tiff::encoder::TiffEncoder::new(std::io::BufWriter::new(f)).map_err(|e| e.to_string())?;
-    let mut img = enc.new_image::<tiff::encoder::colortype::CMYK8>(w as u32, h as u32).map_err(|e| e.to_string())?;
-    img.resolution(tiff::tags::ResolutionUnit::Inch, tiff::encoder::Rational { n: dpi, d: 1 });
     let credit = match input {
         Some(i) => credit_for(i, o)?,
         None => o.get("credit").cloned(),
     };
-    if let Some(c) = &credit {
-        img.encoder().write_tag(tiff::tags::Tag::Copyright, c.as_str()).map_err(|e| e.to_string())?;
-    }
-    img.write_data(&cmyk).map_err(|e| e.to_string())?;
+    let tif_path = format!("{prefix}.tif");
+    write_cmyk_tiff(&sep, dpi, credit.as_deref(), &tif_path)?;
 
     let pdf_path = format!("{prefix}.pdf");
     std::fs::write(&pdf_path, pdf_page(&sep, dpi, mono, credit.as_deref(), &[])).map_err(|e| e.to_string())?;
@@ -491,7 +482,12 @@ fn cmd_encode_lines(input: Option<&str>, prefix: &str, o: &Opts) -> Result<(), S
         None => o.get("credit").cloned(),
     };
     let fill = if credit.is_some() { FILL_MM } else { FILL_GRAY_MM };
-    let mm_px = |mm: f64| ((mm / 25.4 * dpi as f64) as usize / CELL) * CELL;
+    // Cells keep their size on paper at any --dpi: CELL px at 600 dpi
+    // (0.68 mm), or --cell-mm. `scale`: chart px per device px.
+    let cell_mm: f64 = opt(o, "cell-mm", CELL as f64 / 600.0 * 25.4)?;
+    let scale = CELL as f64 / (cell_mm / 25.4 * dpi as f64);
+    let cell_dev = CELL as f64 / scale;
+    let mm_px = |mm: f64| ((mm / 25.4 * dpi as f64 / cell_dev).floor() * cell_dev).round() as usize;
     let (w, h) = match o.get("width-mm") {
         Some(_) => {
             let w = mm_px(opt(o, "width-mm", 0.0)?);
@@ -507,7 +503,7 @@ fn cmd_encode_lines(input: Option<&str>, prefix: &str, o: &Opts) -> Result<(), S
     // highlights to the floor as for dot charts.
     let mono = o.contains_key("mono") || input.is_none();
     let turn: f64 = opt(o, "turn", astrolabe_core::lines::TILT_DEG)?;
-    let fill_planes = |cov: &dyn Fn(usize, usize) -> [f32; 4]| astrolabe_core::lines::encode_lines_cmyk_tilted(w, h, origin, turn, &codes, cov);
+    let fill_planes = |cov: &dyn Fn(usize, usize) -> [f32; 4]| astrolabe_core::lines::encode_lines_cmyk_scaled(w, h, origin, turn, scale, &codes, cov);
     let planes = match input {
         Some(input) => {
             let src = image::open(input).map_err(|e| format!("{input}: {e}"))?.to_rgb8();
@@ -543,7 +539,7 @@ fn cmd_encode_lines(input: Option<&str>, prefix: &str, o: &Opts) -> Result<(), S
     };
     // Turned, the sheet covers more chart than its size: warn if it runs
     // past the end of the code's period, where positions wrap to its start.
-    let (ex, ey) = astrolabe_core::lines::tilted_extent(w, h, turn);
+    let (ex, ey) = astrolabe_core::lines::tilted_extent((w as f64 * scale).round() as usize, (h as f64 * scale).round() as usize, turn);
     let (px, py) = (codes.period_x() as f64, codes.period_y() as f64);
     let (endx, endy) = (origin.0 as f64 + ex, origin.1 as f64 + ey);
     if origin.0 < 0 || origin.1 < 0 || endx > px || endy > py {
@@ -555,6 +551,9 @@ fn cmd_encode_lines(input: Option<&str>, prefix: &str, o: &Opts) -> Result<(), S
     let sep = astrolabe_core::encode::Separations { width: w, height: h, planes };
     let pdf_path = format!("{prefix}.pdf");
     std::fs::write(&pdf_path, pdf_page(&sep, dpi, mono && !deep, credit.as_deref(), &[])).map_err(|e| e.to_string())?;
+    if o.contains_key("tiff") {
+        write_cmyk_tiff(&sep, dpi, credit.as_deref(), &format!("{prefix}.tif"))?;
+    }
     // Preview at 1/4 scale: each toner's coverage over 4 × 4 px, overlapping
     // as filters.
     let (pw, ph) = (w / 4, h / 4);
@@ -575,8 +574,8 @@ fn cmd_encode_lines(input: Option<&str>, prefix: &str, o: &Opts) -> Result<(), S
     let meta = format!(
         "pattern lines 8/16, turned {} deg\ncells {} x {} (turned: chart cells {} to {:.0} x {} to {:.0})\norigin {} {}\ncell_px {CELL}\ndpi {dpi}\nsize_mm {:.2} x {:.2}\ncoverage {cov}\n{}",
         turn,
-        w / CELL,
-        h / CELL,
+        (w as f64 * scale / CELL as f64).round(),
+        (h as f64 * scale / CELL as f64).round(),
         origin.0,
         endx,
         origin.1,
@@ -1952,6 +1951,28 @@ fn cmd_codes(pos: &[String], o: &Opts) -> Result<(), String> {
     print!("{}", cs.to_text());
     eprintln!("period {} x {} cells", cs.period_x(), cs.period_y());
     Ok(())
+}
+
+/// Writes separations as a CMYK TIFF with 0/255 samples (LZW), tagged
+/// with the dpi and any credit, so a RIP passes them through unscreened.
+/// Every toner keeps its own pixels: color runs on under black, as a press
+/// prints black over the colors.
+fn write_cmyk_tiff(sep: &astrolabe_core::encode::Separations, dpi: u32, credit: Option<&str>, path: &str) -> Result<(), String> {
+    let (w, h) = (sep.width, sep.height);
+    let mut cmyk = vec![0u8; w * h * 4];
+    for (c, plane) in sep.planes.iter().enumerate() {
+        for (k, &v) in plane.iter().enumerate() {
+            cmyk[k * 4 + c] = v * 255;
+        }
+    }
+    let f = std::fs::File::create(path).map_err(|e| e.to_string())?;
+    let mut enc = tiff::encoder::TiffEncoder::new(std::io::BufWriter::new(f)).map_err(|e| e.to_string())?.with_compression(tiff::encoder::Compression::Lzw);
+    let mut img = enc.new_image::<tiff::encoder::colortype::CMYK8>(w as u32, h as u32).map_err(|e| e.to_string())?;
+    img.resolution(tiff::tags::ResolutionUnit::Inch, tiff::encoder::Rational { n: dpi, d: 1 });
+    if let Some(c) = credit {
+        img.encoder().write_tag(tiff::tags::Tag::Copyright, c).map_err(|e| e.to_string())?;
+    }
+    img.write_data(&cmyk).map_err(|e| e.to_string())
 }
 
 /// A text label on a PDF page: device px (x, y) of the image where its
