@@ -55,7 +55,7 @@ sequences of 2048 symbols and a 32 × 32 mask that breaks up visible plaid.
 Every window of 10 symbols and every window's complement differ in at least
 2 bits, so about 13 cells along each axis fix a position. Addresses repeat
 every 2048 cells (about 1.39 m at 600 dpi) each way; give each chart its own
-`--origin`. Turned, a Letter sheet spans about 450 × 500 cells; `encode`
+`--origin`. Turned, a US Letter sheet spans about 450 × 500 cells; `encode`
 warns when a chart runs past the period.
 
 The decoder (`astrolabe-core/src/chart.rs`) finds the two hatch directions in
@@ -87,7 +87,7 @@ As a library, `astrolabe-core` renders a chart as one 1-bit raster per toner
 ```rust
 use astrolabe_core::{chart::{encode_chart_cmyk_tilted, TILT_DEG}, codes::CodeSet};
 
-// A Letter sheet at 600 dpi, 25 % black, turned 22.5°, origin (540, 512).
+// A US Letter sheet at 600 dpi, 25 % black, turned 22.5°, origin (540, 512).
 let codes = CodeSet::chart();
 let [c, m, y, k] = encode_chart_cmyk_tilted(5100, 6600, (540, 512), TILT_DEG, &codes, &|_x, _y| [0.0, 0.0, 0.0, 0.25]);
 ```
@@ -281,7 +281,7 @@ returns the cells that agree, each with the image position of its center,
 measured from its own hatching to about 1/1000 cell (see `--positions`
 above). It returns only the surface the fix is on; another piece or chart
 in the same image needs its own call, cropped around it. `Pixels::Gray` is
-faster than `Pixels::Rgb`; color charts read better in RGB. A whole Letter
+faster than `Pixels::Rgb`; color charts read better in RGB. A whole US Letter
 chart scanned at 300 or 600 dpi (8 or 16 px cells), about 130,000 cells,
 takes about 6 or 10 s.
 

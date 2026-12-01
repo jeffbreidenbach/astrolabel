@@ -16,7 +16,7 @@ metadata and a caption.
 Visualization Studio, [Moon Phase and Libration](https://svs.gsfc.nasa.gov/5048/).
 Public domain; NASA asks for the credit "NASA's Scientific Visualization
 Studio". `tools/moon_prep.py` stretched its tones (the darkest maria a deep
-gray, not solid) and centered the disk on a Letter-shaped white sheet, so
+gray, not solid) and centered the disk on a US Letter-size white sheet, so
 its chart fills the sheet without cropping the Moon.
 
 ## Charts
