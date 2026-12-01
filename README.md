@@ -48,7 +48,7 @@ tools/              printing (ipp-print.sh), tone measurement, example preparati
   sheet; Chart View shows the chart turned back by 22.5°, so the picture is
   upright.
 
-## The code
+## The position code
 
 One bit per cell, `h(i, j) = hx[i] ⊕ hy[j] ⊕ mask`, from 2-bit interleaved
 sequences of 1024 symbols and a 32 × 32 mask that breaks up visible plaid.
