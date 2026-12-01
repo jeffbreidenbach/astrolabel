@@ -27,11 +27,11 @@ Chart View (addresses repeat every 1024 cells).
 ```bash
 cargo build --release
 
-# A light gray chart over the whole sheet, black toner, lines 2 px wide
+# A light gray chart over the whole sheet, black toner, strokes 2 px wide
 ./target/release/astrolabe encode out/gray --gray 0.25 --origin 540,512
 
 # The Moon in black toner, and with its darkest maria solid
-# (cyan and magenta between the black lines): one chart in two tones
+# (cyan and magenta between the black strokes): one chart in two tones
 ./target/release/astrolabe encode examples/full-moon.jpg out/moon --mono --origin 0,0
 ./target/release/astrolabe encode examples/full-moon.jpg out/moon-deep --mono --deep-black --origin 0,0
 

@@ -27,10 +27,10 @@ USAGE
       --origin <x>,<y>      address of the top-left cell (default 0,0;
                             addresses repeat every 1024 cells)
       --turn <deg>          how far the chart is turned on the paper (default
-                            22.5; the app shows maps turned back by 22.5)
+                            22.5; Chart View turns it back)
       --mono                black toner only (always without a picture)
       --deep-black          with --mono, the darkest tone solid, cyan and
-                            magenta filling between the black lines
+                            magenta filling between the black strokes
       --linear              skip the printer's measured tone curves
       --tiff                also write <out-prefix>.tif, CMYK for a press
       --codes <file>        code set (default: built-in)
@@ -44,7 +44,7 @@ USAGE
   astrolabe screen <picture> <out.png> [--cell <px>] [--origin <x>,<y>]
                   [--canvas <w>x<h>] [--fit contain|cover] [--anchor <0-1>]
                   [--strength <a>] [--width <f>] [--black <f>] [--turn <deg>]
-      a chart for a screen: the picture in continuous tone, soft lines
+      a chart for a screen: the picture in continuous tone, soft hatching
       darkening it (12 px cells, --strength 0.5, --width 0.5, pure black
       lifted to --black 0.06). --canvas centers it on a black screen.
 
@@ -697,7 +697,7 @@ fn cmd_printer_check(pos: &[String], o: &Opts) -> Result<(), String> {
                 patches.push(format!("{{\"toner\": \"{code}\", \"kind\": \"plain\", \"pct\": {}, \"x\": {x}, \"y\": {y}, \"w\": {pw}, \"h\": {pw}}}", i * 10));
             }
             y += rpitch;
-            labels.push((mm(5.0), y + pw / 2 + 20, 7.0, format!("{name} lines")));
+            labels.push((mm(5.0), y + pw / 2 + 20, 7.0, format!("{name} hatched")));
             for i in 1..=8 {
                 let mut cov = [0.0f32; 4];
                 cov[t] = i as f32 / 10.0;

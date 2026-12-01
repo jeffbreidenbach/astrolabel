@@ -1,7 +1,7 @@
 # <img src="docs/logo.svg" alt="" width="40" align="top"> Astrolabe: a self-locating halftone
 
 A halftone that is also a 2-D position code. The picture is printed as fine
-lines; each small cell's lines run one way or the other, and that direction
+hatching; each small cell is hatched one way or the other, and that direction
 is one bit of an address. A phone camera that sees a few millimeters of the
 print can tell exactly where on the page it is looking.
 
@@ -11,8 +11,8 @@ occupies its own region of a shared **address space**, set by its origin.
 
 <img src="docs/chart.png" alt="A chart of the Pillars of Creation, and a 5 mm patch of it at printer resolution">
 
-*A chart, and a 5 mm patch of it as the printer draws it: each cell's lines
-run one way or the other. Picture: NASA, ESA, CSA, STScI; J. DePasquale,
+*A chart, and a 5 mm patch of it as the printer draws it: each cell is
+hatched one way or the other. Picture: NASA, ESA, CSA, STScI; J. DePasquale,
 A. Koekemoer, A. Pagan (STScI), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).*
 
 ```
@@ -27,19 +27,20 @@ tools/              printing (ipp-print.sh), tone measurement, example preparati
 
 ## The chart
 
-* **Lines.** Lines 8 px apart in 16 × 16 px cells (0.68 mm at 600 dpi). A
-  cell's lines run one of two ways, at right angles: its bit.
-* **Tone.** Line width carries the tone, from 12.5 % (one pixel per row, the
-  thinnest unbroken line) to 75 % (two white pixels per row between lines).
-  With color, every toner draws lines in the same places, each as wide as its
-  own coverage; where no toner reaches the floor, yellow lines lift it there.
+* **Hatching.** Strokes 8 px apart in 16 × 16 px cells (0.68 mm at 600
+  dpi). A cell is hatched one of two ways, at right angles: its bit.
+* **Tone.** Stroke width carries the tone, from 12.5 % (one pixel per row,
+  the thinnest unbroken stroke) to 75 % (two white pixels per row between
+  strokes). With color, every toner hatches in the same places, each as wide
+  as its own coverage; where no toner reaches the floor, yellow hatching
+  lifts it there.
   In dark colors cyan, magenta and yellow may fill the gaps between black
-  lines; black lines stay darker than any two colored toners, so the camera
-  still reads them.
-* **Tone curves.** Lines look lighter than their coverage (50 % black looks
+  strokes; black strokes stay darker than any two colored toners, so the
+  camera still reads them.
+* **Tone curves.** Hatching looks lighter than its coverage (50 % black looks
   like a plain 44 %), so each toner goes through a curve measured on the
   printer (`astrolabe-core/src/chart.rs`); `--linear` skips it.
-* **Turn.** The lines run at 22.5° and 112.5° to the sheet, which the
+* **Turn.** The hatching runs at 22.5° and 112.5° to the sheet, which the
   printer draws evenly both ways (`--turn` sets another angle). The picture
   stays square to the sheet; Chart View turns the chart to match, so the
   picture is upright.
@@ -54,7 +55,7 @@ every 1024 cells (about 69 cm at 600 dpi) each way; give each chart its own
 `--origin`. Turned, a Letter sheet spans about 450 × 500 cells; `encode`
 warns when a chart runs past the period.
 
-The decoder (`astrolabe-core/src/chart.rs`) finds the two line directions in
+The decoder (`astrolabe-core/src/chart.rs`) finds the two hatch directions in
 the spectrum, fits a projective map to their phases, reads each cell's
 direction, screens the mask phases and rotations, and aligns the cells
 against the code by maximum likelihood. It needs about 9 decoder pixels per
@@ -72,13 +73,13 @@ holds every device pixel as a solid RGB color (or, with `--mono`, a black
 image mask) so the printer has nothing to re-screen. `--tiff` adds CMYK
 separations for commercial printing. Without a picture, `encode out/gray`
 makes a flat gray chart in black toner (`--gray`, default 45 %). A light
-gray chart, every line 2 px wide (25 %), is the easiest to print and decode:
+gray chart, every stroke 2 px wide (25 %), is the easiest to print and decode:
 `encode out/gray --gray 0.25`. Picture credits (`<picture>.credit.txt` or
 `--credit`) go in the metadata and a caption under the picture, never on it.
 Run `astrolabe` alone for every option.
 
 As a library, `astrolabe-core` renders a chart as one 1-bit raster per toner
-(1 = toner), from the line coverage you give each pixel:
+(1 = toner), from the hatch coverage you give each pixel:
 
 ```rust
 use astrolabe_core::{chart::{encode_chart_cmyk_tilted, TILT_DEG}, codes::CodeSet};
@@ -89,12 +90,12 @@ let [c, m, y, k] = encode_chart_cmyk_tilted(5100, 6600, (540, 512), TILT_DEG, &c
 ```
 
 `chart::color_coverage` and `chart::printer_coverages` turn a color into
-line coverages and apply the tone curves, as `encode` does.
+hatch coverages and apply the tone curves, as `encode` does.
 
 ### Printing
 
 1. **Print every pixel 1:1.** Printers shrink full-sheet rasters to fit
-   their margins, which resamples the lines. `tools/ipp-print.sh` sends a
+   their margins, which resamples the hatching. `tools/ipp-print.sh` sends a
    driverless (IPP Everywhere) printer a 600 dpi raster of just its
    printable area:
 
@@ -112,16 +113,16 @@ line coverages and apply the tone curves, as `encode` does.
    ./target/release/astrolabe printer-check out/printer-check
    ```
 
-   * **Sheet 1:** each patch's halves have the two line directions and
+   * **Sheet 1:** each patch's halves have the two hatch directions and
      should look the same; color missing beside black in one half means the
-     printer needs its color registration run. The black rows compare line
+     printer needs its color registration run. The black rows compare hatch
      angles; `--turn` prints charts at another.
    * **Sheet 2:** the same patches with codes; each should decode in the app.
    * **Sheet 3:** tone calibration. Photograph it and run
      `tools/calib_measure.py out/printer-check-layout.json printer-check photo.jpg out/tone.json`
      for the curves in `chart.rs`.
 4. **Commercial printing.** A print shop's offset or digital press normally
-   re-screens images with its own halftone, which would erase the lines.
+   re-screens images with its own halftone, which would erase the hatching.
    Make the chart at the press's resolution with `--tiff` (for example
    `--dpi 2400 --tiff`; cells keep their size on paper): CMYK separations,
    one 1-bit image per ink. Ask the shop to output them as is, a
@@ -131,7 +132,7 @@ line coverages and apply the tone curves, as `encode` does.
 ### Screens
 
 A screen shows any tone exactly, so a screen chart is the picture in
-continuous tone with soft lines darkening it (12 px cells):
+continuous tone with soft hatching darkening it (12 px cells):
 
 ```bash
 ./target/release/astrolabe screen examples/pillars-of-creation.jpg screen/pillars.png --canvas 3840x2160 --origin 700,0
@@ -140,7 +141,7 @@ continuous tone with soft lines darkening it (12 px cells):
 Show it one image pixel per screen pixel: serve `screen/` over http (for
 example `python3 -m http.server`) and open `view.html?img=pillars.png`, which
 adds the credit caption. Click once for fullscreen. Fitting it to a window
-resamples the lines.
+resamples the hatching.
 
 ### Puzzles
 
@@ -181,7 +182,7 @@ zoomed in where the pieces meet.*
   and turns into **Undo** until you go back.
 
 To paint the chart, the app checks the fix's homography against the frame's
-own lines, block by block, growing outward from the fix while they agree
+own hatching, block by block, growing outward from the fix while they agree
 with the code, and follows cut edges to the cell. Each pixel is blended into
 the chart, weighted by how well its block agreed.
 
