@@ -158,7 +158,7 @@ each piece's cells, center and angle.
 
 ### Android
 
-<img src="docs/app.jpg" alt="The app locked on a screen puzzle piece, and the map zoomed in on the seams between pieces">
+<img src="docs/camera.jpg" alt="The camera view locked on one screen puzzle piece" width="350"> &nbsp; <img src="docs/map.jpg" alt="The map zoomed in where pieces meet" width="350">
 
 *Left: the camera view locked on one piece of the screen puzzle. Right: the
 map, zoomed in where the pieces meet.*
