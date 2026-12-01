@@ -40,9 +40,9 @@ tools/              printing (ipp-print.sh), tone measurement, example preparati
   like a plain 44 %), so each toner goes through a curve measured on the
   printer (`astrolabe-core/src/chart.rs`); `--linear` skips it.
 * **Turn.** The hatching runs at 22.5° and 112.5° to the sheet, which the
-  printer draws evenly both ways (`--turn` sets another angle). The picture
-  stays square to the sheet; Chart View turns the chart to match, so the
-  picture is upright.
+  printer draws evenly both ways. The picture stays square to the sheet;
+  Chart View turns the chart back by 22.5°, so the picture is upright.
+  `--turn` sets another angle, but Chart View still assumes 22.5°.
 
 ## The position code
 
@@ -175,7 +175,8 @@ zoomed in where the pieces meet.*
 * **Fix View** shows the camera with a small crosshair. Aim at a chart:
   once a fix is accepted the status line says *Locked* with the cell under
   the crosshair, and the view is painted into Chart View, whose thumbnail
-  sits in the corner; tap it to open it.
+  sits in the corner; tap it to open it. Too close, and the view holds too
+  few cells to fix.
 * **Chart View** pans, zooms and turns (two fingers); double-tap to fit. The
   astrolabe tile, or Back, returns to Fix View. **Clear** empties the chart
   and turns into **Undo** until you go back.
@@ -212,8 +213,9 @@ cd android && ./gradlew assembleRelease   # app/build/outputs/apk/release/app-re
 ```
 
 prints the chart cell at the photo's center, the chart's angle and scale,
-and the confidence. The chart must cover the center of the photo. `astrolabe region photo.jpg overlay.png` also marks the
-part of the photo where the fix holds.
+and the confidence. The chart must cover the center of the photo.
+`astrolabe region photo.jpg overlay.png` also marks the part of the photo
+where the fix holds.
 
 ### Rust library
 
