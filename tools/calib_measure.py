@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Measures a photo of a tone-calibration sheet (tools/calib_sheet.py) and
-fits, per toner and cell size, the chart coverage that looks like each
-plain tone the printer screens itself.
+"""Measures a photo of a tone-calibration sheet and fits, per toner, the
+chart coverage that looks like each plain tone the printer screens itself.
 
 Usage: tools/calib_measure.py <layout.json> <sheet> <photo> <out.json> [x,y x,y x,y x,y]
-  <sheet>: calib-color or calib-black, or line-calib (tools/line_test.py). The optional points are rough photo
+  <layout.json>, <sheet>: for line charts, <prefix>-layout.json from
+  `astrolabe printer-check <prefix>` and sheet printer-check (its third
+  page). The optional points are rough photo
   positions of the corner marks (top-left, top-right, bottom-left,
   bottom-right), when the automatic guess finds something else.
 
@@ -66,12 +67,35 @@ def find_fiducials(gray, guesses):
 
 
 def corner_guesses(gray, n=4):
-    """Guess the four marks: the darkest compact blobs nearest the image corners."""
+    """Guess the four marks: the solid dark squares on paper nearest the
+    image corners. Text is never solid over a square's width, and a dark
+    background is not mostly paper around, so neither is taken."""
     h, w = gray.shape
-    small = gray[::8, ::8]
-    dark = small < 0.35 * np.median(small)
-    ys, xs = np.nonzero(dark)
-    pts = np.stack([xs, ys], 1) * 8
+    step = 4
+    small = gray[::step, ::step]
+    dark = (small < 0.35 * np.median(small)).astype(float)
+    k = max(3, int(0.010 * max(small.shape)))
+    s = np.pad(dark, ((1, 0), (1, 0))).cumsum(0).cumsum(1)
+
+    def box(n):
+        """Dark share of the n x n box around each pixel (edges excluded)."""
+        r = n // 2
+        hh, ww = dark.shape
+        out = np.ones_like(dark)
+        y0, y1 = np.arange(hh) - r, np.arange(hh) - r + n
+        x0, x1 = np.arange(ww) - r, np.arange(ww) - r + n
+        oky = (y0 >= 0) & (y1 <= hh)
+        okx = (x0 >= 0) & (x1 <= ww)
+        Y0, Y1 = np.meshgrid(y0[oky], x0[okx], indexing="ij")[0], np.meshgrid(y1[oky], x1[okx], indexing="ij")[0]
+        X0, X1 = np.meshgrid(y0[oky], x0[okx], indexing="ij")[1], np.meshgrid(y1[oky], x1[okx], indexing="ij")[1]
+        out[np.ix_(oky, okx)] = (s[Y1, X1] - s[Y0, X1] - s[Y1, X0] + s[Y0, X0]) / (n * n)
+        return out
+
+    solid = (box(k) > 0.9) & (box(4 * k) < 0.4)
+    ys, xs = np.nonzero(solid)
+    if len(xs) == 0:
+        raise SystemExit("no solid corner marks found; give their positions")
+    pts = np.stack([xs, ys], 1) * step
     guesses = []
     for cx, cy in ((0, 0), (w, 0), (0, h), (w, h)):
         d = np.hypot(pts[:, 0] - cx, pts[:, 1] - cy)

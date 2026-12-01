@@ -306,7 +306,11 @@ nothing to change, provided the file reaches the engine unaltered:
    The 22.5° chart turn was chosen on a Brother HL-3170CDW; the black rows
    show whether another printer prefers another angle, and `--turn` (on
    `encode`, `puzzle` and `printer-check`) prints at it. Page 2 has the same
-   patches with position codes; each should decode in the app.
+   patches with position codes; each should decode in the app. Page 3
+   calibrates tone: photograph it and run
+   `tools/calib_measure.py out/printer-check-layout.json printer-check photo.jpg out/tone.json`
+   for the line coverage that looks like each plain tone (the curves in
+   `astrolabe-core/src/lines.rs`).
 
 ```bash
 ./target/release/astrolabe encode examples/pillars-of-creation.jpg out/pillars --origin 0,30000

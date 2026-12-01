@@ -704,8 +704,7 @@ fn cmd_printer_check(pos: &[String], o: &Opts) -> Result<(), String> {
             labels.push((mm(12.0), mm(37.0), 7.0, "Every patch should decode in the app.".into()));
         } else {
             labels.push((mm(12.0), mm(30.0), 16.0, format!("Astrolabe Printer Check   {}", today())));
-            labels.push((mm(12.0), mm(37.0), 7.0, "Visual test, each patch should look even with no banding.".into()));
-            labels.push((mm(12.0), mm(41.0), 7.0, "For best results, run printer's color registration.".into()));
+            labels.push((mm(12.0), mm(37.0), 7.0, "Visual test, each patch should look even with no banding. For best results, run printer's color registration.".into()));
         }
 
         // Left block: toners with black.
@@ -771,12 +770,104 @@ fn cmd_printer_check(pos: &[String], o: &Opts) -> Result<(), String> {
             }
             y += row;
         }
-        pages.push((astrolabe_core::encode::Separations { width: w, height: h, planes }, labels));
+        pages.push((astrolabe_core::encode::Separations { width: w, height: h, planes }, Vec::<Rect>::new(), labels));
     }
+    // Page 3: tone calibration. Per toner a plain ramp the printer screens
+    // itself (0-100 %) and chart lines at 10-80 % coverage below it, then
+    // magenta lines inside 75 % yellow lines (as in oranges); a photo of it,
+    // measured with tools/calib_measure.py, gives the coverage that looks
+    // like each plain tone (lines::LINE_COVERAGE / LINE_LOOKS).
+    let (cal, layout) = {
+        let mut planes: [Vec<u8>; 4] = std::array::from_fn(|_| vec![0u8; w * h]);
+        let mut rects: Vec<Rect> = Vec::new();
+        let mut labels: Vec<Label> = Vec::new();
+        let mut patches: Vec<String> = Vec::new();
+        let (pw, pitch, rpitch) = (mm(13.0), mm(15.0), mm(18.0));
+        let x0 = (w - (10 * pitch + pw)) / 2;
+        let top = mm(52.0);
+        labels.push((mm(12.0), mm(30.0), 16.0, format!("Astrolabe Printer Check   {}", today())));
+        labels.push((mm(12.0), mm(37.0), 7.0, "Tone calibration: photograph flat and evenly lit, then measure with tools/calib_measure.py.".into()));
+        for i in 0..=10 {
+            labels.push((x0 + i * pitch, top - mm(3.0), 7.0, format!("{}%", i * 10)));
+        }
+        let map = astrolabe_core::lines::tilted_map(w, h, chart_turn);
+        let mut cache = std::collections::HashMap::new();
+        // Lines of coverages `cov` in a patch, as the chart draws them;
+        // returns each toner's share of the patch's pixels.
+        let mut lines = |x0: usize, y0: usize, cov: [f32; 4]| -> [f64; 4] {
+            let mut n = [0usize; 4];
+            for y in y0..y0 + pw {
+                for x in x0..x0 + pw {
+                    let (mx, my) = map(x as f64 + 0.5, y as f64 + 0.5);
+                    let (cx, cy) = (gx0 + mx, gy0 + my);
+                    let cell = ((cx / CELL as f64).floor() as i64, (cy / CELL as f64).floor() as i64);
+                    let bit = *cache.entry(cell).or_insert_with(|| codes.cell_bits(cell.0, cell.1).0);
+                    for t in 0..4 {
+                        if line_at(cx, cy, bit, cov[t] * PERIOD as f32) {
+                            planes[t][y * w + x] = 1;
+                            n[t] += 1;
+                        }
+                    }
+                }
+            }
+            n.map(|v| v as f64 / (pw * pw) as f64)
+        };
+        let toners = [("c", "cyan"), ("m", "magenta"), ("y", "yellow"), ("k", "black")];
+        let mut y = top;
+        for (t, (code, name)) in toners.iter().enumerate() {
+            labels.push((mm(5.0), y + pw / 2 + 20, 7.0, format!("{name} plain")));
+            for i in 0..=10 {
+                let v = i as f32 / 10.0;
+                // The toner's plain tone as sRGB: what the chart asks for.
+                let rgb = match t {
+                    0 => [1.0 - v, 1.0, 1.0],
+                    1 => [1.0, 1.0 - v, 1.0],
+                    2 => [1.0, 1.0, 1.0 - v],
+                    _ => [1.0 - v; 3],
+                };
+                let x = x0 + i * pitch;
+                rects.push((x, y, pw, pw, rgb));
+                patches.push(format!("{{\"toner\": \"{code}\", \"kind\": \"plain\", \"pct\": {}, \"x\": {x}, \"y\": {y}, \"w\": {pw}, \"h\": {pw}}}", i * 10));
+            }
+            y += rpitch;
+            labels.push((mm(5.0), y + pw / 2 + 20, 7.0, format!("{name} lines")));
+            for i in 1..=8 {
+                let mut cov = [0.0f32; 4];
+                cov[t] = i as f32 / 10.0;
+                let x = x0 + i * pitch;
+                let got = lines(x, y, cov)[t];
+                patches.push(format!("{{\"toner\": \"{code}\", \"kind\": \"chart\", \"pct\": {}, \"coverage\": {got:.4}, \"x\": {x}, \"y\": {y}, \"w\": {pw}, \"h\": {pw}}}", i * 10));
+            }
+            y += rpitch;
+        }
+        labels.push((mm(5.0), y + pw / 2 + 20, 7.0, "magenta in yellow".into()));
+        for i in 1..=7 {
+            let x = x0 + i * pitch;
+            let got = lines(x, y, [0.0, i as f32 / 10.0, 0.75, 0.0])[1];
+            patches.push(format!("{{\"toner\": \"m\", \"kind\": \"chart in yellow\", \"pct\": {}, \"coverage\": {got:.4}, \"x\": {x}, \"y\": {y}, \"w\": {pw}, \"h\": {pw}}}", i * 10));
+        }
+        // Corner marks: solid black squares, their centers in the layout.
+        let (fs, fy0, fy1) = (mm(5.0), top - mm(9.0), y + pw + mm(5.0));
+        let (fx0, fx1) = (x0 - mm(2.0) - fs, x0 + 10 * pitch + pw + mm(2.0));
+        let mut fids = Vec::new();
+        for (fx, fy) in [(fx0, fy0), (fx1, fy0), (fx0, fy1), (fx1, fy1)] {
+            for yy in fy..fy + fs {
+                for xx in fx..fx + fs {
+                    planes[3][yy * w + xx] = 1;
+                }
+            }
+            fids.push(format!("[{}, {}]", fx as f64 + fs as f64 / 2.0, fy as f64 + fs as f64 / 2.0));
+        }
+        let layout = format!("{{\"printer-check\": {{\"fiducials\": [{}], \"patches\": [\n{}\n]}}}}\n", fids.join(", "), patches.join(",\n"));
+        ((astrolabe_core::encode::Separations { width: w, height: h, planes }, rects, labels), layout)
+    };
+    pages.push(cal);
+    let layout_path = format!("{prefix}-layout.json");
+    std::fs::write(&layout_path, layout).map_err(|e| e.to_string())?;
     let pdf_path = format!("{prefix}.pdf");
-    let refs: Vec<(&astrolabe_core::encode::Separations, &[Label])> = pages.iter().map(|(s, l)| (s, l.as_slice())).collect();
+    let refs: Vec<Page> = pages.iter().map(|(s, r, l)| (s, r.as_slice(), l.as_slice())).collect();
     std::fs::write(&pdf_path, pdf_pages(&refs, dpi, false, None)).map_err(|e| e.to_string())?;
-    println!("wrote {pdf_path}");
+    println!("wrote {pdf_path} and {layout_path} (for tools/calib_measure.py, sheet printer-check)");
     Ok(())
 }
 
@@ -1868,10 +1959,17 @@ fn cmd_codes(pos: &[String], o: &Opts) -> Result<(), String> {
 /// without the `*`.
 type Label = (usize, usize, f32, String);
 
+/// A filled rectangle on a PDF page, drawn over the image for the printer to
+/// screen itself: device px (x, y, w, h) of the image, sRGB color 0..=1.
+type Rect = (usize, usize, usize, usize, [f32; 3]);
+
+/// One PDF page: the image, its rectangles and its labels.
+type Page<'a> = (&'a astrolabe_core::encode::Separations, &'a [Rect], &'a [Label]);
+
 /// One-page PDF holding the separations as a 1-bit image at exactly `dpi`;
 /// see [`pdf_pages`].
 fn pdf_page(sep: &astrolabe_core::encode::Separations, dpi: u32, mono: bool, credit: Option<&str>, labels: &[Label]) -> Vec<u8> {
-    pdf_pages(&[(sep, labels)], dpi, mono, credit)
+    pdf_pages(&[(sep, &[], labels)], dpi, mono, credit)
 }
 
 /// PDF with one page per separations, each a 1-bit image at exactly `dpi`.
@@ -1889,7 +1987,7 @@ fn pdf_page(sep: &astrolabe_core::encode::Separations, dpi: u32, mono: bool, cre
 /// sits on a whole number of device pixels so it lines up with the printer's
 /// grid when printed at actual size. A credit goes in the document info and
 /// as a small caption in the margin under each image, not on it.
-fn pdf_pages(pages: &[(&astrolabe_core::encode::Separations, &[Label])], dpi: u32, mono: bool, credit: Option<&str>) -> Vec<u8> {
+fn pdf_pages(pages: &[Page], dpi: u32, mono: bool, credit: Option<&str>) -> Vec<u8> {
     use std::io::Write;
     // PDF literal string: keep printable ASCII, escape the delimiters.
     let lit = |t: &str| -> String {
@@ -1918,7 +2016,7 @@ fn pdf_pages(pages: &[(&astrolabe_core::encode::Separations, &[Label])], dpi: u3
         b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>".to_vec(),
         info.into_bytes(),
     ];
-    for (i, (sep, labels)) in pages.iter().enumerate() {
+    for (i, (sep, rects, labels)) in pages.iter().enumerate() {
         let (w, h) = (sep.width, sep.height);
         let comps = if mono { 1 } else { 3 };
         let row_bytes = (comps * w).div_ceil(8);
@@ -1963,6 +2061,9 @@ fn pdf_pages(pages: &[(&astrolabe_core::encode::Separations, &[Label])], dpi: u3
         } else {
             format!("q {img_w:.4} 0 0 {img_h:.4} {ox:.4} {oy:.4} cm /Im0 Do Q\n")
         };
+        for (x, y, rw, rh, [r, g, b]) in rects.iter() {
+            content += &format!("{r:.4} {g:.4} {b:.4} rg {:.4} {:.4} {:.4} {:.4} re f\n", ox + pt(*x as f64), oy + img_h - pt((*y + *rh) as f64), pt(*rw as f64), pt(*rh as f64));
+        }
         if let Some(c) = credit {
             // 6 pt, its baseline 8 pt below the image.
             content += &format!("BT /F1 6 Tf 0 g {ox:.2} {:.2} Td ({}) Tj ET\n", oy - 8.0, lit(c));
