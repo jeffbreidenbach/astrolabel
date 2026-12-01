@@ -46,6 +46,9 @@ USAGE
                             or the other by its bit; line coverage follows the
                             picture's darkness from 12.5 % to 75 % (color unless --mono). Writes only
                             the PDF, preview and metadata; --origin in 16 px cells
+      --turn <deg>          with --lines, how far the chart is turned on the
+                            paper (default 22.5: lines at 22.5 and 112.5 deg;
+                            the app shows line maps turned back by 22.5)
       --deep-black          with --lines --mono, the picture's darkest tone made
                             solid black: darks past 75 % get cyan and magenta
                             filling the gaps between the black lines
@@ -78,11 +81,12 @@ USAGE
   astrolabe puzzle <picture> <out-prefix> --print [--cell <px>] [--dpi <n>] [--mono]
                   [--chart-cells <n>] [--floor <f>] [--toner <f>] [--linear] [--seed <n>]
                   [--origin <x>,<y>] [--anchor <0-1>] [--credit <text>] [--lines] [--deep-black]
+                  [--turn <deg>]
       pieces of a chart (8 px cells at 600 dpi, 315 cells square by default) on
       white paper; --floor, --toner and --linear as for encode. With
       --lines, a line chart instead (16 px cells, 158 cells square, in color,
       or black only with --mono), each piece turned so its lines print at
-      22.5 and 112.5 degrees
+      22.5 and 112.5 degrees (or as --turn sets)
   astrolabe screen <picture> <out.png> [--cell <px>] [--origin <x>,<y>] [--strength <a>]
                   [--shift <f>] [--spot <f>] [--black <f>] [--canvas <w>x<h>]
                   [--fit contain|cover] [--anchor <0-1>]
@@ -97,10 +101,11 @@ USAGE
   puzzle and screen take --credit too, store it in the PNG's Copyright field and
   print how to show the chart with screen/view.html, which captions it.
 
-  astrolabe printer-check <out-prefix> [--origin <x>,<y>]
+  astrolabe printer-check <out-prefix> [--origin <x>,<y>] [--turn <deg>]
       a test sheet for line charts: each patch's halves have the two line
       directions and should match; page 2 has the same patches with
-      position codes (from --origin, default 512,0), to decode
+      position codes (from --origin, default 512,0), to decode; color patches
+      at the chart turn (--turn, default 22.5), whose black row is bold
 
   astrolabe codes <k> <d> <len1> <len2> [--seed <n>]   (lengths must be coprime)
 ";
@@ -501,7 +506,8 @@ fn cmd_encode_lines(input: Option<&str>, prefix: &str, o: &Opts) -> Result<(), S
     // picture), else the picture's colors as CMYK lines, yellow lifting the
     // highlights to the floor as for dot charts.
     let mono = o.contains_key("mono") || input.is_none();
-    let fill_planes = |cov: &dyn Fn(usize, usize) -> [f32; 4]| astrolabe_core::lines::encode_lines_cmyk_tilted(w, h, origin, &codes, cov);
+    let turn: f64 = opt(o, "turn", astrolabe_core::lines::TILT_DEG)?;
+    let fill_planes = |cov: &dyn Fn(usize, usize) -> [f32; 4]| astrolabe_core::lines::encode_lines_cmyk_tilted(w, h, origin, turn, &codes, cov);
     let planes = match input {
         Some(input) => {
             let src = image::open(input).map_err(|e| format!("{input}: {e}"))?.to_rgb8();
@@ -537,7 +543,7 @@ fn cmd_encode_lines(input: Option<&str>, prefix: &str, o: &Opts) -> Result<(), S
     };
     // Turned, the sheet covers more chart than its size: warn if it runs
     // past the end of the code's period, where positions wrap to its start.
-    let (ex, ey) = astrolabe_core::lines::tilted_extent(w, h);
+    let (ex, ey) = astrolabe_core::lines::tilted_extent(w, h, turn);
     let (px, py) = (codes.period_x() as f64, codes.period_y() as f64);
     let (endx, endy) = (origin.0 as f64 + ex, origin.1 as f64 + ey);
     if origin.0 < 0 || origin.1 < 0 || endx > px || endy > py {
@@ -568,7 +574,7 @@ fn cmd_encode_lines(input: Option<&str>, prefix: &str, o: &Opts) -> Result<(), S
     let cov = (0..4).map(|c| format!("{} {:.1}%", names[c], 100.0 * sep.planes[c].iter().map(|&v| v as f64).sum::<f64>() / (w * h) as f64)).collect::<Vec<_>>().join(", ");
     let meta = format!(
         "pattern lines 8/16, turned {} deg\ncells {} x {} (turned: chart cells {} to {:.0} x {} to {:.0})\norigin {} {}\ncell_px {CELL}\ndpi {dpi}\nsize_mm {:.2} x {:.2}\ncoverage {cov}\n{}",
-        astrolabe_core::lines::TILT_DEG,
+        turn,
         w / CELL,
         h / CELL,
         origin.0,
@@ -648,6 +654,12 @@ fn cmd_printer_check(pos: &[String], o: &Opts) -> Result<(), String> {
     };
     let (gx0, gy0) = ((origin.0 * CELL as i64) as f64, (origin.1 * CELL as i64) as f64);
     let linear = o.contains_key("linear");
+    let chart_turn: f64 = opt(o, "turn", TILT_DEG)?;
+    // Same pair of directions: turns a quarter turn apart.
+    let same_pair = |a: f64, b: f64| {
+        let d = (a - b).rem_euclid(90.0);
+        d < 1e-6 || d > 90.0 - 1e-6
+    };
     // Page 1: each patch's halves forced to the two directions; page 2: the
     // same patches with the code's own directions, to decode.
     let mut pages = Vec::new();
@@ -656,14 +668,16 @@ fn cmd_printer_check(pos: &[String], o: &Opts) -> Result<(), String> {
         let mut labels: Vec<Label> = Vec::new();
         let mut cache = std::collections::HashMap::new();
         // A patch's lines turned by `turn` deg: left half at 45 - turn, right
-        // half at 135 - turn (as seen); charts are turned by TILT_DEG.
+        // half at 135 - turn (as seen); charts are turned by --turn.
         let mut patch = |x0: usize, y0: usize, cov: [f32; 4], turn: f64| {
-            let (sn, cs) = turn.to_radians().sin_cos();
+            // The chart's mapping, as for a chart filling the sheet.
+            let map = astrolabe_core::lines::tilted_map(w, h, turn);
+            let square = same_pair(turn, 45.0);
             for y in y0..y0 + p {
                 for x in x0..x0 + p {
                     let (px, py) = (x as f64 + 0.5, y as f64 + 0.5);
-                    // The chart's mapping, as for a chart filling the sheet.
-                    let (cx, cy) = (gx0 + cs * px + sn * py, gy0 + sn * w as f64 - sn * px + cs * py);
+                    let (mx, my) = map(px, py);
+                    let (cx, cy) = (gx0 + mx, gy0 + my);
                     let bit = if coded {
                         let cell = ((cx / CELL as f64).floor() as i64, (cy / CELL as f64).floor() as i64);
                         *cache.entry(cell).or_insert_with(|| codes.cell_bits(cell.0, cell.1).0)
@@ -676,7 +690,7 @@ fn cmd_printer_check(pos: &[String], o: &Opts) -> Result<(), String> {
                         // every pixel center and vanish, so each keeps at
                         // least the pixel nearest its center (√2 in u).
                         let wu = c * PERIOD as f32;
-                        let wu = if turn == 45.0 && c > 0.0 { wu.max(std::f32::consts::SQRT_2) } else { wu };
+                        let wu = if square && c > 0.0 { wu.max(std::f32::consts::SQRT_2) } else { wu };
                         if line_at(cx, cy, bit, wu) {
                             plane[y * w + x] = 1;
                         }
@@ -709,7 +723,7 @@ fn cmd_printer_check(pos: &[String], o: &Opts) -> Result<(), String> {
                     let mut cov = [0.0; 4];
                     cov[t] = c;
                     cov[3] = k;
-                    patch(x0 + i * step, y, cov, TILT_DEG);
+                    patch(x0 + i * step, y, cov, chart_turn);
                 }
                 y += row;
             }
@@ -724,11 +738,18 @@ fn cmd_printer_check(pos: &[String], o: &Opts) -> Result<(), String> {
         for (i, k) in ks.iter().enumerate() {
             labels.push((x1 + i * step, y - mm(1.5), 7.0, format!("{k:.2}")));
         }
-        for turn in [45.0, TILT_DEG, 0.0, -22.5] {
-            let a = |v: f64| format!("{v}").replace(".0", "");
+        let mut turns = vec![45.0, 22.5, 0.0, -22.5];
+        if !turns.iter().any(|&t| same_pair(t, chart_turn)) {
+            turns.push(chart_turn);
+        }
+        for turn in turns {
+            let a = |v: f64| {
+                let v = (v.rem_euclid(180.0) * 100.0).round() / 100.0;
+                format!("{v}").replace(".0", "")
+            };
             // Bold: the directions charts print at.
             let t = format!("{}° / {}°", a(45.0 - turn), a(135.0 - turn));
-            row_label(&mut labels, rx, y, if turn == TILT_DEG { format!("*{t}") } else { t });
+            row_label(&mut labels, rx, y, if same_pair(turn, chart_turn) { format!("*{t}") } else { t });
             for (i, &k) in ks.iter().enumerate() {
                 patch(x1 + i * step, y, [0.0, 0.0, 0.0, k], turn);
             }
@@ -746,7 +767,7 @@ fn cmd_printer_check(pos: &[String], o: &Opts) -> Result<(), String> {
             row_label(&mut labels, rx, y, hue.into());
             for (i, &l) in levels.iter().enumerate() {
                 let [r, g, b] = rgb.map(|v| v * l);
-                patch(x1 + i * step, y, line_color(r, g, b, linear), TILT_DEG);
+                patch(x1 + i * step, y, line_color(r, g, b, linear), chart_turn);
             }
             y += row;
         }
@@ -1035,6 +1056,7 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
     // size as the dot puzzle's 315 cells of 8 px; in color as encode --lines
     // makes it, or black only with --mono.
     let lines = o.contains_key("lines");
+    let line_turn: f64 = opt(o, "turn", astrolabe_core::lines::TILT_DEG)?;
     let deep = lines && o.contains_key("deep-black");
     if lines && !print {
         return Err("--lines needs --print".into());
@@ -1273,11 +1295,11 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
                 best = (x, y, d);
             }
         }
-        // Line pieces turn by TILT_DEG plus a quarter turn or more, so their
-        // lines print at the tilt's angles (see lines::TILT_DEG); others at
+        // Line pieces turn by --turn plus a quarter turn or more, so their
+        // lines print at the chart's angles (see lines::TILT_DEG); others at
         // random.
         let ang = if lines {
-            astrolabe_core::lines::TILT_DEG + 90.0 * (rng.next_u64() % 4) as f64
+            line_turn + 90.0 * (rng.next_u64() % 4) as f64
         } else {
             rng.f64() * 360.0 - 180.0
         };

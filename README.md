@@ -310,7 +310,8 @@ nothing to change, provided the file reaches the engine unaltered:
    right; the halves should match. Color missing beside black in one half:
    color is out of register with black (run the printer's registration).
    The 22.5° chart turn was chosen on a Brother HL-3170CDW; the black rows
-   show whether another printer prefers another angle. Page 2 has the same
+   show whether another printer prefers another angle, and `--turn` (on
+   `encode`, `puzzle` and `printer-check`) prints at it. Page 2 has the same
    patches with position codes; each should decode in the app.
 
 ```bash
@@ -418,8 +419,9 @@ whose lines run one way or the other by the cell's bit. Printed, the whole
 chart is turned 22.5° on the paper, so its lines run at 22.5° and 112.5°. On
 the Brother HL-3170CDW, black lines at 45° and 135° printed unequally (the
 ones running down to the right thicker, which blotched the chart cell by
-cell), while at 22.5° and 112.5° every width printed evenly both ways. The
-decoder reads a chart at any turn. The picture stays square to the sheet,
+cell), while at 22.5° and 112.5° every width printed evenly both ways.
+`--turn <deg>` picks another turn for another printer. The decoder reads a
+chart at any turn; the app's map assumes 22.5°. The picture stays square to the sheet,
 and the app shows a line chart's map turned back by 22.5°, so the picture is
 upright and the chart's grid is turned, like a map's graticule. A line
 puzzle's pieces carry the picture turned with the chart, so their picture
