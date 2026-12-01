@@ -985,6 +985,181 @@ pub fn lattice_residuals(cells: &[LocatedCell]) -> Vec<(f64, f64)> {
         .collect()
 }
 
+/// [`locate_cells`], then each cell measured on its own, for metrology: how
+/// far its hatching sits from where the lattice puts it.
+///
+/// A cell's hatch strokes lie at whole phases of one carrier, (x ± y)/8 in
+/// chart px, so the phase of that carrier over the cell (tapered toward its
+/// edges) gives the cell's shift across its strokes. The shift along them
+/// comes from the neighbors hatched the other way: each cell's position is
+/// the least-squares shift of its 3 × 3 neighborhood, its own cell weighted
+/// most. Cells whose neighborhood is all one way, or runs off the image, are
+/// left out. Slower than [`locate_cells`]; meant for flat gray charts.
+pub fn measure_cells(width: usize, height: usize, pixels: Pixels, codes: &CodeSet) -> Result<(Fix, Vec<LocatedCell>), DecodeError> {
+    let (fix, cells) = locate_cells(width, height, pixels, codes)?;
+    if cells.len() < 8 {
+        return Ok((fix, cells));
+    }
+    let darkness = |x: usize, y: usize| -> f64 {
+        let k = y * width + x;
+        255.0
+            - match pixels {
+                Pixels::Rgb(d) => (0.299 * d[3 * k] as f64) + 0.587 * d[3 * k + 1] as f64 + 0.114 * d[3 * k + 2] as f64,
+                Pixels::Gray(d) => d[k] as f64,
+            }
+    };
+    let lat = LatticeFit::new(&cells);
+    let index: std::collections::HashMap<(i64, i64), usize> = cells.iter().enumerate().map(|(k, c)| ((c.i, c.j), k)).collect();
+    // Per cell: its carrier (true: strokes along x − y, phase (x + y)/8),
+    // its measured shift across the strokes (chart px, along (1, ±1)/√2 ·
+    // √2, i.e. Dx ± Dy), and the weight of that measurement.
+    let mut pos: Vec<(f64, f64)> = cells.iter().map(|c| (c.x, c.y)).collect();
+    let mut meas: Vec<Option<(bool, f64, f64)>> = vec![None; cells.len()];
+    let cf = crate::chart::CELL as f64;
+    for pass in 0..2 {
+        for (k, c) in cells.iter().enumerate() {
+            let (i, j) = (c.i as f64, c.j as f64);
+            // Local map: chart cell offset (a, b) → image px, about the cell's
+            // current position.
+            let (x0, y0) = pos[k];
+            let (ax, ay) = {
+                let p = lat.at(i + 0.5, j);
+                let m = lat.at(i - 0.5, j);
+                (p.0 - m.0, p.1 - m.1)
+            };
+            let (bx, by) = {
+                let p = lat.at(i, j + 0.5);
+                let m = lat.at(i, j - 0.5);
+                (p.0 - m.0, p.1 - m.1)
+            };
+            let det = ax * by - ay * bx;
+            if det.abs() < 1e-9 {
+                meas[k] = None;
+                continue;
+            }
+            let half = 0.5 * (ax.abs() + bx.abs()).max(ay.abs() + by.abs()) + 1.0;
+            let (xa, xb) = ((x0 - half).floor(), (x0 + half).ceil());
+            let (ya, yb) = ((y0 - half).floor(), (y0 + half).ceil());
+            if xa < 0.0 || ya < 0.0 || xb >= width as f64 || yb >= height as f64 {
+                meas[k] = None;
+                continue;
+            }
+            let bit = codes.cell_bits(c.i, c.j).0;
+            // Sums for the weighted mean and the carrier.
+            let (mut sw, mut sd, mut zr, mut zi, mut sc, mut ss) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+            for y in ya as usize..=yb as usize {
+                for x in xa as usize..=xb as usize {
+                    let (dx, dy) = (x as f64 + 0.5 - x0, y as f64 + 0.5 - y0);
+                    // Image offset → chart cell offset (a, b).
+                    let a = (dx * by - dy * bx) / det;
+                    let b = (ax * dy - ay * dx) / det;
+                    if a.abs() >= 0.5 || b.abs() >= 0.5 {
+                        continue;
+                    }
+                    let w = (std::f64::consts::PI * a).cos().powi(2) * (std::f64::consts::PI * b).cos().powi(2);
+                    // Chart px of this point, cell (i, j) spanning 16 i .. 16 i + 16.
+                    let (gx, gy) = ((c.i as f64 + 0.5 + a) * cf, (c.j as f64 + 0.5 + b) * cf);
+                    let u = if bit == 1 { gx + gy } else { gx - gy } / crate::chart::PERIOD as f64;
+                    let (sn, cs) = (std::f64::consts::TAU * u).sin_cos();
+                    let d = darkness(x, y);
+                    sw += w;
+                    sd += w * d;
+                    zr += w * d * cs;
+                    zi -= w * d * sn;
+                    sc += w * cs;
+                    ss -= w * sn;
+                }
+            }
+            if sw <= 0.0 {
+                meas[k] = None;
+                continue;
+            }
+            // Take out the mean tone's share of the carrier sum.
+            let m = sd / sw;
+            let (zr, zi) = (zr - m * sc, zi - m * ss);
+            let phase = zi.atan2(zr) / std::f64::consts::TAU;
+            // Strokes at whole phases; a shift D (chart px) moves the phase by
+            // −(Dx ± Dy)/8.
+            meas[k] = Some((bit == 1, -phase * crate::chart::PERIOD as f64, zr * zr + zi * zi));
+        }
+        // Each cell's 2-D shift from its 3 × 3 neighborhood.
+        let mut next = pos.clone();
+        for (k, c) in cells.iter().enumerate() {
+            let (mut a11, mut a12, mut a22, mut b1, mut b2) = (0.0, 0.0, 0.0, 0.0, 0.0);
+            for dj in -1..=1i64 {
+                for di in -1..=1i64 {
+                    let Some(&n) = index.get(&(c.i + di, c.j + dj)) else { continue };
+                    let Some((plus, v, amp)) = meas[n] else { continue };
+                    let w = amp
+                        * if di == 0 && dj == 0 {
+                            4.0
+                        } else if di == 0 || dj == 0 {
+                            2.0
+                        } else {
+                            1.0
+                        };
+                    // Its shift relative to the neighbor's own reference, in
+                    // this cell's frame: v is Dx ± Dy measured about pos[n];
+                    // pos[n] and pos[k] differ from the lattice differently,
+                    // so carry the difference.
+                    let s = if plus { 1.0 } else { -1.0 };
+                    let off = {
+                        // (pos[n] − lattice(n)) − (pos[k] − lattice(k)) in chart px.
+                        let ln = lat.at(cells[n].i as f64, cells[n].j as f64);
+                        let lk = lat.at(c.i as f64, c.j as f64);
+                        let (ex, ey) = ((pos[n].0 - ln.0) - (pos[k].0 - lk.0), (pos[n].1 - ln.1) - (pos[k].1 - lk.1));
+                        to_chart(&lat, c.i, c.j, ex, ey, cf)
+                    };
+                    let v = v + off.0 + s * off.1;
+                    a11 += w;
+                    a12 += w * s;
+                    a22 += w;
+                    b1 += w * v;
+                    b2 += w * s * v;
+                }
+            }
+            let det = a11 * a22 - a12 * a12;
+            if det <= 1e-6 * a11 * a22 {
+                next[k] = (f64::NAN, f64::NAN);
+                continue;
+            }
+            // Rows [1, s] · (Dx, Dy) = v.
+            let dx = (a22 * b1 - a12 * b2) / det;
+            let dy = (a11 * b2 - a12 * b1) / det;
+            let (ix, iy) = to_image(&lat, c.i, c.j, dx, dy, cf);
+            next[k] = (pos[k].0 + ix, pos[k].1 + iy);
+        }
+        // Where no shift could be measured, the first pass keeps the old
+        // position (to measure again around it); the last drops the cell.
+        let last = pass == 1;
+        pos = next.iter().zip(&pos).map(|(n, o)| if n.0.is_nan() && !last { *o } else { *n }).collect();
+    }
+    let out = cells.iter().zip(&pos).filter(|(_, p)| p.0.is_finite() && p.1.is_finite()).map(|(c, p)| LocatedCell { i: c.i, j: c.j, x: p.0, y: p.1 }).collect();
+    Ok((fix, out))
+}
+
+/// Image px offset (ex, ey) near cell (i, j) → chart px offset, by the
+/// lattice's local map.
+fn to_chart(lat: &LatticeFit, i: i64, j: i64, ex: f64, ey: f64, cf: f64) -> (f64, f64) {
+    let (i, j) = (i as f64, j as f64);
+    let (p, m) = (lat.at(i + 0.5, j), lat.at(i - 0.5, j));
+    let (ax, ay) = (p.0 - m.0, p.1 - m.1);
+    let (p, m) = (lat.at(i, j + 0.5), lat.at(i, j - 0.5));
+    let (bx, by) = (p.0 - m.0, p.1 - m.1);
+    let det = ax * by - ay * bx;
+    ((ex * by - ey * bx) / det * cf, (ax * ey - ay * ex) / det * cf)
+}
+
+/// Chart px offset near cell (i, j) → image px offset.
+fn to_image(lat: &LatticeFit, i: i64, j: i64, dx: f64, dy: f64, cf: f64) -> (f64, f64) {
+    let (i, j) = (i as f64, j as f64);
+    let (p, m) = (lat.at(i + 0.5, j), lat.at(i - 0.5, j));
+    let (ax, ay) = (p.0 - m.0, p.1 - m.1);
+    let (p, m) = (lat.at(i, j + 0.5), lat.at(i, j - 0.5));
+    let (bx, by) = (p.0 - m.0, p.1 - m.1);
+    (ax * dx / cf + bx * dy / cf, ay * dx / cf + by * dy / cf)
+}
+
 /// The projective map from chart cells (i, j) to image pixels that best fits
 /// located cells, by least squares (linearized and reweighted), in
 /// normalized coordinates.

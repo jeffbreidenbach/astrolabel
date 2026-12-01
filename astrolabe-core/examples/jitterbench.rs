@@ -9,7 +9,7 @@
 //! the last scan).
 use astrolabe_core::chart::{encode_chart_cmyk_tilted, TILT_DEG};
 use astrolabe_core::codes::{CodeSet, Rng};
-use astrolabe_core::region::{lattice_residuals, locate_cells, Pixels};
+use astrolabe_core::region::{lattice_residuals, locate_cells, measure_cells, LocatedCell, Pixels};
 use astrolabe_core::sim::gaussian_blur;
 
 fn list(name: &str, default: &str) -> Vec<f64> {
@@ -52,7 +52,8 @@ fn main() {
     let codes = CodeSet::chart();
     let side = 2400; // 4 inches, about 150 cells each way
     let mut rng = Rng::new(7);
-    println!("gray  dpi  cell px  noise   cells  rms px  p95 px  rms cell");
+    println!("                          locate_cells               measure_cells");
+    println!("gray  dpi  cell px  noise   cells  rms px  p95 px  rms cell   cells  rms px  p95 px  rms cell  time");
     for gray in list("GRAYS", "0.25,0.45,0.6,0.75") {
         let refl = print(side, gray as f32, &codes);
         for dpi in list("DPIS", "300,600,1200") {
@@ -64,16 +65,22 @@ fn main() {
                     std::fs::write(p, f).unwrap();
                 }
                 let cell = 16.0 * dpi / 600.0;
-                match locate_cells(n, n, Pixels::Gray(&img), &codes) {
-                    Ok((_, cells)) => {
-                        let mut r: Vec<f64> = lattice_residuals(&cells).iter().map(|d| d.0.hypot(d.1)).collect();
-                        r.sort_by(f64::total_cmp);
-                        let rms = (r.iter().map(|v| v * v).sum::<f64>() / r.len() as f64).sqrt();
-                        let p95 = r[(r.len() - 1) * 95 / 100];
-                        println!("{gray:.2}  {dpi:4}  {cell:5.1}  {noise:5}  {:6}  {rms:6.3}  {p95:6.3}  {:7.4}", r.len(), rms / cell);
-                    }
-                    Err(e) => println!("{gray:.2}  {dpi:4}  {cell:5.1}  {noise:5}  no fix: {e:?}"),
-                }
+                let stats = |cells: &[LocatedCell]| {
+                    let mut r: Vec<f64> = lattice_residuals(cells).iter().map(|d| d.0.hypot(d.1)).collect();
+                    r.sort_by(f64::total_cmp);
+                    let rms = (r.iter().map(|v| v * v).sum::<f64>() / r.len() as f64).sqrt();
+                    format!("{:6}  {rms:6.3}  {:6.3}  {:7.4}", r.len(), r[(r.len() - 1) * 95 / 100], rms / cell)
+                };
+                let a = match locate_cells(n, n, Pixels::Gray(&img), &codes) {
+                    Ok((_, cells)) => stats(&cells),
+                    Err(e) => format!("no fix: {e:?}").chars().take(36).collect(),
+                };
+                let t = std::time::Instant::now();
+                let b = match measure_cells(n, n, Pixels::Gray(&img), &codes) {
+                    Ok((_, cells)) => stats(&cells),
+                    Err(e) => format!("no fix: {e:?}").chars().take(36).collect(),
+                };
+                println!("{gray:.2}  {dpi:4}  {cell:5.1}  {noise:5}  {a}   {b}  {:.1} s", t.elapsed().as_secs_f64());
             }
         }
     }
