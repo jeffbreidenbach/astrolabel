@@ -630,14 +630,13 @@ fn today() -> String {
 fn cmd_printer_check(pos: &[String], o: &Opts) -> Result<(), String> {
     use astrolabe_core::lines::{line_at, PERIOD, TILT_DEG};
     let prefix = pos.first().ok_or("printer-check wants an output prefix")?;
-    let name = "printer-check";
     let dpi = 600;
     let mm = |v: f64| (v * dpi as f64 / 25.4).round() as usize;
     let (w, h) = (mm(215.9), mm(279.4));
     let p = mm(11.0) / 2 * 2;
     let (step, row) = (mm(14.0), mm(14.0));
     let mut planes: [Vec<u8>; 4] = std::array::from_fn(|_| vec![0u8; w * h]);
-    let mut labels: Vec<(usize, usize, String)> = Vec::new();
+    let mut labels: Vec<(usize, usize, f32, String)> = Vec::new();
     // A patch's lines turned by `turn` deg: left half at 45 - turn, right
     // half at 135 - turn (as seen); charts are turned by TILT_DEG.
     let mut patch = |x0: usize, y0: usize, cov: [f32; 4], turn: f64| {
@@ -656,10 +655,10 @@ fn cmd_printer_check(pos: &[String], o: &Opts) -> Result<(), String> {
             }
         }
     };
-    let row_label = |labels: &mut Vec<(usize, usize, String)>, x: usize, y: usize, t: String| labels.push((x, y + p / 2 + 20, t));
-    labels.push((mm(12.0), mm(30.0), format!("Sheet: {name}   {}", today())));
-    labels.push((mm(12.0), mm(35.0), "Each patch: left and right halves have the two line directions, and should match.".into()));
-    labels.push((mm(12.0), mm(39.0), "Color lost beside black in one half: run the printer's registration.".into()));
+    let row_label = |labels: &mut Vec<(usize, usize, f32, String)>, x: usize, y: usize, t: String| labels.push((x, y + p / 2 + 20, 7.0, t));
+    labels.push((mm(12.0), mm(30.0), 16.0, format!("Astrolabe Printer Check   {}", today())));
+    labels.push((mm(12.0), mm(37.0), 7.0, "Each patch: left and right halves have the two line directions, and should match.".into()));
+    labels.push((mm(12.0), mm(41.0), 7.0, "For best results, run printer's color registration.".into()));
 
     // Left block: toners with black.
     let (lx, x0) = (mm(12.0), mm(36.0));
@@ -667,7 +666,7 @@ fn cmd_printer_check(pos: &[String], o: &Opts) -> Result<(), String> {
     let blacks = [0.0f32, 0.15, 0.25, 0.40];
     let mut y = mm(50.0);
     for (i, c) in colors.iter().enumerate() {
-        labels.push((x0 + i * step, y - mm(1.5), format!("color {c:.2}")));
+        labels.push((x0 + i * step, y - mm(1.5), 7.0, format!("color {c:.2}")));
     }
     for (t, toner) in ["cyan", "magenta", "yellow"].iter().enumerate() {
         for &k in &blacks {
@@ -691,7 +690,7 @@ fn cmd_printer_check(pos: &[String], o: &Opts) -> Result<(), String> {
     for (g, (cname, cmy)) in rgb_rows.iter().enumerate() {
         for (j, &k) in blacks.iter().enumerate() {
             let x = x0 + (g * blacks.len() + j) * step;
-            labels.push((x, y - mm(1.5), if k == 0.0 { format!("{cname} alone") } else { format!("K{k:.2}") }));
+            labels.push((x, y - mm(1.5), 7.0, if k == 0.0 { format!("{cname} alone") } else { format!("K{k:.2}") }));
             patch(x, y, [cmy[0], cmy[1], cmy[2], k], TILT_DEG);
         }
     }
@@ -702,9 +701,8 @@ fn cmd_printer_check(pos: &[String], o: &Opts) -> Result<(), String> {
     let levels = [0.8f32, 0.6, 0.4, 0.2];
     let linear = o.contains_key("linear");
     let mut y = mm(50.0);
-    labels.push((rx, y - mm(5.5), "Colors as charts print them, at brightness:".into()));
     for (i, l) in levels.iter().enumerate() {
-        labels.push((x1 + i * step, y - mm(1.5), format!("{l:.1}")));
+        labels.push((x1 + i * step, y - mm(1.5), 7.0, format!("{l:.1}")));
     }
     for (hue, rgb) in hues {
         row_label(&mut labels, rx, y, hue.into());
@@ -719,17 +717,13 @@ fn cmd_printer_check(pos: &[String], o: &Opts) -> Result<(), String> {
     // 22.5 / 112.5), to compare printers.
     let ks = [0.15f32, 0.25, 0.40, 0.60, 0.75];
     y += mm(6.0);
-    labels.push((rx, y - mm(5.5), "Black alone, line angles left / right half, at coverage:".into()));
+    labels.push((rx, y - mm(5.5), 7.0, "Black alone, line angles left / right half, at coverage:".into()));
     for (i, k) in ks.iter().enumerate() {
-        labels.push((x1 + i * step, y - mm(1.5), format!("{k:.2}")));
+        labels.push((x1 + i * step, y - mm(1.5), 7.0, format!("{k:.2}")));
     }
     for turn in [TILT_DEG, 45.0, 0.0, -22.5] {
-        let t = if turn == TILT_DEG { "charts" } else { "" };
         let a = |v: f64| format!("{v}").replace(".0", "");
-        row_label(&mut labels, rx, y - mm(1.5), format!("{} / {}", a(45.0 - turn), a(135.0 - turn)));
-        if !t.is_empty() {
-            row_label(&mut labels, rx, y + mm(1.5), t.into());
-        }
+        row_label(&mut labels, rx, y, format!("{}° / {}°", a(45.0 - turn), a(135.0 - turn)));
         for (i, &k) in ks.iter().enumerate() {
             patch(x1 + i * step, y, [0.0, 0.0, 0.0, k], turn);
         }
@@ -1842,9 +1836,9 @@ fn cmd_codes(pos: &[String], o: &Opts) -> Result<(), String> {
 /// grid when printed at actual size.
 /// One page holding the separations at `dpi`. A credit goes in the document
 /// info and as a small caption in the margin under the image, not on it.
-/// `labels`: 7 pt text, each at a device px (x, y) of the image, its
+/// `labels`: text of a size (pt), each at a device px (x, y) of the image, its
 /// baseline there.
-fn pdf_page(sep: &astrolabe_core::encode::Separations, dpi: u32, mono: bool, credit: Option<&str>, labels: &[(usize, usize, String)]) -> Vec<u8> {
+fn pdf_page(sep: &astrolabe_core::encode::Separations, dpi: u32, mono: bool, credit: Option<&str>, labels: &[(usize, usize, f32, String)]) -> Vec<u8> {
     use std::io::Write;
     let (w, h) = (sep.width, sep.height);
     let comps = if mono { 1 } else { 3 };
@@ -1895,9 +1889,11 @@ fn pdf_page(sep: &astrolabe_core::encode::Separations, dpi: u32, mono: bool, cre
     // PDF literal string: keep printable ASCII, escape the delimiters.
     let lit = |t: &str| -> String {
         t.chars()
-            .filter(|c| c.is_ascii() && !c.is_ascii_control())
+            .filter(|&c| (c.is_ascii() && !c.is_ascii_control()) || c == '°')
             .flat_map(|c| match c {
                 '(' | ')' | '\\' => vec!['\\', c],
+                // WinAnsi (and PDFDoc) 0xB0.
+                '°' => vec!['\\', '2', '6', '0'],
                 _ => vec![c],
             })
             .collect()
@@ -1906,8 +1902,8 @@ fn pdf_page(sep: &astrolabe_core::encode::Separations, dpi: u32, mono: bool, cre
         // 6 pt, its baseline 8 pt below the image.
         content += &format!("BT /F1 6 Tf 0 g {ox:.2} {:.2} Td ({}) Tj ET\n", oy - 8.0, lit(c));
     }
-    for (x, y, t) in labels {
-        content += &format!("BT /F1 7 Tf 0 g {:.2} {:.2} Td ({}) Tj ET\n", ox + pt(*x as f64), oy + img_h - pt(*y as f64), lit(t));
+    for (x, y, size, t) in labels {
+        content += &format!("BT /F1 {size} Tf 0 g {:.2} {:.2} Td ({}) Tj ET\n", ox + pt(*x as f64), oy + img_h - pt(*y as f64), lit(t));
     }
     let image_dict = if mono {
         format!("<< /Type /XObject /Subtype /Image /Width {w} /Height {h} /ImageMask true /BitsPerComponent 1 /Decode [0 1] /Interpolate false /Filter /FlateDecode /Length {} >>", data.len())
@@ -1934,7 +1930,7 @@ fn pdf_page(sep: &astrolabe_core::encode::Separations, dpi: u32, mono: bool, cre
     img.extend_from_slice(&data);
     img.extend_from_slice(b"\nendstream");
     obj(&mut out, &img);
-    obj(&mut out, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>");
+    obj(&mut out, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>");
     let info = match credit {
         Some(c) => format!("<< /Producer (astrolabe) /Copyright ({0}) /Subject (Picture credit: {0}) >>", lit(c)),
         None => "<< /Producer (astrolabe) >>".into(),
