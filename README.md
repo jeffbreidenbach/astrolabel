@@ -117,13 +117,14 @@ match decode_lines(&img, &codes, &DecodeParams::default()) {
    ./target/release/astrolabe printer-check out/printer-check
    ```
 
-   Page 1: each patch's halves have the two line directions and should look
-   the same; color missing beside black in one half means the printer needs
-   its color registration run. The black rows compare line angles; `--turn`
-   prints charts at another. Page 2: the same patches with codes; each
-   should decode in the app. Page 3: tone calibration. Photograph it and run
-   `tools/calib_measure.py out/printer-check-layout.json printer-check photo.jpg out/tone.json`
-   for the curves in `lines.rs`.
+   * **Sheet 1:** each patch's halves have the two line directions and
+     should look the same; color missing beside black in one half means the
+     printer needs its color registration run. The black rows compare line
+     angles; `--turn` prints charts at another.
+   * **Sheet 2:** the same patches with codes; each should decode in the app.
+   * **Sheet 3:** tone calibration. Photograph it and run
+     `tools/calib_measure.py out/printer-check-layout.json printer-check photo.jpg out/tone.json`
+     for the curves in `lines.rs`.
 4. **A press:** make the chart at the press's resolution with `--tiff` (for
    example `--dpi 2400 --tiff`; cells keep their size on paper) and ask for a
    1-bit "copydot" pass-through. Each press needs its own tone curves.
