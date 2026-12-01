@@ -81,6 +81,20 @@ gray chart, every line 2 px wide (25 %), is the easiest to print and decode:
 `--credit`) go in the metadata and a caption under the picture, never on it.
 Run `astrolabe` alone for every option.
 
+As a library, `astrolabe-core` renders a chart as one 1-bit raster per toner
+(1 = toner), from the line coverage you give each pixel:
+
+```rust
+use astrolabe_core::{chart::{encode_chart_cmyk_tilted, TILT_DEG}, codes::CodeSet};
+
+// A Letter sheet at 600 dpi, 25 % black, turned 22.5°, origin (540, 512).
+let codes = CodeSet::chart();
+let [c, m, y, k] = encode_chart_cmyk_tilted(5100, 6600, (540, 512), TILT_DEG, &codes, &|_x, _y| [0.0, 0.0, 0.0, 0.25]);
+```
+
+`chart::color_coverage` and `chart::printer_coverages` turn a color into
+line coverages and apply the tone curves, as `encode` does.
+
 ### Printing
 
 1. **Print every pixel 1:1.** Printers shrink full-sheet rasters to fit
@@ -192,7 +206,7 @@ cd android && ./gradlew assembleDebug     # runs cargo ndk first
 ```
 
 prints the chart cell at the photo's center, the chart's angle and scale,
-and the confidence. `astrolabe region photo.jpg overlay.png` also marks the
+and the confidence. The chart must cover the center of the photo. `astrolabe region photo.jpg overlay.png` also marks the
 part of the photo where the fix holds.
 
 ### Rust library
@@ -210,8 +224,10 @@ match decode_chart(&img, &codes, &DecodeParams::default()) {
 }
 ```
 
-`Fix` also has the angle, scale and `h`, the homography from chart cells to
-image pixels; `decode_chart_tracked` decodes faster near a previous fix;
+The decoder reads the cells around the image center, so the chart must cover
+it; `fix.x`, `fix.y` is the cell there. `Fix` also has the angle, scale and
+`h`, the homography from chart cells to image pixels, which locates any
+other pixel; `decode_chart_tracked` decodes faster near a previous fix;
 `region::verified_region` finds the part of a frame where a fix holds.
 
 ## Development
