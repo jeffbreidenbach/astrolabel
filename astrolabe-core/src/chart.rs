@@ -1,4 +1,4 @@
-//! Hatched charts ("turn 8/16"): black 45° hatch lines 8 device px apart along
+//! Astrolabe charts ("turn 8/16"): black 45° hatch lines 8 device px apart along
 //! a row, in 16 × 16 px cells whose hatch lines run along x + y (h-bit 1) or x − y
 //! (h-bit 0). The hatch line width carries the tone; the hatch line direction carries one
 //! bit per cell, from a code set with long h sequences ([`CodeSet::chart`]).
