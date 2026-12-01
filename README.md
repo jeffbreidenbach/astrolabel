@@ -158,6 +158,11 @@ each piece's cells, center and angle.
 
 ### Android
 
+<img src="docs/app.jpg" alt="The app locked on a screen puzzle piece, and the map rebuilt from all nine pieces">
+
+*Left: the camera view locked on a piece of the screen puzzle. Right: the
+map, rebuilt from all nine pieces.*
+
 * The **camera view** has a small crosshair. Aim at a chart: once a fix is
   accepted the status line says *Locked* with the cell under the crosshair,
   and the view is painted into the map. The map's thumbnail sits in the
