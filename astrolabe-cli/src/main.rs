@@ -692,7 +692,9 @@ fn cmd_printer_check(pos: &[String], o: &Opts) -> Result<(), String> {
     }
     for turn in [45.0, TILT_DEG, 0.0, -22.5] {
         let a = |v: f64| format!("{v}").replace(".0", "");
-        row_label(&mut labels, rx, y, format!("{}° / {}°", a(45.0 - turn), a(135.0 - turn)));
+        // Bold: the directions charts print at.
+        let t = format!("{}° / {}°", a(45.0 - turn), a(135.0 - turn));
+        row_label(&mut labels, rx, y, if turn == TILT_DEG { format!("*{t}") } else { t });
         for (i, &k) in ks.iter().enumerate() {
             patch(x1 + i * step, y, [0.0, 0.0, 0.0, k], turn);
         }
@@ -1823,7 +1825,7 @@ fn cmd_codes(pos: &[String], o: &Opts) -> Result<(), String> {
 /// One page holding the separations at `dpi`. A credit goes in the document
 /// info and as a small caption in the margin under the image, not on it.
 /// `labels`: text of a size (pt), each at a device px (x, y) of the image, its
-/// baseline there.
+/// baseline there; text starting with `*` is set in bold, without the `*`.
 fn pdf_page(sep: &astrolabe_core::encode::Separations, dpi: u32, mono: bool, credit: Option<&str>, labels: &[(usize, usize, f32, String)]) -> Vec<u8> {
     use std::io::Write;
     let (w, h) = (sep.width, sep.height);
@@ -1889,7 +1891,11 @@ fn pdf_page(sep: &astrolabe_core::encode::Separations, dpi: u32, mono: bool, cre
         content += &format!("BT /F1 6 Tf 0 g {ox:.2} {:.2} Td ({}) Tj ET\n", oy - 8.0, lit(c));
     }
     for (x, y, size, t) in labels {
-        content += &format!("BT /F1 {size} Tf 0 g {:.2} {:.2} Td ({}) Tj ET\n", ox + pt(*x as f64), oy + img_h - pt(*y as f64), lit(t));
+        let (font, t) = match t.strip_prefix('*') {
+            Some(t) => ("F2", t),
+            None => ("F1", t.as_str()),
+        };
+        content += &format!("BT /{font} {size} Tf 0 g {:.2} {:.2} Td ({}) Tj ET\n", ox + pt(*x as f64), oy + img_h - pt(*y as f64), lit(t));
     }
     let image_dict = if mono {
         format!("<< /Type /XObject /Subtype /Image /Width {w} /Height {h} /ImageMask true /BitsPerComponent 1 /Decode [0 1] /Interpolate false /Filter /FlateDecode /Length {} >>", data.len())
@@ -1909,7 +1915,7 @@ fn pdf_page(sep: &astrolabe_core::encode::Separations, dpi: u32, mono: bool, cre
     obj(&mut out, b"<< /Type /Catalog /Pages 2 0 R >>");
     obj(&mut out, b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
     obj(&mut out, format!(
-        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {page_w:.2} {page_h:.2}] /Resources << /XObject << /Im0 5 0 R >> /Font << /F1 6 0 R >> >> /Contents 4 0 R >>"
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {page_w:.2} {page_h:.2}] /Resources << /XObject << /Im0 5 0 R >> /Font << /F1 6 0 R /F2 7 0 R >> >> /Contents 4 0 R >>"
     ).as_bytes());
     obj(&mut out, format!("<< /Length {} >>\nstream\n{content}endstream", content.len()).as_bytes());
     let mut img = format!("{image_dict}\nstream\n").into_bytes();
@@ -1917,6 +1923,7 @@ fn pdf_page(sep: &astrolabe_core::encode::Separations, dpi: u32, mono: bool, cre
     img.extend_from_slice(b"\nendstream");
     obj(&mut out, &img);
     obj(&mut out, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>");
+    obj(&mut out, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>");
     let info = match credit {
         Some(c) => format!("<< /Producer (astrolabe) /Copyright ({0}) /Subject (Picture credit: {0}) >>", lit(c)),
         None => "<< /Producer (astrolabe) >>".into(),
@@ -1927,6 +1934,6 @@ fn pdf_page(sep: &astrolabe_core::encode::Separations, dpi: u32, mono: bool, cre
     for o in &offsets {
         out.extend_from_slice(format!("{o:010} 00000 n \n").as_bytes());
     }
-    out.extend_from_slice(format!("trailer\n<< /Size {} /Root 1 0 R /Info 7 0 R >>\nstartxref\n{xref}\n%%EOF\n", offsets.len() + 1).as_bytes());
+    out.extend_from_slice(format!("trailer\n<< /Size {} /Root 1 0 R /Info 8 0 R >>\nstartxref\n{xref}\n%%EOF\n", offsets.len() + 1).as_bytes());
     out
 }
