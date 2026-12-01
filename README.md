@@ -436,7 +436,7 @@ the gaps, and narrower ones read less reliably. With a color picture every toner
 its lines in the same places, each as wide as its own coverage, so the
 narrower lines lie inside the wider ones; where no toner reaches the floor,
 yellow lines lift it there, as for dot charts. Lines look lighter than their
-coverage (50 % looks like a plain 42 % in a photo of printed black lines), so
+coverage (50 % looks like a plain 44 % in a photo of printed black lines), so
 color line charts pass each toner through that measured curve, as dot charts
 do with theirs; `--linear` skips it. In dark colors, cyan, magenta
 and yellow may fill the gaps between black lines, up to solid, as far as the

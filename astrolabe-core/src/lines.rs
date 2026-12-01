@@ -48,29 +48,31 @@ impl CodeSet {
     }
 }
 
-/// Measured tone response of turn 8/16 lines on a Brother HL-3170CDW at
-/// 600 dpi (tools/line_test.py color-calib, measured with
-/// tools/calib_measure.py): per toner, line coverage (%) and the plain tone
-/// (%) the printer's own screening needs to look the same, in the toner's
-/// camera channel. Lines look lighter than their coverage, colored toners
-/// much more than black (50 % magenta lines look like 33 %, black like 47
-/// %). Past the last measured point the curves run straight to solid.
+/// Measured tone response of chart lines on a Brother HL-3170CDW at 600
+/// dpi, turned 22.5 deg (page 3 of `astrolabe printer-check`, photographed
+/// and measured with tools/calib_measure.py, 2026-11-30): per toner, line
+/// coverage (%) and the plain tone (%) the printer's own screening needs to
+/// look the same, in the toner's camera channel. Lines look lighter than
+/// their coverage, colored toners more than black (50 % magenta lines look
+/// like 30 %, black like 44 %). Past the last measured point the curves run
+/// straight to solid. Yellow at 80 % keeps the earlier 84: the camera could
+/// not separate the darkest plain yellows.
 const LINE_COVERAGE: [[f32; 10]; 4] = [
-    [0.0, 10.2, 19.5, 30.5, 39.9, 50.0, 60.2, 69.6, 80.5, 100.0],
-    [0.0, 10.2, 19.5, 30.5, 39.8, 50.0, 60.2, 69.6, 80.5, 100.0],
-    [0.0, 10.2, 19.6, 30.5, 39.8, 50.0, 60.2, 69.6, 80.5, 100.0],
-    [0.0, 10.1, 19.5, 30.5, 39.9, 50.0, 60.1, 69.6, 80.5, 100.0],
+    [0.0, 10.0, 20.0, 30.0, 40.0, 50.0, 60.0, 70.0, 80.0, 100.0],
+    [0.0, 10.0, 20.0, 30.0, 40.0, 50.0, 60.0, 70.0, 80.0, 100.0],
+    [0.0, 10.0, 20.0, 30.0, 40.0, 50.0, 60.0, 70.0, 80.0, 100.0],
+    [0.0, 10.0, 20.0, 30.0, 40.0, 50.0, 60.0, 70.0, 80.0, 100.0],
 ];
 const LINE_LOOKS: [[f32; 10]; 4] = [
-    [0.0, 3.0, 13.0, 23.0, 29.0, 36.0, 45.0, 55.0, 75.0, 100.0],
-    [0.0, 3.0, 12.0, 22.0, 27.0, 33.0, 41.0, 56.0, 78.0, 100.0],
-    [0.0, 4.0, 13.0, 26.0, 35.0, 43.0, 49.0, 61.0, 84.0, 100.0],
-    [0.0, 12.0, 20.0, 33.0, 40.0, 47.0, 58.0, 67.0, 90.0, 100.0],
+    [0.0, 2.8, 10.6, 18.8, 25.0, 31.6, 41.6, 52.8, 68.8, 100.0],
+    [0.0, 4.4, 13.6, 22.0, 26.4, 29.6, 38.1, 55.6, 76.9, 100.0],
+    [0.0, 4.0, 14.2, 22.9, 32.4, 41.1, 48.2, 58.4, 84.0, 100.0],
+    [0.0, 11.3, 23.4, 32.0, 37.8, 44.5, 55.2, 67.6, 84.4, 100.0],
 ];
 /// The same for magenta lines inside 75 % yellow lines (as orange is
-/// printed): lighter still (50 % looks like 29 %).
-const NESTED_COVERAGE: [f32; 9] = [0.0, 10.2, 19.5, 30.5, 39.9, 50.0, 60.2, 69.6, 100.0];
-const NESTED_LOOKS: [f32; 9] = [0.0, 6.0, 13.0, 20.0, 25.0, 29.0, 34.0, 42.0, 100.0];
+/// printed): lighter still at the middle (50 % looks like 29 %).
+const NESTED_COVERAGE: [f32; 9] = [0.0, 10.0, 20.0, 30.0, 40.0, 50.0, 60.0, 70.0, 100.0];
+const NESTED_LOOKS: [f32; 9] = [0.0, 8.8, 16.5, 22.8, 26.5, 29.4, 35.8, 45.7, 100.0];
 
 /// Inverse of a rising piecewise-linear curve: the coverage (0..=1) whose
 /// look is `plain` (0..=1).
@@ -1168,7 +1170,7 @@ mod tests {
     #[test]
     fn printer_curves() {
         // Measured points come back, ends stay put, curves rise.
-        assert!((printer_coverage(1, 0.33) - 0.50).abs() < 1e-4);
+        assert!((printer_coverage(1, 0.296) - 0.50).abs() < 1e-4);
         assert_eq!(printer_coverage(0, 0.0), 0.0);
         assert_eq!(printer_coverage(2, 1.0), 1.0);
         for t in 0..4 {
@@ -1180,9 +1182,9 @@ mod tests {
             }
         }
         // Magenta inside much wider yellow gets the nested curve; alone, its own.
-        let orange = printer_coverages([0.0, 0.29, 0.95, 0.0]);
+        let orange = printer_coverages([0.0, 0.294, 0.95, 0.0]);
         assert!((orange[1] - 0.50).abs() < 1e-3, "{orange:?}");
-        assert!((printer_coverages([0.0, 0.29, 0.0, 0.0])[1] - printer_coverage(1, 0.29)).abs() < 1e-6);
+        assert!((printer_coverages([0.0, 0.294, 0.0, 0.0])[1] - printer_coverage(1, 0.294)).abs() < 1e-6);
     }
 
     #[test]
