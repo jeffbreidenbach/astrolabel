@@ -28,8 +28,8 @@ android {
         applicationId = "dev.astrolabe.app"
         minSdk = 26
         targetSdk = 37
-        versionCode = 103
-        versionName = "0.103"
+        versionCode = 104
+        versionName = "0.104"
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
         }

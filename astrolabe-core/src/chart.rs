@@ -41,9 +41,9 @@ pub const CEILING: f32 = 0.75;
 const START: [u8; 16] = [0, 8, 4, 12, 2, 10, 6, 14, 1, 9, 5, 13, 3, 11, 7, 15];
 
 impl CodeSet {
-    /// The code set for charts: one bit per cell (h), sequences of 1024
-    /// symbols, so addresses repeat every 1024 cells (16384 device px, about
-    /// 69 cm at 600 dpi) each way. The v sequences are unused placeholders.
+    /// The code set for charts: one bit per cell (h), sequences of 2048
+    /// symbols, so addresses repeat every 2048 cells (32768 device px, about
+    /// 1.39 m at 600 dpi) each way. The v sequences are unused placeholders.
     pub fn chart() -> Self {
         Self::from_text(include_str!("codes.txt")).expect("built-in code set is valid")
     }
@@ -1205,6 +1205,12 @@ fn align_cells(lc: &HatchCells, img: &Image, codes: &CodeSet, dbg: bool) -> Resu
     })
 }
 
+/// The chart code's period, cells.
+#[cfg(test)]
+fn period() -> f64 {
+    CodeSet::chart().period_x() as f64
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1253,7 +1259,7 @@ mod tests {
     #[ignore]
     fn search_codes() {
         let masks = CodeSet::chart();
-        let (k, d, il, len) = (10, 2, 2, 1024);
+        let (k, d, il, len) = (10, 2, 2, 2048);
         let hx = crate::codes::search_interleaved(len, il, k, d, 101, 2_000_000).expect("hx");
         let hy = crate::codes::search_interleaved(len, il, k, d, 202, 2_000_000).expect("hy");
         let cs = CodeSet { k, d, il, hx, hy, vx: vec![0; il], vy: vec![0; il], m: masks.m, mh: masks.mh.clone(), mv: masks.mv.clone() };
@@ -1263,7 +1269,8 @@ mod tests {
     #[test]
     fn codes_valid() {
         let c = CodeSet::chart();
-        assert_eq!(c.period_x(), 1024);
+        assert_eq!(c.period_x(), c.period_y());
+        assert_eq!(c.period_x() % c.m, 0);
         assert_eq!(CodeSet::from_text(&c.to_text()).unwrap(), c);
     }
 
@@ -1296,15 +1303,15 @@ mod tests {
     fn shot(seed: u64, cam: &CameraModel, tone: f32) -> crate::sim::Shot {
         let codes = CodeSet::chart();
         let mut rng = Rng::new(seed);
-        let c = (rng.f64() * 1024.0, rng.f64() * 1024.0);
+        let c = (rng.f64() * period(), rng.f64() * period());
         let t = move |i: i64, j: i64| tone + 0.25 * ((i as f32 * 0.11).sin() * (j as f32 * 0.07).cos());
         shoot_chart(&codes, &t, c, &PrintModel::default(), cam, &mut rng)
     }
 
     /// Distance between a decoded and a true position, cells, modulo the code period.
     fn err(fx: f64, x: f64) -> f64 {
-        let d = (fx - x).rem_euclid(1024.0);
-        d.min(1024.0 - d)
+        let d = (fx - x).rem_euclid(period());
+        d.min(period() - d)
     }
 
     #[test]
@@ -1316,7 +1323,7 @@ mod tests {
         for seed in 0..n {
             let mut rng = Rng::new(seed + 500);
             let cam = CameraModel { width: 282, height: 282, px_per_cell: 9.0, angle: rng.f64() * std::f64::consts::TAU, blur_px: 0.6, ..Default::default() };
-            let c = (rng.f64() * 1024.0, rng.f64() * 1024.0);
+            let c = (rng.f64() * period(), rng.f64() * period());
             let tone = |i: i64, j: i64| 0.45 + 0.25 * ((i as f32 * 0.11).sin() * (j as f32 * 0.07).cos());
             let a = shoot_chart(&codes, &tone, c, &PrintModel::default(), &cam, &mut rng);
             let fa = decode_chart(&Image::darkness_from_rgb8(a.width, a.height, &a.rgb), &codes, &p).expect("first frame decodes");
@@ -1398,7 +1405,7 @@ mod bench {
                     fov_deg: 12.0,
                     ..Default::default()
                 };
-                let c = (rng.f64() * 1024.0, rng.f64() * 1024.0);
+                let c = (rng.f64() * period(), rng.f64() * period());
                 let tt = move |i: i64, j: i64| (tone + 0.15 * ((i as f32 * 0.11).sin() * (j as f32 * 0.07).cos())).clamp(0.0, 1.0);
                 let s = shoot_chart(&codes, &tt, c, &PrintModel::default(), &cam, &mut rng);
                 let img = Image::darkness_from_rgb8(s.width, s.height, &s.rgb);
@@ -1406,8 +1413,8 @@ mod bench {
                 let r = decode_chart(&img, &codes, &DecodeParams::default());
                 t += t0.elapsed();
                 let e = |a: f64, b: f64| {
-                    let d = (a - b).rem_euclid(1024.0);
-                    d.min(1024.0 - d)
+                    let d = (a - b).rem_euclid(period());
+                    d.min(period() - d)
                 };
                 match r {
                     Ok(f) if e(f.x, s.x) < 0.15 && e(f.y, s.y) < 0.15 => ok += 1,
@@ -1446,7 +1453,7 @@ mod one {
             fov_deg: 12.0,
             ..Default::default()
         };
-        let c = (rng.f64() * 1024.0, rng.f64() * 1024.0);
+        let c = (rng.f64() * period(), rng.f64() * period());
         let tone = v[1] as f32;
         let tt = move |i: i64, j: i64| (tone + 0.15 * ((i as f32 * 0.11).sin() * (j as f32 * 0.07).cos())).clamp(0.0, 1.0);
         let s = shoot_chart(&codes, &tt, c, &PrintModel::default(), &cam, &mut rng);

@@ -25,7 +25,7 @@ USAGE
       --dpi <n>             device resolution (default 600)
       --cell-mm <mm>        cell size on paper (default 0.677: 16 px at 600 dpi)
       --origin <x>,<y>      address of the top-left cell (default 0,0;
-                            addresses repeat every 1024 cells)
+                            addresses repeat every 2048 cells)
       --turn <deg>          how far the chart is turned on the paper (default
                             22.5; Chart View turns it back)
       --mono                black toner only (always without a picture)

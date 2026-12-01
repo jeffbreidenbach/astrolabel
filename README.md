@@ -47,10 +47,10 @@ tools/              printing (ipp-print.sh), tone measurement, example preparati
 ## The position code
 
 One bit per cell, `h(i, j) = hx[i] ⊕ hy[j] ⊕ mask`, from 2-bit interleaved
-sequences of 1024 symbols and a 32 × 32 mask that breaks up visible plaid.
+sequences of 2048 symbols and a 32 × 32 mask that breaks up visible plaid.
 Every window of 10 symbols and every window's complement differ in at least
 2 bits, so about 13 cells along each axis fix a position. Addresses repeat
-every 1024 cells (about 69 cm at 600 dpi) each way; give each chart its own
+every 2048 cells (about 1.39 m at 600 dpi) each way; give each chart its own
 `--origin`. Turned, a Letter sheet spans about 450 × 500 cells; `encode`
 warns when a chart runs past the period.
 

@@ -513,28 +513,71 @@ impl CodeSet {
 /// conflicts by flipping bits; None if it doesn't settle in `max_rounds`.
 pub fn search_interleaved(len: usize, il: usize, k: usize, d: usize, seed: u64, max_rounds: usize) -> Option<Vec<u8>> {
     let bits = k * il;
-    assert!(bits <= 64 && len > k && il >= 1);
+    assert!(bits < 64 && len > k && il >= 1 && d >= 1);
     let mut rng = Rng::new(seed);
-    let mut seq: Vec<u8> = (0..len * il).map(|_| rng.bit()).collect();
-    let mask = if bits == 64 { u64::MAX } else { (1u64 << bits) - 1 };
-    let window = |seq: &[u8], t: usize| (0..bits).fold(0u64, |w, b| (w << 1) | seq[(t * il + b) % (len * il)] as u64);
-    for _ in 0..max_rounds {
-        let ws: Vec<u64> = (0..len).map(|t| window(&seq, t)).collect();
-        // First conflict: a window too close to another window, or to any
-        // window's complement (itself included).
-        let mut bad = None;
-        'scan: for a in 0..len {
-            for b in 0..len {
-                let near = |x: u64| ((x ^ ws[b]) & mask).count_ones() < d as u32;
-                if (a != b && near(ws[a])) || near(!ws[a]) {
-                    bad = Some(if rng.bit() == 1 { a } else { b });
-                    break 'scan;
-                }
+    let n = len * il;
+    let mut seq: Vec<u8> = (0..n).map(|_| rng.bit()).collect();
+    let mask = (1u64 << bits) - 1;
+    let window = |seq: &[u8], t: usize| (0..bits).fold(0u64, |w, b| (w << 1) | seq[(t * il + b) % n] as u64);
+    let mut ws: Vec<u64> = (0..len).map(|t| window(&seq, t)).collect();
+    let mut count: std::collections::HashMap<u64, u32> = std::collections::HashMap::with_capacity(2 * len);
+    for &w in &ws {
+        *count.entry(w).or_insert(0) += 1;
+    }
+    // Every bit pattern within distance d - 1 of zero: XORed onto a window,
+    // the windows too close to it.
+    let mut ball = vec![0u64];
+    for _ in 1..d {
+        let mut next = ball.clone();
+        for &v in &ball {
+            for b in 0..bits {
+                next.push(v | (1 << b));
             }
         }
-        let Some(t) = bad else { return Some(seq) };
-        let at = (t * il + rng.next_u64() as usize % bits) % (len * il);
+        next.sort_unstable();
+        next.dedup();
+        ball = next;
+    }
+    // Window t conflicts if another window, or any window's complement, lies
+    // within d - 1 bits of it (relations are symmetric, so checking every
+    // changed window finds every new conflict).
+    let conflicts = |ws: &[u64], count: &std::collections::HashMap<u64, u32>, t: usize| {
+        let w = ws[t];
+        ball.iter().any(|&e| {
+            let own = count.get(&(w ^ e)).copied().unwrap_or(0) - (e == 0) as u32;
+            own > 0 || count.contains_key(&((!w ^ e) & mask))
+        })
+    };
+    let mut todo: Vec<usize> = (0..len).collect();
+    let mut queued = vec![true; len];
+    for _ in 0..max_rounds {
+        let Some(t) = todo.pop() else { return Some(seq) };
+        queued[t] = false;
+        if !conflicts(&ws, &count, t) {
+            continue;
+        }
+        // Flip a random bit of window t; the k windows covering its symbol change.
+        let at = (t * il + rng.next_u64() as usize % bits) % n;
         seq[at] ^= 1;
+        let sym = at / il;
+        for back in 0..k {
+            let u = (sym + len - back) % len;
+            let c = count.get_mut(&ws[u]).unwrap();
+            *c -= 1;
+            if *c == 0 {
+                count.remove(&ws[u]);
+            }
+            ws[u] = window(&seq, u);
+            *count.entry(ws[u]).or_insert(0) += 1;
+            if !queued[u] {
+                queued[u] = true;
+                todo.push(u);
+            }
+        }
+        if !queued[t] {
+            queued[t] = true;
+            todo.push(t);
+        }
     }
     None
 }
