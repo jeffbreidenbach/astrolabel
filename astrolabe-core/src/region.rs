@@ -898,9 +898,6 @@ pub enum Pixels<'a> {
     Rgb(&'a [u8]),
     /// 1 byte per pixel, 0 (black) to 255 (white).
     Gray(&'a [u8]),
-    /// 1 bit per pixel, 1 = black, most significant bit first, each row
-    /// padded to whole bytes (as in PBM and 1-bit TIFF).
-    Bits(&'a [u8]),
 }
 
 /// Decodes an image and returns the fix and every chart cell the image
@@ -926,18 +923,7 @@ pub fn locate_cells(width: usize, height: usize, pixels: Pixels, codes: &CodeSet
             let img = Image::darkness_from_luma8(width, height, width, gray);
             locate::<1>(width, height, &img, |x, y, _| gray[y * width + x], codes)
         }
-        Pixels::Bits(bits) => {
-            let gray = bits_to_gray(width, height, bits);
-            locate_cells(width, height, Pixels::Gray(&gray), codes)
-        }
     }
-}
-
-/// A 1-bit image (see [`Pixels::Bits`]) as gray: 1 is black (0), 0 white (255).
-fn bits_to_gray(width: usize, height: usize, bits: &[u8]) -> Vec<u8> {
-    let stride = width.div_ceil(8);
-    assert!(bits.len() >= stride * height, "1-bit image too short");
-    (0..height).flat_map(|y| (0..width).map(move |x| if bits[y * stride + x / 8] & (0x80 >> (x % 8)) != 0 { 0 } else { 255 })).collect()
 }
 
 /// [`locate_cells`] for `C` channels; `px(x, y, k)` is channel k at pixel (x, y).
@@ -1163,14 +1149,5 @@ mod tests {
         assert!(sd < 0.5, "jitter {sd:.2} px");
         assert!(worst < 1.5, "position off by {worst:.2} px");
         assert!(stray <= 30, "{stray} neighbor cells claimed");
-    }
-
-    #[test]
-    fn bits_unpack_msb_first_one_is_black() {
-        // 10 px wide: 2 bytes per row, the last 6 bits padding (ignored).
-        let bits = [0b1000_0001, 0b0100_0000, 0b0000_0000, 0b0011_1111];
-        let g = bits_to_gray(10, 2, &bits);
-        assert_eq!(&g[..10], &[0, 255, 255, 255, 255, 255, 255, 0, 255, 0]);
-        assert_eq!(&g[10..], &[255; 10]);
     }
 }

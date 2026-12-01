@@ -1,4 +1,4 @@
-//! Times `locate_cells` on a scan (binary PPM, PGM or PBM) and measures the jitter of
+//! Times `locate_cells` on a scan (binary PPM or PGM) and measures the jitter of
 //! the cell positions: their residuals from a projective fit to all of them
 //! (a flatbed scan maps the chart projectively, so what's left is jitter).
 //!
@@ -8,16 +8,12 @@ use astrolabe_core::{
     region::{locate_cells, Pixels},
 };
 
-/// A binary PPM (P6, RGB), PGM (P5, gray) or PBM (P4, 1-bit).
+/// A binary PPM (P6, RGB) or PGM (P5, gray).
 fn read_pnm(path: &str) -> (usize, usize, String, Vec<u8>) {
     let d = std::fs::read(path).expect("read");
     let mut fields = Vec::new();
     let mut i = 0;
-    loop {
-        let need = if fields.first().is_some_and(|f: &String| f == "P4") { 3 } else { 4 };
-        if fields.len() == need {
-            break;
-        }
+    while fields.len() < 4 {
         while d[i].is_ascii_whitespace() {
             i += 1;
         }
@@ -66,13 +62,12 @@ fn fit(p: &[(f64, f64, f64, f64)]) -> [f64; 9] {
 }
 
 fn main() {
-    let path = std::env::args().nth(1).expect("scan.ppm, .pgm or .pbm");
+    let path = std::env::args().nth(1).expect("scan.ppm or .pgm");
     let (w, h, kind, data) = read_pnm(&path);
     let pixels = match kind.as_str() {
         "P6" => Pixels::Rgb(&data),
         "P5" => Pixels::Gray(&data),
-        "P4" => Pixels::Bits(&data),
-        k => panic!("{k}: binary PPM, PGM or PBM only"),
+        k => panic!("{k}: binary PPM or PGM only"),
     };
     let codes = CodeSet::chart();
     let t = std::time::Instant::now();
