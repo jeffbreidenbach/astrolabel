@@ -690,7 +690,7 @@ fn cmd_printer_check(pos: &[String], o: &Opts) -> Result<(), String> {
             labels.push((mm(12.0), mm(37.0), 7.0, "Every patch should decode in the app.".into()));
         } else {
             labels.push((mm(12.0), mm(30.0), 16.0, format!("Astrolabe Printer Check   {}", today())));
-            labels.push((mm(12.0), mm(37.0), 7.0, "Visual test, every patch should be even with no banding.".into()));
+            labels.push((mm(12.0), mm(37.0), 7.0, "Visual test, each patch should look even with no banding.".into()));
             labels.push((mm(12.0), mm(41.0), 7.0, "For best results, run printer's color registration.".into()));
         }
 
