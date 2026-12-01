@@ -48,7 +48,7 @@ object ChartPainter {
 
     /**
      * Paints from homography [h] around chart point ([x], [y]), within [rMax]
-     * cells, where the frame's dots confirm it; returns map pixels written.
+     * cells, where the frame's lines confirm it; returns map pixels written.
      * [out] gets the region's size in blocks, the correction (cells) found at
      * that point and the extent written (minX, minY, maxX, maxY).
      */
@@ -65,9 +65,9 @@ object ChartPainter {
     fun undoClear(): Boolean = nativeUndoClear()
 
     /**
-     * Map generation, painted bounds (NaN when empty), 1 for a line chart's
-     * map (else 0) and [tx, ty, version, …] for every tile; null while a
-     * paint holds the map (keep the last state).
+     * Map generation and painted bounds (NaN when empty) into [info], and
+     * [tx, ty, version, …] for every tile; null while a paint holds the map
+     * (keep the last state).
      */
     fun state(info: DoubleArray): IntArray? = nativeState(info)
 
@@ -415,16 +415,16 @@ class ChartView(ctx: Context) : View(ctx) {
  * the map is cleared.
  */
 object TileCache {
-    /** Generation, minX, minY, maxX, maxY (NaN when empty), line map (1 or 0), as of the last [sync]. */
-    val info = doubleArrayOf(-1.0, Double.NaN, Double.NaN, Double.NaN, Double.NaN, 0.0)
+    /** Generation, minX, minY, maxX, maxY (NaN when empty), as of the last [sync]. */
+    val info = doubleArrayOf(-1.0, Double.NaN, Double.NaN, Double.NaN, Double.NaN)
 
     /**
-     * How far the map is shown turned, clockwise, degrees: line charts are
+     * How far the map is shown turned, clockwise, degrees: charts are
      * printed turned 22.5° (astrolabe_core::lines::TILT_DEG) with the picture
      * square to the sheet, so turning the map back by as much shows the
      * picture upright, and the chart's grid turned, like a map's graticule.
      */
-    val turn: Float get() = if (info[5] == 1.0) 22.5f else 0f
+    const val turn = 22.5f
 
     /** Width and height of a w × h box turned [deg]: what fitting it needs. */
     fun turnedSpan(w: Double, h: Double, deg: Float): Pair<Double, Double> {

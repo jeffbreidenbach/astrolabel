@@ -1,28 +1,28 @@
-//! Times Map::paint on a simulated phone frame (1920 × 1440 YUV, about 5
+//! Times Map::paint on a simulated phone frame (1920 × 1440 YUV, about 9
 //! camera px per cell), as the app calls it: a fresh view, then the same
 //! view again (an area already painted: the first repeats paint until the
 //! view is solid, then repaints come at most every two seconds).
 use astrolabe_android::map::{Frame, Map};
 use astrolabe_core::codes::{CodeSet, Rng};
-use astrolabe_core::decode::{decode, DecodeParams, Image};
-use astrolabe_core::encode::{Screen, ScreenParams};
-use astrolabe_core::sim::{shoot, synthetic_tone, CameraModel, PrintModel};
+use astrolabe_core::decode::{DecodeParams, Image};
+use astrolabe_core::lines::{decode_lines, shoot_lines};
+use astrolabe_core::sim::{CameraModel, PrintModel};
 
 fn main() {
-    let codes = CodeSet::builtin();
-    let screen = Screen::new(ScreenParams { cell_px: 6, ..Default::default() });
+    let codes = CodeSet::lines();
     let mut rng = Rng::new(3);
-    let tone = synthetic_tone(5);
+    // A smooth picture: darkness between 0.2 and 0.7.
+    let tone = |i: i64, j: i64| 0.45 + 0.25 * ((i as f32) * 0.05).sin() * ((j as f32) * 0.04).cos();
     let (w, h) = (1920usize, 1440usize);
-    let cam = CameraModel { width: w, height: h, px_per_cell: 5.0, angle: 0.3, blur_px: 0.8, noise: 4.0, ..Default::default() };
-    let shot = shoot(&codes, &screen, &tone, (5000.0, 7000.0), &PrintModel::default(), &cam, &mut rng);
+    let cam = CameraModel { width: w, height: h, px_per_cell: 9.0, angle: 0.3, blur_px: 0.8, noise: 4.0, ..Default::default() };
+    let shot = shoot_lines(&codes, &tone, (500.0, 700.0), &PrintModel::default(), &cam, &mut rng);
     // The fix's homography, from a decode of the middle 320 px (as the app's crop).
     let (cx, cy, s) = (w / 2 - 160, h / 2 - 160, 320usize);
     let mut crop = vec![0u8; s * s * 3];
     for y in 0..s {
         crop[y * s * 3..(y + 1) * s * 3].copy_from_slice(&shot.rgb[((cy + y) * w + cx) * 3..((cy + y) * w + cx + s) * 3]);
     }
-    let fix = decode(&Image::darkness_from_rgb8(s, s, &crop), &codes, &DecodeParams::default()).expect("decodes");
+    let fix = decode_lines(&Image::darkness_from_rgb8(s, s, &crop), &codes, &DecodeParams::default()).expect("decodes");
     // Crop pixels → frame pixels.
     let t = [1.0, 0.0, cx as f64, 0.0, 1.0, cy as f64, 0.0, 0.0, 1.0];
     let m = astrolabe_core::decode::mat3_mul(&t, &fix.h);

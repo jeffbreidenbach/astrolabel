@@ -5,11 +5,11 @@
 //! table), a neighboring piece may sit at another place and angle, or the
 //! homography may simply drift far from where it was measured. Every cell's
 //! code is known, though, so the homography can be checked cell by cell: it
-//! predicts where each dot is and which way it should be nudged.
+//! predicts where each cell is and which way its lines should run.
 //!
 //! Cells are checked in blocks of `block × block`. A block passes when the
-//! measured nudges correlate with the code's (after removing the block's mean
-//! nudge, which blur and tone gradients bias). The region grows from the block
+//! measured line directions correlate with the code's (after removing the
+//! block's mean, which blur and tone gradients bias). The region grows from the block
 //! under the fix through passing neighbors. Away from the fix the homography
 //! drifts (it was measured over a small window; lenses distort), so each block
 //! carries its own small correction: a shift in chart cells, found by trying
@@ -18,7 +18,6 @@
 //! and `Region::to_image` gives the corrected image position for painting.
 
 use crate::codes::CodeSet;
-use crate::encode::{dir_index, dir_sign};
 
 #[derive(Clone, Debug)]
 pub struct RegionParams {
@@ -43,9 +42,6 @@ pub struct RegionParams {
     /// How far (cells) to look for the fix's own block around its predicted
     /// position: small for a decoded fix, larger for one predicted from motion.
     pub seed_search: f64,
-    /// A line chart (see [`crate::lines`]): each cell is measured by the
-    /// energies of its two line directions, checked against the h bit.
-    pub lines: bool,
 }
 
 impl Default for RegionParams {
@@ -59,7 +55,6 @@ impl Default for RegionParams {
             edge_threshold: 0.5,
             cell_threshold: 0.3,
             seed_search: 0.25,
-            lines: false,
         }
     }
 }
@@ -251,54 +246,8 @@ pub fn verified_region(
     let ncell = cw * rows * bs as usize;
     let (ci0, cj0) = (bx0 * bs, by0 * bs);
 
-    // A cell's dot nudge along its axes, from 4 × 4 samples, for cell (i, j)
-    // seen through the homography after shift (du, dv) cells; None where the
-    // cell is not fully inside the image. The filter matches the dot (a
-    // derivative of a Gaussian about the cell center), measured per color
-    // channel, each weighted by how much the cell varies in it: the dots
-    // show in the channels their toners absorb (on bright yellow, only
-    // blue), and a dark channel is mostly noise (red on a blue picture).
-    const S: usize = 4;
-    const SIGMA: f64 = 0.15;
-    let offs: [f64; S] = std::array::from_fn(|k| (k as f64 + 0.5) / S as f64 - 0.5);
-    let wts: [[f64; S]; S] = std::array::from_fn(|v| std::array::from_fn(|u| (-(offs[u] * offs[u] + offs[v] * offs[v]) / (2.0 * SIGMA * SIGMA)).exp()));
-    // Also returns the cell's contrast: the spread of its samples relative to
-    // their mean, channels weighted alike. Every chart cell has its dark
-    // spot; flat table has only noise.
-    let measure = |i: i64, j: i64, du: f64, dv: f64| -> Option<(f64, f64, f64)> {
-        let (fi, fj) = (i as f64 + du, j as f64 + dv);
-        let (cc, ex, ey) = (apply(h, fi, fj)?, apply(h, fi + 0.5, fj)?, apply(h, fi, fj + 0.5)?);
-        let (ax, ay) = (2.0 * (ex.0 - cc.0), 2.0 * (ex.1 - cc.1));
-        let (bx, by) = (2.0 * (ey.0 - cc.0), 2.0 * (ey.1 - cc.1));
-        let reach = (ax.abs() + bx.abs()).max(ay.abs() + by.abs()) * 0.5 + 1.0;
-        if cc.0 < reach || cc.1 < reach || cc.0 > w - 1.0 - reach || cc.1 > ht - 1.0 - reach {
-            return None;
-        }
-        let (mut sx, mut sy, mut mean, mut sq) = ([0.0; 3], [0.0; 3], [0.0; 3], [0.0; 3]);
-        for (vi, &v) in offs.iter().enumerate() {
-            for (ui, &u) in offs.iter().enumerate() {
-                let c = rgb(cc.0 + u * ax + v * bx, cc.1 + u * ay + v * by);
-                let g = wts[vi][ui];
-                for k in 0..3 {
-                    // Darkness = −brightness.
-                    sx[k] -= c[k] * u * g;
-                    sy[k] -= c[k] * v * g;
-                    mean[k] += c[k];
-                    sq[k] += c[k] * c[k];
-                }
-            }
-        }
-        let n = (S * S) as f64;
-        let vk: [f64; 3] = std::array::from_fn(|k| (sq[k] / n - (mean[k] / n).powi(2)).max(0.0));
-        let wk = vk.map(|v| v + 1.0);
-        let wsum = wk.iter().sum::<f64>().max(1e-9);
-        let comb = |s: [f64; 3]| (0..3).map(|k| s[k] * wk[k]).sum::<f64>() / wsum;
-        let var = comb(vk);
-        let lvl = comb(mean.map(|m| m / n)).max(1.0);
-        Some((comb(sx), comb(sy), var.sqrt() / lvl))
-    };
-    // Line charts: 8 × 8 samples 2 px apart across the cell's 16 px, and
-    // each line direction's energy over them (sums of a whole number of
+    // Each cell (None where not fully inside the image): 8 × 8 samples 2 px
+    // apart across its 16 px, and each line direction's energy over them (sums of a whole number of
     // periods, so flat tone adds nothing). The measure is their normalized
     // difference, +1 for lines along x + y (h-bit 1), along the first axis.
     const SL: usize = 8;
@@ -312,7 +261,7 @@ pub fn verified_region(
         let a = std::f64::consts::TAU * 2.0 * k as f64 / 8.0;
         [a.cos(), a.sin()]
     });
-    let measure_lines = |i: i64, j: i64, du: f64, dv: f64| -> Option<(f64, f64, f64)> {
+    let measure = |i: i64, j: i64, du: f64, dv: f64| -> Option<(f64, f64, f64)> {
         let (fi, fj) = (i as f64 + du, j as f64 + dv);
         let (cc, ex, ey) = (apply(h, fi, fj)?, apply(h, fi + 0.5, fj)?, apply(h, fi, fj + 0.5)?);
         let (ax, ay) = (2.0 * (ex.0 - cc.0), 2.0 * (ex.1 - cc.1));
@@ -357,7 +306,6 @@ pub fn verified_region(
         }
         Some(((e1 - e2) / (e1 + e2 + 1e-9), 0.0, var.sqrt() / lvl))
     };
-    let measure = |i: i64, j: i64, du: f64, dv: f64| if p.lines { measure_lines(i, j, du, dv) } else { measure(i, j, du, dv) };
     // The code's nudge direction per cell, computed on first use.
     let signs: Vec<std::cell::Cell<(f32, f32)>> = vec![std::cell::Cell::new((f32::NAN, 0.0)); ncell];
     let sign = |i: i64, j: i64| -> (f64, f64) {
@@ -366,8 +314,7 @@ pub fn verified_region(
         if !v.0.is_nan() {
             return (v.0 as f64, v.1 as f64);
         }
-        let (hb, vb) = codes.cell_bits(i, j);
-        let d = if p.lines { (if hb == 1 { 1.0 } else { -1.0 }, 0.0) } else { dir_sign(dir_index(hb, vb)) };
+        let d = (if codes.cell_bits(i, j).0 == 1 { 1.0 } else { -1.0 }, 0.0);
         signs[k].set((d.0 as f32, d.1 as f32));
         d
     };
@@ -524,7 +471,7 @@ pub fn verified_region(
         }
     }
     region.score = score;
-    // Blocks whose own dots agreed (before gaps and notches are filled):
+    // Blocks whose own lines agreed (before gaps and notches are filled):
     // only these may be painted whole; filled blocks are judged cell by cell,
     // so a filled-in corner of table is not painted over a neighbor's chart.
     let earned = region.inside.clone();
@@ -692,20 +639,20 @@ pub fn verified_region(
         return region;
     }
     let (ma, mb) = (sa / n as f64, sb / n as f64);
-    // Typical dot contrast on the piece: the median nudge size in the region.
+    // Typical line contrast on the piece: the median measure in the region.
     let amp = |k: usize| (mx[k] - ma).abs() + (my[k] - mb).abs();
     let mut amps: Vec<f64> = (0..crow * ccol).filter(|&k| region.inside[block_of(k / ccol, k % ccol)] && !mx[k].is_nan()).map(amp).collect();
     let mid = amps.len() / 2;
     let typical = *amps.select_nth_unstable_by(mid, |a, b| a.total_cmp(b)).1;
     // Flatness is judged on contrast, not on the nudge: flat table has no
     // nudge at all, but less the region's mean nudge (blur and picture
-    // gradient) it can look nearly as strong as the dots.
+    // gradient) it can look nearly as strong as the lines.
     let contrast = |k: usize| ct[k];
     // Below this share of the typical contrast a cell is flat. On the test
     // scene, table cells reach 0.32 of it (noise) and chart cells never fall
     // below 0.74.
     const FLAT: f64 = 0.45;
-    // An enclosed gap of low contrast still joins the region if its dots
+    // An enclosed gap of low contrast still joins the region if its lines
     // agree with the code: over at least GAP_MIN_CELLS cells, by GAP_AGREE
     // and by GAP_SIGMAS times what chance gives.
     const GAP_MIN_CELLS: usize = 9;
@@ -714,7 +661,7 @@ pub fn verified_region(
     let mut cts: Vec<f64> = (0..crow * ccol).filter(|&k| region.inside[block_of(k / ccol, k % ccol)] && !mx[k].is_nan()).map(contrast).collect();
     let typical_contrast = *cts.select_nth_unstable_by(mid, |a, b| a.total_cmp(b)).1;
     // The same, locally: over region cells within LOCAL_BLOCKS blocks. A light
-    // part of a picture (sky of small floor dots beside a dark moon) has much
+    // part of a picture (sky of floor lines beside a dark moon) has much
     // less contrast than the frame's typical, yet it is chart, not table;
     // table beside a cut is judged against the chart beside it.
     const LOCAL_BLOCKS: i64 = 2;
@@ -768,7 +715,7 @@ pub fn verified_region(
     }
     let typ = |k: usize| local_amp[block_of(k / ccol, k % ccol)];
     let typc = |k: usize| local_ct[block_of(k / ccol, k % ccol)];
-    // A block painted whole must also have the dots' contrast: in a socket
+    // A block painted whole must also have the lines' contrast: in a socket
     // (piece on three sides) a block of table can reach the weak threshold
     // by chance, but it stays as flat as the table beyond the cut.
     for (bk, whole) in interior.iter_mut().enumerate() {
@@ -802,15 +749,13 @@ pub fn verified_region(
             // Felt or table next to the piece has little contrast: it would
             // borrow agreement from the chart cells beside it.
             let a = ks.iter().map(|&k| amp(k)).sum::<f64>() / ks.len().max(1) as f64;
-            // The cell's own dot must have contrast and lean the code's way:
+            // The cell's own lines must have contrast and lean the code's way:
             // table beside a cut agrees only by chance, half the time, so
             // borrowed agreement cannot carry it (the smoothing below fills
             // the odd chart cell this drops).
             let kc = r * ccol + c;
-            let own = !mx[kc].is_nan()
-                && amp(kc) >= 0.3 * typ(kc)
-                && contrast(kc) >= FLAT * typc(kc)
-                && (mx[kc] - ma) * sg[kc].0 + (my[kc] - mb) * sg[kc].1 > 0.0;
+            let own =
+                !mx[kc].is_nan() && amp(kc) >= 0.3 * typ(kc) && contrast(kc) >= FLAT * typc(kc) && (mx[kc] - ma) * sg[kc].0 + (my[kc] - mb) * sg[kc].1 > 0.0;
             on[r * ccol + c] = m >= 5 && s >= p.cell_threshold && a >= 0.5 * typ(kc) && own;
         }
     }
@@ -878,7 +823,7 @@ pub fn verified_region(
         }
     }
     // Enclosed gaps join only if they look like chart: a gap inside a piece
-    // (a star, glare) still has dot contrast, while a socket whose neck
+    // (a star, glare) still has line contrast, while a socket whose neck
     // closed holds table, as flat as the table beyond the cut.
     let mut seen = vec![false; crow * ccol];
     for k0 in 0..crow * ccol {
@@ -904,8 +849,8 @@ pub fn verified_region(
             let mid = a.len() / 2;
             *a.select_nth_unstable_by(mid, |x, y| x.total_cmp(y)).1 < 0.7 * typical_contrast
         };
-        // A light patch of picture (small floor dots amid darker ones) has
-        // little contrast too, but its dots still follow the code; table
+        // A light patch of picture (floor lines amid darker ones) has
+        // little contrast too, but its lines still follow the code; table
         // agrees only by chance, within about 1/√n over n cells.
         // A gap of a few cells is chart however it looks (a bright speck of
         // picture): table enclosed by a closed socket is far larger.
@@ -928,13 +873,13 @@ pub fn verified_region(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::encode::{dir_index, dir_sign};
+    use crate::lines::{line_at, CELL, PERIOD};
 
     /// A screen chart as the phone sees one jigsaw piece: chart cells 0..60
     /// square, with a round socket (radius 6 cells, center (54, 30)) cut out of
     /// its right side, so the table shows through. To the left lies a
-    /// neighboring piece whose dots belong elsewhere on the chart; everything
-    /// else is table. 6 px per cell, rotated 12°, blurred and noisy.
+    /// neighboring piece whose lines belong elsewhere on the chart; everything
+    /// else is table. 10 px per cell, rotated 12°, blurred and noisy.
     struct Scene {
         w: usize,
         h: usize,
@@ -954,21 +899,21 @@ mod tests {
     }
 
     fn scene(codes: &CodeSet) -> Scene {
-        let (w, h) = (640usize, 560usize);
-        let (s, a) = (6.0f64, 12f64.to_radians());
+        let (w, h) = (1100usize, 820usize);
+        let (s, a) = (10.0f64, 12f64.to_radians());
         let (c, sn) = (s * a.cos(), s * a.sin());
-        let hom = [c, -sn, 260.0, sn, c, 30.0, 0.0, 0.0, 1.0];
+        let hom = [c, -sn, 480.0, sn, c, 50.0, 0.0, 0.0, 1.0];
         let inv = invert(&hom).unwrap();
         let table = [0.42f32, 0.30, 0.18];
         // Color of the picture under chart point (u, v): smooth, saturated.
         let picture = |u: f64, v: f64| [0.55 + 0.35 * (u * 0.11).sin(), 0.45 + 0.3 * (v * 0.09).cos(), 0.6 + 0.3 * ((u + v) * 0.07).sin()];
-        // One screen-chart pixel: the picture darkened by the cell's spot.
+        // One screen-chart pixel: the picture darkened where a line runs
+        // (as `astrolabe screen` draws it; cell centers at integers).
         let chart = |u: f64, v: f64, du: i64, dv: i64| {
-            let (i, j) = (u.round(), v.round());
-            let (hb, vb) = codes.cell_bits(i as i64 + du, j as i64 + dv);
-            let (sx, sy) = dir_sign(dir_index(hb, vb));
-            let (x, y) = (u - i - 0.15 * sx, v - j - 0.15 * sy);
-            let dark = 0.4 * (-(x * x + y * y) / (2.0 * 0.25 * 0.25)).exp();
+            let cf = CELL as f64;
+            let (cx, cy) = ((u + 0.5 + du as f64) * cf, (v + 0.5 + dv as f64) * cf);
+            let bit = codes.cell_bits((cx / cf).floor() as i64, (cy / cf).floor() as i64).0;
+            let dark = if line_at(cx, cy, bit, 0.5 * PERIOD as f32) { 0.35 } else { 0.0 };
             picture(u, v).map(|p| (p * (1.0 - dark)) as f32)
         };
         let mut px = vec![[0f32; 3]; w * h];
@@ -1008,7 +953,7 @@ mod tests {
 
     #[test]
     fn region_follows_the_piece() {
-        let codes = CodeSet::builtin();
+        let codes = CodeSet::lines();
         let sc = scene(&codes);
         // Bilinear, as the app samples camera frames.
         let rgb = |x: f64, y: f64| {
@@ -1056,7 +1001,7 @@ mod tests {
         assert!(coverage > 0.98, "piece interior coverage {coverage:.3}");
         assert_eq!(socket, 0, "socket cells claimed");
         assert_eq!(table, 0, "table cells claimed");
-        // A neighboring piece's dots near the shared cut can pass now and
+        // A neighboring piece's lines near the shared cut can pass now and
         // then in small clumps (as on the phone: harmless strays). Keep it rare.
         assert!(stray <= 30, "{stray} neighbor cells claimed");
     }

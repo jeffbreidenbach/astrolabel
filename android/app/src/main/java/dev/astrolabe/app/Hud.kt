@@ -14,7 +14,7 @@ import android.widget.TextView
  * The readout: one slim pill, one line.
  *
  *   ● Locked  (1234.5, 678.9)  ▮▮▮▮▯   9 ms · v0.32
- *   ● Searching  No dot grid seen       18 ms · v0.32
+ *   ● Searching  Cannot see chart       18 ms · v0.32
  *
  * The state and its dot are green when locked and amber while searching; the
  * trailing gray text is for checking the build and speed. Digits are tabular,

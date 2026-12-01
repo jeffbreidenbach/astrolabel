@@ -21,8 +21,6 @@ data class Fix(
     val pose: Pose?,
     /** Decoded by tracking from the prior (true) or by the full search. */
     val tracked: Boolean,
-    /** A line chart (cells of 16 printer pixels) rather than dots (8). */
-    val lines: Boolean = false,
 ) {
     /** Maps chart coordinates (cells) to frame pixels. */
     fun toFrame(x: Double, y: Double): Pair<Double, Double> {
@@ -72,13 +70,13 @@ object AstrolabeDecoder {
      * or not); [Fix.cellPx] is in frame pixels.
      */
     fun decode(
-        image: ImageProxy, crop: Int, cx: Double = -1.0, cy: Double = -1.0, outSide: Int = 176, blueWeight: Double = 1.0,
+        image: ImageProxy, crop: Int, cx: Double = -1.0, cy: Double = -1.0, outSide: Int = 280, blueWeight: Double = 1.0,
         fPx: Double = 0.0, pitchMm: Double = 0.0,
         prior: DoubleArray? = null, radius: Int = 12,
     ): Pair<Int, Fix?> {
         val y = image.planes[0]
         val u = image.planes[1]
-        val out = DoubleArray(22)
+        val out = DoubleArray(21)
         val status = nativeDecode(
             image.width, image.height,
             y.buffer, y.rowStride,
@@ -87,7 +85,7 @@ object AstrolabeDecoder {
         )
         val fix = if (status == OK || status == LOW_CONFIDENCE) {
             val pose = if (out[15].isNaN()) null else Pose(out[15], out[16], out[17], out[18], out[19])
-            Fix(out[0], out[1], out[2], out[3], out[4], out[5].toInt(), status == OK, out.copyOfRange(6, 15), pose, out[20] == 1.0, out[21] == 1.0)
+            Fix(out[0], out[1], out[2], out[3], out[4], out[5].toInt(), status == OK, out.copyOfRange(6, 15), pose, out[20] == 1.0)
         } else null
         return status to fix
     }

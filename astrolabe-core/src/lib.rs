@@ -1,13 +1,13 @@
-//! Self-locating halftone charts: the position code, the halftone encoder,
-//! the decoder, the region check and a print/camera simulator.
+//! Self-locating halftone charts: the position code, the chart encoder and
+//! decoder (`lines`), the region check and a print/camera simulator.
 //!
 //! ```no_run
-//! use astrolabe_core::{codes::CodeSet, decode::{decode, DecodeParams, Image}};
+//! use astrolabe_core::{codes::CodeSet, decode::{DecodeParams, Image}, lines::decode_lines};
 //!
 //! # let (width, height, rgb_bytes) = (0usize, 0usize, Vec::<u8>::new());
-//! let codes = CodeSet::builtin();
+//! let codes = CodeSet::lines();
 //! let img = Image::darkness_from_rgb8(width, height, &rgb_bytes);
-//! match decode(&img, &codes, &DecodeParams::default()) {
+//! match decode_lines(&img, &codes, &DecodeParams::default()) {
 //!     Ok(fix) => println!("chart cell ({:.2}, {:.2}), {:.1} px per cell", fix.x, fix.y, fix.cell_px),
 //!     Err(e) => println!("no fix: {e:?}"),
 //! }
@@ -25,4 +25,3 @@ pub mod fft;
 pub mod lines;
 pub mod region;
 pub mod sim;
-pub mod tone;

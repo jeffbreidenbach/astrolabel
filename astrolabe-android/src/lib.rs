@@ -3,7 +3,8 @@
 //! Kotlin side: `dev.astrolabe.app.AstrolabeDecoder.nativeDecode(...)`.
 
 use astrolabe_core::codes::CodeSet;
-use astrolabe_core::decode::{decode, decode_tracked, mat3_mul, pose_from_homography, DecodeError, DecodeParams, Image};
+use astrolabe_core::decode::{mat3_mul, pose_from_homography, DecodeError, DecodeParams, Image};
+use astrolabe_core::lines::{decode_lines, decode_lines_tracked};
 use jni::objects::{JByteBuffer, JClass, JDoubleArray, JIntArray};
 use jni::sys::{jdouble, jint};
 use jni::JNIEnv;
@@ -26,26 +27,8 @@ fn try_lock<T>(m: &Mutex<T>) -> Option<MutexGuard<'_, T>> {
 
 fn codes() -> &'static CodeSet {
     static CODES: OnceLock<CodeSet> = OnceLock::new();
-    CODES.get_or_init(CodeSet::builtin)
-}
-
-fn line_codes() -> &'static CodeSet {
-    static CODES: OnceLock<CodeSet> = OnceLock::new();
     CODES.get_or_init(CodeSet::lines)
 }
-
-/// The kind of chart (dots or lines) the last accepted fix came from: tried
-/// first on the next frame, and what the map is painting.
-static LINES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-fn lines_now() -> bool {
-    LINES.load(std::sync::atomic::Ordering::Relaxed)
-}
-
-/// A line chart's decoder needs about 9 px per 16 px cell where dots need 5
-/// per 8 px cell: it reads the same crop at 8/5 the size.
-const LINES_SIDE: usize = 8;
-const DOTS_SIDE: usize = 5;
 
 /// Status codes returned to Kotlin.
 pub const OK: jint = 0;
@@ -53,7 +36,7 @@ pub const LOW_CONFIDENCE: jint = 1;
 pub const NO_LATTICE: jint = 2;
 pub const TOO_FEW_CELLS: jint = 3;
 pub const BAD_INPUT: jint = 4;
-pub const OUT_LEN: usize = 22;
+pub const OUT_LEN: usize = 21;
 
 /// Decodes the `crop × crop` region centered on frame pixel (`cx`, `cy`) (or
 /// the frame center if `cx` < 0; moved inside the frame) of a YUV_420_888 frame, first
@@ -69,10 +52,7 @@ pub const OUT_LEN: usize = 22;
 ///   in sensor orientation, pixel centers at integers);
 /// * 15..20: pose — distance mm, height mm, tilt °, tilt direction °, roll °
 ///   (angles in the sensor-oriented frame; NaN when unavailable);
-/// * 20: 1 if the frame was decoded by tracking, 0 if by the full search;
-/// * 21: 1 if the chart is a line chart (cells of 16 device px), 0 for dots.
-///
-/// Both kinds of chart are tried, the kind of the last accepted fix first.
+/// * 20: 1 if the frame was decoded by tracking, 0 if by the full search.
 ///
 /// `prior` (length 9, frame pixels, or length 0 for none) is a predicted
 /// homography chart → frame pixels, normally the last fix moved by the
@@ -137,46 +117,24 @@ pub extern "system" fn Java_dev_astrolabe_app_AstrolabeDecoder_nativeDecode<'l>(
             Image::darkness_from_luma8(side, side, ys, &y[y_off..])
         };
         let params = DecodeParams::default();
-        // Decodes as one kind of chart: (result, decoder-image scale, tracked).
-        let attempt = |lines: bool, use_prior: bool| {
-            let target = if lines { out_side.max(32) as usize * LINES_SIDE / DOTS_SIDE } else { out_side.max(32) as usize }.min(side);
-            let img = img.downsample(target, target);
-            let scale = side as f64 / target as f64;
-            // Decoder pixel p (center) sits at frame coordinate x0 + (p + 0.5)·scale − 0.5.
-            let off = 0.5 * scale - 0.5;
-            // Tracking first, in decoder-image coordinates (inverse of to_frame).
-            if have_prior && use_prior {
-                let from_frame = [1.0 / scale, 0.0, -(x0 as f64 + off) / scale, 0.0, 1.0 / scale, -(y0 as f64 + off) / scale, 0.0, 0.0, 1.0];
-                let prior_img = mat3_mul(&from_frame, &prior_frame);
-                let r = if lines {
-                    astrolabe_core::lines::decode_lines_tracked(&img, line_codes(), &params, &prior_img, radius.max(1) as i64)
-                } else {
-                    decode_tracked(&img, codes(), &params, &prior_img, radius.max(1) as i64)
-                };
-                if r.is_ok() {
-                    return (r, scale, true);
-                }
-            }
-            if lines {
-                return (astrolabe_core::lines::decode_lines(&img, line_codes(), &params), scale, false);
-            }
-            (decode(&img, codes(), &params), scale, false)
-        };
-        let first = lines_now();
-        let (mut result, mut scale, mut tracked) = attempt(first, true);
-        let mut kind = first;
-        if result.is_err() {
-            // The prior came from the other kind's fix: no use here.
-            let (r2, s2, t2) = attempt(!first, false);
-            // The other kind wins if it is accepted, or if the first found nothing at all.
-            if r2.is_ok() || !matches!(result, Err(DecodeError::LowConfidence(_))) && matches!(r2, Err(DecodeError::LowConfidence(_))) {
-                (result, scale, tracked, kind) = (r2, s2, t2, !first);
-            }
-        }
-        if result.is_ok() {
-            LINES.store(kind, std::sync::atomic::Ordering::Relaxed);
-        }
+        let target = (out_side.max(32) as usize).min(side);
+        let img = img.downsample(target, target);
+        let scale = side as f64 / target as f64;
+        // Decoder pixel p (center) sits at frame coordinate x0 + (p + 0.5)·scale − 0.5.
         let off = 0.5 * scale - 0.5;
+        // Tracking first, in decoder-image coordinates (inverse of to_frame);
+        // the full search if that fails.
+        let mut tracked = None;
+        if have_prior {
+            let from_frame = [1.0 / scale, 0.0, -(x0 as f64 + off) / scale, 0.0, 1.0 / scale, -(y0 as f64 + off) / scale, 0.0, 0.0, 1.0];
+            let prior_img = mat3_mul(&from_frame, &prior_frame);
+            tracked = decode_lines_tracked(&img, codes(), &params, &prior_img, radius.max(1) as i64).ok();
+        }
+        let is_tracked = tracked.is_some();
+        let result = match tracked {
+            Some(f) => Ok(f),
+            None => decode_lines(&img, codes(), &params),
+        };
         let to_frame = [scale, 0.0, x0 as f64 + off, 0.0, scale, y0 as f64 + off, 0.0, 0.0, 1.0];
         let pack = |f: &astrolabe_core::decode::Fix| {
             let hf = mat3_mul(&to_frame, &f.h);
@@ -191,8 +149,7 @@ pub extern "system" fn Java_dev_astrolabe_app_AstrolabeDecoder_nativeDecode<'l>(
                     o[15..20].copy_from_slice(&[p.distance_mm, p.height_mm, p.tilt_deg, p.tilt_dir_deg, p.roll_deg]);
                 }
             }
-            o[20] = if tracked { 1.0 } else { 0.0 };
-            o[21] = if kind { 1.0 } else { 0.0 };
+            o[20] = if is_tracked { 1.0 } else { 0.0 };
             o
         };
         match result {
@@ -270,17 +227,7 @@ pub extern "system" fn Java_dev_astrolabe_app_ChartPainter_nativePaint<'l>(
             v_pix: v_pix as usize,
         };
         let mut map = lock(the_map());
-        let lines = lines_now();
-        if map.lines != lines {
-            // Dot and line charts have separate address spaces: start a new
-            // map (the old one can still be restored, as after Clear).
-            let generation = map.generation.wrapping_add(1);
-            let old = std::mem::take(&mut *map);
-            map.generation = generation;
-            map.lines = lines;
-            *lock(undo_slot()) = Some(old);
-        }
-        let n = map.paint(&frame, &m, fx, fy, r_max, if lines { line_codes() } else { codes() }) as jint;
+        let n = map.paint(&frame, &m, fx, fy, r_max, codes()) as jint;
         // out: region blocks, the correction (cells) at (fx, fy), and the
         // extent this paint wrote (minX, minY, maxX, maxY; ±inf if none).
         let b = map.last_bounds;
@@ -297,7 +244,6 @@ pub extern "system" fn Java_dev_astrolabe_app_ChartPainter_nativeClear<'l>(_env:
     let generation = m.generation.wrapping_add(1);
     let old = std::mem::take(&mut *m);
     m.generation = generation;
-    m.lines = old.lines;
     *lock(undo_slot()) = Some(old);
 }
 
@@ -327,7 +273,7 @@ pub extern "system" fn Java_dev_astrolabe_app_ChartPainter_nativeState<'l>(env: 
         let Some(m) = try_lock(the_map()) else { return std::ptr::null_mut() };
         let b = m.bounds.unwrap_or([f64::NAN; 4]);
         let list: Vec<jint> = m.tiles.iter().flat_map(|(&(x, y), t)| [x, y, t.version as jint]).collect();
-        ([m.generation as f64, b[0], b[1], b[2], b[3], if m.lines { 1.0 } else { 0.0 }], list)
+        ([m.generation as f64, b[0], b[1], b[2], b[3]], list)
     };
     let _ = env.set_double_array_region(&out, 0, &info);
     match env.new_int_array(list.len() as i32) {

@@ -5,20 +5,12 @@
 `pillars-of-creation.jpg`: the Pillars of Creation in the Eagle Nebula,
 photographed by the James Webb Space Telescope's NIRCam in 2022.
 
-**Credit: NASA, ESA, CSA, STScI; J. DePasquale, A. Koekemoer, A. Pagan (STScI).**
-
-Source: [NASA Science, "Pillars of Creation (NIRCam Image)"](https://science.nasa.gov/asset/webb/pillars-of-creation-nircam-image/),
-the 1155 × 2000 px rendition of the full 8423 × 14589 image, saved as JPEG.
-The same image is ESA/Webb release [weic2216a](https://esawebb.org/images/weic2216a/),
-released under the [Creative Commons Attribution 4.0 International](https://creativecommons.org/licenses/by/4.0/)
-license. Anything made from this image must carry the credit line above,
-with the wording unchanged. This license covers the image only; the rest of
-this repository is under the MIT license (see `LICENSE`).
-
-`pillars-of-creation.credit.txt` holds the credit line. The `astrolabe`
-commands pick it up from beside the picture and carry it in the PNG and TIFF
-metadata, in the PDF's document info and as a caption in the margin under the
-image, and as an on-screen caption in `screen/view.html`. Use `--credit` to supply one for other pictures.
+Credit: NASA, ESA, CSA, STScI; J. DePasquale, A. Koekemoer, A. Pagan (STScI).
+From [NASA Science](https://science.nasa.gov/asset/webb/pillars-of-creation-nircam-image/)
+(ESA/Webb [weic2216a](https://esawebb.org/images/weic2216a/)), 1155 × 2000 px,
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The commands read
+the credit from `pillars-of-creation.credit.txt` (or `--credit`) and put it in
+the output's metadata and captions.
 
 ## Black and white
 
@@ -40,11 +32,11 @@ Each has its own `--origin` (in cells; addresses repeat every 1024), so the
 charts don't overlap in the app's map:
 
 ```bash
-./target/release/astrolabe encode examples/full-moon.jpg out/moon --lines --mono --origin 0,0
-./target/release/astrolabe encode examples/full-moon.jpg out/moon-deep --lines --mono --deep-black --origin 0,0
-./target/release/astrolabe encode examples/pillars-of-creation.jpg out/pillars --lines --origin 0,512
+./target/release/astrolabe encode examples/full-moon.jpg out/moon --mono --origin 0,0
+./target/release/astrolabe encode examples/full-moon.jpg out/moon-deep --mono --deep-black --origin 0,0
+./target/release/astrolabe encode examples/pillars-of-creation.jpg out/pillars --origin 0,512
 ./target/release/astrolabe puzzle examples/pillars-of-creation.jpg out/pillars-puzzle \
-    --print --lines --anchor 0.36 --origin 500,420
+    --print --anchor 0.36 --origin 500,420
 ```
 
 Print the black-only moon with `tools/ipp-print.sh ... gray`; the rest,

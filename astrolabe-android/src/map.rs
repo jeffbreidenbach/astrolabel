@@ -4,7 +4,7 @@
 //! every map pixel the camera can see looks up the frame pixel that shows it;
 //! that undoes the perspective. Views are blended: each map pixel keeps a
 //! running weight, and every view adds its color in proportion to how sure
-//! it is there — how strongly the dots in that block agree with the code,
+//! it is there — how strongly the lines in that block agree with the code,
 //! less with distance from the fix (where the homography drifts), and less
 //! again for a fix the decoder did not accept. Where views disagree, the
 //! more confident one dominates the blend; but a painted pixel is drawn
@@ -89,7 +89,7 @@ fn table_test(region: &astrolabe_core::region::Region, frame: &RgbFrame, m: &[f6
     }
 }
 
-/// Weight of one view of a block from its dot correlation `s`.
+/// Weight of one view of a block from its line correlation `s`.
 fn score_weight(s: f32) -> f64 {
     // Filled-in gaps (unmeasured) count a little; 0.3 → 0.25, ≥ 0.8 → 1.
     if !s.is_finite() {
@@ -101,7 +101,7 @@ fn score_weight(s: f32) -> f64 {
 
 /// Per block of the region: the weight one view gives it (None outside).
 /// A block inside a verified region is registered by its neighbors, so weak
-/// dots there (dark or saturated picture, a filled gap) mean little was
+/// lines there (dark or saturated picture, a filled gap) mean little was
 /// readable, not that the geometry is wrong: it takes at least 0.8 × its
 /// region neighbors' mean, instead of staying faint as a dark square.
 fn block_weights(region: &astrolabe_core::region::Region) -> Vec<Option<f64>> {
@@ -238,8 +238,6 @@ pub struct Map {
     /// Last paint: region blocks, and the correction (cells) at the fix.
     pub last_blocks: usize,
     pub last_seed: (f64, f64),
-    /// A map of a line chart (cells of 16 device px) rather than dots.
-    pub lines: bool,
 }
 
 /// A view joins the piece of an earlier view when at least this fraction of
@@ -314,7 +312,7 @@ impl Map {
 
     /// Paints what `frame` shows within `r_max` cells (square) of the fix at
     /// (fx, fy), given the homography `m` (chart cells → frame pixels), but
-    /// only the cells where the fix is confirmed by the dots themselves (see
+    /// only the cells where the fix is confirmed by the lines themselves (see
     /// astrolabe_core::region): the piece of chart the fix was read from, not
     /// the table, other pieces, or areas where the homography has drifted.
     /// Returns the number of map pixels written.
@@ -350,16 +348,17 @@ impl Map {
                 }
             }
         }
-        if n == 0 { 0.0 } else { solid as f64 / n as f64 }
+        if n == 0 {
+            0.0
+        } else {
+            solid as f64 / n as f64
+        }
     }
 
     pub fn paint(&mut self, frame: &Frame, m: &[f64; 9], fx: f64, fy: f64, r_max: f64, codes: &CodeSet) -> usize {
         let now = std::time::Instant::now();
         if let Some((t, after)) = self.last_full {
-            if after >= SOLID_MIN
-                && now.duration_since(t).as_secs_f64() < RESOLID_SECS
-                && self.solid_fraction(frame, m, fx, fy, r_max) >= SOLID_KEEP * after
-            {
+            if after >= SOLID_MIN && now.duration_since(t).as_secs_f64() < RESOLID_SECS && self.solid_fraction(frame, m, fx, fy, r_max) >= SOLID_KEEP * after {
                 self.last_blocks = 0;
                 self.last_bounds = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
                 return 0;
@@ -367,7 +366,7 @@ impl Map {
         }
         let rgb = RgbFrame::from(frame, std::mem::take(&mut self.rgb_buf));
         let sample = |x: f64, y: f64| rgb.at(x, y);
-        let params = RegionParams { max_cells: r_max, seed_search: 0.25, lines: self.lines, ..Default::default() };
+        let params = RegionParams { max_cells: r_max, seed_search: 0.25, ..Default::default() };
         let region = verified_region(frame.w, frame.h, sample, m, codes, fx, fy, &params);
         self.last_blocks = region.count();
         self.last_seed = region.offset_at(fx, fy);

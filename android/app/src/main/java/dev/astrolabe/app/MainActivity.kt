@@ -52,7 +52,7 @@ class MainActivity : ComponentActivity() {
     /*
      * Adaptive decode region. The decoder reads a center square sized to hold
      * ~targetCells cells (from the last measured cell size), shrunk to
-     * outSide px so it always sees ~5 px per cell and costs the same at any
+     * outSide px so it always sees ~8 px per cell and costs the same at any
      * zoom. Until something locks on, it cycles through searchCrops, which
      * between them cover ~3.5–57 frame px per cell.
      *
@@ -66,7 +66,7 @@ class MainActivity : ComponentActivity() {
     private val holdSizeNs = 700_000_000L
     private val rememberSizeNs = 5_000_000_000L
     private val guessFrames = 2
-    private val outSide = 176
+    private val outSide = 280
     private val searchCrops = intArrayOf(176, 440, 1080)
 
     /** The code needs 13 cells along each chart axis; at an arbitrary angle
@@ -527,8 +527,8 @@ class MainActivity : ComponentActivity() {
                 val ms = (SystemClock.elapsedRealtimeNanos() - t0) / 1e6
                 // One line per frame for offline analysis (adb logcat -s AstrolabeFrame).
                 Telemetry.line(filesDir, String.format(Locale.US,
-                    "code %d lines %d crop %d prior %d cellpx %.2f conf %.2f acc %d trk %d tilt %.0f x %.1f y %.1f ms %.1f paint %.1f bgpaint %.1f px %d rings %s at %.0f,%.0f exp %d iso %d zoom %.2f",
-                    code, if (fix?.lines == true) 1 else 0, crop, if (hadPrior) 1 else 0, fix?.cellPx ?: 0.0, fix?.confidence ?: 0.0,
+                    "code %d crop %d prior %d cellpx %.2f conf %.2f acc %d trk %d tilt %.0f x %.1f y %.1f ms %.1f paint %.1f bgpaint %.1f px %d rings %s at %.0f,%.0f exp %d iso %d zoom %.2f",
+                    code, crop, if (hadPrior) 1 else 0, fix?.cellPx ?: 0.0, fix?.confidence ?: 0.0,
                     if (fix?.accepted == true) 1 else 0, if (fix?.tracked == true) 1 else 0,
                     fix?.pose?.tiltDeg ?: -1.0, fix?.x ?: 0.0, fix?.y ?: 0.0, ms, paintMs, lastPaintMs, lastPaintPx, lastRings, center.first, center.second, frameExposureNs, frameIso, zoom))
                 runOnUiThread { onFrame(code, fix, ms, crop, Frame(sw, sh, rotation), zoom) }
@@ -666,7 +666,7 @@ class MainActivity : ComponentActivity() {
     // Guesses about why nothing locked ("move back", "move closer") fired on
     // scenes with no chart at all, so the app claims only what it knows.
     @Suppress("UNUSED_PARAMETER")
-    private fun searchHint(code: Int, fix: Fix?, crop: Int): String = "Cannot see dots"
+    private fun searchHint(code: Int, fix: Fix?, crop: Int): String = "Cannot see chart"
 
     override fun onDestroy() {
         super.onDestroy()
@@ -791,7 +791,7 @@ class MainActivity : ComponentActivity() {
             val fr = frame ?: return
             // FILL_CENTER: the upright frame is scaled to cover the view and centered.
             val s = maxOf(width.toDouble() / fr.displayW, height.toDouble() / fr.displayH)
-            // What is being charted: the region the dots confirmed, tinted green.
+            // What is being charted: the region the lines confirmed, tinted green.
             quads?.let { q ->
                 val path = android.graphics.Path()
                 for (k in 0 until q.size / 8) {

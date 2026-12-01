@@ -1,11 +1,11 @@
-//! Print + camera simulator used by tests and the `bench` command.
+//! Print + camera simulator used by tests.
 
-use crate::codes::{CodeSet, Rng};
-use crate::encode::{encode, Screen, Separations, ToneImage};
+use crate::codes::Rng;
+use crate::encode::Separations;
 
 #[derive(Clone, Debug)]
 pub struct PrintModel {
-    /// Toner spread / optical dot gain, Gaussian sigma in device pixels.
+    /// Toner spread / optical gain, Gaussian sigma in device pixels.
     pub spread_px: f64,
 }
 
@@ -125,31 +125,6 @@ pub struct Shot {
     pub y: f64,
 }
 
-/// Renders the chart around global cell position `center`, "prints" it and
-/// photographs it.
-pub fn shoot(
-    codes: &CodeSet,
-    screen: &Screen,
-    tone: &dyn Fn(i64, i64) -> [f32; 4],
-    center: (f64, f64),
-    print: &PrintModel,
-    cam: &CameraModel,
-    rng: &mut Rng,
-) -> Shot {
-    let n = screen.params.cell_px;
-    let r = render_radius(cam);
-    let (ci, cj) = (center.0.floor() as i64, center.1.floor() as i64);
-    let origin = (ci - r, cj - r);
-    let cells = (2 * r + 1) as usize;
-    let tones = ToneImage {
-        width: cells,
-        height: cells,
-        tones: (0..cells * cells).map(|k| tone(origin.0 + (k % cells) as i64, origin.1 + (k / cells) as i64)).collect(),
-    };
-    let sep = encode(&tones, origin, codes, screen);
-    photograph(&sep, n, origin, center, print, cam, rng)
-}
-
 /// Cells (each way) to render around the frame center so that a frame of
 /// `cam` sees only chart.
 pub fn render_radius(cam: &CameraModel) -> i64 {
@@ -260,23 +235,5 @@ impl Pinhole {
         let p = [t * d[0], t * d[1], t * d[2] - self.f];
         let dot = |e: &[f64; 3]| p[0] * e[0] + p[1] * e[1] + p[2] * e[2];
         (dot(&self.e1), dot(&self.e2))
-    }
-}
-
-/// A smooth, colorful synthetic "photo" covering highlights to shadows.
-pub fn synthetic_tone(seed: u64) -> impl Fn(i64, i64) -> [f32; 4] {
-    let mut rng = Rng::new(seed);
-    let waves: Vec<[f64; 4]> = (0..12).map(|_| [rng.f64() * 0.15, rng.f64() * 0.15, rng.f64() * 6.3, rng.f64()]).collect();
-    move |i, j| {
-        let f = |c: usize| {
-            let mut s = 0.0;
-            for (t, wv) in waves.iter().enumerate().filter(|(t, _)| t % 4 == c) {
-                let _ = t;
-                s += wv[3] * (wv[0] * i as f64 + wv[1] * j as f64 + wv[2]).sin();
-            }
-            (0.5 + 0.45 * s.tanh() * 1.6).clamp(0.0, 1.0) as f32
-        };
-        let (r, g, b, l) = (f(0), f(1), f(2), f(3));
-        crate::encode::rgb_to_cmyk(r * l + (1.0 - l) * 0.5, g * l + (1.0 - l) * 0.5, b * l + (1.0 - l) * 0.5, 0.7)
     }
 }

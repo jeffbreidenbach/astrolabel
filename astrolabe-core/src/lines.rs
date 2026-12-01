@@ -16,7 +16,8 @@
 //!    cell grid (8 offsets are consistent with the phases) where cells are
 //!    most nearly one direction or the other;
 //! 4. reads each cell's soft bit from the two carriers' energies, and aligns
-//!    the cells against the code as the dot decoder does, on h only.
+//!    the cells against the code (screening the mask phases, then a
+//!    maximum-likelihood search over offsets), on h only.
 
 use crate::codes::{rank1_fraction_il, CodeSet};
 use crate::decode::{chart_homography, inv3, mul3, pair_agreement, rotate, solve, unmask_into, DecodeError, DecodeParams, Fix, Image, Lattice};
@@ -208,7 +209,7 @@ pub fn color_coverage(cmyk: [f32; 4], floor_ink: usize) -> [f32; 4] {
 }
 
 /// Share of a color's darkness given to black lines in color line charts
-/// (gray component replacement): less than dot charts' 0.7, so black lines
+/// (gray component replacement): less than the usual 0.7, so black lines
 /// stay thin and the colored toners carry the color, as in the printer's
 /// own screening (thin black lines, colored toner in the gaps).
 pub const LINE_GCR: f32 = 0.4;
@@ -267,7 +268,14 @@ pub fn tilted_map(width: usize, height: usize, turn: f64) -> impl Fn(f64, f64) -
 /// Each page pixel center is mapped into chart coordinates and drawn from
 /// the line there, so line edges fall wherever rasterizing puts them. `cov`
 /// is still per page pixel (the picture stays square to the page).
-pub fn encode_lines_cmyk_tilted(width: usize, height: usize, origin: (i64, i64), turn: f64, codes: &CodeSet, cov: &dyn Fn(usize, usize) -> [f32; 4]) -> [Vec<u8>; 4] {
+pub fn encode_lines_cmyk_tilted(
+    width: usize,
+    height: usize,
+    origin: (i64, i64),
+    turn: f64,
+    codes: &CodeSet,
+    cov: &dyn Fn(usize, usize) -> [f32; 4],
+) -> [Vec<u8>; 4] {
     encode_lines_cmyk_scaled(width, height, origin, turn, 1.0, codes, cov)
 }
 
@@ -275,7 +283,15 @@ pub fn encode_lines_cmyk_tilted(width: usize, height: usize, origin: (i64, i64),
 /// px (the 600 dpi px a cell has [`CELL`] of) per device px, so the chart
 /// keeps its size on paper (at 2400 dpi, 0.25). Line edges fall on the
 /// finer device grid.
-pub fn encode_lines_cmyk_scaled(width: usize, height: usize, origin: (i64, i64), turn: f64, scale: f64, codes: &CodeSet, cov: &dyn Fn(usize, usize) -> [f32; 4]) -> [Vec<u8>; 4] {
+pub fn encode_lines_cmyk_scaled(
+    width: usize,
+    height: usize,
+    origin: (i64, i64),
+    turn: f64,
+    scale: f64,
+    codes: &CodeSet,
+    cov: &dyn Fn(usize, usize) -> [f32; 4],
+) -> [Vec<u8>; 4] {
     let map = tilted_map((width as f64 * scale).round() as usize, (height as f64 * scale).round() as usize, turn);
     let (gx0, gy0) = ((origin.0 * CELL as i64) as f64, (origin.1 * CELL as i64) as f64);
     let mut out: [Vec<u8>; 4] = std::array::from_fn(|_| vec![0u8; width * height]);
@@ -436,7 +452,9 @@ fn find_carriers(img: &Image, p: &DecodeParams, dbg: bool) -> Option<([f64; 2], 
     // Sub-bin peak: a parabola through the log power on each axis.
     let refine = |k: usize| -> [f64; 2] {
         let (kx, ky) = (k % n, k / n);
-        let at = |dx: isize, dy: isize| pw[((ky as isize + dy).rem_euclid(n as isize) as usize) * n + (kx as isize + dx).rem_euclid(n as isize) as usize].max(1e-12).ln();
+        let at = |dx: isize, dy: isize| {
+            pw[((ky as isize + dy).rem_euclid(n as isize) as usize) * n + (kx as isize + dx).rem_euclid(n as isize) as usize].max(1e-12).ln()
+        };
         let off = |m: f64, c: f64, p: f64| {
             let den = m - 2.0 * c + p;
             if den < 0.0 {
@@ -508,10 +526,12 @@ const BLOCK: f64 = 4.0;
 const TABLE: usize = 1024;
 fn phasors() -> &'static [[f32; 2]; TABLE] {
     static T: std::sync::OnceLock<[[f32; 2]; TABLE]> = std::sync::OnceLock::new();
-    T.get_or_init(|| std::array::from_fn(|k| {
-        let a = std::f32::consts::TAU * k as f32 / TABLE as f32;
-        [a.cos(), a.sin()]
-    }))
+    T.get_or_init(|| {
+        std::array::from_fn(|k| {
+            let a = std::f32::consts::TAU * k as f32 / TABLE as f32;
+            [a.cos(), a.sin()]
+        })
+    })
 }
 
 /// Sums the carriers over chart blocks, from every `stride`-th pixel each
@@ -543,7 +563,17 @@ fn accumulate(img: &Image, pm: &PhaseMap, radius: f64, stride: usize) -> Option<
     if nx * ny > 4_000_000 {
         return None;
     }
-    let mut b = Blocks { bx0, by0, nx, ny, z1: vec![[0.0; 2]; nx * ny], z2: vec![[0.0; 2]; nx * ny], n: vec![0; nx * ny], sx: vec![0.0; nx * ny], sy: vec![0.0; nx * ny] };
+    let mut b = Blocks {
+        bx0,
+        by0,
+        nx,
+        ny,
+        z1: vec![[0.0; 2]; nx * ny],
+        z2: vec![[0.0; 2]; nx * ny],
+        n: vec![0; nx * ny],
+        sx: vec![0.0; nx * ny],
+        sy: vec![0.0; nx * ny],
+    };
     // Mean of the region (sampled every 4th pixel each way), so flat tone
     // adds nothing.
     let r2 = radius * radius;
@@ -1038,7 +1068,14 @@ pub fn decode_lines_tracked(img: &Image, codes: &CodeSet, p: &DecodeParams, prio
         cells: lc.cells,
     };
     if dbg {
-        eprintln!("lines tracked: rot {rot} shift {:?} -> {:?}, strength {:.2} confidence {:.2}, {:?}", (t0i, t0j), arg, fix.strength, fix.confidence, t0.elapsed());
+        eprintln!(
+            "lines tracked: rot {rot} shift {:?} -> {:?}, strength {:.2} confidence {:.2}, {:?}",
+            (t0i, t0j),
+            arg,
+            fix.strength,
+            fix.confidence,
+            t0.elapsed()
+        );
     }
     let fix = fix.wrapped(codes);
     if fix.confidence < p.min_confidence || fix.strength < p.min_strength {
@@ -1047,7 +1084,7 @@ pub fn decode_lines_tracked(img: &Image, codes: &CodeSet, p: &DecodeParams, prio
     Ok(fix)
 }
 
-/// The dot decoder's back end on one channel: for each rotation, the mask
+/// The code alignment on one channel: for each rotation, the mask
 /// phase, then the alignment of h against the code. The code's length is a
 /// multiple of the mask side, so a mask phase fixes the address modulo the
 /// mask side, and only those addresses are scored.
@@ -1125,17 +1162,17 @@ fn align_cells(lc: &LineCells, img: &Image, codes: &CodeSet, dbg: bool) -> Resul
         for &(_, a, b) in phases.iter().take(4) {
             unmask_into(&mut bh, &hm, cols, rows, &codes.mh, m, a, b);
             scores(&bh, cols, rows, codes, a, b, |sc, i0, j0| {
-                    if best.is_none_or(|bb| sc > bb.0) {
-                        if let Some(bb) = best {
-                            // A different address, not the same one under another phase.
-                            if (bb.1, bb.2, bb.3) != (rot, i0, j0) {
-                                second = second.max(bb.0);
-                            }
+                if best.is_none_or(|bb| sc > bb.0) {
+                    if let Some(bb) = best {
+                        // A different address, not the same one under another phase.
+                        if (bb.1, bb.2, bb.3) != (rot, i0, j0) {
+                            second = second.max(bb.0);
                         }
-                        best = Some((sc, rot, i0, j0, imin, jmin));
-                    } else if sc > second {
-                        second = sc;
                     }
+                    best = Some((sc, rot, i0, j0, imin, jmin));
+                } else if sc > second {
+                    second = sc;
+                }
             });
         }
     }
@@ -1215,7 +1252,7 @@ mod tests {
     #[test]
     #[ignore]
     fn search_line_codes() {
-        let masks = CodeSet::builtin();
+        let masks = CodeSet::lines();
         let (k, d, il, len) = (10, 2, 2, 1024);
         let hx = crate::codes::search_interleaved(len, il, k, d, 101, 2_000_000).expect("hx");
         let hy = crate::codes::search_interleaved(len, il, k, d, 202, 2_000_000).expect("hy");
@@ -1308,7 +1345,8 @@ mod tests {
         let n = 12;
         for seed in 0..n {
             let mut rng = Rng::new(seed + 1000);
-            let cam = CameraModel { width: 320, height: 240, px_per_cell: 7.0 + 4.0 * rng.f64(), angle: rng.f64() * std::f64::consts::TAU, ..Default::default() };
+            let cam =
+                CameraModel { width: 320, height: 240, px_per_cell: 7.0 + 4.0 * rng.f64(), angle: rng.f64() * std::f64::consts::TAU, ..Default::default() };
             let s = shot(seed, &cam, 0.45);
             let img = Image::darkness_from_rgb8(s.width, s.height, &s.rgb);
             match decode_lines(&img, &codes, &DecodeParams::default()) {
@@ -1436,33 +1474,39 @@ mod tilted {
         let (w, h) = (2400usize, 1200usize);
         let origin = (3i64, 5i64);
         for turn in [TILT_DEG, -22.5, 67.5] {
-        let [_, _, _, k] = encode_lines_cmyk_tilted(w, h, origin, turn, &codes, &|_, _| [0.0, 0.0, 0.0, 0.4]);
-        let map = tilted_map(w, h, turn);
-        let (ex, ey) = tilted_extent(w, h, turn);
-        for &(x0, y0) in &[(w - 400, 0usize), (0, 0), (0, h - 400), (w - 400, h - 400), (1000, 600)] {
-            // 400 px crop, box-filtered 2:1 (8 camera px per cell).
-            let n = 200;
-            let mut data = vec![0f32; n * n];
-            for y in 0..n {
-                for x in 0..n {
-                    let mut s = 0.0;
-                    for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
-                        s += k[(y0 + 2 * y + dy) * w + x0 + 2 * x + dx] as f32;
+            let [_, _, _, k] = encode_lines_cmyk_tilted(w, h, origin, turn, &codes, &|_, _| [0.0, 0.0, 0.0, 0.4]);
+            let map = tilted_map(w, h, turn);
+            let (ex, ey) = tilted_extent(w, h, turn);
+            for &(x0, y0) in &[(w - 400, 0usize), (0, 0), (0, h - 400), (w - 400, h - 400), (1000, 600)] {
+                // 400 px crop, box-filtered 2:1 (8 camera px per cell).
+                let n = 200;
+                let mut data = vec![0f32; n * n];
+                for y in 0..n {
+                    for x in 0..n {
+                        let mut s = 0.0;
+                        for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                            s += k[(y0 + 2 * y + dy) * w + x0 + 2 * x + dx] as f32;
+                        }
+                        data[y * n + x] = 1.0 - s / 4.0;
                     }
-                    data[y * n + x] = 1.0 - s / 4.0;
                 }
+                let fix = decode_lines(&Image { width: n, height: n, data }, &codes, &DecodeParams::default())
+                    .unwrap_or_else(|e| panic!("turn {turn}, crop at {x0},{y0}: {e:?}"));
+                // Crop center in page px → chart px → cells (centers at integers).
+                let (px, py) = ((x0 + 200) as f64, (y0 + 200) as f64);
+                let (mx, my) = map(px, py);
+                let cx = origin.0 as f64 * CELL as f64 + mx;
+                let cy = origin.1 as f64 * CELL as f64 + my;
+                let (wx, wy) = (cx / CELL as f64 - 0.5, cy / CELL as f64 - 0.5);
+                assert!(
+                    (fix.x - wx).abs() < 0.6 && (fix.y - wy).abs() < 0.6,
+                    "turn {turn}, crop at {x0},{y0}: decoded {:.2},{:.2}, want {wx:.2},{wy:.2}",
+                    fix.x,
+                    fix.y
+                );
+                assert!(fix.y >= origin.1 as f64 - 0.5 && fix.y <= origin.1 as f64 + ey, "turn {turn}: y {:.1} outside the turned page", fix.y);
+                assert!(fix.x >= origin.0 as f64 - 0.5 && fix.x <= origin.0 as f64 + ex, "turn {turn}: x {:.1} outside the turned page", fix.x);
             }
-            let fix = decode_lines(&Image { width: n, height: n, data }, &codes, &DecodeParams::default()).unwrap_or_else(|e| panic!("turn {turn}, crop at {x0},{y0}: {e:?}"));
-            // Crop center in page px → chart px → cells (centers at integers).
-            let (px, py) = ((x0 + 200) as f64, (y0 + 200) as f64);
-            let (mx, my) = map(px, py);
-            let cx = origin.0 as f64 * CELL as f64 + mx;
-            let cy = origin.1 as f64 * CELL as f64 + my;
-            let (wx, wy) = (cx / CELL as f64 - 0.5, cy / CELL as f64 - 0.5);
-            assert!((fix.x - wx).abs() < 0.6 && (fix.y - wy).abs() < 0.6, "turn {turn}, crop at {x0},{y0}: decoded {:.2},{:.2}, want {wx:.2},{wy:.2}", fix.x, fix.y);
-            assert!(fix.y >= origin.1 as f64 - 0.5 && fix.y <= origin.1 as f64 + ey, "turn {turn}: y {:.1} outside the turned page", fix.y);
-            assert!(fix.x >= origin.0 as f64 - 0.5 && fix.x <= origin.0 as f64 + ex, "turn {turn}: x {:.1} outside the turned page", fix.x);
-        }
         }
     }
 }

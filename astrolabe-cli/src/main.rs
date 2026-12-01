@@ -4,9 +4,9 @@
 #![forbid(unsafe_code)]
 
 use astrolabe_core::codes::{CodeSet, Rng};
-use astrolabe_core::decode::{decode, DecodeError, DecodeParams, Image};
-use astrolabe_core::encode::{encode, rgb_to_cmyk, Screen, ScreenParams, ToneImage, CHANNELS};
-use astrolabe_core::sim::{render_print, shoot, synthetic_tone, CameraModel, PrintModel};
+use astrolabe_core::decode::{DecodeError, DecodeParams, Image};
+use astrolabe_core::encode::{rgb_to_cmyk, CHANNELS};
+use astrolabe_core::lines::decode_lines;
 use std::collections::HashMap;
 use std::process::ExitCode;
 
@@ -14,108 +14,51 @@ const USAGE: &str = "\
 astrolabe — self-locating halftone charts
 
 USAGE
-  astrolabe encode [<input-image>] <out-prefix> [options]
-      --width-mm <mm>       printed width, keeping the picture's shape (default:
-                            the whole US Letter sheet, edge to edge, the
-                            picture cropped to fill it; with a credit,
+  astrolabe encode [<picture>] <out-prefix> [options]
+      --width-mm <mm>       printed width (default: the whole US Letter sheet,
+                            the picture cropped to fill it; with a credit,
                             207 x 262 mm with the caption under it)
-      --anchor <0-1>        where the crop to fill keeps the picture: 0 = top
-                            (left), 1 = bottom (right), default 0.5
-      --height-mm <mm>      without a picture: printed height (default 279.4: the
-                            whole Letter sheet, edge to edge)
-      --gray <f>            without a picture: black toner coverage (default 0.45;
-                            darker decodes better in simulation but costs toner)
+      --height-mm <mm>      printed height
+      --anchor <0-1>        where the crop keeps the picture: 0 = top (left),
+                            1 = bottom (right), default 0.5
+      --gray <f>            without a picture: black coverage (default 0.45)
       --dpi <n>             device resolution (default 600)
-      --cell <px>           cell size in device pixels (default 8 → 75 lpi at 600 dpi)
-      --shift <f>           dot displacement, fraction of a cell (default 0.18)
-      --floor <f>           minimum coverage in every cell (default 0.10 black
-                            with --mono, else 0.12 yellow)
-      --origin <x>,<y>      global address of the top-left cell (default 0,0)
-      --mono                black toner only (floor uses black instead of yellow);
-                            always on without a picture
-      --toner <f>           with a picture: scale all toner coverage by f (0-1;
-                            default 1); 0.5 prints a lighter picture with half
-                            the toner
-      --linear              with a picture: use its tones as dot coverage as
-                            is, without the laser tone curve (chart dots look
-                            lighter than the printer's own tones)
-      --no-diffusion        disable cell-level error diffusion
+      --cell-mm <mm>        cell size on paper (default 0.677: 16 px at 600 dpi)
+      --origin <x>,<y>      address of the top-left cell (default 0,0;
+                            addresses repeat every 1024 cells)
+      --turn <deg>          how far the chart is turned on the paper (default
+                            22.5; the app shows maps turned back by 22.5)
+      --mono                black toner only (always without a picture)
+      --deep-black          with --mono, the darkest tone solid, cyan and
+                            magenta filling between the black lines
+      --linear              skip the printer's measured tone curves
+      --tiff                also write <out-prefix>.tif, CMYK for a press
       --codes <file>        code set (default: built-in)
-      --lines               a line chart instead of dots: black 45-degree lines,
-                            8 px apart, each 16 px cell's lines turned one way
-                            or the other by its bit; line coverage follows the
-                            picture's darkness from 12.5 % to 75 % (color unless --mono). Writes only
-                            the PDF, preview and metadata; --origin in 16 px cells
-      --turn <deg>          with --lines, how far the chart is turned on the
-                            paper (default 22.5: lines at 22.5 and 112.5 deg;
-                            the app shows line maps turned back by 22.5)
-      --tiff                with --lines, also write <out-prefix>.tif: CMYK
-                            separations at --dpi for a press (color runs on
-                            under black, which a press prints over it)
-      --cell-mm <mm>        with --lines, cell size on paper (default 0.677:
-                            16 px at 600 dpi), kept at any --dpi
-      --deep-black          with --lines --mono, the picture's darkest tone made
-                            solid black: darks past 75 % get cyan and magenta
-                            filling the gaps between the black lines
-      --credit <text>       picture credit (default: <input stem>.credit.txt, if present)
-    without <input-image>, makes a flat gray chart: no picture, just the code.
-    writes <out-prefix>.tif (1-bit-valued CMYK, tagged with the dpi),
-           <out-prefix>.pdf (the same pixels as solid RGB colors on Letter, or
-           larger if needed; with --mono a 1-bit image mask, which printers
-           render as solid black and never re-screen),
-           <out-prefix>-preview.png (simulated print) and <out-prefix>.txt (metadata).
-    A picture credit is never drawn on the picture: it goes in the TIFF, PNG and
-    PDF metadata and as a small caption in the PDF margin under the image.
+      --credit <text>       picture credit (default: <picture stem>.credit.txt)
+    writes <out-prefix>.pdf, <out-prefix>-preview.png and <out-prefix>.txt.
+    The credit goes in metadata and a caption under the picture, never on it.
 
-  astrolabe decode <photo> [--lines] [--codes <file>] [--pitch-mm <mm>] [--min-confidence <z>]
+  astrolabe decode <photo> [--codes <file>] [--min-confidence <z>]
+  astrolabe region <photo> <overlay.png> [--crop <px>] [--threshold <f>] [--grid]
 
-  astrolabe simulate <out.png> [--x <cell>] [--y <cell>] [--size <px>] [--ppc <px/cell>]
-                  [--angle <deg>] [--blur <px>] [--noise <n>] [--tilt <t>]
-                  [--tilt-deg <deg>] [--tilt-dir <deg>] [--fov <deg>]
+  astrolabe screen <picture> <out.png> [--cell <px>] [--origin <x>,<y>]
+                  [--canvas <w>x<h>] [--fit contain|cover] [--anchor <0-1>]
+                  [--strength <a>] [--width <f>] [--black <f>] [--turn <deg>]
+      a chart for a screen: the picture in continuous tone, soft lines
+      darkening it (8 px cells, --strength 0.35, --width 0.5, pure black
+      lifted to --black 0.06). --canvas centers it on a black screen.
 
-  astrolabe bench [--trials <n>] [--codes <file>] [--tilt]
-      --tilt   instead, sweep physical camera tilt (pinhole, 10 deg field of view)
-               along a chart axis and a diagonal, with a failure breakdown
-      --track  instead, simulate frame sequences moving at 0-12 cells/frame and
-               compare tracked decoding (with full-decode fallback) to full decoding
-      --gray   instead, sweep the coverage and dot shift of a flat black chart
-               (no picture) under hard camera conditions
-
-  astrolabe region <photo> <overlay.png> [--lines] [--crop <px>] [--threshold <f>]
-  astrolabe puzzle <picture> <out.png> [--canvas <w>x<h>] [--pieces <c>x<r>] [--chart-cells <n>]
-  astrolabe puzzle <picture> <out-prefix> --print [--cell <px>] [--dpi <n>] [--mono]
-                  [--chart-cells <n>] [--floor <f>] [--toner <f>] [--linear] [--seed <n>]
-                  [--origin <x>,<y>] [--anchor <0-1>] [--credit <text>] [--lines] [--deep-black]
-                  [--turn <deg>]
-      pieces of a chart (8 px cells at 600 dpi, 315 cells square by default) on
-      white paper; --floor, --toner and --linear as for encode. With
-      --lines, a line chart instead (16 px cells, 158 cells square, in color,
-      or black only with --mono), each piece turned so its lines print at
-      22.5 and 112.5 degrees (or as --turn sets)
-  astrolabe screen <picture> <out.png> [--cell <px>] [--origin <x>,<y>] [--strength <a>]
-                  [--shift <f>] [--spot <f>] [--black <f>] [--canvas <w>x<h>]
-                  [--fit contain|cover] [--anchor <0-1>]
-      a chart for display on a screen (no halftone): the picture in continuous
-      tone, one cell per --cell screen pixels (default 6), each cell carrying
-      its code as a soft dark spot --shift cells off-center (default 0.15),
-      darkening by up to --strength (default 0.4), radius --spot cells
-      (default 0.25); pure black is lifted to --black (default 0.04). With
-      --canvas the picture is scaled to the largest whole-cell size that fits
-      and centered on a black screen of that size; without it, it is trimmed
-      to whole cells.
-      With --lines, a chart: soft lines (8 px cells, --strength 0.35,
-      --width 0.5, --black 0.06, --turn 22.5). puzzle --lines without
-      --print makes the same on screen.
-  puzzle and screen take --credit too, store it in the PNG's Copyright field and
-  print how to show the chart with screen/view.html, which captions it.
+  astrolabe puzzle <picture> <out.png> [--canvas <w>x<h>] [--pieces <c>x<r>]
+                  [--chart-cells <n>] [--table black|white|wood|RRGGBB] [--seed <n>]
+  astrolabe puzzle <picture> <out-prefix> --print [--mono] [--deep-black] [--linear]
+      a chart cut into jigsaw pieces and scattered: on a screen (180 cells
+      square), or printed (158 cells), each piece at the chart's turn plus
+      quarter turns. Both take --origin, --anchor, --turn and --credit.
+  screen and puzzle print how to show the result with screen/view.html.
 
   astrolabe printer-check <out-prefix> [--origin <x>,<y>] [--turn <deg>]
-      a test sheet for line charts: each patch's halves have the two line
-      directions and should match; page 2 has the same patches with
-      position codes (from --origin, default 512,0), to decode; color patches
-      at the chart turn (--turn, default 22.5), whose black row is bold
-
-  astrolabe codes <k> <d> <len1> <len2> [--seed <n>]   (lengths must be coprime)
+      a 3-page test sheet: visual patches, the same with codes to decode,
+      and tone calibration (measure with tools/calib_measure.py)
 ";
 
 fn main() -> ExitCode {
@@ -128,11 +71,8 @@ fn main() -> ExitCode {
     let res = match cmd.as_str() {
         "encode" => cmd_encode(&pos, &opts),
         "decode" => cmd_decode(&pos, &opts),
-        "simulate" => cmd_simulate(&pos, &opts),
         "region" => cmd_region(&pos, &opts),
         "puzzle" => cmd_puzzle(&pos, &opts),
-        "bench" => cmd_bench(&opts),
-        "codes" => cmd_codes(&pos, &opts),
         "screen" => cmd_screen(&pos, &opts),
         "printer-check" => cmd_printer_check(&pos, &opts),
         _ => Err(USAGE.to_string()),
@@ -153,13 +93,8 @@ fn parse(args: &[String]) -> (Vec<String>, Opts) {
     let mut i = 0;
     while i < args.len() {
         if let Some(name) = args[i].strip_prefix("--") {
-            // `--tilt` is a switch for `bench` but takes a number for `simulate`.
-            let numeric_next = args.get(i + 1).is_some_and(|v| v.parse::<f64>().is_ok());
-            let takes_value = match name {
-                "mono" | "linear" | "grid" | "rgb" | "tiff" | "no-diffusion" | "track" | "print" | "lines" | "sim" | "deep-black" => false,
-                "tilt" => numeric_next,
-                _ => true,
-            };
+            // Switches (`--lines`, from when there were two kinds of chart, is ignored).
+            let takes_value = !matches!(name, "mono" | "linear" | "grid" | "tiff" | "print" | "lines" | "deep-black");
             if takes_value && i + 1 < args.len() {
                 opts.insert(name.to_string(), args[i + 1].clone());
                 i += 2;
@@ -184,8 +119,7 @@ fn opt<T: std::str::FromStr>(o: &Opts, k: &str, default: T) -> Result<T, String>
 
 fn load_codes(o: &Opts) -> Result<CodeSet, String> {
     match o.get("codes") {
-        None if o.contains_key("lines") => Ok(CodeSet::lines()),
-        None => Ok(CodeSet::builtin()),
+        None => Ok(CodeSet::lines()),
         Some(p) => CodeSet::from_text(&std::fs::read_to_string(p).map_err(|e| e.to_string())?),
     }
 }
@@ -221,49 +155,20 @@ fn save_png(img: &image::RgbImage, out: &str, credit: Option<&str>) -> Result<()
     w.finish().map_err(|e| e.to_string())
 }
 
-/// Tell the user how to show a screen chart, with its credit.
-fn print_view_hint(out: &str, credit: Option<&str>) {
+/// Tell the user how to show a screen chart (view.html captions it with
+/// the credit stored in the PNG).
+fn print_view_hint(out: &str) {
     let name = std::path::Path::new(out).file_name().map_or(out.into(), |n| n.to_string_lossy());
-    match credit {
-        Some(c) => {
-            println!("credit: {c}");
-            let enc: String = c
-                .bytes()
-                .map(|b| match b {
-                    b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' => (b as char).to_string(),
-                    _ => format!("%{b:02X}"),
-                })
-                .collect();
-            println!("show 1:1 with screen/view.html?img={name}&credit={enc}");
-        }
-        None => println!("show 1:1 with screen/view.html?img={name}"),
-    }
+    println!("show 1:1 with screen/view.html?img={name} (served over http)");
 }
 
-/// Screen chart: the picture itself, untouched except for one soft dark spot
-/// per cell, --shift cells off-center toward the cell's code direction.
-/// Every cell having a spot gives the decoder its grid (it centers cells on
-/// darkness, so the spots must be dark, never light); where the spot sits
-/// gives the bits. Darkening is proportional to the pixel's value, so the
-/// color stays the picture's own; --black lifts pure black slightly so the
-/// deepest shadows can still carry a spot.
+/// A chart for a screen (see `screen_lines`), fitted to --canvas if given,
+/// else the picture trimmed to whole cells.
 fn cmd_screen(pos: &[String], o: &Opts) -> Result<(), String> {
-    use astrolabe_core::encode::{dir_index, dir_sign};
     let [input, out] = pos else { return Err(USAGE.into()) };
     let codes = load_codes(o)?;
-    let lines = o.contains_key("lines");
-    let cell: usize = opt(o, "cell", if lines { 8 } else { 6 })?;
-    let strength: f64 = opt(o, "strength", 0.4)?;
-    let shift: f64 = opt(o, "shift", 0.15)?;
-    let spot: f64 = opt(o, "spot", 0.25)?;
-    let black: f64 = opt(o, "black", 0.04)?;
-    let origin = match o.get("origin") {
-        None => (0i64, 0i64),
-        Some(s) => {
-            let (a, b) = s.split_once(',').ok_or("--origin wants x,y")?;
-            (a.trim().parse().map_err(|_| "bad origin")?, b.trim().parse().map_err(|_| "bad origin")?)
-        }
-    };
+    let cell: usize = opt(o, "cell", 8)?;
+    let origin = parse_origin(o)?;
     let canvas = match o.get("canvas") {
         None => None,
         Some(sz) => {
@@ -280,8 +185,7 @@ fn cmd_screen(pos: &[String], o: &Opts) -> Result<(), String> {
         Some((cw, ch)) => match o.get("fit").map(String::as_str) {
             None | Some("contain") => fit_picture(&src, cw, ch, cell),
             Some("cover") => {
-                // Fill the whole canvas: scale to cover it, then crop. --anchor
-                // (0 = top/left, 1 = bottom/right, default 0.5) picks what stays.
+                // Fill the whole canvas: scale to cover it, then crop at --anchor.
                 let anchor: f64 = opt(o, "anchor", 0.5)?;
                 let s = (cw as f64 / src.width() as f64).max(ch as f64 / src.height() as f64);
                 let (bw, bh) = ((src.width() as f64 * s).ceil() as u32, (src.height() as f64 * s).ceil() as u32);
@@ -297,33 +201,7 @@ fn cmd_screen(pos: &[String], o: &Opts) -> Result<(), String> {
     let (cols, rows) = (src.width() as usize / cell, src.height() as usize / cell);
     let (w, h) = (cols * cell, rows * cell);
     let mut img = image::RgbImage::new(w as u32, h as u32);
-    let g = |dx: f64, dy: f64| (-(dx * dx + dy * dy) / (2.0 * spot * spot)).exp();
-    if lines {
-        screen_lines(&src, &mut img, cell, origin, &codes, o)?;
-    }
-    for j in (0..rows).filter(|_| !lines) {
-        for i in 0..cols {
-            let (hb, vb) = codes.cell_bits(origin.0 + i as i64, origin.1 + j as i64);
-            let (sx, sy) = dir_sign(dir_index(hb, vb));
-            let (cx, cy) = (sx * shift, sy * shift);
-            for y in 0..cell {
-                for x in 0..cell {
-                    // Pixel center relative to the cell center, in cells.
-                    let u = (x as f64 + 0.5) / cell as f64 - 0.5;
-                    let v = (y as f64 + 0.5) / cell as f64 - 0.5;
-                    let dark = strength * g(u - cx, v - cy);
-                    let (px, py) = ((i * cell + x) as u32, (j * cell + y) as u32);
-                    let p = src.get_pixel(px, py).0;
-                    let q = p.map(|c| {
-                        let c = c as f64 / 255.0;
-                        let c = (black + (1.0 - black) * c) * (1.0 - dark);
-                        (c * 255.0).round().clamp(0.0, 255.0) as u8
-                    });
-                    img.put_pixel(px, py, image::Rgb(q));
-                }
-            }
-        }
-    }
+    screen_lines(&src, &mut img, cell, origin, &codes, o)?;
     let img = match canvas {
         None => img,
         Some((cw, ch)) => {
@@ -336,8 +214,19 @@ fn cmd_screen(pos: &[String], o: &Opts) -> Result<(), String> {
     let credit = credit_for(input, o)?;
     save_png(&img, out, credit.as_deref())?;
     println!("wrote {out}: {cols} x {rows} cells of {cell} px, origin {} {}", origin.0, origin.1);
-    print_view_hint(out, credit.as_deref());
+    print_view_hint(out);
     Ok(())
+}
+
+/// `--origin x,y` (default 0,0).
+fn parse_origin(o: &Opts) -> Result<(i64, i64), String> {
+    match o.get("origin") {
+        None => Ok((0, 0)),
+        Some(s) => {
+            let (a, b) = s.split_once(',').ok_or("--origin wants x,y")?;
+            Ok((a.trim().parse().map_err(|_| "bad origin")?, b.trim().parse().map_err(|_| "bad origin")?))
+        }
+    }
 }
 
 /// Screen chart with lines: the picture in continuous tone, each cell's
@@ -417,112 +306,16 @@ fn fit_picture(src: &image::RgbImage, cw: u32, ch: u32, cell: usize) -> image::R
     out
 }
 
+/// A chart (see astrolabe_core::lines) filling the sheet: the picture's
+/// colors as toner lines, black only with --mono; without a picture, a flat
+/// gray chart in black toner (--gray).
 fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
-    // Without a picture: a flat gray chart in black toner (see GRAY_DEFAULT).
+    use astrolabe_core::lines::{coverage_for, CELL};
     let (input, prefix) = match pos {
         [input, prefix] => (Some(input.as_str()), prefix),
         [prefix] => (None, prefix),
         _ => return Err(USAGE.into()),
     };
-    if o.contains_key("lines") {
-        return cmd_encode_lines(input, prefix, o);
-    }
-    let codes = load_codes(o)?;
-    let dpi: u32 = opt(o, "dpi", 600)?;
-    let cell_px: usize = opt(o, "cell", 8)?;
-    let mono = o.contains_key("mono") || input.is_none();
-    let params = ScreenParams {
-        cell_px,
-        shift: opt(o, "shift", 0.18)?,
-        floor: opt(o, "floor", default_floor(mono))?,
-        error_diffusion: !o.contains_key("no-diffusion"),
-        floor_ink: if mono { 3 } else { 2 },
-    };
-    let origin = match o.get("origin") {
-        None => (0i64, 0i64),
-        Some(s) => {
-            let (a, b) = s.split_once(',').ok_or("--origin wants x,y")?;
-            (a.trim().parse().map_err(|_| "bad origin")?, b.trim().parse().map_err(|_| "bad origin")?)
-        }
-    };
-    let pitch_mm = cell_px as f64 / dpi as f64 * 25.4;
-    let (cells_w, cells_h, tones) = match input {
-        Some(input) => {
-            let src = image::open(input).map_err(|e| format!("{input}: {e}"))?.to_rgb8();
-            // A picture with a credit leaves room for the caption; without
-            // one it fills the sheet edge to edge, like the gray chart.
-            let fill = if credit_for(input, o)?.is_some() { FILL_MM } else { FILL_GRAY_MM };
-            let (w, h, mut t) = picture_tones(&src, o, pitch_mm, mono, fill)?;
-            // --toner scales every toner's coverage: a lighter print that
-            // uses less toner, the picture still recognizable.
-            let k: f32 = opt(o, "toner", 1.0)?;
-            if !(0.0..=1.0).contains(&k) {
-                return Err("--toner wants a factor from 0 to 1".into());
-            }
-            if !o.contains_key("linear") {
-                t.iter_mut().for_each(|c| *c = printer_tones(*c, cell_px));
-            }
-            t.iter_mut().for_each(|c| c.iter_mut().for_each(|v| *v *= k));
-            (w, h, t)
-        }
-        None => {
-            let gray: f32 = opt(o, "gray", GRAY_DEFAULT)?;
-            if !(0.0..=1.0).contains(&gray) {
-                return Err("--gray wants a coverage from 0 to 1".into());
-            }
-            let w = (opt::<f64>(o, "width-mm", FILL_GRAY_MM.0)? / pitch_mm).floor() as usize;
-            let h = (opt::<f64>(o, "height-mm", FILL_GRAY_MM.1)? / pitch_mm).floor() as usize;
-            (w, h, vec![[0.0, 0.0, 0.0, gray]; w * h])
-        }
-    };
-    if cells_w == 0 || cells_h == 0 {
-        return Err("output would be empty".into());
-    }
-    let screen = Screen::new(params.clone());
-    let sep = encode(&ToneImage { width: cells_w, height: cells_h, tones }, origin, &codes, &screen);
-
-    let (w, h) = (sep.width, sep.height);
-    let credit = match input {
-        Some(i) => credit_for(i, o)?,
-        None => o.get("credit").cloned(),
-    };
-    let tif_path = format!("{prefix}.tif");
-    write_cmyk_tiff(&sep, dpi, credit.as_deref(), &tif_path)?;
-
-    let pdf_path = format!("{prefix}.pdf");
-    std::fs::write(&pdf_path, pdf_page(&sep, dpi, mono, credit.as_deref(), &[])).map_err(|e| e.to_string())?;
-
-    // Simulated print preview.
-    let refl = render_print(&sep, 0.7);
-    let mut prev = image::RgbImage::new(w as u32, h as u32);
-    for (k, px) in prev.pixels_mut().enumerate() {
-        *px = image::Rgb([0, 1, 2].map(|c| (refl[c][k] * 255.0).round() as u8));
-    }
-    let prev_path = format!("{prefix}-preview.png");
-    save_png(&prev, &prev_path, credit.as_deref())?;
-
-    let coverage: Vec<String> =
-        sep.planes.iter().zip(CHANNELS).map(|(p, n)| format!("{n} {:.1}%", 100.0 * p.iter().map(|&v| v as f64).sum::<f64>() / p.len() as f64)).collect();
-    let meta = format!(
-        "cells {cells_w} x {cells_h}\norigin {} {}\ncell_px {cell_px}\ndpi {dpi}\npitch_mm {pitch_mm:.5}\nsize_mm {:.2} x {:.2}\nshift {}\nfloor {}\ncoverage {}\n{}",
-        origin.0,
-        origin.1,
-        cells_w as f64 * pitch_mm,
-        cells_h as f64 * pitch_mm,
-        params.shift,
-        params.floor,
-        coverage.join(", "),
-        credit.as_ref().map_or(String::new(), |c| format!("credit {c}\n"))
-    );
-    std::fs::write(format!("{prefix}.txt"), &meta).map_err(|e| e.to_string())?;
-    print!("wrote {tif_path}, {pdf_path}, {prev_path}\n{meta}");
-    Ok(())
-}
-
-/// A line chart (see astrolabe_core::lines): black only, line coverage =
-/// the picture's darkness within the floor and ceiling, filling the sheet.
-fn cmd_encode_lines(input: Option<&str>, prefix: &str, o: &Opts) -> Result<(), String> {
-    use astrolabe_core::lines::{coverage_for, CELL};
     let codes = load_codes(o)?;
     let deep = o.contains_key("deep-black");
     let linear = o.contains_key("linear");
@@ -557,7 +350,7 @@ fn cmd_encode_lines(input: Option<&str>, prefix: &str, o: &Opts) -> Result<(), S
     }
     // Toner coverage per device pixel: black only with --mono (or without a
     // picture), else the picture's colors as CMYK lines, yellow lifting the
-    // highlights to the floor as for dot charts.
+    // highlights to the floor.
     let mono = o.contains_key("mono") || input.is_none();
     let turn: f64 = opt(o, "turn", astrolabe_core::lines::TILT_DEG)?;
     let fill_planes = |cov: &dyn Fn(usize, usize) -> [f32; 4]| astrolabe_core::lines::encode_lines_cmyk_scaled(w, h, origin, turn, scale, &codes, cov);
@@ -579,9 +372,7 @@ fn cmd_encode_lines(input: Option<&str>, prefix: &str, o: &Opts) -> Result<(), S
             // percentile) becomes solid, so its darks reach past the ceiling.
             let gain = if deep { deep_gain((0..w * h).step_by(7).map(|n| 1.0 - luma(n % w, n / w)).collect()) } else { 1.0 };
             if mono {
-                fill_planes(&|x, y| {
-                    deep_coverage((1.0 - luma(x, y)) * gain, deep, linear)
-                })
+                fill_planes(&|x, y| deep_coverage((1.0 - luma(x, y)) * gain, deep, linear))
             } else {
                 fill_planes(&|x, y| {
                     let [r, g, b] = px(x, y);
@@ -611,25 +402,15 @@ fn cmd_encode_lines(input: Option<&str>, prefix: &str, o: &Opts) -> Result<(), S
     if o.contains_key("tiff") {
         write_cmyk_tiff(&sep, dpi, credit.as_deref(), &format!("{prefix}.tif"))?;
     }
-    // Preview at 1/4 scale: each toner's coverage over 4 × 4 px, overlapping
-    // as filters.
-    let (pw, ph) = (w / 4, h / 4);
-    let mut prev = image::RgbImage::new(pw as u32, ph as u32);
-    for (n, px) in prev.pixels_mut().enumerate() {
-        let (x, y) = (n % pw * 4, n / pw * 4);
-        let cov: [f32; 4] = std::array::from_fn(|c| (0..16).map(|q| sep.planes[c][(y + q / 4) * w + x + q % 4] as f32).sum::<f32>() / 16.0);
-        let rgb: [u8; 3] = std::array::from_fn(|ch| {
-            let r: f32 = (0..4).map(|c| 1.0 - astrolabe_core::sim::ABSORB[c][ch] * cov[c]).product();
-            (r * 255.0).round() as u8
-        });
-        *px = image::Rgb(rgb);
-    }
     let prev_path = format!("{prefix}-preview.png");
-    save_png(&prev, &prev_path, credit.as_deref())?;
+    save_png(&preview(&sep), &prev_path, credit.as_deref())?;
     let names = ["cyan", "magenta", "yellow", "black"];
-    let cov = (0..4).map(|c| format!("{} {:.1}%", names[c], 100.0 * sep.planes[c].iter().map(|&v| v as f64).sum::<f64>() / (w * h) as f64)).collect::<Vec<_>>().join(", ");
+    let cov = (0..4)
+        .map(|c| format!("{} {:.1}%", names[c], 100.0 * sep.planes[c].iter().map(|&v| v as f64).sum::<f64>() / (w * h) as f64))
+        .collect::<Vec<_>>()
+        .join(", ");
     let meta = format!(
-        "pattern lines 8/16, turned {} deg\ncells {} x {} (turned: chart cells {} to {:.0} x {} to {:.0})\norigin {} {}\ncell_px {CELL}\ndpi {dpi}\nsize_mm {:.2} x {:.2}\ncoverage {cov}\n{}",
+        "turned {} deg\ncells {} x {} (turned: chart cells {} to {:.0} x {} to {:.0})\norigin {} {}\ncell_px {CELL}\ndpi {dpi}\nsize_mm {:.2} x {:.2}\ncoverage {cov}\n",
         turn,
         (w as f64 * scale / CELL as f64).round(),
         (h as f64 * scale / CELL as f64).round(),
@@ -641,11 +422,27 @@ fn cmd_encode_lines(input: Option<&str>, prefix: &str, o: &Opts) -> Result<(), S
         origin.1,
         w as f64 / dpi as f64 * 25.4,
         h as f64 / dpi as f64 * 25.4,
-        credit.as_ref().map_or(String::new(), |c| format!("credit {c}\n"))
     );
     std::fs::write(format!("{prefix}.txt"), &meta).map_err(|e| e.to_string())?;
     print!("wrote {pdf_path}, {prev_path}\n{meta}");
     Ok(())
+}
+
+/// A printed sheet's preview at 1/4 scale: each toner's coverage over 4 × 4
+/// px, the toners overlapping as filters.
+fn preview(sep: &astrolabe_core::encode::Separations) -> image::RgbImage {
+    let (w, pw, ph) = (sep.width, sep.width / 4, sep.height / 4);
+    let mut prev = image::RgbImage::new(pw as u32, ph as u32);
+    for (n, px) in prev.pixels_mut().enumerate() {
+        let (x, y) = (n % pw * 4, n / pw * 4);
+        let cov: [f32; 4] = std::array::from_fn(|c| (0..16).map(|q| sep.planes[c][(y + q / 4) * w + x + q % 4] as f32).sum::<f32>() / 16.0);
+        let rgb: [u8; 3] = std::array::from_fn(|ch| {
+            let r: f32 = (0..4).map(|c| 1.0 - astrolabe_core::sim::ABSORB[c][ch] * cov[c]).product();
+            (r * 255.0).round() as u8
+        });
+        *px = image::Rgb(rgb);
+    }
+    prev
 }
 
 /// Line coverages (C, M, Y, K) for a color in color line charts: its toner
@@ -760,7 +557,12 @@ fn cmd_printer_check(pos: &[String], o: &Opts) -> Result<(), String> {
             labels.push((mm(12.0), mm(37.0), 7.0, "Every patch should decode in the app.".into()));
         } else {
             labels.push((mm(12.0), mm(30.0), 16.0, format!("Astrolabe Printer Check   {}", today())));
-            labels.push((mm(12.0), mm(37.0), 7.0, "Visual test, each patch should look even with no banding. For best results, run printer's color registration.".into()));
+            labels.push((
+                mm(12.0),
+                mm(37.0),
+                7.0,
+                "Visual test, each patch should look even with no banding. For best results, run printer's color registration.".into(),
+            ));
         }
 
         // Left block: toners with black.
@@ -812,7 +614,16 @@ fn cmd_printer_check(pos: &[String], o: &Opts) -> Result<(), String> {
         }
 
         // Right, below: dark colors as charts print them.
-        let hues: [(&str, [f32; 3]); 8] = [("red", [1.0, 0.0, 0.0]), ("orange", [1.0, 0.5, 0.0]), ("yellow", [1.0, 1.0, 0.0]), ("green", [0.0, 1.0, 0.0]), ("teal", [0.0, 1.0, 1.0]), ("blue", [0.0, 0.0, 1.0]), ("purple", [0.6, 0.0, 1.0]), ("gray", [1.0, 1.0, 1.0])];
+        let hues: [(&str, [f32; 3]); 8] = [
+            ("red", [1.0, 0.0, 0.0]),
+            ("orange", [1.0, 0.5, 0.0]),
+            ("yellow", [1.0, 1.0, 0.0]),
+            ("green", [0.0, 1.0, 0.0]),
+            ("teal", [0.0, 1.0, 1.0]),
+            ("blue", [0.0, 0.0, 1.0]),
+            ("purple", [0.6, 0.0, 1.0]),
+            ("gray", [1.0, 1.0, 1.0]),
+        ];
         let levels = [0.8f32, 0.6, 0.4, 0.2];
         y += mm(6.0);
         for (i, l) in levels.iter().enumerate() {
@@ -892,7 +703,10 @@ fn cmd_printer_check(pos: &[String], o: &Opts) -> Result<(), String> {
                 cov[t] = i as f32 / 10.0;
                 let x = x0 + i * pitch;
                 let got = lines(x, y, cov)[t];
-                patches.push(format!("{{\"toner\": \"{code}\", \"kind\": \"chart\", \"pct\": {}, \"coverage\": {got:.4}, \"x\": {x}, \"y\": {y}, \"w\": {pw}, \"h\": {pw}}}", i * 10));
+                patches.push(format!(
+                    "{{\"toner\": \"{code}\", \"kind\": \"chart\", \"pct\": {}, \"coverage\": {got:.4}, \"x\": {x}, \"y\": {y}, \"w\": {pw}, \"h\": {pw}}}",
+                    i * 10
+                ));
             }
             y += rpitch;
         }
@@ -900,7 +714,10 @@ fn cmd_printer_check(pos: &[String], o: &Opts) -> Result<(), String> {
         for i in 1..=7 {
             let x = x0 + i * pitch;
             let got = lines(x, y, [0.0, i as f32 / 10.0, 0.75, 0.0])[1];
-            patches.push(format!("{{\"toner\": \"m\", \"kind\": \"chart in yellow\", \"pct\": {}, \"coverage\": {got:.4}, \"x\": {x}, \"y\": {y}, \"w\": {pw}, \"h\": {pw}}}", i * 10));
+            patches.push(format!(
+                "{{\"toner\": \"m\", \"kind\": \"chart in yellow\", \"pct\": {}, \"coverage\": {got:.4}, \"x\": {x}, \"y\": {y}, \"w\": {pw}, \"h\": {pw}}}",
+                i * 10
+            ));
         }
         // Corner marks: solid black squares, their centers in the layout.
         let (fs, fy0, fy1) = (mm(5.0), top - mm(9.0), y + pw + mm(5.0));
@@ -946,29 +763,8 @@ fn deep_coverage(dark: f32, deep: bool, linear: bool) -> [f32; 4] {
     [fill, fill, 0.0, coverage_for(k)]
 }
 
-/// Black-toner coverage of a chart made without a picture. Measured with
-/// `astrolabe bench --gray` (6 px cells, small blurred noisy frames): 70–80 %
-/// decodes best, far better than a picture; above 80 % it drops sharply, so
-/// the default sits at the light end, leaving room for the printer's dot gain.
+/// Black coverage of a chart made without a picture (--gray).
 const GRAY_DEFAULT: f32 = 0.45;
-
-/// Floor for 8 px cells at 600 dpi, where the 8 % that suits 12 px cells
-/// leaves the dots of light areas too small to read: 10 % black (a light,
-/// even gray on white), or 12 % yellow under a color picture.
-fn default_floor(mono: bool) -> f64 {
-    if mono {
-        0.10
-    } else {
-        0.12
-    }
-}
-
-/// A picture's toner tones as chart dot coverage that looks like them on a
-/// laser printer (chart dots look lighter than the printer's own screening;
-/// see astrolabe_core::tone). --linear skips this.
-fn printer_tones(t: [f32; 4], cell_px: usize) -> [f32; 4] {
-    std::array::from_fn(|c| astrolabe_core::tone::chart_coverage(c, cell_px, t[c]))
-}
 
 /// The largest part of `src` with aspect `aspect` (width / height), placed
 /// at `anchor` (0 = top or left, 1 = bottom or right) along the axis cut.
@@ -988,45 +784,6 @@ const FILL_MM: (f64, f64) = (207.0, 262.0);
 /// Letter sheet, edge to edge; the printer leaves off what it can't reach.
 const FILL_GRAY_MM: (f64, f64) = (215.9, 279.4);
 
-/// One CMYK tone per cell from `src`, at --width-mm (default one pixel per cell).
-type Tones = (usize, usize, Vec<[f32; 4]>);
-fn picture_tones(src: &image::RgbImage, o: &Opts, pitch_mm: f64, mono: bool, fill: (f64, f64)) -> Result<Tones, String> {
-    let (cells_w, cells_h, src) = match o.get("width-mm") {
-        Some(_) => {
-            let w = (opt::<f64>(o, "width-mm", 0.0)? / pitch_mm).round() as usize;
-            (w, ((w as f64) * src.height() as f64 / src.width() as f64).round() as usize, src.clone())
-        }
-        // Fill FILL_MM, cropping the picture to its shape at --anchor.
-        None => {
-            let (w, h) = ((fill.0 / pitch_mm).floor() as usize, (fill.1 / pitch_mm).floor() as usize);
-            (w, h, crop_to(src, w as f64 / h as f64, opt(o, "anchor", 0.5)?))
-        }
-    };
-    let src = &src;
-    // Box-filter the picture down (or up) to one tone per cell.
-    let (sw, sh) = (src.width() as f64, src.height() as f64);
-    let mut tones = Vec::with_capacity(cells_w * cells_h);
-    for j in 0..cells_h {
-        for i in 0..cells_w {
-            let (x0, x1) = (i as f64 * sw / cells_w as f64, (i + 1) as f64 * sw / cells_w as f64);
-            let (y0, y1) = (j as f64 * sh / cells_h as f64, (j + 1) as f64 * sh / cells_h as f64);
-            let (mut acc, mut n) = ([0.0f64; 3], 0.0);
-            for y in (y0 as u32)..(y1.ceil() as u32).min(src.height()).max(y0 as u32 + 1) {
-                for x in (x0 as u32)..(x1.ceil() as u32).min(src.width()).max(x0 as u32 + 1) {
-                    let p = src.get_pixel(x.min(src.width() - 1), y.min(src.height() - 1));
-                    for c in 0..3 {
-                        acc[c] += p[c] as f64 / 255.0;
-                    }
-                    n += 1.0;
-                }
-            }
-            let [r, g, b] = acc.map(|v| (v / n) as f32);
-            tones.push(if mono { [0.0, 0.0, 0.0, 1.0 - (0.299 * r + 0.587 * g + 0.114 * b)] } else { rgb_to_cmyk(r, g, b, 0.7) });
-        }
-    }
-    Ok((cells_w, cells_h, tones))
-}
-
 fn cmd_decode(pos: &[String], o: &Opts) -> Result<(), String> {
     let [input] = pos else { return Err(USAGE.into()) };
     let codes = load_codes(o)?;
@@ -1034,7 +791,7 @@ fn cmd_decode(pos: &[String], o: &Opts) -> Result<(), String> {
     let img = Image::darkness_from_rgb8(src.width() as usize, src.height() as usize, src.as_raw());
     let p = DecodeParams { min_confidence: opt(o, "min-confidence", DecodeParams::default().min_confidence)?, ..Default::default() };
     let t = std::time::Instant::now();
-    let r = if o.contains_key("lines") { astrolabe_core::lines::decode_lines(&img, &codes, &p) } else { decode(&img, &codes, &p) };
+    let r = decode_lines(&img, &codes, &p);
     let ms = t.elapsed().as_secs_f64() * 1e3;
     match r {
         Ok(f) => {
@@ -1048,10 +805,6 @@ fn cmd_decode(pos: &[String], o: &Opts) -> Result<(), String> {
                 f.strength,
                 f.cells
             );
-            if let Some(pitch) = o.get("pitch-mm") {
-                let pitch: f64 = pitch.parse().map_err(|_| "bad --pitch-mm")?;
-                println!("x {:.2} mm  y {:.2} mm  (from the chart's global origin)", (f.x + 0.5) * pitch, (f.y + 0.5) * pitch);
-            }
             Ok(())
         }
         Err(DecodeError::LowConfidence(f)) => {
@@ -1074,8 +827,7 @@ fn cmd_region(pos: &[String], o: &Opts) -> Result<(), String> {
     let (ox, oy) = ((w - crop) / 2, (h - crop) / 2);
     let sub = image::imageops::crop_imm(&src, ox, oy, crop, crop).to_image();
     let img = Image::darkness_from_rgb8(crop as usize, crop as usize, sub.as_raw());
-    let lines = o.contains_key("lines");
-    let r = if lines { astrolabe_core::lines::decode_lines(&img, &codes, &DecodeParams::default()) } else { decode(&img, &codes, &DecodeParams::default()) };
+    let r = decode_lines(&img, &codes, &DecodeParams::default());
     let f = match r {
         Ok(f) => f,
         Err(DecodeError::LowConfidence(f)) => return Err(format!("rejected: confidence {:.2}", f.confidence)),
@@ -1106,7 +858,7 @@ fn cmd_region(pos: &[String], o: &Opts) -> Result<(), String> {
         }
         r
     };
-    let p = RegionParams { threshold: opt(o, "threshold", RegionParams::default().threshold)?, lines, ..Default::default() };
+    let p = RegionParams { threshold: opt(o, "threshold", RegionParams::default().threshold)?, ..Default::default() };
     let t = std::time::Instant::now();
     let reg = verified_region(w as usize, h as usize, sample, &hf, &codes, f.x, f.y, &p);
     let ms = t.elapsed().as_secs_f64() * 1e3;
@@ -1186,36 +938,29 @@ fn cmd_region(pos: &[String], o: &Opts) -> Result<(), String> {
     Ok(())
 }
 
-/// A screen chart cut into jigsaw pieces and scattered on a table, for
-/// testing the app's map without printing and cutting. The picture becomes a
-/// --chart-cells square chart, cut into --pieces CxR pieces with tabs and
-/// blanks; each piece is placed at a random spot and angle on a --canvas
-/// screen (seed --seed). Every pixel is rendered from its chart coordinate
-/// (picture color plus that cell's code spot, as in `screen`, 3 × 3
-/// supersampled), so rotated pieces keep crisp, exact dots. Writes the image
-/// and a .txt listing each piece's chart cells, center and angle.
+/// A chart cut into jigsaw pieces and scattered, for testing the app's map:
+/// on a --canvas screen over a --table (soft lines, as `screen` draws them),
+/// or with --print on a sheet (toner lines, as `encode` prints them). The
+/// picture becomes a --chart-cells square chart, cut into --pieces CxR
+/// pieces with tabs and blanks, each placed at a random spot (seed --seed)
+/// and turned --turn plus a random quarter turn. Every pixel is drawn from
+/// its chart point, so turned pieces keep straight lines. Writes the image
+/// (or PDF and preview) and a .txt listing each piece's cells, center and
+/// angle.
 fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
-    use astrolabe_core::encode::{dir_index, dir_sign};
     let [input, out] = pos else { return Err(USAGE.into()) };
     let codes = load_codes(o)?;
-    // --print: pieces of a halftone chart (toner dots, as encode makes) on
-    // white paper, for a printer, instead of a screen chart on a table.
     let print = o.contains_key("print");
     let dpi: u32 = opt(o, "dpi", 600)?;
-    // --lines: a line chart. Printed: 16 px cells, the same size as the dot
-    // puzzle's 315 cells of 8 px, in color as encode --lines makes it, or
-    // black only with --mono. On screen: soft lines as `screen --lines`.
-    let lines = o.contains_key("lines");
     let line_turn: f64 = opt(o, "turn", astrolabe_core::lines::TILT_DEG)?;
-    let deep = lines && o.contains_key("deep-black");
+    let deep = o.contains_key("deep-black");
     let mono = o.contains_key("mono");
-    let cell: usize = if lines && print { astrolabe_core::lines::CELL } else { opt(o, "cell", if print || lines { 8 } else { 6 })? };
-    let strength: f64 = opt(o, "strength", if lines { 0.35 } else { 0.45 })?;
+    // Printed: 16 px cells at 600 dpi. On screen: --cell screen px.
+    let cell: usize = if print { astrolabe_core::lines::CELL } else { opt(o, "cell", 8)? };
+    let strength: f64 = opt(o, "strength", 0.35)?;
     let width: f32 = opt(o, "width", 0.5)?;
-    let shift: f64 = opt(o, "shift", 0.15)?;
-    let spot: f64 = opt(o, "spot", 0.25)?;
-    let black: f64 = opt(o, "black", if lines { 0.06 } else { 0.04 })?;
-    let n: usize = opt(o, "chart-cells", if lines && print { 158 } else if print { 315 } else if lines { 180 } else { 240 })?;
+    let black: f64 = opt(o, "black", 0.06)?;
+    let n: usize = opt(o, "chart-cells", if print { 158 } else { 180 })?;
     let seed: u64 = opt(o, "seed", 1)?;
     let wh = |k: &str, d: (u32, u32)| -> Result<(u32, u32), String> {
         match o.get(k) {
@@ -1239,13 +984,7 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
     let (cw, ch) = wh("canvas", if print { print_canvas } else { (3840, 2160) })?;
     let (pc, pr) = wh("pieces", (3, 3))?;
     let (pc, pr) = (pc.max(1) as usize, pr.max(1) as usize);
-    let origin = match o.get("origin") {
-        None => (0i64, 0i64),
-        Some(s) => {
-            let (a, b) = s.split_once(',').ok_or("--origin wants x,y")?;
-            (a.trim().parse().map_err(|_| "bad origin")?, b.trim().parse().map_err(|_| "bad origin")?)
-        }
-    };
+    let origin = parse_origin(o)?;
 
     // The picture as an n × n-cell chart (cropped square at --anchor, scaled).
     let src = image::open(input).map_err(|e| format!("{input}: {e}"))?.to_rgb8();
@@ -1267,22 +1006,13 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
         let (a, b, c, d) = (p(ix, iy), p(ix + 1, iy), p(ix, iy + 1), p(ix + 1, iy + 1));
         std::array::from_fn(|k| ((1.0 - fy) * ((1.0 - fx) * a[k] as f64 + fx * b[k] as f64) + fy * ((1.0 - fx) * c[k] as f64 + fx * d[k] as f64)) / 255.0)
     };
-    // Chart color at continuous chart point (x, y), cells (cell centers at integers).
-    let g = |dx: f64, dy: f64| (-(dx * dx + dy * dy) / (2.0 * spot * spot)).exp();
+    // Screen color at continuous chart point (x, y), cells (cell centers at
+    // integers): the picture, darkened where a line runs (as printed).
     let chart_at = |x: f64, y: f64| -> [f64; 3] {
-        let dark = if lines {
-            // The line at this chart point, in chart px (as printed).
-            let cf = astrolabe_core::lines::CELL as f64;
-            let (cx, cy) = ((x + 0.5 + origin.0 as f64) * cf, (y + 0.5 + origin.1 as f64) * cf);
-            let bit = codes.cell_bits((cx / cf).floor() as i64, (cy / cf).floor() as i64).0;
-            strength * astrolabe_core::lines::line_at(cx, cy, bit, width * astrolabe_core::lines::PERIOD as f32) as u8 as f64
-        } else {
-            let (i, j) = (x.round(), y.round());
-            let (u, v) = (x - i, y - j);
-            let (hb, vb) = codes.cell_bits(origin.0 + i as i64, origin.1 + j as i64);
-            let (sx, sy) = dir_sign(dir_index(hb, vb));
-            strength * g(u - sx * shift, v - sy * shift)
-        };
+        let cf = astrolabe_core::lines::CELL as f64;
+        let (cx, cy) = ((x + 0.5 + origin.0 as f64) * cf, (y + 0.5 + origin.1 as f64) * cf);
+        let bit = codes.cell_bits((cx / cf).floor() as i64, (cy / cf).floor() as i64).0;
+        let dark = strength * astrolabe_core::lines::line_at(cx, cy, bit, width * astrolabe_core::lines::PERIOD as f32) as u8 as f64;
         let c = pic_at((x + 0.5) * cell as f64 - 0.5, (y + 0.5) * cell as f64 - 0.5);
         c.map(|c| (black + (1.0 - black) * c) * (1.0 - dark))
     };
@@ -1290,7 +1020,7 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
     // Printed lines: each toner's line coverage per chart pixel, following
     // the picture pixel by pixel. The lines themselves are drawn per sheet
     // pixel, at the piece's turn (see the scatter below).
-    let line_cov: Option<Vec<[f32; 4]>> = (lines && print).then(|| {
+    let line_cov: Option<Vec<[f32; 4]>> = print.then(|| {
         let dark: Vec<f32> = pic.pixels().map(|p| 1.0 - (0.299 * p[0] as f32 + 0.587 * p[1] as f32 + 0.114 * p[2] as f32) / 255.0).collect();
         let gain = if deep { deep_gain(dark.iter().step_by(7).copied().collect()) } else { 1.0 };
         let linear = o.contains_key("linear");
@@ -1305,41 +1035,7 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
             })
             .collect()
     });
-    // Printed dots: the chart as toner dots, one tone per cell (box filter).
-    let chart_sep = if lines {
-        None
-    } else if print {
-        let k: f32 = opt(o, "toner", 1.0)?;
-        let mut tones = Vec::with_capacity(n * n);
-        for j in 0..n {
-            for i in 0..n {
-                let mut acc = [0.0f64; 3];
-                for y in j * cell..(j + 1) * cell {
-                    for x in i * cell..(i + 1) * cell {
-                        let p = pic.get_pixel(x as u32, y as u32).0;
-                        for q in 0..3 {
-                            acc[q] += p[q] as f64 / 255.0;
-                        }
-                    }
-                }
-                let [r, g, b] = acc.map(|v| (v / (cell * cell) as f64) as f32);
-                let t = if mono { [0.0, 0.0, 0.0, 1.0 - (0.299 * r + 0.587 * g + 0.114 * b)] } else { rgb_to_cmyk(r, g, b, 0.7) };
-                let t = if o.contains_key("linear") { t } else { printer_tones(t, cell) };
-                tones.push(t.map(|v| v * k));
-            }
-        }
-        let params = ScreenParams {
-            cell_px: cell,
-            shift: opt(o, "shift", 0.18)?,
-            floor: opt(o, "floor", default_floor(mono))?,
-            error_diffusion: !o.contains_key("no-diffusion"),
-            floor_ink: if mono { 3 } else { 2 },
-        };
-        Some(encode(&ToneImage { width: n, height: n, tones }, origin, &codes, &Screen::new(params)))
-    } else {
-        None
-    };
-    let mut sheet = (chart_sep.is_some() || (lines && print)).then(|| astrolabe_core::encode::Separations {
+    let mut sheet = print.then(|| astrolabe_core::encode::Separations {
         width: cw as usize,
         height: ch as usize,
         planes: std::array::from_fn(|_| vec![0u8; cw as usize * ch as usize]),
@@ -1451,14 +1147,9 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
                 best = (x, y, d);
             }
         }
-        // Line pieces turn by --turn plus a quarter turn or more, so their
-        // lines print at the chart's angles (see lines::TILT_DEG); others at
-        // random.
-        let ang = if lines {
-            line_turn + 90.0 * (rng.next_u64() % 4) as f64
-        } else {
-            rng.f64() * 360.0 - 180.0
-        };
+        // Pieces turn by --turn plus quarter turns, so their lines print at
+        // the chart's angles (see lines::TILT_DEG).
+        let ang = line_turn + 90.0 * (rng.next_u64() % 4) as f64;
         places.push((best.0, best.1, ang.to_radians()));
     }
 
@@ -1524,22 +1215,6 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
                     }
                     continue;
                 }
-                if let (Some(sheet), Some(sep)) = (sheet.as_mut(), chart_sep.as_ref()) {
-                    // Printed: the nearest chart pixel (dots stay 1-bit).
-                    let (u, v) = to_chart(x as f64, y as f64);
-                    if owner(u, v) != Some((a, b)) {
-                        continue;
-                    }
-                    let (sx, sy) = (((u + 0.5) * cellf).floor(), ((v + 0.5) * cellf).floor());
-                    if sx < 0.0 || sy < 0.0 || sx >= sep.width as f64 || sy >= sep.height as f64 {
-                        continue;
-                    }
-                    let (si, di) = (sy as usize * sep.width + sx as usize, y as usize * cw as usize + x as usize);
-                    for q in 0..4 {
-                        sheet.planes[q][di] = sep.planes[q][si];
-                    }
-                    continue;
-                }
                 let (mut acc, mut hits) = ([0.0f64; 3], 0);
                 for sy in 0..SS {
                     for sx in 0..SS {
@@ -1577,26 +1252,14 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
         );
     }
     let credit = credit_for(input, o)?;
-    if let Some(c) = &credit {
-        listing += &format!("credit: {c}\n");
-    }
     if let Some(sheet) = &sheet {
         // out is a prefix: out.pdf, out-preview.png, out.txt.
         let pdf_path = format!("{out}.pdf");
         std::fs::write(&pdf_path, pdf_page(sheet, dpi, mono && !deep, credit.as_deref(), &[])).map_err(|e| e.to_string())?;
-        let refl = render_print(sheet, 0.7);
-        let mut prev = image::RgbImage::new(cw, ch);
-        for (k, px) in prev.pixels_mut().enumerate() {
-            *px = image::Rgb([0, 1, 2].map(|c| (refl[c][k] * 255.0).round() as u8));
-        }
         let prev_path = format!("{out}-preview.png");
-        save_png(&prev, &prev_path, credit.as_deref())?;
-        let coverage: Vec<String> = sheet
-            .planes
-            .iter()
-            .zip(CHANNELS)
-            .map(|(p, n)| format!("{n} {:.1}%", 100.0 * p.iter().map(|&v| v as f64).sum::<f64>() / p.len() as f64))
-            .collect();
+        save_png(&preview(sheet), &prev_path, credit.as_deref())?;
+        let coverage: Vec<String> =
+            sheet.planes.iter().zip(CHANNELS).map(|(p, n)| format!("{n} {:.1}%", 100.0 * p.iter().map(|&v| v as f64).sum::<f64>() / p.len() as f64)).collect();
         listing += &format!("cell_px {cell}\ndpi {dpi}\ncoverage {}\n", coverage.join(", "));
         let txt = format!("{out}.txt");
         std::fs::write(&txt, &listing).map_err(|e| e.to_string())?;
@@ -1609,7 +1272,7 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
     std::fs::write(&txt, &listing).map_err(|e| e.to_string())?;
     print!("{listing}");
     println!("wrote {out} and {}", txt.display());
-    print_view_hint(out, credit.as_deref());
+    print_view_hint(out);
     Ok(())
 }
 
@@ -1649,374 +1312,6 @@ fn jigsaw_edge(rng: &mut Rng, p: (f64, f64), q: (f64, f64)) -> Vec<(f64, f64)> {
     }
     out.push(q);
     out
-}
-
-fn cmd_simulate(pos: &[String], o: &Opts) -> Result<(), String> {
-    let [out] = pos else { return Err(USAGE.into()) };
-    let codes = load_codes(o)?;
-    let size: usize = opt(o, "size", 128)?;
-    let cam = CameraModel {
-        width: size,
-        height: size,
-        px_per_cell: opt(o, "ppc", 5.0)?,
-        angle: opt::<f64>(o, "angle", 20.0)?.to_radians(),
-        tilt: [opt(o, "tilt", 0.0)?, 0.0],
-        tilt_deg: opt(o, "tilt-deg", 0.0)?,
-        tilt_dir_deg: opt(o, "tilt-dir", 0.0)?,
-        fov_deg: opt(o, "fov", 10.0)?,
-        blur_px: opt(o, "blur", 0.8)?,
-        noise: opt(o, "noise", 4.0)?,
-        shading: 0.2,
-    };
-    let center = (opt(o, "x", 12345.0)?, opt(o, "y", 67890.0)?);
-    let tone = synthetic_tone(opt(o, "seed", 1)?);
-    let mut rng = Rng::new(opt(o, "seed", 1)?);
-    let screen = Screen::new(ScreenParams::default());
-    let shot = shoot(&codes, &screen, &tone, center, &PrintModel::default(), &cam, &mut rng);
-    image::RgbImage::from_raw(shot.width as u32, shot.height as u32, shot.rgb).ok_or("bad buffer")?.save(out).map_err(|e| e.to_string())?;
-    println!("wrote {out}: center at x {:.2} y {:.2}", shot.x, shot.y);
-    Ok(())
-}
-
-fn cmd_bench(o: &Opts) -> Result<(), String> {
-    if o.contains_key("tilt") {
-        return cmd_bench_tilt(o);
-    }
-    if o.contains_key("track") {
-        return cmd_bench_track(o);
-    }
-    if o.contains_key("gray") {
-        return cmd_bench_gray(o);
-    }
-    let trials: usize = opt(o, "trials", 100)?;
-    let codes = load_codes(o)?;
-    let screen = Screen::new(ScreenParams::default());
-    let mut rng = Rng::new(opt(o, "seed", 7)?);
-    let defaults = DecodeParams::default();
-    let mut wrong_strengths = Vec::new();
-    let dp = DecodeParams { min_confidence: f64::NEG_INFINITY, ..Default::default() };
-    println!("frame  px/cell  blur  noise  tilt |  correct  wrong-accepted  rejected | median ms");
-    let cases: &[(usize, f64, f64, f64, f64)] = &[
-        (128, 5.0, 0.8, 4.0, 0.0),
-        (96, 5.0, 0.8, 4.0, 0.0),
-        (80, 5.0, 0.8, 4.0, 0.0),
-        (128, 3.0, 0.7, 4.0, 0.0),
-        (128, 8.0, 1.5, 4.0, 0.0),
-        (128, 5.0, 1.5, 4.0, 0.0),
-        (128, 5.0, 0.8, 12.0, 0.0),
-        (128, 5.0, 0.8, 4.0, 0.15),
-        (256, 5.0, 1.0, 6.0, 0.2),
-        (256, 8.0, 1.2, 6.0, 0.3),
-    ];
-    for &(size, ppc, blur, noise, tilt) in cases {
-        let tone = synthetic_tone(rng.next_u64());
-        let (mut ok, mut bad, mut rej) = (0, 0, 0);
-        let mut times = Vec::new();
-        for _ in 0..trials {
-            let cam = CameraModel {
-                width: size,
-                height: size,
-                px_per_cell: ppc,
-                angle: rng.f64() * std::f64::consts::TAU,
-                blur_px: blur,
-                noise,
-                tilt: [tilt * (2.0 * rng.f64() - 1.0), tilt * (2.0 * rng.f64() - 1.0)],
-                shading: 0.2,
-                ..Default::default()
-            };
-            let c = (rng.f64() * codes.period_x() as f64, rng.f64() * codes.period_y() as f64);
-            let shot = shoot(&codes, &screen, &tone, c, &PrintModel::default(), &cam, &mut rng);
-            let img = Image::darkness_from_rgb8(shot.width, shot.height, &shot.rgb);
-            let t = std::time::Instant::now();
-            let r = decode(&img, &codes, &dp);
-            times.push(t.elapsed().as_secs_f64() * 1e3);
-            match r {
-                Ok(f) => {
-                    let right = (f.x - shot.x).hypot(f.y - shot.y) < 0.5;
-                    let accept = f.confidence >= defaults.min_confidence && f.strength >= defaults.min_strength;
-                    if !right && accept {
-                        wrong_strengths.push(((f.x - shot.x).hypot(f.y - shot.y), f.strength, f.confidence));
-                    }
-                    if accept {
-                        if right {
-                            ok += 1
-                        } else {
-                            bad += 1
-                        }
-                    } else {
-                        rej += 1
-                    }
-                }
-                _ => rej += 1,
-            }
-        }
-        times.sort_by(|a, b| a.total_cmp(b));
-        println!(
-            "{size:5}  {ppc:7}  {blur:4}  {noise:5}  {tilt:4} |  {:6.1}%  {:13.1}%  {:7.1}% | {:6.1}",
-            100.0 * ok as f64 / trials as f64,
-            100.0 * bad as f64 / trials as f64,
-            100.0 * rej as f64 / trials as f64,
-            times[times.len() / 2]
-        );
-    }
-    if !wrong_strengths.is_empty() {
-        println!("accepted wrong answers (error in cells, strength, confidence):");
-        for (e, st, c) in &wrong_strengths {
-            println!("  {e:10.2} {st:6.1} {c:6.2}");
-        }
-    }
-    Ok(())
-}
-
-/// Physical tilt sweep. Columns: correct / wrong accepted / rejected with a
-/// lattice found / no lattice; and how well the pose recovers the tilt.
-/// Flat charts (no picture): decoding under hard conditions for a sweep of
-/// black-toner coverage and dot shift, at the laser's 6 px cells.
-fn cmd_bench_gray(o: &Opts) -> Result<(), String> {
-    let trials: usize = opt(o, "trials", 100)?;
-    let codes = load_codes(o)?;
-    let cell_px: usize = opt(o, "cell", 6)?;
-    let mut rng = Rng::new(opt(o, "seed", 7)?);
-    let dp = DecodeParams { min_confidence: f64::NEG_INFINITY, ..Default::default() };
-    let defaults = DecodeParams::default();
-    // Small frames, few px per cell, blur and noise: where decoding starts to fail.
-    let cases: &[(usize, f64, f64, f64)] = &[(80, 4.0, 1.0, 8.0), (112, 4.0, 1.4, 10.0), (128, 3.0, 0.9, 10.0)];
-    println!("coverage shift | {} | mean confidence", cases.iter().map(|c| format!("{}px {}ppc b{} n{}", c.0, c.1, c.2, c.3)).collect::<Vec<_>>().join(" | "));
-    let picture = synthetic_tone(rng.next_u64());
-    // Coverage −1: the synthetic color picture, for reference.
-    for shift in [0.18] {
-        for cov in [-1.0f32, 0.1, 0.15, 0.2, 0.25, 0.3, 0.45] {
-            if cov < 0.0 && shift != 0.18 {
-                continue;
-            }
-            let screen = Screen::new(ScreenParams { cell_px, shift, floor: 0.08, error_diffusion: true, floor_ink: if cov < 0.0 { 2 } else { 3 } });
-            let tone = |i: i64, j: i64| if cov < 0.0 { picture(i, j) } else { [0.0, 0.0, 0.0, cov] };
-            let mut cols = Vec::new();
-            let mut conf = 0.0;
-            for &(size, ppc, blur, noise) in cases {
-                let mut ok = 0;
-                for _ in 0..trials {
-                    let cam = CameraModel {
-                        width: size,
-                        height: size,
-                        px_per_cell: ppc,
-                        angle: rng.f64() * std::f64::consts::TAU,
-                        blur_px: blur,
-                        noise,
-                        shading: 0.2,
-                        ..Default::default()
-                    };
-                    let c = (rng.f64() * codes.period_x() as f64, rng.f64() * codes.period_y() as f64);
-                    let shot = shoot(&codes, &screen, &tone, c, &PrintModel::default(), &cam, &mut rng);
-                    let img = Image::darkness_from_rgb8(shot.width, shot.height, &shot.rgb);
-                    if let Ok(f) = decode(&img, &codes, &dp) {
-                        conf += f.confidence;
-                        if (f.x - shot.x).hypot(f.y - shot.y) < 0.5 && f.confidence >= defaults.min_confidence && f.strength >= defaults.min_strength {
-                            ok += 1;
-                        }
-                    }
-                }
-                cols.push(format!("{:5.1}%", 100.0 * ok as f64 / trials as f64));
-            }
-            println!("{cov:8.2} {shift:5.2} | {} | {:.1}", cols.join(" | "), conf / (trials * cases.len()) as f64);
-        }
-    }
-    Ok(())
-}
-
-fn cmd_bench_tilt(o: &Opts) -> Result<(), String> {
-    use astrolabe_core::decode::{mat3_mul, pose_from_homography};
-    let trials: usize = opt(o, "trials", 100)?;
-    let codes = load_codes(o)?;
-    let screen = Screen::new(ScreenParams::default());
-    let mut rng = Rng::new(opt(o, "seed", 11)?);
-    let defaults = DecodeParams::default();
-    let dp = DecodeParams { min_confidence: f64::NEG_INFINITY, ..Default::default() };
-    let (size, ppc, fov) = (opt(o, "size", 160usize)?, opt(o, "ppc", 6.0)?, opt(o, "fov", 10.0)?);
-    println!("frame {size} px, {ppc} px/cell face-on, field of view {fov} deg, blur 0.8, noise 4");
-    println!(" tilt  dir |  correct  wrong  rejected  no-lattice | tilt seen (median)  error | median ms");
-    let mut wrong = Vec::new();
-    for dir in [0.0, 45.0] {
-        for tilt in [0.0, 15.0, 30.0, 40.0, 50.0, 60.0] {
-            let tone = synthetic_tone(rng.next_u64());
-            let (mut ok, mut bad, mut rej, mut nolat) = (0, 0, 0, 0);
-            let (mut times, mut seen) = (Vec::new(), Vec::new());
-            for _ in 0..trials {
-                let cam = CameraModel {
-                    width: size,
-                    height: size,
-                    px_per_cell: ppc,
-                    angle: rng.f64() * std::f64::consts::TAU,
-                    tilt_deg: tilt,
-                    tilt_dir_deg: dir,
-                    fov_deg: fov,
-                    ..Default::default()
-                };
-                let c = (rng.f64() * codes.period_x() as f64, rng.f64() * codes.period_y() as f64);
-                let shot = shoot(&codes, &screen, &tone, c, &PrintModel::default(), &cam, &mut rng);
-                let img = Image::darkness_from_rgb8(shot.width, shot.height, &shot.rgb);
-                let t = std::time::Instant::now();
-                let r = decode(&img, &codes, &dp);
-                times.push(t.elapsed().as_secs_f64() * 1e3);
-                match r {
-                    Ok(f) => {
-                        let right = (f.x - shot.x).hypot(f.y - shot.y) < 0.5;
-                        let accept = f.confidence >= defaults.min_confidence && f.strength >= defaults.min_strength;
-                        match (accept, right) {
-                            (true, true) => {
-                                ok += 1;
-                                let fpx = size as f64 / 2.0 / (fov.to_radians() / 2.0).tan();
-                                let local = [1.0, 0.0, f.x, 0.0, 1.0, f.y, 0.0, 0.0, 1.0];
-                                let cc = (size as f64 - 1.0) / 2.0;
-                                if let Some(p) = pose_from_homography(&mat3_mul(&f.h, &local), fpx, cc, cc) {
-                                    seen.push(p.tilt_deg);
-                                }
-                            }
-                            (true, false) => {
-                                bad += 1;
-                                wrong.push((tilt, dir, (f.x - shot.x).hypot(f.y - shot.y), f.strength, f.confidence));
-                            }
-                            _ => rej += 1,
-                        }
-                    }
-                    Err(DecodeError::NoLattice) | Err(DecodeError::TooFewCells { .. }) => nolat += 1,
-                    Err(_) => rej += 1,
-                }
-            }
-            times.sort_by(|a, b| a.total_cmp(b));
-            seen.sort_by(|a, b| a.total_cmp(b));
-            let (med, err) = if seen.is_empty() {
-                ("-".to_string(), "-".to_string())
-            } else {
-                let m = seen[seen.len() / 2];
-                let mut e: Vec<f64> = seen.iter().map(|s| (s - tilt).abs()).collect();
-                e.sort_by(|a, b| a.total_cmp(b));
-                (format!("{m:.1}"), format!("{:.1}", e[e.len() / 2]))
-            };
-            let pc = |n: usize| 100.0 * n as f64 / trials as f64;
-            println!(
-                "{tilt:5} {:4} | {:6.1}% {:5.1}% {:8.1}% {:10.1}% | {med:>18} {err:>6} | {:6.1}",
-                if dir == 0.0 { "axis" } else { "diag" },
-                pc(ok),
-                pc(bad),
-                pc(rej),
-                pc(nolat),
-                times[times.len() / 2]
-            );
-        }
-    }
-    if !wrong.is_empty() {
-        println!("accepted wrong answers (tilt, dir, error in cells, strength, confidence):");
-        for (t, d, e, st, c) in &wrong {
-            println!("  {t:4} {d:4} {e:10.2} {st:6.1} {c:6.2}");
-        }
-    }
-    Ok(())
-}
-
-/// Frame sequences: the camera drifts at a set speed (cells/frame) in a random,
-/// slowly turning direction. Each frame is tracked from the last accepted fix
-/// (with constant-velocity prediction); if tracking fails the full decoder
-/// runs. Every frame is also decoded in full, for comparison.
-fn cmd_bench_track(o: &Opts) -> Result<(), String> {
-    use astrolabe_core::decode::{decode_tracked, mat3_mul};
-    let seqs: usize = opt(o, "trials", 20)?;
-    let frames = 15;
-    let radius: i64 = opt(o, "radius", 12)?;
-    let codes = load_codes(o)?;
-    let screen = Screen::new(ScreenParams::default());
-    let mut rng = Rng::new(opt(o, "seed", 5)?);
-    let p = DecodeParams::default();
-    println!("{seqs} sequences x {frames} frames, 176 px, 5 px/cell, search radius {radius} cells");
-    println!("speed |  tracked  fell back  lost | wrong accepted | median ms: tracked  full decode");
-    for speed in [0.0, 2.0, 5.0, 8.0, 12.0] {
-        let (mut tracked, mut fell, mut lost, mut wrong) = (0, 0, 0, 0);
-        let (mut t_tr, mut t_full) = (Vec::new(), Vec::new());
-        for _ in 0..seqs {
-            let tone = synthetic_tone(rng.next_u64());
-            let mut c = (rng.f64() * codes.period_x() as f64, rng.f64() * codes.period_y() as f64);
-            let mut angle = rng.f64() * std::f64::consts::TAU;
-            let mut heading = rng.f64() * std::f64::consts::TAU;
-            let mut last: Option<astrolabe_core::decode::Fix> = None;
-            let mut vel = (0.0, 0.0);
-            for f in 0..frames {
-                if f > 0 {
-                    heading += 0.3 * (rng.f64() - 0.5);
-                    c = (c.0 + speed * heading.cos(), c.1 + speed * heading.sin());
-                    angle += 0.02 * (rng.f64() - 0.5);
-                }
-                let cam = CameraModel { width: 176, height: 176, px_per_cell: 5.0, angle, ..Default::default() };
-                let shot = shoot(&codes, &screen, &tone, c, &PrintModel::default(), &cam, &mut rng);
-                let img = Image::darkness_from_rgb8(shot.width, shot.height, &shot.rgb);
-                let t = std::time::Instant::now();
-                let full = decode(&img, &codes, &p);
-                t_full.push(t.elapsed().as_secs_f64() * 1e3);
-                let mut got = None;
-                if let Some(prev) = &last {
-                    // Constant velocity: the chart point under the center moves by vel.
-                    let prior = mat3_mul(&prev.h, &[1.0, 0.0, -vel.0, 0.0, 1.0, -vel.1, 0.0, 0.0, 1.0]);
-                    let t = std::time::Instant::now();
-                    let r = decode_tracked(&img, &codes, &p, &prior, radius);
-                    t_tr.push(t.elapsed().as_secs_f64() * 1e3);
-                    if let Ok(fx) = r {
-                        tracked += 1;
-                        got = Some(fx);
-                    }
-                }
-                if got.is_none() {
-                    if let Ok(fx) = full {
-                        if last.is_some() {
-                            fell += 1;
-                        }
-                        got = Some(fx);
-                    } else if last.is_some() {
-                        lost += 1;
-                    }
-                }
-                if let Some(fx) = got {
-                    if (fx.x - shot.x).hypot(fx.y - shot.y) >= 0.5 {
-                        wrong += 1;
-                    }
-                    if let Some(prev) = &last {
-                        vel = (fx.x - prev.x, fx.y - prev.y);
-                    }
-                    last = Some(fx);
-                } else {
-                    last = None;
-                    vel = (0.0, 0.0);
-                }
-            }
-        }
-        let n = (seqs * (frames - 1)) as f64;
-        let med = |v: &mut Vec<f64>| {
-            v.sort_by(|a, b| a.total_cmp(b));
-            if v.is_empty() {
-                f64::NAN
-            } else {
-                v[v.len() / 2]
-            }
-        };
-        println!(
-            "{speed:5} | {:7.1}%  {:8.1}%  {:4.1}% | {:13.1}% | {:17.1}  {:11.1}",
-            100.0 * tracked as f64 / n,
-            100.0 * fell as f64 / n,
-            100.0 * lost as f64 / n,
-            100.0 * wrong as f64 / (seqs * frames) as f64,
-            med(&mut t_tr),
-            med(&mut t_full)
-        );
-    }
-    Ok(())
-}
-
-fn cmd_codes(pos: &[String], o: &Opts) -> Result<(), String> {
-    let [k, d, l1, l2] = pos else { return Err(USAGE.into()) };
-    let p = |s: &String| s.parse::<usize>().map_err(|_| format!("bad number {s}"));
-    let (k, d, l1, l2) = (p(k)?, p(d)?, p(l1)?, p(l2)?);
-    let cs = CodeSet::search(k, d, (l1, l2), (l1, l2), opt(o, "seed", 1000)?).ok_or("search failed; try shorter lengths or a larger k")?;
-    print!("{}", cs.to_text());
-    eprintln!("period {} x {} cells", cs.period_x(), cs.period_y());
-    Ok(())
 }
 
 /// Writes separations as a CMYK TIFF with 0/255 samples (LZW), tagged
@@ -2149,7 +1444,13 @@ fn pdf_pages(pages: &[Page], dpi: u32, mono: bool, credit: Option<&str>) -> Vec<
             format!("q {img_w:.4} 0 0 {img_h:.4} {ox:.4} {oy:.4} cm /Im0 Do Q\n")
         };
         for (x, y, rw, rh, [r, g, b]) in rects.iter() {
-            content += &format!("{r:.4} {g:.4} {b:.4} rg {:.4} {:.4} {:.4} {:.4} re f\n", ox + pt(*x as f64), oy + img_h - pt((*y + *rh) as f64), pt(*rw as f64), pt(*rh as f64));
+            content += &format!(
+                "{r:.4} {g:.4} {b:.4} rg {:.4} {:.4} {:.4} {:.4} re f\n",
+                ox + pt(*x as f64),
+                oy + img_h - pt((*y + *rh) as f64),
+                pt(*rw as f64),
+                pt(*rh as f64)
+            );
         }
         if let Some(c) = credit {
             // 6 pt, its baseline 8 pt below the image.

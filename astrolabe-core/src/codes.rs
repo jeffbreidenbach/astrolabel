@@ -2,11 +2,9 @@
 //!
 //! The chart uses four cyclic binary sequences:
 //!
-//! * `hx`, `hy` drive the h-bit (horizontal dot shift): `h(i,j) = hx[i] ^ hy[j]`
-//! * `vx`, `vy` drive the v-bit (vertical dot shift):   `v(i,j) = vx[i] ^ vy[j]`
-//!
-//! `len(hx)` and `len(vx)` are coprime, so the column index `i` is known modulo
-//! their product (Chinese remainder theorem); likewise for rows with `hy`/`vy`.
+//! * `hx`, `hy` drive the h-bit (which way a cell's lines run): `h(i,j) = hx[i] ^ hy[j]`
+//! * `vx`, `vy` drive a v-bit: `v(i,j) = vx[i] ^ vy[j]`; charts don't use it
+//!   (their code set has one-symbol placeholders).
 //!
 //! Every sequence satisfies, for its cyclic windows of `k` bits:
 //! all windows *and their complements* are pairwise at Hamming distance >= `d`.
@@ -507,11 +505,6 @@ impl CodeSet {
         }
         Ok(cs)
     }
-
-    /// The code set compiled into the library.
-    pub fn builtin() -> Self {
-        Self::from_text(include_str!("interleaved_codes.txt")).expect("built-in code set is valid")
-    }
 }
 
 /// A cyclic sequence of `len` symbols of `il` bits (symbol-major) in which
@@ -586,8 +579,9 @@ mod tests {
 
     #[test]
     fn builtin_codes_valid() {
-        for c in [CodeSet::builtin()] {
-            for s in [&c.hx, &c.hy, &c.vx, &c.vy] {
+        // Charts use the h bit only; v is a placeholder (see CodeSet::lines).
+        for c in [CodeSet::lines()] {
+            for s in [&c.hx, &c.hy] {
                 if c.il == 1 {
                     assert!(min_window_distance(s, c.k) >= c.d);
                 } else {
