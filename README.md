@@ -96,8 +96,8 @@ decode: `encode out/gray --gray 0.25`. Picture credits
 (`<picture>.credit.txt` or `--credit`) go in the metadata and a caption
 under the picture, never on it. Run `astrolabe` alone for every option.
 
-As a library, `astrolabe-core` draws a chart as four black-and-white
-bitmaps, one each for cyan, magenta, yellow and black toner, marking every
+As a library, `astrolabe-core` draws a chart as four binary bitmaps,
+one each for cyan, magenta, yellow and black toner, marking every
 printer pixel that gets that toner. You give it each pixel's coverage per
 toner, from 0 to 1:
 
