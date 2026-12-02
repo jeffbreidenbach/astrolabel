@@ -33,9 +33,10 @@ USAGE
                             magenta filling between the black hatch strokes
       --linear              skip the printer's measured tone curves
       --tiff                also write <out-prefix>.tif, CMYK for a press
+      --png                 also write <out-prefix>.png, every printer pixel
+                            as the PDF has it
       --credit <text>       picture credit (default: <picture stem>.credit.txt)
-    writes <out-prefix>.pdf and <out-prefix>-preview.png; origin, turn and
-    size go in their metadata.
+    writes <out-prefix>.pdf; origin, turn and size go in its metadata.
     The credit goes in metadata and a caption under the picture, never on it.
 
   astrolabe decode <photo> [--min-confidence <z>] [--positions <out.html>]
@@ -54,7 +55,7 @@ USAGE
 
   astrolabe puzzle <picture> <out.png> [--canvas <w>x<h>] [--pieces <c>x<r>]
                   [--chart-cells <n>] [--table black|white|wood|RRGGBB] [--seed <n>]
-  astrolabe puzzle <picture> <out-prefix> --print [--mono] [--deep-black] [--linear]
+  astrolabe puzzle <picture> <out-prefix> --print [--mono] [--deep-black] [--linear] [--png]
       a chart cut into jigsaw pieces and scattered: on a screen (120 cells
       square), or printed (158 cells), each piece at the chart's turn plus
       quarter turns. Both take --origin, --anchor, --turn and --credit.
@@ -99,7 +100,7 @@ fn parse(args: &[String]) -> (Vec<String>, Opts) {
     while i < args.len() {
         if let Some(name) = args[i].strip_prefix("--") {
             // Switches take no value.
-            let takes_value = !matches!(name, "mono" | "linear" | "grid" | "tiff" | "print" | "deep-black");
+            let takes_value = !matches!(name, "mono" | "linear" | "grid" | "tiff" | "png" | "print" | "deep-black");
             if takes_value && i + 1 < args.len() {
                 opts.insert(name.to_string(), args[i + 1].clone());
                 i += 2;
@@ -155,6 +156,48 @@ fn save_png(img: &image::RgbImage, out: &str, about: &str, credit: Option<&str>)
     let mut w = enc.write_header().map_err(|e| e.to_string())?;
     w.write_image_data(img.as_raw()).map_err(|e| e.to_string())?;
     w.finish().map_err(|e| e.to_string())
+}
+
+/// A sheet as a PNG at full resolution, every printer pixel the solid color
+/// the PDF gives it (see [`pdf_pages`]): 1-bit gray for `mono`, else an
+/// 8-color palette. Its resolution is `dpi`; `about` and the credit go in
+/// its text fields, as in [`save_png`].
+fn save_sheet_png(sep: &astrolabe_core::encode::Separations, dpi: u32, mono: bool, out: &str, about: &str, credit: Option<&str>) -> Result<(), String> {
+    let (w, h) = (sep.width, sep.height);
+    let f = std::fs::File::create(out).map_err(|e| format!("{out}: {e}"))?;
+    let mut enc = png::Encoder::new(std::io::BufWriter::new(f), w as u32, h as u32);
+    let ppm = (dpi as f64 / 0.0254).round() as u32;
+    enc.set_pixel_dims(Some(png::PixelDimensions { xppu: ppm, yppu: ppm, unit: png::Unit::Meter }));
+    // Index (or gray bit) of each pixel: white bits r, g, b, black covering
+    // everything under it.
+    let (bits, index): (usize, Box<dyn Fn(usize) -> u8>) = if mono {
+        enc.set_color(png::ColorType::Grayscale);
+        enc.set_depth(png::BitDepth::One);
+        (1, Box::new(|k| 1 - sep.planes[3][k]))
+    } else {
+        enc.set_color(png::ColorType::Indexed);
+        enc.set_depth(png::BitDepth::Four);
+        enc.set_palette((0..8u8).flat_map(|i| [(i >> 2) & 1, (i >> 1) & 1, i & 1].map(|v| v * 255)).collect::<Vec<u8>>());
+        let p = &sep.planes;
+        (4, Box::new(move |k| ((1 - (p[0][k] | p[3][k])) << 2) | ((1 - (p[1][k] | p[3][k])) << 1) | (1 - (p[2][k] | p[3][k]))))
+    };
+    enc.add_itxt_chunk("Software".into(), format!("astrolabe, symbology {SYMBOLOGY_VERSION}")).map_err(|e| e.to_string())?;
+    enc.add_itxt_chunk("Description".into(), about.into()).map_err(|e| e.to_string())?;
+    if let Some(c) = credit {
+        enc.add_itxt_chunk("Copyright".into(), c.into()).map_err(|e| e.to_string())?;
+    }
+    let row_bytes = (bits * w).div_ceil(8);
+    let mut data = vec![0u8; row_bytes * h];
+    for y in 0..h {
+        for x in 0..w {
+            let v = index(y * w + x);
+            let bit = bits * x;
+            data[y * row_bytes + bit / 8] |= v << (8 - bits - bit % 8);
+        }
+    }
+    let mut wr = enc.write_header().map_err(|e| e.to_string())?;
+    wr.write_image_data(&data).map_err(|e| e.to_string())?;
+    wr.finish().map_err(|e| e.to_string())
 }
 
 /// Metadata text on one line: `text`'s lines joined by "; ".
@@ -430,27 +473,17 @@ fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
     if o.contains_key("tiff") {
         write_cmyk_tiff(&sep, dpi, &about, credit.as_deref(), &format!("{prefix}.tif"))?;
     }
-    let prev_path = format!("{prefix}-preview.png");
-    save_png(&preview(&sep), &prev_path, &about, credit.as_deref())?;
-    print!("wrote {pdf_path}, {prev_path}\n{meta}");
-    Ok(())
-}
-
-/// A printed sheet's preview at 1/4 scale: each toner's coverage over 4 × 4
-/// px, the toners overlapping as filters.
-fn preview(sep: &astrolabe_core::encode::Separations) -> image::RgbImage {
-    let (w, pw, ph) = (sep.width, sep.width / 4, sep.height / 4);
-    let mut prev = image::RgbImage::new(pw as u32, ph as u32);
-    for (n, px) in prev.pixels_mut().enumerate() {
-        let (x, y) = (n % pw * 4, n / pw * 4);
-        let cov: [f32; 4] = std::array::from_fn(|c| (0..16).map(|q| sep.planes[c][(y + q / 4) * w + x + q % 4] as f32).sum::<f32>() / 16.0);
-        let rgb: [u8; 3] = std::array::from_fn(|ch| {
-            let r: f32 = (0..4).map(|c| 1.0 - astrolabe_core::sim::ABSORB[c][ch] * cov[c]).product();
-            (r * 255.0).round() as u8
-        });
-        *px = image::Rgb(rgb);
+    let mut wrote = vec![pdf_path];
+    if o.contains_key("tiff") {
+        wrote.push(format!("{prefix}.tif"));
     }
-    prev
+    if o.contains_key("png") {
+        let png_path = format!("{prefix}.png");
+        save_sheet_png(&sep, dpi, mono && !deep, &png_path, &about, credit.as_deref())?;
+        wrote.push(png_path);
+    }
+    print!("wrote {}\n{meta}", wrote.join(", "));
+    Ok(())
 }
 
 /// Hatch coverages (C, M, Y, K) for a color in color charts: its toner
@@ -988,7 +1021,7 @@ fn cmd_region(pos: &[String], o: &Opts) -> Result<(), String> {
 /// pieces with tabs and blanks, each placed at a random spot (seed --seed)
 /// and turned --turn plus a random quarter turn. Every pixel is drawn from
 /// its chart point, so turned pieces keep straight hatch lines. Writes the image
-/// (or PDF and preview), its metadata listing each piece's cells, center and
+/// (or PDF, and with --png a full-resolution PNG), its metadata listing each piece's cells, center and
 /// angle.
 fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
     let [input, out] = pos else { return Err(USAGE.into()) };
@@ -1296,17 +1329,21 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
     }
     let credit = credit_for(input, o)?;
     if let Some(sheet) = &sheet {
-        // out is a prefix: out.pdf, out-preview.png.
+        // out is a prefix: out.pdf, and with --png out.png.
         let coverage: Vec<String> =
             sheet.planes.iter().zip(CHANNELS).map(|(p, n)| format!("{n} {:.1}%", 100.0 * p.iter().map(|&v| v as f64).sum::<f64>() / p.len() as f64)).collect();
         listing += &format!("cell_px {cell}\ndpi {dpi}\ncoverage {}\n", coverage.join(", "));
         let about = one_line(&listing);
         let pdf_path = format!("{out}.pdf");
         std::fs::write(&pdf_path, pdf_page(sheet, dpi, mono && !deep, &about, credit.as_deref(), &[])).map_err(|e| e.to_string())?;
-        let prev_path = format!("{out}-preview.png");
-        save_png(&preview(sheet), &prev_path, &about, credit.as_deref())?;
+        let mut wrote = vec![pdf_path];
+        if o.contains_key("png") {
+            let png_path = format!("{out}.png");
+            save_sheet_png(sheet, dpi, mono && !deep, &png_path, &about, credit.as_deref())?;
+            wrote.push(png_path);
+        }
         print!("{listing}");
-        println!("wrote {pdf_path} and {prev_path}");
+        println!("wrote {}", wrote.join(", "));
         return Ok(());
     }
     save_png(&img, out, &one_line(&listing), credit.as_deref())?;

@@ -98,8 +98,9 @@ cargo build --release
 ./target/release/astrolabe encode examples/pillars-of-creation.jpg out/pillars --origin 0,512
 ```
 
-`encode` writes a PDF and a preview PNG, with the chart's origin, turn and
-size in their metadata (the PDF's Subject, the PNG's Description). The PDF
+`encode` writes a PDF, with the chart's origin, turn and size in its
+metadata (Subject). `--png` also writes a full-resolution PNG, every pixel
+as the PDF has it. The PDF
 holds every device pixel as a solid RGB color (or, with `--mono`, a black
 image mask) so the printer has nothing to re-screen. `--tiff` adds CMYK
 separations for commercial printing. Without a picture, `encode out/gray`
@@ -108,22 +109,6 @@ gray chart, every hatch stroke 2 px wide (25 %), is the easiest to print and
 decode: `encode out/gray --gray 0.25`. Picture credits
 (`<picture>.credit.txt` or `--credit`) go in the metadata and a caption
 under the picture, never on it. Run `astrolabe` alone for every option.
-
-As a library, `astrolabe-core` draws a chart as four binary bitmaps,
-one each for cyan, magenta, yellow and black toner, marking every
-printer pixel that gets that toner. You give it each pixel's coverage per
-toner, from 0 to 1:
-
-```rust
-use astrolabe_core::{chart::{encode_chart_cmyk_tilted, TILT_DEG}, codes::CodeSet};
-
-// A US Letter sheet at 600 dpi, 25 % black, turned 22.5°, origin (540, 512).
-let codes = CodeSet::chart();
-let [c, m, y, k] = encode_chart_cmyk_tilted(5100, 6600, (540, 512), TILT_DEG, &codes, &|_x, _y| [0.0, 0.0, 0.0, 0.25]);
-```
-
-`chart::color_coverage` and `chart::printer_coverages` turn a color into
-hatch coverages and apply the tone curves, as `encode` does.
 
 ## Printing
 
@@ -282,9 +267,27 @@ In simulation the measurement's own error is about 0.015 px RMS at 600 dpi
 true size. A real scanner adds its own jitter: scanning the
 sheet again, turned 90°, tells it from the printer's.
 
-### API
+## API
 
-`astrolabe-core` is a Rust library with no dependencies. One call decodes a frame:
+`astrolabe-core` is a Rust library with no dependencies.
+
+One call encodes a chart, as four binary bitmaps, one each for cyan,
+magenta, yellow and black toner, marking every printer pixel that gets that
+toner. You give it each pixel's coverage per
+toner, from 0 to 1:
+
+```rust
+use astrolabe_core::{chart::{encode_chart_cmyk_tilted, TILT_DEG}, codes::CodeSet};
+
+// A US Letter sheet at 600 dpi, 25 % black, turned 22.5°, origin (540, 512).
+let codes = CodeSet::chart();
+let [c, m, y, k] = encode_chart_cmyk_tilted(5100, 6600, (540, 512), TILT_DEG, &codes, &|_x, _y| [0.0, 0.0, 0.0, 0.25]);
+```
+
+`chart::color_coverage` and `chart::printer_coverages` turn a color into
+hatch coverages and apply the tone curves, as `encode` does.
+
+One call decodes a frame:
 
 ```rust
 use astrolabe_core::{codes::CodeSet, decode::{DecodeParams, Image}, chart::decode_chart};
@@ -315,8 +318,7 @@ for c in &cells {
 
 It decodes the fix, then checks the code cell by cell outward from it, and
 returns the cells that agree, each with the image position of its center,
-measured from its own hatching to about 1/1000 cell (see `--positions`
-above). It returns only the surface the fix is on; another piece or chart
+measured from its own hatching to about 1/1000 cell (see `--positions`). It returns only the surface the fix is on; another piece or chart
 in the same image needs its own call, cropped around it.
 `region::lattice_residuals` gives each cell's offset from the lattice that
 best fits them all, as `--positions` plots. `Pixels::Gray` is
