@@ -226,15 +226,6 @@ cargo install cargo-ndk
 cd android && ./gradlew assembleDebug     # runs cargo ndk first
 ```
 
-A signed release reads the key's path and alias from `android/keystore.properties`
-(`storeFile=…`, `keyAlias=…`; not checked in) and the password from the
-environment:
-
-```bash
-read -rs KEYSTORE_PASSWORD && export KEYSTORE_PASSWORD
-cd android && ./gradlew assembleRelease   # app/build/outputs/apk/release/app-release.apk
-```
-
 ## Positions
 
 Extracting positions of each cell in an Astrolabe Chart can be used for
