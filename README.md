@@ -30,8 +30,8 @@ tools/              printing (ipp-print.sh), tone measurement, example preparati
 This is **Astrolabe symbology 0.1**: the cells, hatching and position code
 together. It is not final: until 1.0, a new version may not read charts
 printed under an older one, and any change to them bumps it. Each chart
-records its version in its PDF, PNG and `.txt`; `astrolabe` alone shows the
-version it makes and reads.
+records its version in its metadata; `astrolabe` alone shows the version
+it makes and reads.
 
 ## The chart
 
@@ -85,7 +85,8 @@ cargo build --release
 ./target/release/astrolabe encode examples/pillars-of-creation.jpg out/pillars --origin 0,512
 ```
 
-`encode` writes a PDF, a preview PNG and a `.txt` of its metadata. The PDF
+`encode` writes a PDF and a preview PNG, with the chart's origin, turn and
+size in their metadata (the PDF's Subject, the PNG's Description). The PDF
 holds every device pixel as a solid RGB color (or, with `--mono`, a black
 image mask) so the printer has nothing to re-screen. `--tiff` adds CMYK
 separations for commercial printing. Without a picture, `encode out/gray`
@@ -172,7 +173,7 @@ turn or more, to check that Chart View puts them back together. It goes on a
 screen (`--table black|white|wood|RRGGBB`), or with `--print` on a sheet. A
 picture that isn't square is cropped to a square; `--anchor` picks which
 part is kept, from 0 (top or left) to 1 (bottom or right), default 0.5.
-`puzzle.txt` lists each piece's cells, center and angle.
+Its metadata lists each piece's cells, center and angle.
 
 ```bash
 ./target/release/astrolabe puzzle examples/pillars-of-creation.jpg screen/puzzle.png --origin 700,300

@@ -34,7 +34,8 @@ USAGE
       --linear              skip the printer's measured tone curves
       --tiff                also write <out-prefix>.tif, CMYK for a press
       --credit <text>       picture credit (default: <picture stem>.credit.txt)
-    writes <out-prefix>.pdf, <out-prefix>-preview.png and <out-prefix>.txt.
+    writes <out-prefix>.pdf and <out-prefix>-preview.png; origin, turn and
+    size go in their metadata.
     The credit goes in metadata and a caption under the picture, never on it.
 
   astrolabe decode <photo> [--min-confidence <z>] [--positions <out.html>]
@@ -136,20 +137,29 @@ fn credit_for(input: &str, o: &Opts) -> Result<Option<String>, String> {
     }
 }
 
-/// PNG with the credit, if any, in its standard text fields (Copyright and
-/// Source), where viewers and image tools show it.
-fn save_png(img: &image::RgbImage, out: &str, credit: Option<&str>) -> Result<(), String> {
+/// PNG with the chart's description and the credit, if any, in its standard
+/// text fields (Description, Copyright), where viewers and image tools show
+/// them.
+fn save_png(img: &image::RgbImage, out: &str, about: &str, credit: Option<&str>) -> Result<(), String> {
     let f = std::fs::File::create(out).map_err(|e| format!("{out}: {e}"))?;
     let mut enc = png::Encoder::new(std::io::BufWriter::new(f), img.width(), img.height());
     enc.set_color(png::ColorType::Rgb);
     enc.set_depth(png::BitDepth::Eight);
     enc.add_itxt_chunk("Software".into(), format!("astrolabe, symbology {SYMBOLOGY_VERSION}")).map_err(|e| e.to_string())?;
+    if !about.is_empty() {
+        enc.add_itxt_chunk("Description".into(), about.into()).map_err(|e| e.to_string())?;
+    }
     if let Some(c) = credit {
         enc.add_itxt_chunk("Copyright".into(), c.into()).map_err(|e| e.to_string())?;
     }
     let mut w = enc.write_header().map_err(|e| e.to_string())?;
     w.write_image_data(img.as_raw()).map_err(|e| e.to_string())?;
     w.finish().map_err(|e| e.to_string())
+}
+
+/// Metadata text on one line: `text`'s lines joined by "; ".
+fn one_line(text: &str) -> String {
+    text.lines().map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join("; ")
 }
 
 /// Tell the user how to show a screen chart (view.html captions it with
@@ -209,8 +219,9 @@ fn cmd_screen(pos: &[String], o: &Opts) -> Result<(), String> {
         }
     };
     let credit = credit_for(input, o)?;
-    save_png(&img, out, credit.as_deref())?;
-    println!("wrote {out}: {cols} x {rows} cells of {cell} px, origin {} {}", origin.0, origin.1);
+    let about = format!("Astrolabe screen chart; {cols} x {rows} cells of {cell} px; origin {} {}", origin.0, origin.1);
+    save_png(&img, out, &about, credit.as_deref())?;
+    println!("wrote {out}: {about}");
     print_view_hint(out);
     Ok(())
 }
@@ -395,19 +406,13 @@ fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
     }
     let sep = astrolabe_core::encode::Separations { width: w, height: h, planes };
     let pdf_path = format!("{prefix}.pdf");
-    std::fs::write(&pdf_path, pdf_page(&sep, dpi, mono && !deep, credit.as_deref(), &[])).map_err(|e| e.to_string())?;
-    if o.contains_key("tiff") {
-        write_cmyk_tiff(&sep, dpi, credit.as_deref(), &format!("{prefix}.tif"))?;
-    }
-    let prev_path = format!("{prefix}-preview.png");
-    save_png(&preview(&sep), &prev_path, credit.as_deref())?;
     let names = ["cyan", "magenta", "yellow", "black"];
     let cov = (0..4)
         .map(|c| format!("{} {:.1}%", names[c], 100.0 * sep.planes[c].iter().map(|&v| v as f64).sum::<f64>() / (w * h) as f64))
         .collect::<Vec<_>>()
         .join(", ");
     let meta = format!(
-        "symbology {SYMBOLOGY_VERSION}\nturned {} deg\ncells {} x {} (turned: chart cells {} to {:.0} x {} to {:.0})\norigin {} {}\ncell_px {CELL}\ndpi {dpi}\nsize_mm {:.2} x {:.2}\ncoverage {cov}\n",
+        "Astrolabe chart\nsymbology {SYMBOLOGY_VERSION}\nturned {} deg\ncells {} x {} (turned: chart cells {} to {:.0} x {} to {:.0})\norigin {} {}\ncell_px {CELL}\ndpi {dpi}\nsize_mm {:.2} x {:.2}\ncoverage {cov}\n",
         turn,
         (w as f64 * scale / CELL as f64).round(),
         (h as f64 * scale / CELL as f64).round(),
@@ -420,7 +425,13 @@ fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
         w as f64 / dpi as f64 * 25.4,
         h as f64 / dpi as f64 * 25.4,
     );
-    std::fs::write(format!("{prefix}.txt"), &meta).map_err(|e| e.to_string())?;
+    let about = one_line(&meta);
+    std::fs::write(&pdf_path, pdf_page(&sep, dpi, mono && !deep, &about, credit.as_deref(), &[])).map_err(|e| e.to_string())?;
+    if o.contains_key("tiff") {
+        write_cmyk_tiff(&sep, dpi, &about, credit.as_deref(), &format!("{prefix}.tif"))?;
+    }
+    let prev_path = format!("{prefix}-preview.png");
+    save_png(&preview(&sep), &prev_path, &about, credit.as_deref())?;
     print!("wrote {pdf_path}, {prev_path}\n{meta}");
     Ok(())
 }
@@ -733,7 +744,7 @@ fn cmd_printer_check(pos: &[String], o: &Opts) -> Result<(), String> {
     std::fs::write(&layout_path, layout).map_err(|e| e.to_string())?;
     let pdf_path = format!("{prefix}.pdf");
     let refs: Vec<Page> = pages.iter().map(|(s, r, l)| (s, r.as_slice(), l.as_slice())).collect();
-    std::fs::write(&pdf_path, pdf_pages(&refs, dpi, false, None)).map_err(|e| e.to_string())?;
+    std::fs::write(&pdf_path, pdf_pages(&refs, dpi, false, "Astrolabe printer check", None)).map_err(|e| e.to_string())?;
     println!("wrote {pdf_path} and {layout_path} (for tools/calib_measure.py, sheet printer-check)");
     Ok(())
 }
@@ -977,7 +988,7 @@ fn cmd_region(pos: &[String], o: &Opts) -> Result<(), String> {
 /// pieces with tabs and blanks, each placed at a random spot (seed --seed)
 /// and turned --turn plus a random quarter turn. Every pixel is drawn from
 /// its chart point, so turned pieces keep straight hatch lines. Writes the image
-/// (or PDF and preview) and a .txt listing each piece's cells, center and
+/// (or PDF and preview), its metadata listing each piece's cells, center and
 /// angle.
 fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
     let [input, out] = pos else { return Err(USAGE.into()) };
@@ -1212,7 +1223,7 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
             px.0 = paint(x, y);
         }
     }
-    let mut listing = format!("symbology {SYMBOLOGY_VERSION}\n");
+    let mut listing = format!("Astrolabe puzzle\nsymbology {SYMBOLOGY_VERSION}\n");
     const SS: usize = 3;
     for (k, &(a, b)) in order.iter().enumerate() {
         let (px, py, ang) = places[k];
@@ -1285,25 +1296,22 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
     }
     let credit = credit_for(input, o)?;
     if let Some(sheet) = &sheet {
-        // out is a prefix: out.pdf, out-preview.png, out.txt.
-        let pdf_path = format!("{out}.pdf");
-        std::fs::write(&pdf_path, pdf_page(sheet, dpi, mono && !deep, credit.as_deref(), &[])).map_err(|e| e.to_string())?;
-        let prev_path = format!("{out}-preview.png");
-        save_png(&preview(sheet), &prev_path, credit.as_deref())?;
+        // out is a prefix: out.pdf, out-preview.png.
         let coverage: Vec<String> =
             sheet.planes.iter().zip(CHANNELS).map(|(p, n)| format!("{n} {:.1}%", 100.0 * p.iter().map(|&v| v as f64).sum::<f64>() / p.len() as f64)).collect();
         listing += &format!("cell_px {cell}\ndpi {dpi}\ncoverage {}\n", coverage.join(", "));
-        let txt = format!("{out}.txt");
-        std::fs::write(&txt, &listing).map_err(|e| e.to_string())?;
+        let about = one_line(&listing);
+        let pdf_path = format!("{out}.pdf");
+        std::fs::write(&pdf_path, pdf_page(sheet, dpi, mono && !deep, &about, credit.as_deref(), &[])).map_err(|e| e.to_string())?;
+        let prev_path = format!("{out}-preview.png");
+        save_png(&preview(sheet), &prev_path, &about, credit.as_deref())?;
         print!("{listing}");
-        println!("wrote {pdf_path}, {prev_path} and {txt}");
+        println!("wrote {pdf_path} and {prev_path}");
         return Ok(());
     }
-    save_png(&img, out, credit.as_deref())?;
-    let txt = std::path::Path::new(out).with_extension("txt");
-    std::fs::write(&txt, &listing).map_err(|e| e.to_string())?;
+    save_png(&img, out, &one_line(&listing), credit.as_deref())?;
     print!("{listing}");
-    println!("wrote {out} and {}", txt.display());
+    println!("wrote {out}");
     print_view_hint(out);
     Ok(())
 }
@@ -1350,7 +1358,7 @@ fn jigsaw_edge(rng: &mut Rng, p: (f64, f64), q: (f64, f64)) -> Vec<(f64, f64)> {
 /// with the dpi and any credit, so a RIP passes them through unscreened.
 /// Every toner keeps its own pixels: color runs on under black, as a press
 /// prints black over the colors.
-fn write_cmyk_tiff(sep: &astrolabe_core::encode::Separations, dpi: u32, credit: Option<&str>, path: &str) -> Result<(), String> {
+fn write_cmyk_tiff(sep: &astrolabe_core::encode::Separations, dpi: u32, about: &str, credit: Option<&str>, path: &str) -> Result<(), String> {
     let (w, h) = (sep.width, sep.height);
     let mut cmyk = vec![0u8; w * h * 4];
     for (c, plane) in sep.planes.iter().enumerate() {
@@ -1362,6 +1370,7 @@ fn write_cmyk_tiff(sep: &astrolabe_core::encode::Separations, dpi: u32, credit: 
     let mut enc = tiff::encoder::TiffEncoder::new(std::io::BufWriter::new(f)).map_err(|e| e.to_string())?.with_compression(tiff::encoder::Compression::Lzw);
     let mut img = enc.new_image::<tiff::encoder::colortype::CMYK8>(w as u32, h as u32).map_err(|e| e.to_string())?;
     img.resolution(tiff::tags::ResolutionUnit::Inch, tiff::encoder::Rational { n: dpi, d: 1 });
+    img.encoder().write_tag(tiff::tags::Tag::ImageDescription, about).map_err(|e| e.to_string())?;
     if let Some(c) = credit {
         img.encoder().write_tag(tiff::tags::Tag::Copyright, c).map_err(|e| e.to_string())?;
     }
@@ -1382,8 +1391,8 @@ type Page<'a> = (&'a astrolabe_core::encode::Separations, &'a [Rect], &'a [Label
 
 /// One-page PDF holding the separations as a 1-bit image at exactly `dpi`;
 /// see [`pdf_pages`].
-fn pdf_page(sep: &astrolabe_core::encode::Separations, dpi: u32, mono: bool, credit: Option<&str>, labels: &[Label]) -> Vec<u8> {
-    pdf_pages(&[(sep, &[], labels)], dpi, mono, credit)
+fn pdf_page(sep: &astrolabe_core::encode::Separations, dpi: u32, mono: bool, about: &str, credit: Option<&str>, labels: &[Label]) -> Vec<u8> {
+    pdf_pages(&[(sep, &[], labels)], dpi, mono, about, credit)
 }
 
 /// PDF with one page per separations, each a 1-bit image at exactly `dpi`.
@@ -1399,9 +1408,10 @@ fn pdf_page(sep: &astrolabe_core::encode::Separations, dpi: u32, mono: bool, cre
 ///
 /// Pages are US Letter (or larger if the image doesn't fit), and each image
 /// sits on a whole number of device pixels so it lines up with the printer's
-/// grid when printed at actual size. A credit goes in the document info and
-/// as a small caption in the margin under each image, not on it.
-fn pdf_pages(pages: &[Page], dpi: u32, mono: bool, credit: Option<&str>) -> Vec<u8> {
+/// grid when printed at actual size. `about` goes in the document info's
+/// Subject. A credit goes there too and as a small caption in the margin
+/// under each image, not on it.
+fn pdf_pages(pages: &[Page], dpi: u32, mono: bool, about: &str, credit: Option<&str>) -> Vec<u8> {
     use std::io::Write;
     // PDF literal string: keep printable ASCII, escape the delimiters.
     let lit = |t: &str| -> String {
@@ -1419,10 +1429,16 @@ fn pdf_pages(pages: &[Page], dpi: u32, mono: bool, credit: Option<&str>) -> Vec<
     // contents, image.
     let page_obj = |i: usize| 6 + 3 * i;
     let kids: Vec<String> = (0..pages.len()).map(|i| format!("{} 0 R", page_obj(i))).collect();
-    let info = match credit {
-        Some(c) => format!("<< /Producer (astrolabe, symbology {SYMBOLOGY_VERSION}) /Copyright ({0}) /Subject (Picture credit: {0}) >>", lit(c)),
-        None => format!("<< /Producer (astrolabe, symbology {SYMBOLOGY_VERSION}) >>"),
-    };
+    let subject: Vec<String> =
+        [about.to_string(), credit.map_or(String::new(), |c| format!("picture credit: {c}"))].into_iter().filter(|t| !t.is_empty()).collect();
+    let mut info = format!("<< /Producer (astrolabe, symbology {SYMBOLOGY_VERSION})");
+    if !subject.is_empty() {
+        info += &format!(" /Subject ({})", lit(&subject.join("; ")));
+    }
+    if let Some(c) = credit {
+        info += &format!(" /Copyright ({})", lit(c));
+    }
+    info += " >>";
     let mut objs: Vec<Vec<u8>> = vec![
         b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
         format!("<< /Type /Pages /Kids [{}] /Count {} >>", kids.join(" "), pages.len()).into_bytes(),
