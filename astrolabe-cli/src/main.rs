@@ -849,7 +849,7 @@ fn cmd_decode(pos: &[String], o: &Opts) -> Result<(), String> {
                 let m = f.h.map(|v| v / f.h[8]);
                 println!("homography");
                 for r in m.chunks(3) {
-                    println!("{:>17.9e} {:>17.9e} {:>17.9e}", r[0], r[1], r[2]);
+                    println!("{:>13.5e} {:>13.5e} {:>13.5e}", r[0], r[1], r[2]);
                 }
             }
             if let Some(out) = o.get("mask") {
