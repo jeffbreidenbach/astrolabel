@@ -25,10 +25,9 @@ it makes and reads.
   dpi). Each cell's strokes run one of two directions, at right angles to
   each other; the direction is the cell's bit, 0 or 1.
 
-  <img src="docs/hatching.png" alt="Four by four cells of hatching at printer pixels, cell edges in red" width="224">
+  <img src="docs/hatching.png" alt="One cell of hatching, 16 by 16 printer pixels" width="224">
 
-  *The first 4 × 4 cells at 25 %, every printer pixel shown, cell edges in
-  red. The top row is 0 0 1 1.*
+  *One cell, bit 1, at 25 %: 16 × 16 printer pixels.*
 * **Tone.** Hatch stroke width carries the tone, from 12.5 % (one pixel per
   row, the thinnest unbroken hatch stroke) to 75 % (two white pixels per row
   between hatch strokes). With color, every toner hatches in the same
