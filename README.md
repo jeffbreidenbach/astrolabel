@@ -233,7 +233,7 @@ test and measurement systems.
 astrolabe decode scan.png --positions positions.html
 ```
 
-also measures every cell of a scanned flat gray chart (`encode out/gray
+measures every cell of a scanned flat gray chart (`encode out/gray
 --gray 0.25`) and writes **Astrolabe Positions**, a plot of how far, and
 which way, each cell sits from a perfect lattice fitted to them all: hue for
 direction, color strength for size, arrows when zoomed in, a cell's numbers
