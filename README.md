@@ -196,6 +196,11 @@ homography
 and it shows where you are, then paints what it sees into a picture of the
 whole chart as you move.
 
+The app decodes and paints with the same Rust code as the command line,
+built into it through a small JNI bridge (`astrolabe-android`); Kotlin only
+runs the camera and the screen. One decoder means the app and `astrolabe`
+always read the same symbology.
+
 <img src="docs/fix-view.jpg" alt="Fix View locked on one screen puzzle piece" width="350"> &nbsp; <img src="docs/chart-view.jpg" alt="Chart View zoomed in where pieces meet" width="350">
 
 *Left: Fix View locked on one piece of the screen puzzle. Right: Chart View,
