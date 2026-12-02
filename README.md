@@ -66,11 +66,11 @@ every 2048 cells (about 1.39 m at 600 dpi) each way; give each chart its own
 `--origin`. Turned, a US Letter sheet spans about 450 × 500 cells; `encode`
 warns when a chart runs past the period.
 
-Why 2048: a longer code gives more room, but more places for a misread to
+Why 2048? A longer code gives more room, but more places for a misread to
 match by chance. 2048 × 2048 cells is about 18 US Letter sheets. In
 simulation, 4096 decoded 25 % slower, with lower confidence, and made about
 20 times as many false fixes on frames of a chart made with another code;
-1024 gained nothing over 2048. Changing the length makes a new symbology.
+1024 gained nothing over 2048.
 
 The decoder (`astrolabe-core/src/chart.rs`) finds the two hatch directions in
 the spectrum, fits a projective map to their phases, reads each cell's
