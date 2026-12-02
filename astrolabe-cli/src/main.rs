@@ -39,12 +39,15 @@ USAGE
     writes <out-prefix>.pdf; origin, turn and size go in its metadata.
     The credit goes in metadata and a caption under the picture, never on it.
 
-  astrolabe decode <photo> [--min-confidence <z>] [--positions <out.html>]
+  astrolabe decode <photo> [--min-confidence <z>] [--homography] [--mask <out.png>]
+                  [--positions <out.html>]
+      --homography          also print the homography from chart cells to
+                            photo pixels (3 x 3, row-major, last entry 1)
+      --mask <out.png>      also write a mask: white where the fix holds
       --positions <out.html>
                             also measure every cell and plot how far each sits
                             from a perfect lattice (open in a browser); for a
                             scanned flat gray chart
-  astrolabe region <photo> <overlay.png> [--crop <px>] [--threshold <f>] [--grid]
 
   astrolabe screen <picture> <out.png> [--cell <px>] [--origin <x>,<y>]
                   [--canvas <w>x<h>] [--fit contain|cover] [--anchor <0-1>]
@@ -77,7 +80,6 @@ fn main() -> ExitCode {
     let res = match cmd.as_str() {
         "encode" => cmd_encode(&pos, &opts),
         "decode" => cmd_decode(&pos, &opts),
-        "region" => cmd_region(&pos, &opts),
         "puzzle" => cmd_puzzle(&pos, &opts),
         "screen" => cmd_screen(&pos, &opts),
         "printer-check" => cmd_printer_check(&pos, &opts),
@@ -100,7 +102,7 @@ fn parse(args: &[String]) -> (Vec<String>, Opts) {
     while i < args.len() {
         if let Some(name) = args[i].strip_prefix("--") {
             // Switches take no value.
-            let takes_value = !matches!(name, "mono" | "linear" | "grid" | "tiff" | "png" | "print" | "deep-black");
+            let takes_value = !matches!(name, "mono" | "linear" | "homography" | "tiff" | "png" | "print" | "deep-black");
             if takes_value && i + 1 < args.len() {
                 opts.insert(name.to_string(), args[i + 1].clone());
                 i += 2;
@@ -843,6 +845,16 @@ fn cmd_decode(pos: &[String], o: &Opts) -> Result<(), String> {
                 f.strength,
                 f.cells
             );
+            if o.contains_key("homography") {
+                let m = f.h.map(|v| v / f.h[8]);
+                println!("homography");
+                for r in m.chunks(3) {
+                    println!("{:>17.9e} {:>17.9e} {:>17.9e}", r[0], r[1], r[2]);
+                }
+            }
+            if let Some(out) = o.get("mask") {
+                write_mask(&src, &codes, &f, out)?;
+            }
             if let Some(out) = o.get("positions") {
                 write_cell_plot(input, &src, &codes, out)?;
             }
@@ -853,6 +865,49 @@ fn cmd_decode(pos: &[String], o: &Opts) -> Result<(), String> {
         }
         Err(e) => Err(format!("decode failed: {e:?}")),
     }
+}
+
+/// Writes `out`, a 1-bit PNG the size of `src`: white where the fix holds
+/// (the chart surface the fix is on, checked against the code block by block
+/// outward from it), black elsewhere.
+fn write_mask(src: &image::RgbImage, codes: &CodeSet, f: &astrolabe_core::decode::Fix, out: &str) -> Result<(), String> {
+    use astrolabe_core::region::{invert, verified_region, RegionParams};
+    let (w, h) = (src.width(), src.height());
+    let sample = |x: f64, y: f64| -> [f64; 3] {
+        let (x0, y0) = (x.floor().max(0.0) as u32, y.floor().max(0.0) as u32);
+        let (tx, ty) = (x - x0 as f64, y - y0 as f64);
+        let g = |xx: u32, yy: u32| src.get_pixel(xx.min(w - 1), yy.min(h - 1)).0;
+        let (a, b, c, d) = (g(x0, y0), g(x0 + 1, y0), g(x0, y0 + 1), g(x0 + 1, y0 + 1));
+        std::array::from_fn(|k| (a[k] as f64 * (1.0 - tx) + b[k] as f64 * tx) * (1.0 - ty) + (c[k] as f64 * (1.0 - tx) + d[k] as f64 * tx) * ty)
+    };
+    let reg = verified_region(w as usize, h as usize, sample, &f.h, codes, f.x, f.y, &RegionParams::default());
+    let inv = invert(&f.h).ok_or("singular homography")?;
+    let mask = image::GrayImage::from_fn(w, h, |px, py| {
+        let (x, y) = (px as f64, py as f64);
+        let ww = inv[6] * x + inv[7] * y + inv[8];
+        let on = ww > 0.0 && {
+            let (ci, cj) = (((inv[0] * x + inv[1] * y + inv[2]) / ww).round() as i64, ((inv[3] * x + inv[4] * y + inv[5]) / ww).round() as i64);
+            reg.contains(ci, cj)
+        };
+        image::Luma([if on { 255 } else { 0 }])
+    });
+    let fl = std::fs::File::create(out).map_err(|e| format!("{out}: {e}"))?;
+    let mut enc = png::Encoder::new(std::io::BufWriter::new(fl), w, h);
+    enc.set_color(png::ColorType::Grayscale);
+    enc.set_depth(png::BitDepth::One);
+    let row = (w as usize).div_ceil(8);
+    let mut data = vec![0u8; row * h as usize];
+    for (px, py, v) in mask.enumerate_pixels() {
+        if v.0[0] != 0 {
+            data[py as usize * row + px as usize / 8] |= 0x80 >> (px % 8);
+        }
+    }
+    let mut wr = enc.write_header().map_err(|e| e.to_string())?;
+    wr.write_image_data(&data).map_err(|e| e.to_string())?;
+    wr.finish().map_err(|e| e.to_string())?;
+    let n = mask.pixels().filter(|v| v.0[0] != 0).count();
+    println!("fix holds on {:.1}% of the photo\nwrote {out}", 100.0 * n as f64 / (w as f64 * h as f64));
+    Ok(())
 }
 
 /// Finds every cell in `src` and writes `out`, a zoomable HTML plot of each
@@ -887,130 +942,6 @@ fn write_cell_plot(name: &str, src: &image::RgbImage, codes: &CodeSet, out: &str
     );
     std::fs::write(out, include_str!("cells.html").replacen("/*DATA*/", &json, 1)).map_err(|e| format!("{out}: {e}"))?;
     println!("{} cells in {secs:.1} s; off the lattice: RMS {rms:.3} px, 95% under {p95:.3} px\nwrote {out}", cells.len());
-    Ok(())
-}
-
-/// Decodes the center --crop px of a photo, as the app does, then checks the
-/// fix cell by cell over the whole photo and writes an overlay: green blocks
-/// are the region the fix describes, red blocks were measured and rejected.
-fn cmd_region(pos: &[String], o: &Opts) -> Result<(), String> {
-    use astrolabe_core::region::{verified_region, RegionParams};
-    let [input, out] = pos else { return Err(USAGE.into()) };
-    let codes = CodeSet::chart();
-    let src = image::open(input).map_err(|e| format!("{input}: {e}"))?.to_rgb8();
-    let (w, h) = (src.width(), src.height());
-    let crop: u32 = opt::<u32>(o, "crop", 216)?.min(w).min(h);
-    let (ox, oy) = ((w - crop) / 2, (h - crop) / 2);
-    let sub = image::imageops::crop_imm(&src, ox, oy, crop, crop).to_image();
-    let img = Image::darkness_from_rgb8(crop as usize, crop as usize, sub.as_raw());
-    let r = decode_chart(&img, &codes, &DecodeParams::default());
-    let f = match r {
-        Ok(f) => f,
-        Err(DecodeError::LowConfidence(f)) => return Err(format!("rejected: confidence {:.2}", f.confidence)),
-        Err(e) => return Err(format!("decode failed: {e:?}")),
-    };
-    // Crop pixels → photo pixels.
-    let m = f.h;
-    let (dx, dy) = (ox as f64, oy as f64);
-    let hf = [m[0] + dx * m[6], m[1] + dx * m[7], m[2] + dx * m[8], m[3] + dy * m[6], m[4] + dy * m[7], m[5] + dy * m[8], m[6], m[7], m[8]];
-    let sample = |x: f64, y: f64| -> [f64; 3] {
-        let (x0, y0) = (x.floor().max(0.0) as u32, y.floor().max(0.0) as u32);
-        let (tx, ty) = (x - x0 as f64, y - y0 as f64);
-        let g = |xx: u32, yy: u32| src.get_pixel(xx.min(w - 1), yy.min(h - 1)).0;
-        let (a, b, c, d) = (g(x0, y0), g(x0 + 1, y0), g(x0, y0 + 1), g(x0 + 1, y0 + 1));
-        std::array::from_fn(|k| (a[k] as f64 * (1.0 - tx) + b[k] as f64 * tx) * (1.0 - ty) + (c[k] as f64 * (1.0 - tx) + d[k] as f64 * tx) * ty)
-    };
-
-    // --drift s: test error, scaling the homography by 1 + s about the fix.
-    let drift: f64 = opt(o, "drift", 0.0)?;
-    let hf = {
-        let k = 1.0 + drift;
-        let a = [k, 0.0, f.x * (1.0 - k), 0.0, k, f.y * (1.0 - k), 0.0, 0.0, 1.0];
-        let mut r = [0.0; 9];
-        for i in 0..3 {
-            for j in 0..3 {
-                r[3 * i + j] = (0..3).map(|t| hf[3 * i + t] * a[3 * t + j]).sum();
-            }
-        }
-        r
-    };
-    let p = RegionParams { threshold: opt(o, "threshold", RegionParams::default().threshold)?, ..Default::default() };
-    let t = std::time::Instant::now();
-    let reg = verified_region(w as usize, h as usize, sample, &hf, &codes, f.x, f.y, &p);
-    let ms = t.elapsed().as_secs_f64() * 1e3;
-    // Overlay: tint each photo pixel by the block its chart cell falls in.
-    let inv = astrolabe_core::region::invert(&hf).ok_or("singular homography")?;
-    let mut ov = src.clone();
-    for (px, py, pix) in ov.enumerate_pixels_mut() {
-        let (x, y) = (px as f64, py as f64);
-        let ww = inv[6] * x + inv[7] * y + inv[8];
-        if ww <= 0.0 {
-            continue;
-        }
-        let (ci, cj) = (((inv[0] * x + inv[1] * y + inv[2]) / ww).round() as i64, ((inv[3] * x + inv[4] * y + inv[5]) / ww).round() as i64);
-        let (bx, by) = (ci.div_euclid(reg.block) - reg.bx0, cj.div_euclid(reg.block) - reg.by0);
-        if bx < 0 || by < 0 || bx as usize >= reg.cols || by as usize >= reg.rows {
-            continue;
-        }
-        let k = by as usize * reg.cols + bx as usize;
-        let tint = if reg.contains(ci, cj) {
-            Some([40u8, 220, 90])
-        } else if reg.score[k].is_finite() {
-            Some([230, 50, 40])
-        } else {
-            None
-        };
-        if let Some(c) = tint {
-            for ch in 0..3 {
-                pix.0[ch] = ((pix.0[ch] as u16 * 3 + c[ch] as u16 * 2) / 5) as u8;
-            }
-        }
-    }
-    ov.save(out).map_err(|e| e.to_string())?;
-    // --grid: each block's state, one character per block (# in the region,
-    // + passing but out, digit = score tenths, . unmeasured).
-    if o.contains_key("grid") {
-        for r in 0..reg.rows {
-            let line: String = (0..reg.cols)
-                .map(|c| {
-                    let k = r * reg.cols + c;
-                    let s = reg.score[k];
-                    if reg.inside[k] {
-                        '#'
-                    } else if !s.is_finite() {
-                        '.'
-                    } else if s as f64 >= p.threshold {
-                        '+'
-                    } else {
-                        char::from(b'0' + (s.max(0.0) * 10.0).min(9.0) as u8)
-                    }
-                })
-                .collect();
-            println!("{line}");
-        }
-    }
-    let measured = reg.score.iter().filter(|s| s.is_finite()).count();
-    let passing = reg.score.iter().filter(|s| s.is_finite() && **s as f64 >= p.threshold).count();
-    let mut sc: Vec<f32> = reg.score.iter().copied().filter(|s| s.is_finite()).collect();
-    sc.sort_by(|a, b| a.total_cmp(b));
-    let q = |f: f64| sc.get(((sc.len() as f64 - 1.0) * f) as usize).copied().unwrap_or(f32::NAN);
-    println!("fix x {:.1} y {:.1} conf {:.1} cell {:.2} px", f.x, f.y, f.confidence, f.cell_px);
-    println!("blocks measured {measured}, passing {passing}, region {} ({ms:.1} ms), cells {}", reg.count(), reg.cells.iter().filter(|&&c| c).count());
-    // Cells and their extent (chart cells), for tracing strays.
-    let cwc = reg.cols as i64 * reg.block;
-    let on: Vec<(i64, i64)> =
-        reg.cells.iter().enumerate().filter(|(_, &c)| c).map(|(k, _)| (reg.bx0 * reg.block + k as i64 % cwc, reg.by0 * reg.block + k as i64 / cwc)).collect();
-    if let (Some(x0), Some(y0), Some(x1), Some(y1)) =
-        (on.iter().map(|c| c.0).min(), on.iter().map(|c| c.1).min(), on.iter().map(|c| c.0).max(), on.iter().map(|c| c.1).max())
-    {
-        println!("cell extent {x0},{y0}..{x1},{y1}");
-    }
-    if let Some(lim) = o.get("report-below") {
-        let lim: i64 = lim.parse().map_err(|_| "bad --report-below")?;
-        let few: Vec<_> = on.iter().filter(|c| c.1 < lim).collect();
-        println!("cells with y < {lim}: {} {:?}", few.len(), &few[..few.len().min(20)]);
-    }
-    println!("block scores p10 {:.2} p50 {:.2} p90 {:.2}", q(0.1), q(0.5), q(0.9));
     Ok(())
 }
 

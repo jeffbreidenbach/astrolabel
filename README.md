@@ -176,8 +176,8 @@ astrolabe decode photo.jpg
 
 prints the chart cell at the photo's center, the chart's angle and scale,
 and the confidence. The chart must cover the center of the photo.
-`astrolabe region photo.jpg overlay.png` also marks the part of the photo
-where the fix holds.
+`--homography` also prints the map from chart cells to photo pixels, and
+`--mask mask.png` writes a mask, white where the fix holds.
 
 ## Smartphone App
 
