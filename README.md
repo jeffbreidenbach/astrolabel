@@ -162,17 +162,16 @@ example `python3 -m http.server`) and open `view.html?img=pillars.png`, which
 adds the credit caption. Click once for fullscreen. Fitting it to a window
 resamples the hatching.
 
-### Puzzles
+## Puzzles
 
 <img src="docs/puzzle.png" alt="A chart cut into nine jigsaw pieces, scattered on a black screen">
 
-`puzzle` makes a test, not a real puzzle: a square chart cut into jigsaw
-pieces (`--pieces`, default 3x3) and scattered, each turned by a quarter
-turn or more, to check that Chart View puts them back together. It goes on a
-screen (`--table black|white|wood|RRGGBB`), or with `--print` on a sheet. A
+`puzzle` makes a test puzzle to demonstrate self-location capability: a 
+square chart cut into jigsaw pieces (`--pieces`, default 3x3) and scattered.
+Puzzles can be optimized for a screen (`--table black|white|wood|RRGGBB`), or a 
+printer (`--print`) on a sheet. A
 picture that isn't square is cropped to a square; `--anchor` picks which
-part is kept, from 0 (top or left) to 1 (bottom or right), default 0.5.
-Its metadata lists each piece's cells, center and angle.
+part is used.
 
 ```bash
 ./target/release/astrolabe puzzle examples/pillars-of-creation.jpg screen/puzzle.png --origin 700,300
