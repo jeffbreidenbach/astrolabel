@@ -179,6 +179,13 @@ and the confidence. The chart must cover the center of the photo.
 `--homography` also prints the map from chart cells to photo pixels, and
 `--mask mask.png` writes a mask, white where the fix holds.
 
+```
+homography
+    1.108445133e1    -4.591705376e0    -2.235040366e3
+    4.591247340e0     1.108347266e1    -3.993367449e3
+   4.618830175e-8   -7.384794298e-7     1.000000000e0
+```
+
 ## Smartphone App
 
 **Astrolabe** for Android decodes in real time: point the phone at a chart
