@@ -91,7 +91,7 @@ tools/              printing (ipp-print.sh), tone measurement, example preparati
 
 ## Encoding
 
-Encoding creates a Rust chart.
+Encoding creates an Astrolabe chart.
 
 ```bash
 cargo build --release
@@ -125,7 +125,7 @@ let [c, m, y, k] = encode_chart_cmyk_tilted(5100, 6600, (540, 512), TILT_DEG, &c
 `chart::color_coverage` and `chart::printer_coverages` turn a color into
 hatch coverages and apply the tone curves, as `encode` does.
 
-### Printing
+## Printing
 
 1. **Print every pixel 1:1.** Printers shrink full-sheet rasters to fit
    their margins, which resamples the hatching. `tools/ipp-print.sh` sends a
@@ -162,10 +162,11 @@ hatch coverages and apply the tone curves, as `encode` does.
    "copydot" pass-through, with no re-screening. Each press needs its own
    tone curves.
 
-### Screens
+## Screens
 
-A screen shows any tone exactly, so a screen chart is the picture in
-continuous tone with soft hatching darkening it (12 px cells):
+Unlike printing, a color computer display has precise control of color for every pixel.
+An Astrolabe Chart optimized for displays is the picture in continuous tone with soft 
+hatching darkening it.
 
 ```bash
 ./target/release/astrolabe screen examples/pillars-of-creation.jpg screen/pillars.png --canvas 3840x2160 --origin 700,0
