@@ -60,8 +60,6 @@ simulation, 4096 decoded 25 % slower, with lower confidence, and made about
 20 times as many false fixes on frames of a chart made with another code;
 1024 gained nothing over 2048.
 
-The first 12 × 12 bits:
-
 ```
 0 0 1 1 1 1 1 1 0 0 0 1
 0 0 1 1 0 1 1 1 1 1 1 0
