@@ -47,10 +47,15 @@ version it makes and reads.
 * **Tone curves.** Hatching looks lighter than its coverage (50 % black looks
   like a plain 44 %), so each toner goes through a curve measured on the
   printer (`astrolabe-core/src/chart.rs`); `--linear` skips it.
-* **Turn.** The hatching runs at 22.5° and 112.5° to the sheet, which the
-  printer draws evenly both ways. The picture stays square to the sheet;
-  Chart View turns the chart back by 22.5°, so the picture is upright.
-  `--turn` sets another angle, but Chart View still assumes 22.5°.
+* **Turn.** The hatching runs at 22.5° and 112.5° to the sheet. At 45° and
+  135° a Brother HL-3170CDW drew one direction thicker than the other,
+  blotching the chart by its bits, and thin hatch strokes left a visible
+  texture; at 22.5° and 112.5° both directions print evenly. The picture
+  stays square to the sheet; Chart View turns the chart back by 22.5°, so
+  the picture is upright. The turn is not part of the symbology: the code
+  lives in chart cells, the decoder reads any angle, and each chart's
+  `.txt` records its turn. `--turn` sets another angle for a printer that
+  prefers one; only Chart View still assumes 22.5°.
 
 ## The position code
 
@@ -61,6 +66,12 @@ Every window of 10 symbols and every window's complement differ in at least
 every 2048 cells (about 1.39 m at 600 dpi) each way; give each chart its own
 `--origin`. Turned, a US Letter sheet spans about 450 × 500 cells; `encode`
 warns when a chart runs past the period.
+
+Why 2048: a longer code gives more room, but more places for a misread to
+match by chance. 2048 × 2048 cells is about 18 US Letter sheets. In
+simulation, 4096 decoded 25 % slower, with lower confidence, and made about
+20 times as many false fixes on frames of a chart made with another code;
+1024 gained nothing over 2048. Changing the length makes a new symbology.
 
 The decoder (`astrolabe-core/src/chart.rs`) finds the two hatch directions in
 the spectrum, fits a projective map to their phases, reads each cell's
