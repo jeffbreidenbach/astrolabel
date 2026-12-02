@@ -91,6 +91,8 @@ tools/              printing (ipp-print.sh), tone measurement, example preparati
 
 ## Encoding
 
+Encoding creates a Rust chart.
+
 ```bash
 cargo build --release
 ./target/release/astrolabe encode examples/pillars-of-creation.jpg out/pillars --origin 0,512
@@ -199,7 +201,7 @@ direction, screens the mask phases and rotations, and aligns the cells
 against the code by maximum likelihood. It needs about 9 decoder pixels per
 cell and reads a chart in any orientation.
 
-### The Astrolabe app
+### Astrolabe app
 
 **Astrolabe** for Android decodes in real time: point the phone at a chart
 and it shows where you are, then paints what it sees into a picture of the
@@ -279,9 +281,9 @@ In simulation the measurement's own error is about 0.015 px RMS at 600 dpi
 true size. A real scanner adds its own jitter: scanning the
 sheet again, turned 90°, tells it from the printer's.
 
-### Rust library
+### API
 
-`astrolabe-core` has no dependencies. One call decodes a frame:
+`astrolabe-core` is a Rust library with no dependencies. One call decodes a frame:
 
 ```rust
 use astrolabe_core::{codes::CodeSet, decode::{DecodeParams, Image}, chart::decode_chart};
