@@ -75,23 +75,10 @@ simulation, 4096 decoded 25 % slower, with lower confidence, and made about
 0 1 1 1 0 0 1 1 0 0 0 0
 ```
 
-## Software
-
-```
-astrolabe-core/     Rust library: code, chart encoder and decoder, region check, simulator (no dependencies)
-astrolabe-cli/      `astrolabe` command: charts for paper and screens, puzzles, decode, printer check
-astrolabe-android/  JNI bridge (cdylib) and the store behind the app's Chart View
-android/            Kotlin + CameraX app
-examples/           example pictures and their credits
-screen/view.html    shows a screen chart one image pixel per screen pixel
-tools/              printing (ipp-print.sh), tone measurement, example preparation
-```
-
-Install the `astrolabe` command with `cargo install --path astrolabe-cli`.
-
 ## Encoding
 
-Encoding creates an Astrolabe chart.
+Encoding creates an Astrolabe chart. (To install `astrolabe`, see
+[Software](#software).)
 
 ```bash
 astrolabe encode examples/pillars-of-creation.jpg out/pillars --origin 0,512
@@ -326,7 +313,20 @@ faster than `Pixels::Rgb`; color charts read better in RGB. A whole US Letter
 chart scanned at 300 or 600 dpi (8 or 16 px cells), about 130,000 cells,
 takes about 6 or 10 s.
 
-## Development
+## Software
+
+```
+astrolabe-core/     Rust library: code, chart encoder and decoder, region check, simulator (no dependencies)
+astrolabe-cli/      `astrolabe` command: charts for paper and screens, puzzles, decode, printer check
+astrolabe-android/  JNI bridge (cdylib) and the store behind the app's Chart View
+android/            Kotlin + CameraX app
+examples/           example pictures and their credits
+screen/view.html    shows a screen chart one image pixel per screen pixel
+tools/              printing (ipp-print.sh), tone measurement, example preparation
+```
+
+Install the `astrolabe` command with `cargo install --path astrolabe-cli`.
+Test and lint:
 
 ```bash
 cargo test --release
