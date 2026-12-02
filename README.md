@@ -48,15 +48,13 @@ version it makes and reads.
 * **Tone curves.** Hatching looks lighter than its coverage (50 % black looks
   like a plain 44 %), so each toner goes through a curve measured on the
   printer (`astrolabe-core/src/chart.rs`); `--linear` skips it.
-* **Turn.** The hatching runs at 22.5° and 112.5° to the sheet. At 45° and
-  135° a Brother HL-3170CDW drew one direction thicker than the other,
-  blotching the chart by its bits, and thin hatch strokes left a visible
-  texture; at 22.5° and 112.5° both directions print evenly. The picture
-  stays square to the sheet; Chart View turns the chart back by 22.5°, so
-  the picture is upright. The turn is not part of the symbology: the code
-  lives in chart cells, the decoder reads any angle, and each chart's
-  `.txt` records its turn. `--turn` sets another angle for a printer that
-  prefers one; only Chart View still assumes 22.5°.
+* **Turn.** The hatching runs at 22.5° and 112.5° to the sheet; the picture
+  stays square to it. At other angles a Brother HL-3170CDW drew one
+  direction thicker than the other, probably from its laser's alignment,
+  blotching the chart by its bits; at 22.5° and 112.5° both directions print
+  evenly. The turn is not part of the symbology: the code lives in chart
+  cells and the decoder reads any angle. `--turn` sets another angle for a
+  printer that prefers one.
 
 ## The position code
 
