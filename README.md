@@ -186,9 +186,9 @@ homography
    4.61883e-8   -7.38479e-7     1.00000e0
 ```
 
-<img src="docs/mask.png" alt="A screen puzzle, and its mask: one piece in white">
+<img src="docs/mask.png" alt="A mask: one puzzle piece in white" width="300">
 
-*The screen puzzle and its mask: the fix holds on one piece.*
+*The mask for the screen puzzle above: the fix holds on one piece.*
 
 ## Smartphone App
 
