@@ -194,7 +194,7 @@ and the confidence. The chart must cover the center of the photo.
 `astrolabe region photo.jpg overlay.png` also marks the part of the photo
 where the fix holds.
 
-### Astrolabe app
+## Smartphone App
 
 **Astrolabe** for Android decodes in real time: point the phone at a chart
 and it shows where you are, then paints what it sees into a picture of the
@@ -240,6 +240,9 @@ cd android && ./gradlew assembleRelease   # app/build/outputs/apk/release/app-re
 ```
 
 ## Positions
+
+Extracting positions of each cell in an Astrolabe Chart can be used for
+test and measurement systems.
 
 ```bash
 ./target/release/astrolabe decode scan.png --positions positions.html
