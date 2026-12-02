@@ -34,7 +34,7 @@ printed under an older one, and any change to them bumps it. Each chart
 records its version in its metadata; `astrolabe` alone shows the version
 it makes and reads.
 
-## The chart
+## Hatches
 
 * **Hatching.** Hatch strokes 8 px apart in 16 × 16 px cells (0.68 mm at 600
   dpi). Each cell's strokes run one of two directions, at right angles to
@@ -57,7 +57,7 @@ it makes and reads.
   cells and the decoder reads any angle. `--turn` sets another angle for a
   printer that prefers one.
 
-## The position code
+## Position Code
 
 One bit per cell, `h(i, j) = hx[i] ⊕ hy[j] ⊕ mask`, from 2-bit interleaved
 sequences of 2048 symbols and a 32 × 32 mask that breaks up visible plaid.
@@ -89,12 +89,6 @@ match by chance. 2048 × 2048 cells is about 18 US Letter sheets. In
 simulation, 4096 decoded 25 % slower, with lower confidence, and made about
 20 times as many false fixes on frames of a chart made with another code;
 1024 gained nothing over 2048.
-
-The decoder (`astrolabe-core/src/chart.rs`) finds the two hatch directions in
-the spectrum, fits a projective map to their phases, reads each cell's
-direction, screens the mask phases and rotations, and aligns the cells
-against the code by maximum likelihood. It needs about 9 decoder pixels per
-cell and reads a chart in any orientation.
 
 ## Encoding
 
@@ -199,6 +193,12 @@ Its metadata lists each piece's cells, center and angle.
 ```
 
 ## Decoding
+
+The decoder (`astrolabe-core/src/chart.rs`) finds the two hatch directions in
+the spectrum, fits a projective map to their phases, reads each cell's
+direction, screens the mask phases and rotations, and aligns the cells
+against the code by maximum likelihood. It needs about 9 decoder pixels per
+cell and reads a chart in any orientation.
 
 ### The Astrolabe app
 
