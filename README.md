@@ -181,10 +181,14 @@ and the confidence. The chart must cover the center of the photo.
 
 ```
 homography
-    1.108445133e1    -4.591705376e0    -2.235040366e3
-    4.591247340e0     1.108347266e1    -3.993367449e3
-   4.618830175e-8   -7.384794298e-7     1.000000000e0
+    1.10845e1    -4.59171e0    -2.23504e3
+    4.59125e0     1.10835e1    -3.99337e3
+   4.61883e-8   -7.38479e-7     1.00000e0
 ```
+
+<img src="docs/mask.png" alt="A screen puzzle, and its mask: one piece in white">
+
+*The screen puzzle and its mask: the fix holds on one piece.*
 
 ## Smartphone App
 
