@@ -98,7 +98,8 @@ under the picture, never on it. Run `astrolabe` alone for every option.
 
 As a library, `astrolabe-core` draws a chart as four black-and-white
 bitmaps, one each for cyan, magenta, yellow and black toner, marking every
-printer pixel that gets that toner. You give it each pixel's tone:
+printer pixel that gets that toner. You give it each pixel's coverage per
+toner, from 0 to 1:
 
 ```rust
 use astrolabe_core::{chart::{encode_chart_cmyk_tilted, TILT_DEG}, codes::CodeSet};
