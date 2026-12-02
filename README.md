@@ -166,12 +166,11 @@ resamples the hatching.
 
 <img src="docs/puzzle.png" alt="A chart cut into nine jigsaw pieces, scattered on a black screen">
 
-`puzzle` makes a test puzzle to demonstrate self-location capability: a 
+`puzzle` makes a test puzzle to demonstrate self-location capability. This is a 
 square chart cut into jigsaw pieces (`--pieces`, default 3x3) and scattered.
 Puzzles can be optimized for a screen (`--table black|white|wood|RRGGBB`), or a 
-printer (`--print`) on a sheet. A
-picture that isn't square is cropped to a square; `--anchor` picks which
-part is used.
+printer (`--print`) on a sheet. A picture that isn't square is cropped to a
+square; `--anchor` picks which part is used.
 
 ```bash
 ./target/release/astrolabe puzzle examples/pillars-of-creation.jpg screen/puzzle.png --origin 700,300
