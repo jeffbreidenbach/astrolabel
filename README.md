@@ -310,7 +310,7 @@ in the same image needs its own call, cropped around it.
 best fits them all, as `--positions` plots. `Pixels::Gray` is
 faster than `Pixels::Rgb`; color charts read better in RGB. A whole US Letter
 chart scanned at 300 or 600 dpi (8 or 16 px cells), about 130,000 cells,
-takes about 6 or 10 s.
+takes about 6 or 10 seconds.
 
 ## Software
 
