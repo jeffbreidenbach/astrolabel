@@ -393,7 +393,7 @@ const MIN_PEAK_POWER: f64 = 40.0;
 
 /// The two carriers (cycles per image px), labeled so that the image → chart
 /// map they define keeps handedness: g1 × g2 < 0, as (1, 1)/8 × (1, −1)/8.
-fn find_carriers(img: &Image, p: &DecodeParams, dbg: bool) -> Option<([f64; 2], [f64; 2])> {
+fn find_carriers(img: &Image, p: &DecodeParams) -> Option<([f64; 2], [f64; 2])> {
     let mut n = p.fft_size.max(64);
     while n > img.width.min(img.height) {
         n /= 2;
@@ -441,16 +441,13 @@ fn find_carriers(img: &Image, p: &DecodeParams, dbg: bool) -> Option<([f64; 2], 
     let median = ps[ps.len() / 2].max(1e-12);
     let &(k1, f1x, f1y) = ring.iter().max_by(|a, b| pw[a.0].total_cmp(&pw[b.0]))?;
     let r1 = f1x.hypot(f1y);
-    let &(k2, f2x, f2y) = ring
+    let &(k2, _, _) = ring
         .iter()
         .filter(|&&(_, fx, fy)| {
             let r = fx.hypot(fy);
             (0.6..1.67).contains(&(r / r1)) && ((fx * f1x + fy * f1y) / (r * r1)).abs() < 0.6
         })
         .max_by(|a, b| pw[a.0].total_cmp(&pw[b.0]))?;
-    if dbg {
-        eprintln!("chart: carriers {:.4},{:.4} and {:.4},{:.4}; peak power {:.0} and {:.0} x median", f1x, f1y, f2x, f2y, pw[k1] / median, pw[k2] / median);
-    }
     if pw[k2] < MIN_PEAK_POWER * median {
         return None;
     }
@@ -713,7 +710,6 @@ fn refit(b: &Blocks, pm: &PhaseMap, projective: bool) -> Option<PhaseMap> {
     let mut ata = vec![vec![0.0; nu]; nu];
     let mut atb = vec![0.0; nu];
     let mut rows = 0;
-    let (mut res2, mut wsum) = (0.0, 0.0);
     let pmax = cells.iter().map(|c| (c.z1[0].hypot(c.z1[1])).max(c.z2[0].hypot(c.z2[1]))).fold(0.0, f64::max).max(1e-12);
     // Each carrier's mean residual phase (cycles). The map's constant phase
     // starts as a guess, so residuals may sit anywhere; unwrapping them about
@@ -745,8 +741,6 @@ fn refit(b: &Blocks, pm: &PhaseMap, projective: bool) -> Option<PhaseMap> {
             }
             let d = z[1].atan2(z[0]) / std::f64::consts::TAU - mean_phase[k];
             let t = u + mean_phase[k] + (d - d.round());
-            res2 += wgt * (t - u) * (t - u);
-            wsum += wgt;
             let mut a = vec![0.0; nu];
             a[3 * k] = qx;
             a[3 * k + 1] = qy;
@@ -766,9 +760,6 @@ fn refit(b: &Blocks, pm: &PhaseMap, projective: bool) -> Option<PhaseMap> {
     }
     if rows < nu * 2 {
         return None;
-    }
-    if std::env::var("ASTROLABE_DEBUG").is_ok() {
-        eprintln!("chart: refit {} samples, rms residual {:.3} cycles", rows, (res2 / wsum.max(1e-12)).sqrt());
     }
     let s = solve(ata, atb)?;
     let (c6, c7) = if projective { (s[6], s[7]) } else { (0.0, 0.0) };
@@ -796,7 +787,7 @@ struct HatchCells {
 /// the alignment (k = 10), whose cost grows with the rows read.
 const WINDOW: i64 = 28;
 
-fn read_cells(b: &Blocks, pm: &PhaseMap, center: [f64; 2], dbg: bool) -> Option<HatchCells> {
+fn read_cells(b: &Blocks, pm: &PhaseMap, center: [f64; 2]) -> Option<HatchCells> {
     // With the phase map fitted, a carrier present in a cell adds up in
     // phase: its real part is the signal, the imaginary part only noise.
     let diff = |c: &CellSum| c.z1[0] - c.z2[0];
@@ -810,9 +801,6 @@ fn read_cells(b: &Blocks, pm: &PhaseMap, center: [f64; 2], dbg: bool) -> Option<
             cnt += 1;
         }
         let score = num / cnt.max(1) as f64;
-        if dbg {
-            eprintln!("chart: grid offset ({ox},{oy}) score {score:.3}");
-        }
         if best.is_none_or(|b| score > b.0) {
             best = Some((score, (ox, oy)));
         }
@@ -874,12 +862,7 @@ pub fn decode_chart(img: &Image, codes: &CodeSet, p: &DecodeParams) -> Result<Fi
     if img.width < 32 || img.height < 32 {
         return Err(DecodeError::TooSmall);
     }
-    let dbg = std::env::var("ASTROLABE_DEBUG").is_ok();
-    let t0 = std::time::Instant::now();
-    let (g1, g2) = find_carriers(img, p, dbg).ok_or(DecodeError::NoLattice)?;
-    if dbg {
-        eprintln!("timing: carriers {:?}", t0.elapsed());
-    }
+    let (g1, g2) = find_carriers(img, p).ok_or(DecodeError::NoLattice)?;
     // Cell size in image px: a 16 px cell spans 2·√2 periods of a carrier.
     let gm = 0.5 * (g1[0].hypot(g1[1]) + g2[0].hypot(g2[1]));
     let cell_px = 2.0 * std::f64::consts::SQRT_2 / gm;
@@ -891,28 +874,12 @@ pub fn decode_chart(img: &Image, codes: &CodeSet, p: &DecodeParams) -> Result<Fi
         scale: s,
     };
     for &(r, projective, stride) in &FIT_SCHEDULE {
-        let ta = std::time::Instant::now();
         let b = accumulate(img, &pm, r * cell_px, stride).ok_or(DecodeError::NoLattice)?;
-        let tb = ta.elapsed();
         pm = refit(&b, &pm, projective).ok_or(DecodeError::NoLattice)?;
-        if dbg {
-            eprintln!("timing: fit r {r}: accumulate {:?} refit {:?}", tb, ta.elapsed() - tb);
-        }
     }
     let b = accumulate(img, &pm, FIT_REACH * cell_px, 1).ok_or(DecodeError::NoLattice)?;
-    let t1 = t0.elapsed();
-    let lc = read_cells(&b, &pm, center, dbg).ok_or(DecodeError::NoLattice)?;
-    if dbg {
-        eprintln!("timing: front end {:?}, cell {:.2} px, {} cells", t1, cell_px, lc.cells);
-    }
-    let t2 = t0.elapsed();
-    let fix = align_cells(&lc, img, codes, dbg)?;
-    if dbg {
-        eprintln!("timing: read cells {:?} align {:?}", t2 - t1, t0.elapsed() - t2);
-    }
-    if dbg {
-        eprintln!("timing: total {:?}", t0.elapsed());
-    }
+    let lc = read_cells(&b, &pm, center).ok_or(DecodeError::NoLattice)?;
+    let fix = align_cells(&lc, img, codes)?;
     let fix = fix.wrapped(codes);
     if fix.confidence < p.min_confidence || fix.strength < p.min_strength {
         return Err(DecodeError::LowConfidence(fix));
@@ -964,8 +931,6 @@ pub fn decode_chart_tracked(img: &Image, codes: &CodeSet, p: &DecodeParams, prio
     if img.width < 32 || img.height < 32 {
         return Err(DecodeError::TooSmall);
     }
-    let dbg = std::env::var("ASTROLABE_DEBUG").is_ok();
-    let t0 = std::time::Instant::now();
     let center = [img.width as f64 / 2.0, img.height as f64 / 2.0];
     let to_chart = inv3(prior).ok_or(DecodeError::NoLattice)?;
     // Cell size at the center: √|det| of the prior's local Jacobian.
@@ -995,19 +960,12 @@ pub fn decode_chart_tracked(img: &Image, codes: &CodeSet, p: &DecodeParams, prio
     }
     m.iter_mut().for_each(|v| *v /= k);
     let mut pm = PhaseMap { m, center, scale: s };
-    let tdbg = |what: &str| {
-        if dbg {
-            eprintln!("timing: tracked {what} {:?}", t0.elapsed());
-        }
-    };
     for _ in 0..2 {
         let b = accumulate(img, &pm, FIT_REACH * s, 2).ok_or(DecodeError::NoLattice)?;
         pm = refit(&b, &pm, true).ok_or(DecodeError::NoLattice)?;
     }
     let b = accumulate(img, &pm, FIT_REACH * s, 1).ok_or(DecodeError::NoLattice)?;
-    tdbg("fit+accumulate");
-    let lc = read_cells(&b, &pm, center, dbg).ok_or(DecodeError::NoLattice)?;
-    tdbg("read cells");
+    let lc = read_cells(&b, &pm, center).ok_or(DecodeError::NoLattice)?;
     // The rotation and shift that take this frame's cells to the prior's:
     // global ≈ rotate(rot, m, n) + t.
     let qc = lc.lat.to_lattice(center);
@@ -1095,9 +1053,6 @@ pub fn decode_chart_tracked(img: &Image, codes: &CodeSet, p: &DecodeParams, prio
         strength: best / noise,
         cells: lc.cells,
     };
-    if dbg {
-        eprintln!("tracked: rot {rot} shift {:?} -> {:?}, strength {:.2} confidence {:.2}, {:?}", (t0i, t0j), arg, fix.strength, fix.confidence, t0.elapsed());
-    }
     let fix = fix.wrapped(codes);
     if fix.confidence < p.min_confidence || fix.strength < p.min_strength {
         return Err(DecodeError::LowConfidence(fix));
@@ -1109,7 +1064,7 @@ pub fn decode_chart_tracked(img: &Image, codes: &CodeSet, p: &DecodeParams, prio
 /// phase, then the alignment of h against the code. The code's length is a
 /// multiple of the mask side, so a mask phase fixes the address modulo the
 /// mask side, and only those addresses are scored.
-fn align_cells(lc: &HatchCells, img: &Image, codes: &CodeSet, dbg: bool) -> Result<Fix, DecodeError> {
+fn align_cells(lc: &HatchCells, img: &Image, codes: &CodeSet) -> Result<Fix, DecodeError> {
     let lh = codes.len_of(&codes.hx);
     assert!(lh.is_multiple_of(codes.m) && codes.len_of(&codes.hy) == lh);
     let mut extent_err = None;
@@ -1202,9 +1157,6 @@ fn align_cells(lc: &HatchCells, img: &Image, codes: &CodeSet, dbg: bool) -> Resu
     };
     let strength = hb / noise;
     let conf = (hb - second) / noise;
-    if dbg {
-        eprintln!("rot {rot} at ({hi}, {hj}) strength {strength:.2} confidence {conf:.2}");
-    }
     let (gi, gj) = (hi as f64, hj as f64);
     let (ci, cj) = rotate(rot, qc[0], qc[1]);
     let (a1, a2) = lc.lat.axes_at(qc[0], qc[1]);
@@ -1383,107 +1335,6 @@ mod tests {
             }
         }
         assert!(ok >= n - 1, "{ok} of {n}");
-    }
-}
-
-#[cfg(test)]
-mod bench {
-    use super::*;
-    use crate::codes::Rng;
-    use crate::sim::{CameraModel, PrintModel};
-
-    /// Success rates over conditions (run with --ignored --nocapture).
-    #[test]
-    #[ignore]
-    fn bench() {
-        let codes = CodeSet::chart();
-        let conds: Vec<(&str, f32, f64, f64, f64, f64)> = vec![
-            // name, tone, px/cell, blur, tilt deg, noise
-            ("mid 9px", 0.45, 9.0, 0.6, 0.0, 4.0),
-            ("light 9px", 0.10, 9.0, 0.6, 0.0, 4.0),
-            ("dark 9px", 0.80, 9.0, 0.6, 0.0, 4.0),
-            ("mid 7px", 0.45, 7.0, 0.6, 0.0, 4.0),
-            ("mid 12px", 0.45, 12.0, 0.6, 0.0, 4.0),
-            ("mid 9 blur1", 0.45, 9.0, 1.0, 0.0, 4.0),
-            ("mid 9 tilt30", 0.45, 9.0, 0.6, 30.0, 4.0),
-            ("mid 9 tilt45", 0.45, 9.0, 0.6, 45.0, 4.0),
-            ("light noisy", 0.12, 9.0, 0.8, 20.0, 8.0),
-        ];
-        for (name, tone, ppc, blur, tilt, noise) in conds {
-            let (mut ok, mut wrong, mut off, mut t) = (0, 0, 0, std::time::Duration::ZERO);
-            let n = 20;
-            for seed in 0..n {
-                let mut rng = Rng::new(seed * 7 + 3);
-                let cam = CameraModel {
-                    width: 256,
-                    height: 256,
-                    px_per_cell: ppc,
-                    angle: rng.f64() * std::f64::consts::TAU,
-                    blur_px: blur,
-                    noise,
-                    tilt_deg: tilt,
-                    tilt_dir_deg: rng.f64() * 360.0,
-                    fov_deg: 12.0,
-                    ..Default::default()
-                };
-                let c = (rng.f64() * period(), rng.f64() * period());
-                let tt = move |i: i64, j: i64| (tone + 0.15 * ((i as f32 * 0.11).sin() * (j as f32 * 0.07).cos())).clamp(0.0, 1.0);
-                let s = shoot_chart(&codes, &tt, c, &PrintModel::default(), &cam, &mut rng);
-                let img = Image::darkness_from_rgb8(s.width, s.height, &s.rgb);
-                let t0 = std::time::Instant::now();
-                let r = decode_chart(&img, &codes, &DecodeParams::default());
-                t += t0.elapsed();
-                let e = |a: f64, b: f64| {
-                    let d = (a - b).rem_euclid(period());
-                    d.min(period() - d)
-                };
-                match r {
-                    Ok(f) if e(f.x, s.x) < 0.15 && e(f.y, s.y) < 0.15 => ok += 1,
-                    Ok(f) if e(f.x, s.x) < 1.0 && e(f.y, s.y) < 1.0 => off += 1,
-                    Ok(_) => wrong += 1,
-                    Err(_) => {}
-                }
-            }
-            eprintln!("{name:14} ok {ok:2}/{n} grid off {off} wrong {wrong} mean {:?}", t / n as u32);
-        }
-    }
-}
-
-#[cfg(test)]
-mod one {
-    use super::*;
-    use crate::codes::Rng;
-    use crate::sim::{CameraModel, PrintModel};
-
-    /// One frame, conditions from ASTROLABE_ONE="seed tone px_per_cell blur tilt noise".
-    #[test]
-    #[ignore]
-    fn one_frame() {
-        let v: Vec<f64> = std::env::var("ASTROLABE_ONE").unwrap().split_whitespace().map(|s| s.parse().unwrap()).collect();
-        let codes = CodeSet::chart();
-        let mut rng = Rng::new(v[0] as u64 * 7 + 3);
-        let cam = CameraModel {
-            width: 480,
-            height: 360,
-            px_per_cell: v[2],
-            angle: rng.f64() * std::f64::consts::TAU,
-            blur_px: v[3],
-            noise: v[5],
-            tilt_deg: v[4],
-            tilt_dir_deg: rng.f64() * 360.0,
-            fov_deg: 12.0,
-            ..Default::default()
-        };
-        let c = (rng.f64() * period(), rng.f64() * period());
-        let tone = v[1] as f32;
-        let tt = move |i: i64, j: i64| (tone + 0.15 * ((i as f32 * 0.11).sin() * (j as f32 * 0.07).cos())).clamp(0.0, 1.0);
-        let s = shoot_chart(&codes, &tt, c, &PrintModel::default(), &cam, &mut rng);
-        let img = Image::darkness_from_rgb8(s.width, s.height, &s.rgb);
-        let r = decode_chart(&img, &codes, &DecodeParams::default());
-        eprintln!("want ({:.2}, {:.2}) angle {:.3}: {:?}", s.x, s.y, cam.angle, r.map(|f| (f.x, f.y, f.angle, f.cell_px, f.strength, f.confidence)));
-        if let Ok(p) = std::env::var("ASTROLABE_PNG") {
-            let _ = std::fs::write(p, &s.rgb);
-        }
     }
 }
 

@@ -95,7 +95,6 @@ class MainActivity : ComponentActivity() {
     // Exposure the camera reports for each frame (shown in the diagnostics row).
     @Volatile private var frameExposureNs = 0L
     @Volatile private var frameIso = 0
-    private val stats = ModeStats()
 
 
     // Tracking (analysis thread): the last accepted fix and the chart
@@ -513,7 +512,6 @@ class MainActivity : ComponentActivity() {
                     image.close()
                 }
                 updateTrack(fix)
-                stats.add("auto", code, fix, frameExposureNs, frameIso)
                 if (fix != null && fix.accepted) lastFixCenter = center
                 if (fix != null && fix.accepted && fix.cellPx in 2.0..200.0) {
                     val recent = good != null && sinceGood < holdSizeNs
@@ -675,43 +673,6 @@ class MainActivity : ComponentActivity() {
     }
 
     /** Analysis-frame geometry: sensor-oriented size and the rotation that makes it upright. */
-    /** Logs (tag AstrolabeStats) every 60 frames: lock rate and median confidence of full and tracked decodes. */
-    class ModeStats {
-        private var mode = ""
-        private var frames = 0
-        private var locks = 0
-        private val full = ArrayList<Double>()
-        private val tracked = ArrayList<Double>()
-        private val iso = ArrayList<Int>()
-        private val exp = ArrayList<Long>()
-
-        fun add(m: String, code: Int, fix: Fix?, expNs: Long, isoNow: Int) {
-            if (m != mode) { flush(); mode = m }
-            frames++
-            iso.add(isoNow); exp.add(expNs)
-            if (fix != null && fix.accepted) {
-                locks++
-                (if (fix.tracked) tracked else full).add(fix.confidence)
-            } else if (fix != null && !fix.tracked) {
-                full.add(fix.confidence)
-            }
-            if (frames >= 60) flush()
-        }
-
-        private fun <T : Comparable<T>> med(v: List<T>): String = if (v.isEmpty()) "-" else v.sorted()[v.size / 2].toString()
-
-        private fun flush() {
-            if (frames > 0) {
-                android.util.Log.d("AstrolabeStats", String.format(Locale.US,
-                    "%s  frames %d  locked %.0f%%  conf full %s (n=%d)  tracked %s (n=%d)  exp %s ns  iso %s",
-                    mode, frames, 100.0 * locks / frames,
-                    med(full.map { Math.round(it * 10) / 10.0 }), full.size,
-                    med(tracked.map { Math.round(it * 10) / 10.0 }), tracked.size, med(exp), med(iso)))
-            }
-            frames = 0; locks = 0; full.clear(); tracked.clear(); iso.clear(); exp.clear()
-        }
-    }
-
     data class Frame(val w: Int, val h: Int, val rotation: Int) {
         val displayW get() = if (rotation % 180 == 0) w else h
         val displayH get() = if (rotation % 180 == 0) h else w
