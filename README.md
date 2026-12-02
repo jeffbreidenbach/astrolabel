@@ -11,16 +11,6 @@ print can tell exactly where on the page it is looking.
 hatched one way or the other. Picture: NASA, ESA, CSA, STScI; J. DePasquale,
 A. Koekemoer, A. Pagan (STScI), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).*
 
-```
-astrolabe-core/     Rust library: code, chart encoder and decoder, region check, simulator (no dependencies)
-astrolabe-cli/      `astrolabe` command: charts for paper and screens, puzzles, decode, printer check
-astrolabe-android/  JNI bridge (cdylib) and the store behind the app's Chart View
-android/            Kotlin + CameraX app
-examples/           example pictures and their credits
-screen/view.html    shows a screen chart one image pixel per screen pixel
-tools/              printing (ipp-print.sh), tone measurement, example preparation
-```
-
 ## Version
 
 This is **Astrolabe symbology 0.1**: the cells, hatching and position code
@@ -83,6 +73,18 @@ The first 12 × 12 bits:
 0 0 1 0 1 0 1 1 1 1 0 0
 0 0 1 0 1 1 0 1 1 0 0 1
 0 1 1 1 0 0 1 1 0 0 0 0
+```
+
+## Software
+
+```
+astrolabe-core/     Rust library: code, chart encoder and decoder, region check, simulator (no dependencies)
+astrolabe-cli/      `astrolabe` command: charts for paper and screens, puzzles, decode, printer check
+astrolabe-android/  JNI bridge (cdylib) and the store behind the app's Chart View
+android/            Kotlin + CameraX app
+examples/           example pictures and their credits
+screen/view.html    shows a screen chart one image pixel per screen pixel
+tools/              printing (ipp-print.sh), tone measurement, example preparation
 ```
 
 
