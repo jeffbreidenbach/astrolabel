@@ -66,15 +66,21 @@ every 2048 cells (about 1.39 m at 600 dpi) each way; give each chart its own
 `--origin`. Turned, a US Letter sheet spans about 450 × 500 cells; `encode`
 warns when a chart runs past the period.
 
-The first 12 × 6 cells, as bits and as hatching (before the turn):
+The first 12 × 12 cells' bits:
 
 ```
-0 0 1 1 1 1 1 1 0 0 0 1    \\//////\\\/
-0 0 1 1 0 1 1 1 1 1 1 0    \\//\//////\
-0 0 0 0 0 0 1 0 1 1 1 1    \\\\\\/\////
-1 0 0 1 0 0 1 0 0 1 1 1    /\\/\\/\\///
-1 1 1 0 0 1 1 0 1 1 0 1    ///\\//\//\/
-0 1 1 1 1 0 1 0 0 0 1 1    \////\/\\\//
+0 0 1 1 1 1 1 1 0 0 0 1
+0 0 1 1 0 1 1 1 1 1 1 0
+0 0 0 0 0 0 1 0 1 1 1 1
+1 0 0 1 0 0 1 0 0 1 1 1
+1 1 1 0 0 1 1 0 1 1 0 1
+0 1 1 1 1 0 1 0 0 0 1 1
+1 0 0 1 1 1 1 1 0 0 0 0
+1 0 1 0 1 1 1 1 0 1 0 0
+1 1 0 0 1 0 1 1 1 1 0 1
+0 0 1 0 1 0 1 1 1 1 0 0
+0 0 1 0 1 1 0 1 1 0 0 1
+0 1 1 1 0 0 1 1 0 0 0 0
 ```
 
 Why 2048? A longer code gives more room, but more places for a misread to
