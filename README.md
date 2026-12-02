@@ -87,15 +87,14 @@ screen/view.html    shows a screen chart one image pixel per screen pixel
 tools/              printing (ipp-print.sh), tone measurement, example preparation
 ```
 
-
+Install the `astrolabe` command with `cargo install --path astrolabe-cli`.
 
 ## Encoding
 
 Encoding creates an Astrolabe chart.
 
 ```bash
-cargo build --release
-./target/release/astrolabe encode examples/pillars-of-creation.jpg out/pillars --origin 0,512
+astrolabe encode examples/pillars-of-creation.jpg out/pillars --origin 0,512
 ```
 
 `encode` writes a PDF, with the chart's origin, turn and size in its
@@ -128,7 +127,7 @@ under the picture, never on it. Run `astrolabe` alone for every option.
 3. **Check a new printer.**
 
    ```bash
-   ./target/release/astrolabe printer-check out/printer-check
+   astrolabe printer-check out/printer-check
    ```
 
    * **Sheet 1:** each patch's halves have the two hatch directions and
@@ -154,7 +153,7 @@ An Astrolabe Chart optimized for displays is the picture in continuous tone with
 hatching darkening it.
 
 ```bash
-./target/release/astrolabe screen examples/pillars-of-creation.jpg screen/pillars.png --canvas 3840x2160 --origin 700,0
+astrolabe screen examples/pillars-of-creation.jpg screen/pillars.png --canvas 3840x2160 --origin 700,0
 ```
 
 Show it one image pixel per screen pixel: serve `screen/` over http (for
@@ -173,8 +172,8 @@ printer (`--print`) on a sheet. A picture that isn't square is cropped to a
 square; `--anchor` picks which part is used.
 
 ```bash
-./target/release/astrolabe puzzle examples/pillars-of-creation.jpg screen/puzzle.png --origin 700,300
-./target/release/astrolabe puzzle examples/pillars-of-creation.jpg out/pillars-puzzle --print --anchor 0.36 --origin 540,300
+astrolabe puzzle examples/pillars-of-creation.jpg screen/puzzle.png --origin 700,300
+astrolabe puzzle examples/pillars-of-creation.jpg out/pillars-puzzle --print --anchor 0.36 --origin 540,300
 ```
 
 ## Decoding
@@ -186,7 +185,7 @@ against the code by maximum likelihood. It needs about 9 decoder pixels per
 cell and reads a chart in any orientation.
 
 ```bash
-./target/release/astrolabe decode photo.jpg
+astrolabe decode photo.jpg
 ```
 
 prints the chart cell at the photo's center, the chart's angle and scale,
@@ -245,7 +244,7 @@ Extracting positions of each cell in an Astrolabe Chart can be used for
 test and measurement systems.
 
 ```bash
-./target/release/astrolabe decode scan.png --positions positions.html
+astrolabe decode scan.png --positions positions.html
 ```
 
 also measures every cell of a scanned flat gray chart (`encode out/gray
