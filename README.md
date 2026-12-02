@@ -2,7 +2,7 @@
 
 A halftone that is also a 2-D position code. The picture is printed as fine
 hatching; each small cell is hatched one way or the other, and that direction
-is one bit of an address. A camera that sees a few millimeters of the
+is one bit of a position code. A camera that sees a few millimeters of the
 print can tell exactly where on the page it is looking.
 
 <img src="docs/chart.png" alt="A chart of the Pillars of Creation, and a 5 mm patch of it at printer resolution">
