@@ -25,10 +25,6 @@ it makes and reads.
   dpi). Each cell's strokes run one of two directions, at right angles to
   each other; the direction is the cell's bit, 0 or 1.
 
-  <img src="docs/hatching.png" alt="One cell of hatching, turned 22.5°, at printer pixels" width="260">
-
-  *One cell (bit 0, 25 %) turned 22.5° as printed, each square a printer
-  pixel; its neighbors are faded.*
 * **Tone.** Hatch stroke width carries the tone, from 12.5 % (one pixel per
   row, the thinnest unbroken hatch stroke) to 75 % (two white pixels per row
   between hatch strokes). With color, every toner hatches in the same
@@ -46,6 +42,8 @@ it makes and reads.
   evenly. The turn is not part of the symbology: the code lives in chart
   cells and the decoder reads any angle. `--turn` sets another angle for a
   printer that prefers one.
+
+  <img src="docs/hatching.png" alt="One cell of hatching, turned 22.5°, at printer pixels" width="260">
 
 ## Position Code
 
