@@ -5,9 +5,9 @@ hatching; each small cell is hatched one way or the other, and that direction
 is one bit of an address. A phone camera that sees a few millimeters of the
 print can tell exactly where on the page it is looking.
 
-Vocabulary: a printed pattern is a **chart**; positions on it are **chart
-coordinates**, in **cells**; one decoded reading is a **fix**. Every chart
-occupies its own region of a shared **address space**, set by its origin.
+Vocabulary: a printed pattern is a **chart**, made of **cells**; a cell's
+place on it is its **address**; one decoded reading is a **fix**. Charts
+share one **address space**; each starts at its own origin.
 
 <img src="docs/chart.png" alt="A chart of the Pillars of Creation, and a 5 mm patch of it at printer resolution">
 
@@ -61,7 +61,7 @@ it makes and reads.
 One bit per cell, `h(i, j) = hx[i] ⊕ hy[j] ⊕ mask`, from 2-bit interleaved
 sequences of 2048 symbols and a 32 × 32 mask that breaks up visible plaid.
 Every window of 10 symbols and every window's complement differ in at least
-2 bits, so about 13 cells along each axis fix a position. Addresses repeat
+2 bits, so about 13 cells along each axis fix an address. Addresses repeat
 every 2048 cells (about 1.39 m at 600 dpi) each way; give each chart its own
 `--origin`. Turned, a US Letter sheet spans about 450 × 500 cells; `encode`
 warns when a chart runs past the period.
