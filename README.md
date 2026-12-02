@@ -185,6 +185,15 @@ direction, screens the mask phases and rotations, and aligns the cells
 against the code by maximum likelihood. It needs about 9 decoder pixels per
 cell and reads a chart in any orientation.
 
+```bash
+./target/release/astrolabe decode photo.jpg
+```
+
+prints the chart cell at the photo's center, the chart's angle and scale,
+and the confidence. The chart must cover the center of the photo.
+`astrolabe region photo.jpg overlay.png` also marks the part of the photo
+where the fix holds.
+
 ### Astrolabe app
 
 **Astrolabe** for Android decodes in real time: point the phone at a chart
@@ -230,16 +239,7 @@ read -rs KEYSTORE_PASSWORD && export KEYSTORE_PASSWORD
 cd android && ./gradlew assembleRelease   # app/build/outputs/apk/release/app-release.apk
 ```
 
-### Command line
-
-```bash
-./target/release/astrolabe decode photo.jpg
-```
-
-prints the chart cell at the photo's center, the chart's angle and scale,
-and the confidence. The chart must cover the center of the photo.
-`astrolabe region photo.jpg overlay.png` also marks the part of the photo
-where the fix holds.
+## Positions
 
 ```bash
 ./target/release/astrolabe decode scan.png --positions positions.html
