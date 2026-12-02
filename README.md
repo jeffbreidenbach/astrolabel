@@ -77,8 +77,7 @@ simulation, 4096 decoded 25 % slower, with lower confidence, and made about
 
 ## Encoding
 
-Encoding creates an Astrolabe chart. (To install `astrolabe`, see
-[Software](#software).)
+Encoding creates an Astrolabe chart.
 
 ```bash
 astrolabe encode examples/pillars-of-creation.jpg out/pillars --origin 0,512
