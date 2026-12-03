@@ -142,10 +142,10 @@ hatching darkening it.
 astrolabe screen examples/pillars-of-creation.jpg screen/pillars.png --canvas 3840x2160 --origin 700,0
 ```
 
-Show it one image pixel per screen pixel: serve `screen/` over http (for
-example `python3 -m http.server`) and open `view.html?img=pillars.png`, which
-adds the credit caption. Click once for fullscreen. Fitting it to a window
-resamples the hatching and may prevent decode.
+Show it at one image pixel per screen pixel; scaling it blurs the hatching
+and may stop it from decoding. `screen/view.html` does this: serve `screen/`
+over http (`python3 -m http.server`) and open `view.html?img=pillars.png`.
+Click for fullscreen.
 
 ## Puzzles
 
