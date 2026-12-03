@@ -1,0 +1,43 @@
+# The `astrolabe-chart` Python package (crate astrolabe-python), built with
+# maturin. Here at the root so the wheel and sdist carry LICENSE and NOTICE.
+
+[build-system]
+requires = ["maturin>=1.9,<2"]
+build-backend = "maturin"
+
+[project]
+name = "astrolabe-chart"
+version = "0.1.0"
+description = "Self-locating halftone charts: encode, decode, locate every cell. Symbology 0.1 is not final."
+readme = "astrolabe-python/README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+requires-python = ">=3.9"
+dependencies = ["numpy>=1.21"]
+keywords = ["halftone", "fiducial", "localization", "printing", "computer vision"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Science/Research",
+    "Programming Language :: Rust",
+    "Programming Language :: Python :: 3",
+    "Topic :: Scientific/Engineering :: Image Recognition",
+]
+
+[project.urls]
+Repository = "https://github.com/jeffbreidenbach/astrolabe"
+
+[project.scripts]
+astrolabe = "astrolabe_chart:main"
+
+[project.optional-dependencies]
+test = ["pytest"]
+
+[tool.maturin]
+manifest-path = "astrolabe-python/Cargo.toml"
+python-source = "astrolabe-python/python"
+module-name = "astrolabe_chart._astrolabe"
+profile = "release"
+strip = true
+
+[tool.pytest.ini_options]
+testpaths = ["astrolabe-python/tests"]

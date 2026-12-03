@@ -325,6 +325,7 @@ takes about 6 or 10 seconds.
 astrolabe-core/     Rust library: code, chart encoder and decoder, region check, simulator (no dependencies)
 astrolabe-cli/      `astrolabe` command: charts for paper and screens, puzzles, decode, printer check
 astrolabe-android/  JNI bridge (cdylib) and the store behind the app's Chart View
+astrolabe-python/   Python package astrolabe-chart (PyO3, built with maturin from pyproject.toml)
 android/            Kotlin + CameraX app
 examples/           example pictures and their credits
 screen/view.html    shows a screen chart one image pixel per screen pixel
@@ -332,6 +333,10 @@ tools/              printing (ipp-print.sh), tone measurement, example preparati
 ```
 
 Install the `astrolabe` command with `cargo install --path astrolabe-cli`.
+`pip install .` installs the Python package, with the same command;
+`astrolabe-python/README.md` shows its API (`encode`, `decode`,
+`locate_cells`, `lattice_residuals`, over numpy arrays). Its tests:
+`maturin develop --release && pytest`.
 Test and lint:
 
 ```bash

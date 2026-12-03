@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["astrolabe-core", "astrolabe-cli", "astrolabe-android"]
+members = ["astrolabe-core", "astrolabe-cli", "astrolabe-android", "astrolabe-python"]
 
 [profile.release]
 opt-level = 3
