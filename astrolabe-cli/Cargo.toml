@@ -15,7 +15,7 @@ path = "src/main.rs"
 
 [dependencies]
 astrolabe-core = { path = "../astrolabe-core" }
-image = { version = "0.25", default-features = false, features = ["png", "jpeg", "tiff"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "tiff", "pnm", "bmp", "webp"] }
 tiff = "0.11.3"
 flate2 = "1"
 png = "0.18"
