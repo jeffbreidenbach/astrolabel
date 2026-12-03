@@ -331,6 +331,12 @@ Install the `astrolabe` command with `cargo install --path astrolabe-cli`.
 `astrolabe-python/README.md` shows its API (`encode`, `decode`,
 `locate_cells`, `lattice_residuals`, over numpy arrays). Its tests:
 `maturin develop --release && pytest`.
+
+A version tag (`v0.1.0`) builds the `astrolabe` command for Linux, macOS
+and Windows on GitHub Releases, with install scripts and a Homebrew formula
+(`dist-workspace.toml`, made with `cargo-dist`), and publishes the Python
+package to PyPI.
+
 Test and lint:
 
 ```bash
