@@ -25,3 +25,8 @@ android/app/release
 *.so
 *.pyd
 /dist
+
+# Scans and photos of test sheets.
+*.pnm
+*.ppm
+*.pgm
