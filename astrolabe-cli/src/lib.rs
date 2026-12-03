@@ -406,7 +406,7 @@ fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
     // highlights to the floor.
     let mono = o.contains_key("mono") || input.is_none();
     let turn: f64 = opt(o, "turn", astrolabe_core::chart::TILT_DEG)?;
-    let fill_planes = |cov: &dyn Fn(usize, usize) -> [f32; 4]| astrolabe_core::chart::encode_chart_cmyk_scaled(w, h, origin, turn, scale, &codes, cov);
+    let fill_planes = |cov: &(dyn Fn(usize, usize) -> [f32; 4] + Sync)| astrolabe_core::chart::encode_chart_cmyk_scaled(w, h, origin, turn, scale, &codes, cov);
     let planes = match input {
         Some(input) => {
             let src = image::open(input).map_err(|e| format!("{input}: {e}"))?.to_rgb8();
@@ -1439,7 +1439,7 @@ fn pdf_pages(pages: &[Page], dpi: u32, mono: bool, about: &str, credit: Option<&
                 }
             }
         }
-        let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::best());
+        let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
         z.write_all(&raw).unwrap();
         let data = z.finish().unwrap();
 

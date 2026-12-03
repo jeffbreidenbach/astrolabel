@@ -235,7 +235,17 @@ pub const TILT_DEG: f64 = 22.5;
 #[inline]
 pub fn hatch_at(cx: f64, cy: f64, bit: u8, w: f32) -> bool {
     let u = if bit == 1 { cx + cy } else { cx - cy };
-    w > 0.0 && (u + w as f64 / 2.0).rem_euclid(PERIOD as f64) < w as f64
+    w > 0.0 && rem_period(u + w as f64 / 2.0) < w as f64
+}
+
+/// `v.rem_euclid(PERIOD)` without the slow `fmod` call: PERIOD is a power of
+/// two, so `v / PERIOD` and the truncated product are exact, as `fmod` is.
+#[inline]
+fn rem_period(v: f64) -> f64 {
+    const P: f64 = PERIOD as f64;
+    const { assert!(PERIOD.is_power_of_two()) };
+    let r = v - (v / P).trunc() * P;
+    if r < 0.0 { r + P } else { r }
 }
 
 /// Chart extent (cells, x and y) of a `width` × `height` px sheet turned
@@ -278,7 +288,7 @@ pub fn encode_chart_cmyk_tilted(
     origin: (i64, i64),
     turn: f64,
     codes: &CodeSet,
-    cov: &dyn Fn(usize, usize) -> [f32; 4],
+    cov: &(dyn Fn(usize, usize) -> [f32; 4] + Sync),
 ) -> [Vec<u8>; 4] {
     encode_chart_cmyk_scaled(width, height, origin, turn, 1.0, codes, cov)
 }
@@ -294,33 +304,63 @@ pub fn encode_chart_cmyk_scaled(
     turn: f64,
     scale: f64,
     codes: &CodeSet,
-    cov: &dyn Fn(usize, usize) -> [f32; 4],
+    cov: &(dyn Fn(usize, usize) -> [f32; 4] + Sync),
 ) -> [Vec<u8>; 4] {
-    let map = tilted_map((width as f64 * scale).round() as usize, (height as f64 * scale).round() as usize, turn);
+    let (sw, sh) = ((width as f64 * scale).round() as usize, (height as f64 * scale).round() as usize);
+    let map = tilted_map(sw, sh, turn);
     let (gx0, gy0) = ((origin.0 * CELL as i64) as f64, (origin.1 * CELL as i64) as f64);
-    let mut out: [Vec<u8>; 4] = std::array::from_fn(|_| vec![0u8; width * height]);
-    let mut cache = std::collections::HashMap::new();
-    for y in 0..height {
-        for x in 0..width {
-            let c = cov(x, y);
-            if c.iter().all(|&v| v <= 0.0) {
-                continue;
-            }
-            let (px, py) = ((x as f64 + 0.5) * scale, (y as f64 + 0.5) * scale);
-            let (mx, my) = map(px, py);
-            let (cx, cy) = (gx0 + mx, gy0 + my);
-            let cell = ((cx / CELL as f64).floor() as i64, (cy / CELL as f64).floor() as i64);
-            let bit = *cache.entry(cell).or_insert_with(|| codes.cell_bits(cell.0, cell.1).0);
-            for (plane, &ck) in out.iter_mut().zip(&c) {
-                if hatch_at(cx, cy, bit, ck * PERIOD as f32) {
-                    plane[y * width + x] = 1;
-                }
-            }
-        }
-        if y % CELL == CELL - 1 && cache.len() > 1 << 16 {
-            cache.clear();
+    // Every cell's bits, looked up once: the cells the turned sheet touches,
+    // with a cell to spare on each side.
+    let (ex, ey) = tilted_extent(sw, sh, turn);
+    let (bi0, bj0) = (origin.0 - 1, origin.1 - 1);
+    let (bw, bh) = (ex.ceil() as usize + 3, ey.ceil() as usize + 3);
+    let mut bits = vec![0u8; bw * bh];
+    for j in 0..bh {
+        for i in 0..bw {
+            bits[j * bw + i] = codes.cell_bits(bi0 + i as i64, bj0 + j as i64).0;
         }
     }
+    let bit_at = |ci: i64, cj: i64| {
+        let (i, j) = (ci - bi0, cj - bj0);
+        if (0..bw as i64).contains(&i) && (0..bh as i64).contains(&j) {
+            bits[j as usize * bw + i as usize]
+        } else {
+            codes.cell_bits(ci, cj).0
+        }
+    };
+    let mut out: [Vec<u8>; 4] = std::array::from_fn(|_| vec![0u8; width * height]);
+    // Rows are independent: bands of them run on separate threads.
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let band = height.div_ceil(threads * 4).max(1);
+    let [c0, c1, c2, c3] = &mut out;
+    let bands = c0.chunks_mut(band * width).zip(c1.chunks_mut(band * width)).zip(c2.chunks_mut(band * width)).zip(c3.chunks_mut(band * width));
+    let next = std::sync::Mutex::new(bands.enumerate());
+    std::thread::scope(|s| {
+        for _ in 0..threads {
+            s.spawn(|| loop {
+                let Some((b, (((p0, p1), p2), p3))) = next.lock().unwrap().next() else { break };
+                let mut planes = [p0, p1, p2, p3];
+                for dy in 0..planes[0].len() / width {
+                    let y = b * band + dy;
+                    for x in 0..width {
+                        let c = cov(x, y);
+                        if c.iter().all(|&v| v <= 0.0) {
+                            continue;
+                        }
+                        let (px, py) = ((x as f64 + 0.5) * scale, (y as f64 + 0.5) * scale);
+                        let (mx, my) = map(px, py);
+                        let (cx, cy) = (gx0 + mx, gy0 + my);
+                        let bit = bit_at((cx / CELL as f64).floor() as i64, (cy / CELL as f64).floor() as i64);
+                        for (plane, &ck) in planes.iter_mut().zip(&c) {
+                            if hatch_at(cx, cy, bit, ck * PERIOD as f32) {
+                                plane[dy * width + x] = 1;
+                            }
+                        }
+                    }
+                }
+            });
+        }
+    });
     out
 }
 
