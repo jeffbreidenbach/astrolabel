@@ -4,11 +4,12 @@
 
 name: python
 
+# Tags and manual runs only while the repository is private (Actions
+# minutes are metered there); add `branches: [main]` and `pull_request:`
+# back once it is public.
 on:
   push:
-    branches: [main]
     tags: ["v*"]
-  pull_request:
   workflow_dispatch:
 
 permissions:
