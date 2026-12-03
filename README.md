@@ -336,7 +336,7 @@ and Windows on GitHub Releases, with install scripts and a Homebrew formula
 (`dist-workspace.toml`, made with `cargo-dist`), and publishes the Python
 package to PyPI. Ready-to-print charts don't wait for a version: the
 **charts** workflow, run by hand from GitHub's Actions tab, publishes the
-example charts as PDFs (`tools/make-charts.sh`) in a prerelease of their
+example charts as PDFs in one zip (`tools/make-charts.sh`) in a prerelease of their
 own.
 
 Test and lint:

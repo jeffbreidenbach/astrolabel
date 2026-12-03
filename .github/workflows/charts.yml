@@ -31,7 +31,7 @@ jobs:
           ver=$(sed -n 's/^pub const SYMBOLOGY_VERSION: &str = "\(.*\)";$/\1/p' astrolabe-core/src/chart.rs)
           tag="charts-$ver"
           gh release delete "$tag" --cleanup-tag --yes || true
-          gh release create "$tag" charts/*.pdf \
+          gh release create "$tag" "charts/astrolabe-$ver.zip" \
             --prerelease --target "$GITHUB_SHA" \
             --title "Charts, symbology $ver (not final)" \
             --notes-file charts/NOTES.md
