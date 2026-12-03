@@ -234,7 +234,7 @@ cd android && ./gradlew assembleDebug     # runs cargo ndk first
 ## Positions
 
 Extracting positions of each cell in an Astrolabe Chart can be used for
-test and measurement systems.
+measurement.
 
 ```bash
 astrolabe decode scan.png --positions positions.html
@@ -244,21 +244,16 @@ measures every cell of a scanned flat gray chart (`encode out/gray
 --gray 0.25`) and writes **Astrolabe Positions**, a plot of how far, and
 which way, each cell sits from a perfect lattice fitted to them all: hue for
 direction, color strength for size, arrows when zoomed in, a cell's numbers
-on hover. It shows the jitter of a printer or scanner.
+on hover. In simulation the measurement's accuracy is about 0.015 px RMS 
+at 600 dpi (0.6 µm, 1/1000 cell) and 0.02 px at 300 dpi (1.5 µm), as per
+`jitterbench` measures. Remember that measurement is only as good as the
+weakest link, e.g. measuring prints requires high quality imaging, and 
+measuring imaging reqires high quality prints.
 
 <img src="docs/cells-plot.jpg" alt="Astrolabe Positions: bands of cells shifted up and down" width="360"> &nbsp; <img src="docs/cells-zoom.jpg" alt="Zoomed in: each cell's shift as an arrow" width="360">
 
 *A simulated print with 4 µm banding down the sheet (an 11 mm sine),
 scanned at 600 dpi. Right: zoomed in, arrows 51 times the shift.*
-
-A cell's shift across its own hatch strokes is measured from that cell
-alone. Its shift along them, which its hatching can't show, comes from its
-neighbors hatched the other way, so it is smoothed over about three cells.
-In simulation the measurement's own error is about 0.015 px RMS at 600 dpi
-(0.6 µm, 1/1000 cell) and 0.02 px at 300 dpi (1.5 µm);
-`jitterbench` measures it and checks that known jitter comes back at its
-true size. A real scanner adds its own jitter: scanning the
-sheet again, turned 90°, tells it from the printer's.
 
 ## API
 
