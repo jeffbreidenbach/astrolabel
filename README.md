@@ -307,8 +307,8 @@ returns the cells that agree, each with the image position of its center,
 measured from its own hatching to about 1/1000 cell (see `--measure`). It returns only the surface the fix is on; another piece or chart
 in the same image needs its own call, cropped around it.
 `region::lattice_residuals` gives each cell's offset from the lattice that
-best fits them all, as `--measure` plots. `Pixels::Gray` is
-faster than `Pixels::Rgb`; color charts read better in RGB. A whole US Letter
+best fits them all. `Pixels::Gray` is
+faster than `Pixels::Rgb`; color charts read better in RGB. A US Letter sized
 chart scanned at 300 or 600 dpi (8 or 16 px cells), about 130,000 cells,
 takes about 6 or 10 seconds.
 
