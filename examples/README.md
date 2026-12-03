@@ -22,7 +22,8 @@ its chart fills the sheet without cropping the Moon.
 ## Charts
 
 Each sheet has its own place in the address space, so Chart View never
-paints two sheets over each other.
+paints two sheets over each other. `tools/make-charts.sh` makes the printed
+ones, for the charts release.
 
 ```bash
 astrolabe encode examples/full-moon.jpg out/moon --mono --deep-black --origin 0,0

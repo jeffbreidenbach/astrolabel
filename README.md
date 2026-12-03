@@ -334,7 +334,10 @@ Install the `astrolabe` command with `cargo install --path astrolabe-cli`.
 A version tag (`v0.1.0`) builds the `astrolabe` command for Linux, macOS
 and Windows on GitHub Releases, with install scripts and a Homebrew formula
 (`dist-workspace.toml`, made with `cargo-dist`), and publishes the Python
-package to PyPI.
+package to PyPI. Ready-to-print charts don't wait for a version: the
+**charts** workflow, run by hand from GitHub's Actions tab, publishes the
+example charts as PDFs (`tools/make-charts.sh`) in a prerelease of their
+own.
 
 Test and lint:
 
