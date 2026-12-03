@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Astrolabe Positions</title>
+<title>Astrolabe Measure</title>
 <style>
   html, body { margin: 0; height: 100%; background: #000; color: #ccc; font: 13px system-ui, sans-serif; overflow: hidden; }
   canvas { display: block; cursor: crosshair; }
@@ -102,7 +102,7 @@ function render() {
     ctx.strokeRect(sx - r / 2 - 2, sy - r / 2 - 2, r + 4, r + 4);
   }
   document.getElementById('info').innerHTML =
-    `<b>Astrolabe Positions</b>${esc(D.name)} · ${N.toLocaleString('en-US')} cells · ${D.cell_px.toFixed(1)} px<br>` +
+    `<b>Astrolabe Measure</b>${esc(D.name)} · ${N.toLocaleString('en-US')} cells · ${D.cell_px.toFixed(1)} px<br>` +
     `off the lattice: RMS ${D.rms.toFixed(3)} px · 95% &lt; ${D.p95.toFixed(3)} px` +
     (arrows ? `<br><span class="dim">arrows ×${Math.round(mag)}</span>` : '');
 }

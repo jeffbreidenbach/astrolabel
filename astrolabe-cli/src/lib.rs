@@ -40,14 +40,13 @@ USAGE
     The credit goes in metadata and a caption under the picture, never on it.
 
   astrolabe decode <photo> [--min-confidence <z>] [--homography] [--mask <out.png>]
-                  [--positions <out.html>]
+                  [--measure <out.html>]
       --homography          also print the homography from chart cells to
                             photo pixels (3 x 3, row-major, last entry 1)
       --mask <out.png>      also write a mask: white where the fix holds
-      --positions <out.html>
-                            also measure every cell and plot how far each sits
-                            from a perfect lattice (open in a browser); for a
-                            scanned flat gray chart
+      --measure <out.html>  also find every cell's position and plot how far
+                            each sits from a perfect lattice (open in a
+                            browser); for a scanned flat gray chart
 
   astrolabe screen <picture> <out.png> [--cell <px>] [--origin <x>,<y>]
                   [--canvas <w>x<h>] [--fit contain|cover] [--anchor <0-1>]
@@ -440,13 +439,13 @@ fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
         }
     };
     // Turned, the sheet covers more chart than its size: warn if it runs
-    // past the end of the code's period, where positions wrap to its start.
+    // past the end of the code's period, where addresses wrap to its start.
     let (ex, ey) = astrolabe_core::chart::tilted_extent((w as f64 * scale).round() as usize, (h as f64 * scale).round() as usize, turn);
     let (px, py) = (codes.period_x() as f64, codes.period_y() as f64);
     let (endx, endy) = (origin.0 as f64 + ex, origin.1 as f64 + ey);
     if origin.0 < 0 || origin.1 < 0 || endx > px || endy > py {
         eprintln!(
-            "warning: the turned chart covers cells {}..{:.0} x {}..{:.0}, past the code's period ({px} x {py}): positions there wrap to the period's start",
+            "warning: the turned chart covers cells {}..{:.0} x {}..{:.0}, past the code's period ({px} x {py}): addresses there wrap to the period's start",
             origin.0, endx, origin.1, endy
         );
     }
@@ -856,7 +855,7 @@ fn cmd_decode(pos: &[String], o: &Opts) -> Result<(), String> {
             if let Some(out) = o.get("mask") {
                 write_mask(&src, &codes, &f, out)?;
             }
-            if let Some(out) = o.get("positions") {
+            if let Some(out) = o.get("measure") {
                 write_cell_plot(input, &src, &codes, out)?;
             }
             Ok(())

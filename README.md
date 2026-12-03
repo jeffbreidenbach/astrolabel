@@ -233,15 +233,14 @@ cd android && ./gradlew assembleDebug     # runs cargo ndk first
 
 ## Measure
 
-Extracting positions of each cell in an Astrolabe Chart can be used for
-measurement.
+Measuring finds the position of every cell of a chart in an image.
 
 ```bash
-astrolabe decode scan.png --positions positions.html
+astrolabe decode scan.png --measure measure.html
 ```
 
 measures every cell of a scanned flat gray chart (`encode out/gray
---gray 0.25`) and writes **Astrolabe Positions**, a plot of how far, and
+--gray 0.25`) and writes **Astrolabe Measure**, a plot of how far, and
 which way, each cell sits from a perfect lattice fitted to them all: hue for
 direction, color strength for size, arrows when zoomed in, a cell's numbers
 on hover. In simulation the measurement's accuracy is about 0.015 px RMS 
@@ -250,7 +249,7 @@ at 600 dpi (0.6 µm, 1/1000 cell) and 0.02 px at 300 dpi (1.5 µm), as per
 weakest link, e.g. measuring prints requires high quality imaging, and 
 measuring imaging reqires high quality prints.
 
-<img src="docs/cells-plot.jpg" alt="Astrolabe Positions: bands of cells shifted up and down" width="360"> &nbsp; <img src="docs/cells-zoom.jpg" alt="Zoomed in: each cell's shift as an arrow" width="360">
+<img src="docs/cells-plot.jpg" alt="Astrolabe Measure: bands of cells shifted up and down" width="360"> &nbsp; <img src="docs/cells-zoom.jpg" alt="Zoomed in: each cell's shift as an arrow" width="360">
 
 *A simulated print with 4 µm banding down the sheet (an 11 mm sine),
 scanned at 600 dpi. Right: zoomed in, arrows 51 times the shift.*
@@ -306,10 +305,10 @@ for c in &cells {
 
 It decodes the fix, then checks the code cell by cell outward from it, and
 returns the cells that agree, each with the image position of its center,
-measured from its own hatching to about 1/1000 cell (see `--positions`). It returns only the surface the fix is on; another piece or chart
+measured from its own hatching to about 1/1000 cell (see `--measure`). It returns only the surface the fix is on; another piece or chart
 in the same image needs its own call, cropped around it.
 `region::lattice_residuals` gives each cell's offset from the lattice that
-best fits them all, as `--positions` plots. `Pixels::Gray` is
+best fits them all, as `--measure` plots. `Pixels::Gray` is
 faster than `Pixels::Rgb`; color charts read better in RGB. A whole US Letter
 chart scanned at 300 or 600 dpi (8 or 16 px cells), about 130,000 cells,
 takes about 6 or 10 seconds.

@@ -42,7 +42,7 @@ import kotlin.math.roundToInt
 
 class MainActivity : ComponentActivity() {
 
-    /* Positions are decoded and shown in chart cells. */
+    /* Addresses are decoded and shown in chart cells. */
 
     /** Shown in the diagnostics row so it's obvious which build is on the phone. */
     private val versionLine: String by lazy {
