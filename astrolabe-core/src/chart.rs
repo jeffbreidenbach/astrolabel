@@ -55,14 +55,13 @@ impl CodeSet {
 }
 
 /// Measured tone response of chart hatch lines on a Brother HL-3170CDW at 600
-/// dpi, turned 22.5 deg (page 3 of `astrolabe printer-check`, photographed
-/// and measured with tools/calib_measure.py, 2026-11-30): per toner, hatch line
+/// dpi, turned 22.5 deg (page 3 of `astrolabe printer-check`, scanned at 600
+/// dpi and measured with tools/calib_measure.py, 2026-12-02): per toner, hatch line
 /// coverage (%) and the plain tone (%) the printer's own screening needs to
 /// look the same, in the toner's camera channel. Hatch lines look lighter than
 /// their coverage, colored toners more than black (50 % magenta hatch lines look
-/// like 30 %, black like 44 %). Past the last measured point the curves run
-/// straight to solid. Yellow at 80 % keeps the earlier 84: the camera could
-/// not separate the darkest plain yellows.
+/// like 30 %, black like 43 %). Past the last measured point the curves run
+/// straight to solid.
 const HATCH_COVERAGE: [[f32; 10]; 4] = [
     [0.0, 10.0, 20.0, 30.0, 40.0, 50.0, 60.0, 70.0, 80.0, 100.0],
     [0.0, 10.0, 20.0, 30.0, 40.0, 50.0, 60.0, 70.0, 80.0, 100.0],
@@ -70,15 +69,15 @@ const HATCH_COVERAGE: [[f32; 10]; 4] = [
     [0.0, 10.0, 20.0, 30.0, 40.0, 50.0, 60.0, 70.0, 80.0, 100.0],
 ];
 const HATCH_LOOKS: [[f32; 10]; 4] = [
-    [0.0, 2.8, 10.6, 18.8, 25.0, 31.6, 41.6, 52.8, 68.8, 100.0],
-    [0.0, 4.4, 13.6, 22.0, 26.4, 29.6, 38.1, 55.6, 76.9, 100.0],
-    [0.0, 4.0, 14.2, 22.9, 32.4, 41.1, 48.2, 58.4, 84.0, 100.0],
-    [0.0, 11.3, 23.4, 32.0, 37.8, 44.5, 55.2, 67.6, 84.4, 100.0],
+    [0.0, 5.2, 11.1, 19.4, 25.9, 32.1, 42.2, 55.8, 70.7, 100.0],
+    [0.0, 4.3, 12.4, 21.1, 26.0, 29.5, 37.2, 56.2, 75.2, 100.0],
+    [0.0, 4.3, 12.5, 20.5, 31.2, 40.9, 48.3, 62.7, 80.6, 100.0],
+    [0.0, 10.8, 22.2, 29.6, 36.6, 42.7, 53.9, 67.0, 82.7, 100.0],
 ];
 /// The same for magenta hatch lines inside 75 % yellow hatch lines (as orange is
 /// printed): lighter still at the middle (50 % looks like 29 %).
 const NESTED_COVERAGE: [f32; 9] = [0.0, 10.0, 20.0, 30.0, 40.0, 50.0, 60.0, 70.0, 100.0];
-const NESTED_LOOKS: [f32; 9] = [0.0, 8.8, 16.5, 22.8, 26.5, 29.4, 35.8, 45.7, 100.0];
+const NESTED_LOOKS: [f32; 9] = [0.0, 9.0, 16.1, 22.7, 27.1, 29.3, 36.0, 48.7, 100.0];
 
 /// Inverse of a rising piecewise-linear curve: the coverage (0..=1) whose
 /// look is `plain` (0..=1).
@@ -1190,11 +1189,10 @@ mod tests {
     use crate::codes::Rng;
     use crate::sim::{CameraModel, PrintModel};
 
-    /// Prints a new code set (run with --ignored --nocapture).
     #[test]
     fn printer_curves() {
         // Measured points come back, ends stay put, curves rise.
-        assert!((printer_coverage(1, 0.296) - 0.50).abs() < 1e-4);
+        assert!((printer_coverage(1, 0.295) - 0.50).abs() < 1e-4);
         assert_eq!(printer_coverage(0, 0.0), 0.0);
         assert_eq!(printer_coverage(2, 1.0), 1.0);
         for t in 0..4 {
@@ -1206,9 +1204,9 @@ mod tests {
             }
         }
         // Magenta inside much wider yellow gets the nested curve; alone, its own.
-        let orange = printer_coverages([0.0, 0.294, 0.95, 0.0]);
+        let orange = printer_coverages([0.0, 0.293, 0.95, 0.0]);
         assert!((orange[1] - 0.50).abs() < 1e-3, "{orange:?}");
-        assert!((printer_coverages([0.0, 0.294, 0.0, 0.0])[1] - printer_coverage(1, 0.294)).abs() < 1e-6);
+        assert!((printer_coverages([0.0, 0.293, 0.0, 0.0])[1] - printer_coverage(1, 0.293)).abs() < 1e-6);
     }
 
     #[test]
