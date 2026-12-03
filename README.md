@@ -351,5 +351,5 @@ Benchmarks in `astrolabe-core/examples/`, run with
 
 ## License
 
-MIT (see `LICENSE`). The example pictures have their own licenses; see
+Apache 2.0 (see `LICENSE`). The example pictures have their own licenses; see
 `examples/README.md`.
