@@ -14,7 +14,6 @@
   #hint { right: 10px; bottom: 10px; color: #888; font-size: 12px; }
   #legend { left: 10px; bottom: 10px; pointer-events: auto; text-align: center; }
   #legend canvas { cursor: default; display: block; margin: 0 auto 4px; }
-  .dim { color: #888; }
   input[type=range] { width: 96px; vertical-align: middle; }
 </style>
 </head>
@@ -26,8 +25,7 @@
 <div id="legend" class="panel">
   <canvas id="wheel" width="84" height="84"></canvas>
   <span id="fullv"></span> px<br>
-  <input id="full" type="range" min="-3" max="1.5" step="0.01"><br>
-  <label class="dim"><input id="arrows" type="checkbox" checked> arrows</label>
+  <input id="full" type="range" min="-3" max="1.5" step="0.01">
 </div>
 <script>
 const D = /*DATA*/;
@@ -76,25 +74,13 @@ function render() {
   ctx.strokeStyle = '#333'; ctx.lineWidth = 1;
   ctx.strokeRect(ox, oy, D.width * s, D.height * s);
   const side = Math.max(D.cell_px * 0.55 * s, 1.5);
-  const arrows = document.getElementById('arrows').checked && D.cell_px * s > 24;
-  // Arrows: full-color deviation drawn 0.45 cell long.
-  const mag = 0.45 * D.cell_px / full;
   const W = innerWidth, H = innerHeight;
   for (let i = 0; i < N; i++) {
     const sx = ox + X(i) * s, sy = oy + Y(i) * s;
     if (sx < -side || sy < -side || sx > W + side || sy > H + side) continue;
     const c = color(DX(i), DY(i));
     ctx.fillStyle = `rgb(${c[0]},${c[1]},${c[2]})`;
-    if (arrows) {
-      ctx.globalAlpha = 0.35;
-      ctx.fillRect(sx - side / 2, sy - side / 2, side, side);
-      ctx.globalAlpha = 1;
-      ctx.strokeStyle = ctx.fillStyle; ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(sx + DX(i) * mag * s, sy + DY(i) * mag * s); ctx.stroke();
-      ctx.fillRect(sx - 2, sy - 2, 4, 4);
-    } else {
-      ctx.fillRect(sx - side / 2, sy - side / 2, side, side);
-    }
+    ctx.fillRect(sx - side / 2, sy - side / 2, side, side);
   }
   if (hoverCell >= 0) {
     const sx = ox + X(hoverCell) * s, sy = oy + Y(hoverCell) * s, r = Math.max(side, 6);
@@ -103,8 +89,7 @@ function render() {
   }
   document.getElementById('info').innerHTML =
     `<b>Astrolabe Measure</b>${esc(D.name)} · ${N.toLocaleString('en-US')} cells · ${D.cell_px.toFixed(1)} px<br>` +
-    `off the lattice: RMS ${D.rms.toFixed(3)} px · 95% &lt; ${D.p95.toFixed(3)} px` +
-    (arrows ? `<br><span class="dim">arrows ×${Math.round(mag)}</span>` : '');
+    `off the lattice: RMS ${D.rms.toFixed(3)} px · 95% &lt; ${D.p95.toFixed(3)} px`;
 }
 
 const sgn = v => (v < 0 ? '−' : '+') + Math.abs(v).toFixed(3);
@@ -164,7 +149,6 @@ cv.addEventListener('dblclick', () => { fit(); draw(); });
 const slider = document.getElementById('full');
 slider.value = Math.log2(full);
 slider.addEventListener('input', () => { full = 2 ** slider.value; drawWheel(); draw(); });
-document.getElementById('arrows').addEventListener('change', draw);
 addEventListener('resize', resize);
 fit();
 // A view from the address: #x=<px>&y=<px>&zoom=<screen px per image px>.

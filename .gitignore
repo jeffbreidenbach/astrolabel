@@ -30,3 +30,4 @@ android/app/release
 *.pnm
 *.ppm
 *.pgm
+android/.kotlin
