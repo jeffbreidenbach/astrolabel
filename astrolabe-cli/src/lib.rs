@@ -411,7 +411,7 @@ fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
         Some(input) => {
             let src = image::open(input).map_err(|e| format!("{input}: {e}"))?.to_rgb8();
             let src = crop_to(&src, w as f64 / h as f64, opt(o, "anchor", 0.5)?);
-            let big = image::imageops::resize(&src, w as u32, h as u32, image::imageops::FilterType::Triangle);
+            let big = resize_triangle(&src, w as u32, h as u32);
             let raw = big.as_raw();
             let px = |x: usize, y: usize| {
                 let k = (y * w + x) * 3;
@@ -814,6 +814,96 @@ fn crop_to(src: &image::RgbImage, aspect: f64, anchor: f64) -> image::RgbImage {
     let (cw, ch) = if w / h > aspect { ((h * aspect).round(), h) } else { (w, (w / aspect).round()) };
     let (x0, y0) = (((w - cw) * a).round() as u32, ((h - ch) * a).round() as u32);
     image::imageops::crop_imm(src, x0, y0, cw as u32, ch as u32).to_image()
+}
+
+/// `image::imageops::resize` with `FilterType::Triangle`, the same to the
+/// bit, its rows spread over all cores: a vertical pass to f32, then a
+/// horizontal pass rounded to bytes.
+fn resize_triangle(src: &image::RgbImage, w: u32, h: u32) -> image::RgbImage {
+    let (sw, sh) = (src.width() as usize, src.height() as usize);
+    let (w, h) = (w as usize, h as usize);
+    if (w, h) == (sw, sh) {
+        return src.clone();
+    }
+    let tmp_rows = resize_taps(sh, h);
+    let mut tmp = vec![0f32; sw * h * 3];
+    par_rows(&mut tmp, sw * 3, |y, row| {
+        let (left, ws) = &tmp_rows[y];
+        for x in 0..sw {
+            let mut t = [0f32; 3];
+            for (i, &wt) in ws.iter().enumerate() {
+                let p = src.get_pixel(x as u32, (left + i) as u32).0;
+                for c in 0..3 {
+                    t[c] += p[c] as f32 * wt;
+                }
+            }
+            row[x * 3..x * 3 + 3].copy_from_slice(&t);
+        }
+    });
+    let cols = resize_taps(sw, w);
+    let mut out = vec![0u8; w * h * 3];
+    par_rows(&mut out, w * 3, |y, row| {
+        let line = &tmp[y * sw * 3..(y + 1) * sw * 3];
+        for (x, (left, ws)) in cols.iter().enumerate() {
+            let mut t = [0f32; 3];
+            for (i, &wt) in ws.iter().enumerate() {
+                let k = (left + i) * 3;
+                for c in 0..3 {
+                    t[c] += line[k + c] * wt;
+                }
+            }
+            for c in 0..3 {
+                row[x * 3 + c] = t[c].clamp(0.0, 255.0).round() as u8;
+            }
+        }
+    });
+    image::RgbImage::from_raw(w as u32, h as u32, out).unwrap()
+}
+
+/// For each of `n` output samples from `len` input ones: the first input
+/// sample used and the normalized triangle weights, as `image` computes them.
+fn resize_taps(len: usize, n: usize) -> Vec<(usize, Vec<f32>)> {
+    let ratio = len as f32 / n as f32;
+    let sratio = if ratio < 1.0 { 1.0 } else { ratio };
+    let support = sratio;
+    (0..n)
+        .map(|o| {
+            let at = (o as f32 + 0.5) * ratio;
+            let left = ((at - support).floor() as i64).clamp(0, len as i64 - 1);
+            let right = ((at + support).ceil() as i64).clamp(left + 1, len as i64);
+            let at = at - 0.5;
+            let mut ws: Vec<f32> = (left..right)
+                .map(|i| {
+                    let x = ((i as f32 - at) / sratio).abs();
+                    if x < 1.0 { 1.0 - x } else { 0.0 }
+                })
+                .collect();
+            let sum: f32 = ws.iter().sum();
+            for v in &mut ws {
+                *v /= sum;
+            }
+            (left as usize, ws)
+        })
+        .collect()
+}
+
+/// Runs `f(y, row)` over every `row_len`-long row of `out`, in bands of
+/// rows on all cores.
+fn par_rows<T: Send>(out: &mut [T], row_len: usize, f: impl Fn(usize, &mut [T]) + Sync) {
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let rows = out.len() / row_len;
+    let band = rows.div_ceil(threads * 4).max(1);
+    let next = std::sync::Mutex::new(out.chunks_mut(band * row_len).enumerate());
+    std::thread::scope(|s| {
+        for _ in 0..threads {
+            s.spawn(|| loop {
+                let Some((b, chunk)) = next.lock().unwrap().next() else { break };
+                for (dy, row) in chunk.chunks_mut(row_len).enumerate() {
+                    f(b * band + dy, row);
+                }
+            });
+        }
+    });
 }
 
 /// Default printed size (mm) of a picture: US Letter (215.9 × 279.4 mm) to
