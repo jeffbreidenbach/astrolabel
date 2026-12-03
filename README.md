@@ -231,7 +231,7 @@ cargo install cargo-ndk
 cd android && ./gradlew assembleDebug     # runs cargo ndk first
 ```
 
-## Positions
+## Measure
 
 Extracting positions of each cell in an Astrolabe Chart can be used for
 measurement.
