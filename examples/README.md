@@ -21,17 +21,17 @@ its chart fills the sheet without cropping the Moon.
 
 ## Charts
 
+Each sheet has its own place in the address space, so Chart View never
+paints two sheets over each other.
+
 ```bash
-cargo build --release
+astrolabe encode examples/full-moon.jpg out/moon --mono --deep-black --origin 0,0
+astrolabe encode examples/pillars-of-creation.jpg out/pillars --origin 0,512
+astrolabe puzzle examples/pillars-of-creation.jpg out/pillars-puzzle --print --anchor 0.36 --origin 540,300
+astrolabe puzzle examples/full-moon.jpg out/moon-puzzle --print --mono --deep-black --origin 1100,300
+astrolabe encode out/gray --gray 0.25 --origin 1100,900
+astrolabe printer-check out/printer-check --origin 1580,1500
 
-./target/release/astrolabe encode out/gray --gray 0.25 --origin 540,512
-
-./target/release/astrolabe encode examples/full-moon.jpg out/moon --mono --origin 0,0
-./target/release/astrolabe encode examples/full-moon.jpg out/moon-deep --mono --deep-black --origin 0,0
-
-./target/release/astrolabe encode examples/pillars-of-creation.jpg out/pillars --origin 0,512
-
-./target/release/astrolabe puzzle examples/pillars-of-creation.jpg out/pillars-puzzle --print --anchor 0.36 --origin 540,300
-./target/release/astrolabe screen examples/pillars-of-creation.jpg screen/pillars.png --canvas 3840x2160 --origin 700,0
-./target/release/astrolabe puzzle examples/pillars-of-creation.jpg screen/puzzle.png --origin 700,300
+astrolabe screen examples/pillars-of-creation.jpg screen/pillars.png --canvas 3840x2160 --origin 700,0
+astrolabe puzzle examples/pillars-of-creation.jpg screen/puzzle.png --origin 700,300
 ```
