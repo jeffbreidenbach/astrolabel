@@ -142,8 +142,8 @@ hatching darkening it.
 astrolabe screen examples/pillars-of-creation.jpg screen/pillars.png --canvas 3840x2160 --origin 700,0
 ```
 
-Show it at exactly 100 % size, with no zoom or scaling; anything else blurs
-the hatching and may stop it from decoding. `screen/view.html` does this: serve `screen/`
+Display the image on the screen without rescaling; rescaling blurs the
+hatching and may stop it from decoding. `screen/view.html` does this: serve `screen/`
 over http (`python3 -m http.server`) and open `view.html?img=pillars.png`.
 Click for fullscreen.
 
