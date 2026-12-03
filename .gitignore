@@ -20,3 +20,8 @@ android/app/release
 *.keystore
 *.apk
 *.aab
+
+# Python package: maturin develop builds the extension in place.
+*.so
+*.pyd
+/dist
