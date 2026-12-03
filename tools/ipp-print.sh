@@ -54,8 +54,9 @@ for try in $(seq 20); do
         sleep 15
         continue
     fi
-    printf '%s\n' "$out" | grep -E 'status-code|job-id|\[(PASS|FAIL)\]'
+    printf '%s\n' "$out" | grep -E 'status-code|job-id|\[(PASS|FAIL)\]' || true
     printf '%s\n' "$out" | grep -q 'job-id' && exit 0
+    echo "print failed:" >&2
     printf '%s\n' "$out" | tail -5 >&2
     exit 1
 done
