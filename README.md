@@ -149,7 +149,7 @@ Click for fullscreen.
 `puzzle` makes a test puzzle to demonstrate self-location capability. This is a 
 square chart cut into jigsaw pieces (`--pieces`, default 3x3) and scattered.
 Puzzles can be optimized for a screen (`--background black|white|RRGGBB`), or a 
-printer (`--print`) on a sheet. A picture that isn't square is cropped to a
+printer (`--print`). A picture that isn't square is cropped to a
 square; `--anchor` picks which part is used.
 
 ```bash
