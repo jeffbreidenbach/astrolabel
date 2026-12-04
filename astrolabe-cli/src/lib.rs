@@ -66,7 +66,7 @@ USAGE
       --pieces <c>x<r>      number of pieces to cut (default 3x3)
       --background <color>  black, white, RRGGBB
       --chart-cells <n>     number of chart cells in puzzle
-      --anchor <z>          vertical center of picture (default 0.5)
+      --anchor <0-1>          vertical center of picture (default 0.5)
 
   astrolabe printer-check --pdf <out.pdf> [options]
       Create a three page PDF for printer testing. Includes patches optimized
