@@ -27,14 +27,13 @@ USAGE
       --origin <x>,<y>      address of the top-left cell (default 0,0;
                             addresses repeat every 2048 cells)
       --turn <deg>          how far the chart is turned on the paper (default
-                            22.5; Chart View turns it back)
-      --mono                black toner only (always without a picture)
-      --deep-black          with --mono, the darkest tone solid, cyan and
+                            22.5)
+      --mono                black toner only
+      --deep-black          with --mono, the darkest tone uses cyan and
                             magenta filling between the black hatch strokes
       --linear              skip the printer's measured tone curves
-      --tiff                also write <out-prefix>.tif, CMYK for a press
-      --png                 also write <out-prefix>.png, every printer pixel
-                            as the PDF has it
+      --tiff                also write <out-prefix>.tif, CMYK colorspace
+      --png                 also write <out-prefix>.png
       --credit <text>       picture credit (default: <picture stem>.credit.txt)
     writes <out-prefix>.pdf; origin, turn and size go in its metadata.
     The credit goes in metadata and a caption under the picture, never on it.
