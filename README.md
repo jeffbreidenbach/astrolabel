@@ -80,18 +80,18 @@ simulation, 4096 decoded 25 % slower, with lower confidence, and made about
 Encoding creates an Astrolabe chart.
 
 ```bash
-astrolabe encode examples/pillars-of-creation.jpg out/pillars --origin 0,512
+astrolabe encode examples/pillars-of-creation.jpg --pdf out/pillars.pdf --origin 0,512
 ```
 
-`encode` writes a PDF, with the chart's origin, turn and size in its
-metadata (Subject). `--png` writes a full-resolution PNG instead, every
-pixel as the PDF has it. The PDF
+`--pdf` writes a PDF, with the chart's origin, turn and size in its
+metadata (Subject). The PDF
 holds every device pixel as a solid RGB color (or, with `--mono`, a black
-image mask) so the printer has nothing to re-screen. `--tiff` writes CMYK
-separations for commercial printing instead. Without a picture, `encode out/gray`
+image mask) so the printer has nothing to re-screen. `--png` writes a
+full-resolution PNG, every pixel as the PDF has it; `--tiff`, CMYK
+separations for commercial printing. Without a picture, `encode --pdf out/gray.pdf`
 makes a flat gray chart in black toner (`--gray`, default 45 %). A light
 gray chart, every hatch stroke 2 px wide (25 %), is the easiest to print and
-decode: `encode out/gray --gray 0.25`. Picture credits
+decode: `encode --pdf out/gray.pdf --gray 0.25`. Picture credits
 (`<picture>.credit.txt` or `--caption`) go in the metadata and a caption
 under the picture, never on it. Run `astrolabe` alone for every option.
 
@@ -113,7 +113,7 @@ under the picture, never on it. Run `astrolabe` alone for every option.
 3. **Check a new printer.**
 
    ```bash
-   astrolabe printer-check out/printer-check
+   astrolabe printer-check --pdf out/printer-check.pdf --layout out/printer-check-layout.json
    ```
 
    * **Sheet 1:** each patch's halves have the two hatch directions and
@@ -127,7 +127,7 @@ under the picture, never on it. Run `astrolabe` alone for every option.
 4. **Commercial printing.** A print shop's offset or digital press normally
    re-screens images with its own halftone, which would erase the hatching.
    Make the chart at the press's resolution with `--tiff` (for example
-   `--dpi 2400 --tiff`; cells keep their size on paper): CMYK separations,
+   `--dpi 2400 --tiff out/chart.tif`; cells keep their size on paper): CMYK separations,
    one 1-bit image per ink. Ask the shop to output them as is, a
    "copydot" pass-through, with no re-screening. Each press needs its own
    tone curves.
@@ -158,8 +158,8 @@ printer (`--print`) on a sheet. A picture that isn't square is cropped to a
 square; `--anchor` picks which part is used.
 
 ```bash
-astrolabe puzzle examples/pillars-of-creation.jpg screen/puzzle.png --origin 700,300
-astrolabe puzzle examples/pillars-of-creation.jpg out/pillars-puzzle --print --anchor 0.36 --origin 540,300
+astrolabe puzzle examples/pillars-of-creation.jpg --png screen/puzzle.png --origin 700,300
+astrolabe puzzle examples/pillars-of-creation.jpg --print --pdf out/pillars-puzzle.pdf --anchor 0.36 --origin 540,300
 ```
 
 ## Decoding
@@ -239,7 +239,7 @@ Measuring finds the position of every cell of a chart in an image.
 astrolabe decode scan.png --measure measure.html
 ```
 
-measures every cell of a scanned flat gray chart (`encode out/gray
+measures every cell of a scanned flat gray chart (`encode --pdf out/gray.pdf
 --gray 0.25`) and writes **Astrolabe Measure**, a plot of how far, and
 which way, each cell sits from a perfect lattice fitted to them all: hue for
 direction, color strength for size, a cell's numbers on hover. In simulation the measurement's accuracy is about 0.015 px RMS 

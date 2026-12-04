@@ -14,7 +14,7 @@ const USAGE: &str = "\
 astrolabe — self-locating halftone charts
 
 USAGE
-  astrolabe encode [<picture>] <out-prefix> [options]
+  astrolabe encode [<picture>] [--pdf <out.pdf>] [--png <out.png>] [--tiff <out.tif>] [options]
       --width-mm <mm>       chart width, rounded down to whole cells
                             (default 207)
       --height-mm <mm>      chart height (default 262)
@@ -32,11 +32,12 @@ USAGE
       --deep-black          with --mono, the darkest tone uses cyan and
                             magenta filling between the black hatch strokes
       --linear              skip the printer's measured tone curves
-      --tiff                write <out-prefix>.tif (CMYK colorspace)
-      --png                 write <out-prefix>.png
+      --pdf <out.pdf>       write the chart as a PDF
+      --png <out.png>       write it as a PNG, every printer pixel
+      --tiff <out.tif>      write it as a TIFF, CMYK separations for a press
       --caption <text>      caption printed under the chart and inside metadata
                             (default: <picture stem>.credit.txt)
-    writes <out-prefix>.pdf; origin, turn and size go in its metadata.
+    at least one of --pdf, --png, --tiff; origin, turn and size go in metadata.
 
   astrolabe decode <photo> [--min-confidence <z>] [--homography] [--mask <out.png>]
                   [--measure <out.html>]
@@ -54,17 +55,20 @@ USAGE
       darkening it (12 px cells, --strength 0.5, --width 0.5, pure black
       lifted to --black 0.06). --canvas centers it on a black screen.
 
-  astrolabe puzzle <picture> <out.png> [--canvas <w>x<h>] [--pieces <c>x<r>]
+  astrolabe puzzle <picture> --png <out.png> [--canvas <w>x<h>] [--pieces <c>x<r>]
                   [--chart-cells <n>] [--table black|white|wood|RRGGBB] [--seed <n>]
-  astrolabe puzzle <picture> <out-prefix> --print [--mono] [--deep-black] [--linear] [--png]
+  astrolabe puzzle <picture> --print [--pdf <out.pdf>] [--png <out.png>]
+                  [--mono] [--deep-black] [--linear]
       a chart cut into jigsaw pieces and scattered: on a screen (120 cells
       square), or printed (158 cells), each piece at the chart's turn plus
       quarter turns. Both take --origin, --anchor, --turn and --caption.
   screen and puzzle print how to show the result with screen/view.html.
 
-  astrolabe printer-check <out-prefix> [--origin <x>,<y>] [--turn <deg>]
+  astrolabe printer-check --pdf <out.pdf> [--layout <out.json>] [--origin <x>,<y>]
+                  [--turn <deg>]
       a 3-page test sheet: visual patches, the same with codes to decode,
-      and tone calibration (measure with tools/calib_measure.py)
+      and tone calibration; --layout writes where its patches are, for
+      tools/calib_measure.py
 ";
 
 /// Runs the `astrolabe` command on `args` (without the program name);
@@ -101,7 +105,7 @@ fn parse(args: &[String]) -> (Vec<String>, Opts) {
     while i < args.len() {
         if let Some(name) = args[i].strip_prefix("--") {
             // Switches take no value.
-            let takes_value = !matches!(name, "mono" | "linear" | "homography" | "tiff" | "png" | "print" | "deep-black");
+            let takes_value = !matches!(name, "mono" | "linear" | "homography" | "print" | "deep-black");
             if takes_value && i + 1 < args.len() {
                 opts.insert(name.to_string(), args[i + 1].clone());
                 i += 2;
@@ -363,11 +367,15 @@ fn fit_picture(src: &image::RgbImage, cw: u32, ch: u32, cell: usize) -> image::R
 /// gray chart in black toner (--gray).
 fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
     use astrolabe_core::chart::{coverage_for, CELL};
-    let (input, prefix) = match pos {
-        [input, prefix] => (Some(input.as_str()), prefix),
-        [prefix] => (None, prefix),
+    let input = match pos {
+        [input] => Some(input.as_str()),
+        [] => None,
         _ => return Err(USAGE.into()),
     };
+    let (pdf, png, tiff) = (o.get("pdf"), o.get("png"), o.get("tiff"));
+    if pdf.is_none() && png.is_none() && tiff.is_none() {
+        return Err("encode wants --pdf, --png or --tiff <file>".into());
+    }
     let codes = CodeSet::chart();
     let deep = o.contains_key("deep-black");
     let linear = o.contains_key("linear");
@@ -444,7 +452,6 @@ fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
         );
     }
     let sep = astrolabe_core::encode::Separations { width: w, height: h, planes };
-    let pdf_path = format!("{prefix}.pdf");
     let names = ["cyan", "magenta", "yellow", "black"];
     let cov = (0..4)
         .map(|c| format!("{} {:.1}%", names[c], 100.0 * sep.planes[c].iter().map(|&v| v as f64).sum::<f64>() / (w * h) as f64))
@@ -466,18 +473,17 @@ fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
     );
     let about = one_line(&meta);
     let mut wrote = vec![];
-    if !o.contains_key("tiff") && !o.contains_key("png") {
-        std::fs::write(&pdf_path, pdf_page(&sep, dpi, mono && !deep, &about, credit.as_deref(), &[])).map_err(|e| e.to_string())?;
-        wrote.push(pdf_path);
+    if let Some(path) = pdf {
+        std::fs::write(path, pdf_page(&sep, dpi, mono && !deep, &about, credit.as_deref(), &[])).map_err(|e| format!("{path}: {e}"))?;
+        wrote.push(path.as_str());
     }
-    if o.contains_key("tiff") {
-        write_cmyk_tiff(&sep, dpi, &about, credit.as_deref(), &format!("{prefix}.tif"))?;
-        wrote.push(format!("{prefix}.tif"));
+    if let Some(path) = png {
+        save_sheet_png(&sep, dpi, mono && !deep, path, &about, credit.as_deref())?;
+        wrote.push(path);
     }
-    if o.contains_key("png") {
-        let png_path = format!("{prefix}.png");
-        save_sheet_png(&sep, dpi, mono && !deep, &png_path, &about, credit.as_deref())?;
-        wrote.push(png_path);
+    if let Some(path) = tiff {
+        write_cmyk_tiff(&sep, dpi, &about, credit.as_deref(), path)?;
+        wrote.push(path);
     }
     print!("wrote {}\n{meta}", wrote.join(", "));
     Ok(())
@@ -526,7 +532,10 @@ fn today() -> String {
 /// through the color hatch line encoder, as charts print them.
 fn cmd_printer_check(pos: &[String], o: &Opts) -> Result<(), String> {
     use astrolabe_core::chart::{hatch_at, CELL, PERIOD, TILT_DEG};
-    let prefix = pos.first().ok_or("printer-check wants an output prefix")?;
+    if !pos.is_empty() {
+        return Err(USAGE.into());
+    }
+    let pdf_path = o.get("pdf").ok_or("printer-check wants --pdf <file>")?;
     let dpi = 600;
     let mm = |v: f64| (v * dpi as f64 / 25.4).round() as usize;
     let (w, h) = (mm(215.9), mm(279.4));
@@ -770,12 +779,13 @@ fn cmd_printer_check(pos: &[String], o: &Opts) -> Result<(), String> {
         ((astrolabe_core::encode::Separations { width: w, height: h, planes }, rects, labels), layout)
     };
     pages.push(cal);
-    let layout_path = format!("{prefix}-layout.json");
-    std::fs::write(&layout_path, layout).map_err(|e| e.to_string())?;
-    let pdf_path = format!("{prefix}.pdf");
     let refs: Vec<Page> = pages.iter().map(|(s, r, l)| (s, r.as_slice(), l.as_slice())).collect();
-    std::fs::write(&pdf_path, pdf_pages(&refs, dpi, false, "Astrolabe printer check", None)).map_err(|e| e.to_string())?;
-    println!("wrote {pdf_path} and {layout_path} (for tools/calib_measure.py, sheet printer-check)");
+    std::fs::write(pdf_path, pdf_pages(&refs, dpi, false, "Astrolabe printer check", None)).map_err(|e| format!("{pdf_path}: {e}"))?;
+    println!("wrote {pdf_path}");
+    if let Some(layout_path) = o.get("layout") {
+        std::fs::write(layout_path, layout).map_err(|e| format!("{layout_path}: {e}"))?;
+        println!("wrote {layout_path} (for tools/calib_measure.py, sheet printer-check)");
+    }
     Ok(())
 }
 
@@ -1037,12 +1047,19 @@ fn write_cell_plot(name: &str, src: &image::RgbImage, codes: &CodeSet, out: &str
 /// pieces with tabs and blanks, each placed at a random spot (seed --seed)
 /// and turned --turn plus a random quarter turn. Every pixel is drawn from
 /// its chart point, so turned pieces keep straight hatch lines. Writes the image
-/// (or PDF, or with --png a full-resolution PNG), its metadata listing each piece's cells, center and
+/// (printed: a PDF or full-resolution PNG), its metadata listing each piece's cells, center and
 /// angle.
 fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
-    let [input, out] = pos else { return Err(USAGE.into()) };
+    let [input] = pos else { return Err(USAGE.into()) };
     let codes = CodeSet::chart();
     let print = o.contains_key("print");
+    let (pdf, png) = (o.get("pdf"), o.get("png"));
+    match (print, pdf, png) {
+        (true, None, None) => return Err("puzzle --print wants --pdf or --png <file>".into()),
+        (false, Some(_), _) => return Err("puzzle --pdf needs --print".into()),
+        (false, _, None) => return Err("puzzle wants --png <file>".into()),
+        _ => {}
+    }
     let dpi: u32 = opt(o, "dpi", 600)?;
     let hatch_turn: f64 = opt(o, "turn", astrolabe_core::chart::TILT_DEG)?;
     let deep = o.contains_key("deep-black");
@@ -1345,24 +1362,24 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
     }
     let credit = credit_for(input, o)?;
     if let Some(sheet) = &sheet {
-        // out is a prefix: out.pdf, or with --png out.png.
         let coverage: Vec<String> =
             sheet.planes.iter().zip(CHANNELS).map(|(p, n)| format!("{n} {:.1}%", 100.0 * p.iter().map(|&v| v as f64).sum::<f64>() / p.len() as f64)).collect();
         listing += &format!("cell_px {cell}\ndpi {dpi}\ncoverage {}\n", coverage.join(", "));
         let about = one_line(&listing);
-        let wrote = if o.contains_key("png") {
-            let png_path = format!("{out}.png");
-            save_sheet_png(sheet, dpi, mono && !deep, &png_path, &about, credit.as_deref())?;
-            [png_path]
-        } else {
-            let pdf_path = format!("{out}.pdf");
-            std::fs::write(&pdf_path, pdf_page(sheet, dpi, mono && !deep, &about, credit.as_deref(), &[])).map_err(|e| e.to_string())?;
-            [pdf_path]
-        };
+        let mut wrote = vec![];
+        if let Some(path) = pdf {
+            std::fs::write(path, pdf_page(sheet, dpi, mono && !deep, &about, credit.as_deref(), &[])).map_err(|e| format!("{path}: {e}"))?;
+            wrote.push(path.as_str());
+        }
+        if let Some(path) = png {
+            save_sheet_png(sheet, dpi, mono && !deep, path, &about, credit.as_deref())?;
+            wrote.push(path);
+        }
         print!("{listing}");
         println!("wrote {}", wrote.join(", "));
         return Ok(());
     }
+    let out = png.expect("checked above");
     save_png(&img, out, &one_line(&listing), credit.as_deref())?;
     print!("{listing}");
     println!("wrote {out}");
