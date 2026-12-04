@@ -84,11 +84,11 @@ astrolabe encode examples/pillars-of-creation.jpg out/pillars --origin 0,512
 ```
 
 `encode` writes a PDF, with the chart's origin, turn and size in its
-metadata (Subject). `--png` also writes a full-resolution PNG, every pixel
-as the PDF has it. The PDF
+metadata (Subject). `--png` writes a full-resolution PNG instead, every
+pixel as the PDF has it. The PDF
 holds every device pixel as a solid RGB color (or, with `--mono`, a black
-image mask) so the printer has nothing to re-screen. `--tiff` adds CMYK
-separations for commercial printing. Without a picture, `encode out/gray`
+image mask) so the printer has nothing to re-screen. `--tiff` writes CMYK
+separations for commercial printing instead. Without a picture, `encode out/gray`
 makes a flat gray chart in black toner (`--gray`, default 45 %). A light
 gray chart, every hatch stroke 2 px wide (25 %), is the easiest to print and
 decode: `encode out/gray --gray 0.25`. Picture credits

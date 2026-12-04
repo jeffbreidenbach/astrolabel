@@ -16,8 +16,8 @@ astrolabe — self-locating halftone charts
 USAGE
   astrolabe encode [<picture>] <out-prefix> [options]
       --width-mm <mm>       chart width, rounded down to whole cells
-                            (default: fills US Letter)
-      --height-mm <mm>      chart height (default: fills US Letter)
+                            (default 207 with a picture, else 215.9)
+      --height-mm <mm>      chart height (default 262 with a picture, else 279.4)
       --anchor <0-1>        the picture is cropped to the chart's shape;
                             where the crop keeps it: 0 = top (left),
                             1 = bottom (right), default 0.5
@@ -32,8 +32,9 @@ USAGE
       --deep-black          with --mono, the darkest tone uses cyan and
                             magenta filling between the black hatch strokes
       --linear              skip the printer's measured tone curves
-      --tiff                also write <out-prefix>.tif, CMYK colorspace
-      --png                 also write <out-prefix>.png
+      --tiff                write <out-prefix>.tif (CMYK colorspace)
+                            instead of the PDF
+      --png                 write <out-prefix>.png instead of the PDF
       --credit <text>       picture credit (default: <picture stem>.credit.txt)
     writes <out-prefix>.pdf; origin, turn and size go in its metadata.
     The credit goes in metadata and a caption under the picture, never on it.
@@ -381,9 +382,10 @@ fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
     };
     let credit = match input {
         Some(i) => credit_for(i, o)?,
-        None => o.get("credit").cloned(),
+        None if o.contains_key("credit") => return Err("--credit needs a picture".into()),
+        None => None,
     };
-    let fill = if credit.is_some() { FILL_MM } else { FILL_GRAY_MM };
+    let fill = if input.is_some() { FILL_MM } else { FILL_GRAY_MM };
     // Cells keep their size on paper at any --dpi: CELL px at 600 dpi
     // (0.68 mm), or --cell-mm. `scale`: chart px per device px.
     let cell_mm: f64 = opt(o, "cell-mm", CELL as f64 / 600.0 * 25.4)?;
@@ -464,12 +466,13 @@ fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
         h as f64 / dpi as f64 * 25.4,
     );
     let about = one_line(&meta);
-    std::fs::write(&pdf_path, pdf_page(&sep, dpi, mono && !deep, &about, credit.as_deref(), &[])).map_err(|e| e.to_string())?;
+    let mut wrote = vec![];
+    if !o.contains_key("tiff") && !o.contains_key("png") {
+        std::fs::write(&pdf_path, pdf_page(&sep, dpi, mono && !deep, &about, credit.as_deref(), &[])).map_err(|e| e.to_string())?;
+        wrote.push(pdf_path);
+    }
     if o.contains_key("tiff") {
         write_cmyk_tiff(&sep, dpi, &about, credit.as_deref(), &format!("{prefix}.tif"))?;
-    }
-    let mut wrote = vec![pdf_path];
-    if o.contains_key("tiff") {
         wrote.push(format!("{prefix}.tif"));
     }
     if o.contains_key("png") {
@@ -1035,7 +1038,7 @@ fn write_cell_plot(name: &str, src: &image::RgbImage, codes: &CodeSet, out: &str
 /// pieces with tabs and blanks, each placed at a random spot (seed --seed)
 /// and turned --turn plus a random quarter turn. Every pixel is drawn from
 /// its chart point, so turned pieces keep straight hatch lines. Writes the image
-/// (or PDF, and with --png a full-resolution PNG), its metadata listing each piece's cells, center and
+/// (or PDF, or with --png a full-resolution PNG), its metadata listing each piece's cells, center and
 /// angle.
 fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
     let [input, out] = pos else { return Err(USAGE.into()) };
@@ -1343,19 +1346,20 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
     }
     let credit = credit_for(input, o)?;
     if let Some(sheet) = &sheet {
-        // out is a prefix: out.pdf, and with --png out.png.
+        // out is a prefix: out.pdf, or with --png out.png.
         let coverage: Vec<String> =
             sheet.planes.iter().zip(CHANNELS).map(|(p, n)| format!("{n} {:.1}%", 100.0 * p.iter().map(|&v| v as f64).sum::<f64>() / p.len() as f64)).collect();
         listing += &format!("cell_px {cell}\ndpi {dpi}\ncoverage {}\n", coverage.join(", "));
         let about = one_line(&listing);
-        let pdf_path = format!("{out}.pdf");
-        std::fs::write(&pdf_path, pdf_page(sheet, dpi, mono && !deep, &about, credit.as_deref(), &[])).map_err(|e| e.to_string())?;
-        let mut wrote = vec![pdf_path];
-        if o.contains_key("png") {
+        let wrote = if o.contains_key("png") {
             let png_path = format!("{out}.png");
             save_sheet_png(sheet, dpi, mono && !deep, &png_path, &about, credit.as_deref())?;
-            wrote.push(png_path);
-        }
+            [png_path]
+        } else {
+            let pdf_path = format!("{out}.pdf");
+            std::fs::write(&pdf_path, pdf_page(sheet, dpi, mono && !deep, &about, credit.as_deref(), &[])).map_err(|e| e.to_string())?;
+            [pdf_path]
+        };
         print!("{listing}");
         println!("wrote {}", wrote.join(", "));
         return Ok(());
