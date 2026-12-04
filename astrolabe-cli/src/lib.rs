@@ -35,9 +35,9 @@ USAGE
       --tiff                write <out-prefix>.tif (CMYK colorspace)
                             instead of the PDF
       --png                 write <out-prefix>.png instead of the PDF
-      --credit <text>       picture credit (default: <picture stem>.credit.txt)
+      --caption <text>      picture credit, printed under the chart and kept
+                            in metadata (default: <picture stem>.credit.txt)
     writes <out-prefix>.pdf; origin, turn and size go in its metadata.
-    The credit goes in metadata and a caption under the picture, never on it.
 
   astrolabe decode <photo> [--min-confidence <z>] [--homography] [--mask <out.png>]
                   [--measure <out.html>]
@@ -60,7 +60,7 @@ USAGE
   astrolabe puzzle <picture> <out-prefix> --print [--mono] [--deep-black] [--linear] [--png]
       a chart cut into jigsaw pieces and scattered: on a screen (120 cells
       square), or printed (158 cells), each piece at the chart's turn plus
-      quarter turns. Both take --origin, --anchor, --turn and --credit.
+      quarter turns. Both take --origin, --anchor, --turn and --caption.
   screen and puzzle print how to show the result with screen/view.html.
 
   astrolabe printer-check <out-prefix> [--origin <x>,<y>] [--turn <deg>]
@@ -125,11 +125,11 @@ fn opt<T: std::str::FromStr>(o: &Opts, k: &str, default: T) -> Result<T, String>
     }
 }
 
-/// Credit line for a chart made from `input`: --credit, or else the first
+/// Credit line for a chart made from `input`: --caption, or else the first
 /// line of `<input stem>.credit.txt` beside the picture. The credit travels
 /// with the chart as metadata and captions, never drawn into the picture.
 fn credit_for(input: &str, o: &Opts) -> Result<Option<String>, String> {
-    if let Some(c) = o.get("credit") {
+    if let Some(c) = o.get("caption") {
         return Ok(Some(c.clone()));
     }
     let side = std::path::Path::new(input).with_extension("credit.txt");
@@ -382,7 +382,7 @@ fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
     };
     let credit = match input {
         Some(i) => credit_for(i, o)?,
-        None if o.contains_key("credit") => return Err("--credit needs a picture".into()),
+        None if o.contains_key("caption") => return Err("--caption needs a picture".into()),
         None => None,
     };
     let fill = FILL_MM;

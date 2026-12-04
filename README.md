@@ -92,7 +92,7 @@ separations for commercial printing instead. Without a picture, `encode out/gray
 makes a flat gray chart in black toner (`--gray`, default 45 %). A light
 gray chart, every hatch stroke 2 px wide (25 %), is the easiest to print and
 decode: `encode out/gray --gray 0.25`. Picture credits
-(`<picture>.credit.txt` or `--credit`) go in the metadata and a caption
+(`<picture>.credit.txt` or `--caption`) go in the metadata and a caption
 under the picture, never on it. Run `astrolabe` alone for every option.
 
 ## Printing
