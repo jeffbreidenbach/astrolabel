@@ -15,8 +15,7 @@ astrolabe — self-locating halftone charts
 
 USAGE
   astrolabe encode [<picture>] [--pdf <out.pdf>] [--png <out.png>] [--tiff <out.tif>] [options]
-      --width-mm <mm>       chart width, rounded down to whole cells
-                            (default 207)
+      --width-mm <mm>       chart width, rounded down to whole cells (default 207)
       --height-mm <mm>      chart height (default 262)
       --anchor <0-1>        the picture is cropped to the chart's shape;
                             where the crop keeps it: 0 = top (left),
@@ -26,8 +25,7 @@ USAGE
       --cell-mm <mm>        cell size on paper (default 0.677: 16 px at 600 dpi)
       --origin <x>,<y>      address of the top-left cell (default 0,0;
                             addresses repeat every 2048 cells)
-      --turn <deg>          how far the chart is turned on the paper (default
-                            22.5)
+      --turn <deg>          how far the chart is turned on the paper (default 22.5)
       --mono                black toner only
       --deep-black          with --mono, the darkest tone uses cyan and
                             magenta filling between the black hatch strokes
@@ -37,7 +35,6 @@ USAGE
       --tiff <out.tif>      write it as a TIFF, CMYK separations for a press
       --caption <text>      caption printed under the chart and inside metadata
                             (default: <picture stem>.credit.txt)
-    at least one of --pdf, --png, --tiff; origin, turn and size go in metadata.
 
   astrolabe decode <image> [--min-confidence <z>] [--homography] [--mask <out.png>]
                   [--measure <out.html>]
