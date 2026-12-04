@@ -39,7 +39,7 @@ USAGE
                             (default: <picture stem>.credit.txt)
     at least one of --pdf, --png, --tiff; origin, turn and size go in metadata.
 
-  astrolabe decode <photo> [--min-confidence <z>] [--homography] [--mask <out.png>]
+  astrolabe decode <image> [--min-confidence <z>] [--homography] [--mask <out.png>]
                   [--measure <out.html>]
       --homography          also print the homography from chart cells to
                             photo pixels (3 x 3, row-major, last entry 1)
