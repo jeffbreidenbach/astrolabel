@@ -15,11 +15,12 @@ astrolabe — self-locating halftone charts
 
 USAGE
   astrolabe encode [<picture>] <out-prefix> [options]
-      --width-mm <mm>       printed width (default: the whole US Letter sheet,
-                            the picture cropped to fill it; with a credit,
-                            207 x 262 mm with the caption under it)
-      --height-mm <mm>      printed height
-      --anchor <0-1>        where the crop keeps the picture: 0 = top (left),
+      --width-mm <mm>       chart width, rounded down to whole cells
+                            (default 215.9, all of US Letter; 207 with a
+                            credit, leaving room for its caption)
+      --height-mm <mm>      chart height (default 279.4; 262 with a credit)
+      --anchor <0-1>        the picture is cropped to the chart's shape;
+                            where the crop keeps it: 0 = top (left),
                             1 = bottom (right), default 0.5
       --gray <f>            without a picture: black coverage (default 0.45)
       --dpi <n>             device resolution (default 600)
@@ -391,13 +392,7 @@ fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
     let scale = CELL as f64 / (cell_mm / 25.4 * dpi as f64);
     let cell_dev = CELL as f64 / scale;
     let mm_px = |mm: f64| ((mm / 25.4 * dpi as f64 / cell_dev).floor() * cell_dev).round() as usize;
-    let (w, h) = match o.get("width-mm") {
-        Some(_) => {
-            let w = mm_px(opt(o, "width-mm", 0.0)?);
-            (w, mm_px(opt(o, "height-mm", fill.1)?))
-        }
-        None => (mm_px(fill.0), mm_px(fill.1)),
-    };
+    let (w, h) = (mm_px(opt(o, "width-mm", fill.0)?), mm_px(opt(o, "height-mm", fill.1)?));
     if w == 0 || h == 0 {
         return Err("output would be empty".into());
     }
