@@ -48,29 +48,33 @@ USAGE
 
   astrolabe screen <picture> <out.png> [options]
       Create a chart for optimized for a computer display screen. The chart
-      uses continuous tones, with soft hatching darkening it. Mostly same
-      options as encode, with different defaults.
+      uses continuous tones, with soft hatching darkening it. Accepts
+      most of the options for encode, sometimes with different defaults.
       --cell <px>           default 12
       --strength <a>        default 0.5
       --width <f>           default 0.5
       --black               default 0.05
-      --canvas <w>x<h>      center the chart on a black background
+      --canvas <w>x<h>      center the chart on black background canvas
 
-  astrolabe puzzle <picture> --png <out.png> [--canvas <w>x<h>] [--pieces <c>x<r>]
-                  [--chart-cells <n>] [--background black|white|RRGGBB] [--seed <n>]
-  astrolabe puzzle <picture> --print [--pdf <out.pdf>] [--png <out.png>]
-                  [--mono] [--deep-black] [--linear]
-      a chart cut into jigsaw pieces and scattered: on a screen (120 cells
-      square), or printed (158 cells), each piece at the chart's turn plus
-      quarter turns. Both take --origin, --anchor, --turn and --caption.
+  astrolabe puzzle <picture> --screen --png <out.png> [options]
+  astrolabe puzzle <picture> --print --pdf <out.pdf> [options]
+      Create a chart separated into jigsaw pieces, which are separated and
+      rotated. This is meant for simple demonstrations of self-location, 
+      and is not a serious jigsaw puzzle creation tool. It works for either
+      screen or printers. Accepts most of the options for encode or screen.
+      --seed <n>            psuedorandom seed for puzzle piece slicing
+      --pieces <c>x<r>      number of pieces to cut (default 3x3)
+      --background <color>  black, white, RRGGBB
+      --chart-cells <n>     number of chart cells in puzzle
 
-  astrolabe printer-check --pdf <out.pdf> [--layout <out.json>] [--origin <x>,<y>]
-                  [--turn <deg>]
+  astrolabe printer-check --pdf <out.pdf> [options]
       Create a three page PDF for printer testing. Includes patches optimized
       for human visual inspection, machine decoding, and color calibrating the
       printer.
       --layout <out.json>    write color calibration metadata, to beconsumed by 
                              tools/calib_measure.py
+      --origin <x>,<y>       address of the top-left cell
+      --turn <deg>           rotation of cells
 ";
 
 /// Runs the `astrolabe` command on `args` (without the program name);
