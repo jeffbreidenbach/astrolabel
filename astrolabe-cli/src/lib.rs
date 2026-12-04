@@ -16,9 +16,8 @@ astrolabe — self-locating halftone charts
 USAGE
   astrolabe encode [<picture>] <out-prefix> [options]
       --width-mm <mm>       chart width, rounded down to whole cells
-                            (default 215.9, all of US Letter; 207 with a
-                            credit, leaving room for its caption)
-      --height-mm <mm>      chart height (default 279.4; 262 with a credit)
+                            (default: fills US Letter)
+      --height-mm <mm>      chart height (default: fills US Letter)
       --anchor <0-1>        the picture is cropped to the chart's shape;
                             where the crop keeps it: 0 = top (left),
                             1 = bottom (right), default 0.5
