@@ -72,8 +72,7 @@ USAGE
       Create a three page PDF for printer testing. Includes patches optimized
       for human visual inspection, machine decoding, and color calibrating the
       printer.
-      --layout <out.json>    write color calibration metadata, to beconsumed by 
-                             tools/calib_measure.py
+      --layout <out.json>    write color calibration metadata
       --origin <x>,<y>       address of the top-left cell
       --turn <deg>           rotation of cells
 ";
