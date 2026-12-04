@@ -41,8 +41,8 @@ USAGE
                             photo pixels (3 x 3, row-major, last entry 1)
       --mask <out.png>      write a mask: white where the fix holds
       --measure <out.html>  find every cell's position and plot how far
-                            each sits from a perfect lattice (open in a
-                            browser); for a scanned flat gray chart
+                            each sits from a perfect lattice, for a 
+                            scanned flat gray chart
       --min-confidence <z>  mimimum confidence for cell correctness
                             (default 1.5)
 
