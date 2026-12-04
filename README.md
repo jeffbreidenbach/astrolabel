@@ -31,7 +31,7 @@ printed under an older one. While each chart records its version in metadata,
   yellow may fill the gaps between black hatch strokes; black hatch strokes
   stay darker than any two colored toners, so the camera still reads them.
 * **Tone curves.** Hatching looks lighter than its coverage. For example
-  a 50% black Astrolabe chart looks like a native halftone of 44%. So each
+  a 50 % black Astrolabe chart looks like a native halftone of 44 %. So each
   toner color goes through a curve calibrated for the printer.
 * **Turn.** By default, the hatching runs at 22.5° and 112.5° and the picture
   stays square to it. At other angles a Brother HL-3170CDW draws one
@@ -51,10 +51,10 @@ every 2048 cells (about 1.39 m at 600 dpi) each way, therefore multiple charts
 can be spatially separated by using a different origin.
 
 Why 2048? A longer code gives more room, but more places for a misread to
-match by chance. 2048 × 2048 cells is about 18 US Letter sheets. In
-simulation, 4096 decoded 25 % slower, with lower confidence, and made about
-20 times as many false fixes on frames of a chart made with another code;
-1024 gained nothing over 2048.
+match by chance. Size 2048 covers about 18 sheets of US Letter paper. In
+simulation, size 4096 decoded 25 % slower, with lower confidence, and made about
+20 times as many false fixes on frames of a chart made with another code,
+Size 1024 gained nothing over 2048.
 
 ```
 0 0 1 1 1 1 1 1 0 0 0 1
