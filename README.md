@@ -34,11 +34,10 @@ printed under an older one. While each chart records its version in metadata,
   a 50% black Astrolabe chart looks like a native halftone of 44%. So each
   toner color goes through a curve calibrated for the printer.
 * **Turn.** By default, the hatching runs at 22.5° and 112.5° and the picture
-  stays square to it. At other angles a Brother HL-3170CDW drews one
+  stays square to it. At other angles a Brother HL-3170CDW draws one
   direction thicker than the other, probably from its laser's alignment,
-  blotching the chart; at 22.5° and 112.5° both directions print
-  evenly. The turn is not part of the symbology: the decoder reads any angle.
-  Therefore turn is adjustable.
+  blotching the chart. The turn is not part of the symbology and the
+  decoder reads any angle.
 
   <img src="docs/hatching.png" alt="One cell of hatching, turned 22.5°, at printer pixels" width="260">
 
