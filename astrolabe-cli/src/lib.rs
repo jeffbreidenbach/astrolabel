@@ -21,7 +21,7 @@ USAGE
       --anchor <0-1>        the picture is cropped to the chart's shape;
                             where the crop keeps it: 0 = top (left),
                             1 = bottom (right), default 0.5
-      --gray <f>            without a picture: black coverage (default 0.45)
+      --gray <f>            plain gray chart's black coverage (default 0.45)
       --dpi <n>             device resolution (default 600)
       --cell-mm <mm>        cell size on paper (default 0.677: 16 px at 600 dpi)
       --origin <x>,<y>      address of the top-left cell (default 0,0;
@@ -33,10 +33,9 @@ USAGE
                             magenta filling between the black hatch strokes
       --linear              skip the printer's measured tone curves
       --tiff                write <out-prefix>.tif (CMYK colorspace)
-                            instead of the PDF
-      --png                 write <out-prefix>.png instead of the PDF
-      --caption <text>      picture credit, printed under the chart and kept
-                            in metadata (default: <picture stem>.credit.txt)
+      --png                 write <out-prefix>.png
+      --caption <text>      caption printed under the chart and inside metadata
+                            (default: <picture stem>.credit.txt)
     writes <out-prefix>.pdf; origin, turn and size go in its metadata.
 
   astrolabe decode <photo> [--min-confidence <z>] [--homography] [--mask <out.png>]
