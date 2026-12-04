@@ -36,21 +36,26 @@ USAGE
       --caption <text>      caption printed under the chart and inside metadata
                             (default: <picture stem>.credit.txt)
 
-  astrolabe decode <image> [--min-confidence <z>] [--homography] [--mask <out.png>]
-                  [--measure <out.html>]
-      --homography          also print the homography from chart cells to
+  astrolabe decode <chart image> [options]
+      --homography          print the homography from chart cells to
                             photo pixels (3 x 3, row-major, last entry 1)
-      --mask <out.png>      also write a mask: white where the fix holds
-      --measure <out.html>  also find every cell's position and plot how far
+      --mask <out.png>      write a mask: white where the fix holds
+      --measure <out.html>  find every cell's position and plot how far
                             each sits from a perfect lattice (open in a
                             browser); for a scanned flat gray chart
+      --min-confidence <z>  mimimum confidence for cell correctness
+                            (default 1.5)
 
   astrolabe screen <picture> <out.png> [--cell <px>] [--origin <x>,<y>]
                   [--canvas <w>x<h>] [--fit contain|cover] [--anchor <0-1>]
                   [--strength <a>] [--width <f>] [--black <f>] [--turn <deg>]
-      a chart for a screen: the picture in continuous tone, soft hatching
-      darkening it (12 px cells, --strength 0.5, --width 0.5, pure black
-      lifted to --black 0.06). --canvas centers it on a black screen.
+      Create a chart for optimized for a computer display screen. The chart
+      uses continuous tones, with soft hatching darkening it.
+      --cell <px>           default 12
+      --strength <a>        default 0.5
+      --width <f>           default 0.5
+      --black               default 0.05
+      --canvas <w>x<h>      center the chart on a black background
 
   astrolabe puzzle <picture> --png <out.png> [--canvas <w>x<h>] [--pieces <c>x<r>]
                   [--chart-cells <n>] [--background black|white|RRGGBB] [--seed <n>]
@@ -59,13 +64,14 @@ USAGE
       a chart cut into jigsaw pieces and scattered: on a screen (120 cells
       square), or printed (158 cells), each piece at the chart's turn plus
       quarter turns. Both take --origin, --anchor, --turn and --caption.
-  screen and puzzle print how to show the result with screen/view.html.
 
   astrolabe printer-check --pdf <out.pdf> [--layout <out.json>] [--origin <x>,<y>]
                   [--turn <deg>]
-      a 3-page test sheet: visual patches, the same with codes to decode,
-      and tone calibration; --layout writes where its patches are, for
-      tools/calib_measure.py
+      Create a three page PDF for printer testing. Includes patches optimized
+      for human visual inspection, machine decoding, and color calibrating the
+      printer.
+      --layout <out.json>    write color calibration metadata, to beconsumed by 
+                             tools/calib_measure.py
 ";
 
 /// Runs the `astrolabe` command on `args` (without the program name);
