@@ -58,10 +58,10 @@ USAGE
 
   astrolabe puzzle <picture> --screen --png <out.png> [options]
   astrolabe puzzle <picture> --print --pdf <out.pdf> [options]
-      Create a chart separated into jigsaw pieces, which are separated and
-      rotated. This is meant for simple demonstrations of self-location, 
-      and is not a serious jigsaw puzzle creation tool. It works for either
-      screen or printers. Accepts most of the options for encode or screen.
+      Create a chart separated into jigsaw pieces. Meant for simple
+      demonstrations of self-location, not a serious jigsaw puzzle 
+      creation tool. Works for either computer display screen or 
+      printering, and  accepts most options from those tools.
       --seed <n>            psuedorandom seed for puzzle piece slicing
       --pieces <c>x<r>      number of pieces to cut (default 3x3)
       --background <color>  black, white, RRGGBB
