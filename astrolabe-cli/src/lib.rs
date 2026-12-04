@@ -56,7 +56,7 @@ USAGE
       lifted to --black 0.06). --canvas centers it on a black screen.
 
   astrolabe puzzle <picture> --png <out.png> [--canvas <w>x<h>] [--pieces <c>x<r>]
-                  [--chart-cells <n>] [--table black|white|wood|RRGGBB] [--seed <n>]
+                  [--chart-cells <n>] [--background black|white|RRGGBB] [--seed <n>]
   astrolabe puzzle <picture> --print [--pdf <out.pdf>] [--png <out.png>]
                   [--mono] [--deep-black] [--linear]
       a chart cut into jigsaw pieces and scattered: on a screen (120 cells
@@ -1041,7 +1041,7 @@ fn write_cell_plot(name: &str, src: &image::RgbImage, codes: &CodeSet, out: &str
 }
 
 /// A chart cut into jigsaw pieces and scattered, for testing the app's map:
-/// on a --canvas screen over a --table (soft hatch lines, as `screen` draws them),
+/// on a --canvas screen over a --background (soft hatch lines, as `screen` draws them),
 /// or with --print on a sheet (toner hatch lines, as `encode` prints them). The
 /// picture becomes a --chart-cells square chart, cut into --pieces CxR
 /// pieces with tabs and blanks, each placed at a random spot (seed --seed)
@@ -1262,33 +1262,16 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
         places.push((best.0, best.1, ang.to_radians()));
     }
 
-    // Table (--table): black (default), white, wood, or a hex color RRGGBB.
-    let table = o.get("table").map(String::as_str).unwrap_or("black").to_string();
-    let mut img = if print { image::RgbImage::new(1, 1) } else { image::RgbImage::new(cw, ch) };
-    if !print {
-        let solid = |c: [u8; 3]| move |_: u32, _: u32| c;
-        let paint: Box<dyn Fn(u32, u32) -> [u8; 3]> = match table.as_str() {
-            "black" => Box::new(solid([0, 0, 0])),
-            "white" => Box::new(solid([236, 236, 232])),
-            "wood" => Box::new(|x: u32, y: u32| {
-                // Grain running along x: slow waves plus fine streaks.
-                let (x, y) = (x as f64, y as f64);
-                let warp = 18.0 * (x / 410.0).sin() + 9.0 * (x / 137.0 + y / 300.0).sin();
-                let g = ((y + warp) / 7.3).sin() * 0.5
-                    + ((y + 0.6 * warp) / 2.1).sin() * 0.25
-                    + (((x * 12.9898 + y * 78.233).sin() * 43758.5453).fract() - 0.5) * 0.3;
-                let k = 1.0 + 0.12 * g;
-                [(168.0 * k) as u8, (118.0 * k) as u8, (72.0 * k) as u8]
-            }),
-            hex => {
-                let v = u32::from_str_radix(hex.trim_start_matches('#'), 16).map_err(|_| "--table: black, white, wood or RRGGBB")?;
-                Box::new(solid([(v >> 16) as u8, (v >> 8) as u8, v as u8]))
-            }
-        };
-        for (x, y, px) in img.enumerate_pixels_mut() {
-            px.0 = paint(x, y);
+    // Background (--background): black (default), white, or a hex color RRGGBB.
+    let background = match o.get("background").map(String::as_str).unwrap_or("black") {
+        "black" => [0, 0, 0],
+        "white" => [236, 236, 232],
+        hex => {
+            let v = u32::from_str_radix(hex.trim_start_matches('#'), 16).map_err(|_| "--background: black, white or RRGGBB")?;
+            [(v >> 16) as u8, (v >> 8) as u8, v as u8]
         }
-    }
+    };
+    let mut img = if print { image::RgbImage::new(1, 1) } else { image::RgbImage::from_pixel(cw, ch, image::Rgb(background)) };
     let mut listing = format!("Astrolabe puzzle\nsymbology {SYMBOLOGY_VERSION}\n");
     const SS: usize = 3;
     for (k, &(a, b)) in order.iter().enumerate() {
