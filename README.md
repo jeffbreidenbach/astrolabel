@@ -84,9 +84,9 @@ turn and size. The PDF holds every device pixel as a solid RGB color (or, with
 `--mono`, a black image mask) so the printer has nothing to re-screen. `--png`
 writes a full-resolution PNG. `--tiff` writes CMYK
 separations for commercial printing. Without a picture, `encode --pdf out/gray.pdf`
-makes a flat gray chart in black toner (`--gray`, default 45 %). A light
+makes a flat gray chart in black toner. A light
 gray chart, every hatch stroke 2 px wide (25 %), is the easiest to print and
-decode: `encode --pdf out/gray.pdf --gray 0.25`. Picture captions
+decode: `encode --pdf out/gray.pdf --gray 0.25`. Picture captions from
 (`<picture>.credit.txt` or `--caption`) go in the metadata and a caption
 under the picture. Run `astrolabe` alone for every option.
 
