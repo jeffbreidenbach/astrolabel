@@ -16,8 +16,8 @@ astrolabe — self-locating halftone charts
 USAGE
   astrolabe encode [<picture>] <out-prefix> [options]
       --width-mm <mm>       chart width, rounded down to whole cells
-                            (default 207 with a picture, else 215.9)
-      --height-mm <mm>      chart height (default 262 with a picture, else 279.4)
+                            (default 207)
+      --height-mm <mm>      chart height (default 262)
       --anchor <0-1>        the picture is cropped to the chart's shape;
                             where the crop keeps it: 0 = top (left),
                             1 = bottom (right), default 0.5
@@ -385,7 +385,7 @@ fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
         None if o.contains_key("credit") => return Err("--credit needs a picture".into()),
         None => None,
     };
-    let fill = if input.is_some() { FILL_MM } else { FILL_GRAY_MM };
+    let fill = FILL_MM;
     // Cells keep their size on paper at any --dpi: CELL px at 600 dpi
     // (0.68 mm), or --cell-mm. `scale`: chart px per device px.
     let cell_mm: f64 = opt(o, "cell-mm", CELL as f64 / 600.0 * 25.4)?;
@@ -902,9 +902,9 @@ fn par_rows<T: Send>(out: &mut [T], row_len: usize, f: impl Fn(usize, &mut [T]) 
     });
 }
 
-/// Default printed size (mm) of a picture: US Letter (215.9 × 279.4 mm) to
+/// Default printed size (mm) of a chart: US Letter (215.9 × 279.4 mm) to
 /// within 4.3 mm of each edge (what color lasers commonly reach), less room
-/// at the bottom for the credit caption.
+/// at the bottom for a credit caption.
 const FILL_MM: (f64, f64) = (207.0, 262.0);
 /// Default printed size (mm) of a chart without a picture: the whole US
 /// Letter sheet, edge to edge; the printer leaves off what it can't reach.
