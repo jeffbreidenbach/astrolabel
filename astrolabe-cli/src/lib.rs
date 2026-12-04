@@ -65,16 +65,15 @@ USAGE
       --seed <n>            psuedorandom seed for puzzle piece slicing
       --pieces <c>x<r>      number of pieces to cut (default 3x3)
       --background <color>  black, white, RRGGBB
-      --chart-cells <n>     number of chart cells in puzzle
-      --anchor <0-1>          vertical center of picture (default 0.5)
+      --chart-cells <n>     n x n cells in square puzzle
 
   astrolabe printer-check --pdf <out.pdf> [options]
       Create a three page PDF for printer testing. Includes patches optimized
       for human visual inspection, machine decoding, and color calibrating the
       printer.
-      --layout <out.json>    write color calibration metadata
-      --origin <x>,<y>       address of the top-left cell
-      --turn <deg>           rotation of cells
+      --layout <out.json>   write color calibration metadata
+      --origin <x>,<y>      address of the top-left cell
+      --turn <deg>          rotation of cells
 ";
 
 /// Runs the `astrolabe` command on `args` (without the program name);
