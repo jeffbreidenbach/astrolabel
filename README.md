@@ -79,17 +79,16 @@ Encoding creates an Astrolabe chart.
 astrolabe encode examples/pillars-of-creation.jpg --pdf out/pillars.pdf --origin 0,512
 ```
 
-`--pdf` writes a PDF, with the chart's origin, turn and size in its
-metadata (Subject). The PDF
-holds every device pixel as a solid RGB color (or, with `--mono`, a black
-image mask) so the printer has nothing to re-screen. `--png` writes a
-full-resolution PNG, every pixel as the PDF has it; `--tiff`, CMYK
+`--pdf` writes a PDF, including metadata containing the chart's origin, 
+turn and size. The PDF holds every device pixel as a solid RGB color (or, with
+`--mono`, a black image mask) so the printer has nothing to re-screen. `--png`
+writes a full-resolution PNG. `--tiff` writes CMYK
 separations for commercial printing. Without a picture, `encode --pdf out/gray.pdf`
 makes a flat gray chart in black toner (`--gray`, default 45 %). A light
 gray chart, every hatch stroke 2 px wide (25 %), is the easiest to print and
-decode: `encode --pdf out/gray.pdf --gray 0.25`. Picture credits
+decode: `encode --pdf out/gray.pdf --gray 0.25`. Picture captions
 (`<picture>.credit.txt` or `--caption`) go in the metadata and a caption
-under the picture, never on it. Run `astrolabe` alone for every option.
+under the picture. Run `astrolabe` alone for every option.
 
 ## Printing
 
