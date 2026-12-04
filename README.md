@@ -15,9 +15,8 @@ A. Koekemoer, A. Pagan (STScI), [CC BY 4.0](https://creativecommons.org/licenses
 
 This is **Astrolabe symbology 0.1**: the cells, hatching and position code
 together. It is not final: until 1.0, a new version may not read charts
-printed under an older one, and any change to them bumps it. Each chart
-records its version in its metadata; `astrolabe` alone shows the version
-it makes and reads.
+printed under an older one. While each chart records its version in metadata,
+`astrolabe` alone shows the symbology version it supports.
 
 ## Hatches
 
