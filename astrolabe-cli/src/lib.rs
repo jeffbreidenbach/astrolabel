@@ -46,11 +46,10 @@ USAGE
       --min-confidence <z>  mimimum confidence for cell correctness
                             (default 1.5)
 
-  astrolabe screen <picture> <out.png> [--cell <px>] [--origin <x>,<y>]
-                  [--canvas <w>x<h>] [--fit contain|cover] [--anchor <0-1>]
-                  [--strength <a>] [--width <f>] [--black <f>] [--turn <deg>]
+  astrolabe screen <picture> <out.png> [options]
       Create a chart for optimized for a computer display screen. The chart
-      uses continuous tones, with soft hatching darkening it.
+      uses continuous tones, with soft hatching darkening it. Mostly same
+      options as encode, with different defaults.
       --cell <px>           default 12
       --strength <a>        default 0.5
       --width <f>           default 0.5
