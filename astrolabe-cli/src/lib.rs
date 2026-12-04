@@ -56,7 +56,7 @@ USAGE
       --black               default 0.05
       --canvas <w>x<h>      center the chart on black background canvas
 
-  astrolabe puzzle <picture> --screen --png <out.png> [options]
+  astrolabe puzzle <picture> --png <out.png> [options]
   astrolabe puzzle <picture> --print --pdf <out.pdf> [options]
       Create a chart separated into jigsaw pieces. Meant for simple
       demonstrations of self-location, not a serious jigsaw puzzle 
