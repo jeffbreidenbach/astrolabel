@@ -240,8 +240,8 @@ which way, each cell sits from a perfect lattice fitted to them all: hue for
 direction, color strength for size, a cell's numbers on hover. In simulation the measurement's accuracy is about 0.015 px RMS 
 at 600 dpi (0.6 µm, 1/1000 cell) and 0.02 px at 300 dpi (1.5 µm), as per
 `jitterbench` simulation. Remember that measurement is only as good as the
-weakest link, e.g. measuring prints requires high quality imaging, and 
-measuring imaging reqires high quality prints.
+weakest link, e.g. measuring print requires high quality imaging, and 
+measuring imaging reqires high quality print.
 
 <img src="docs/cells-plot.jpg" alt="Astrolabe Measure: bands of cells shifted up and down" width="400">
 
