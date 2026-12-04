@@ -47,9 +47,8 @@ One bit per cell, `h(i, j) = hx[i] ⊕ hy[j] ⊕ mask`, from 2-bit interleaved
 sequences of 2048 symbols and a 32 × 32 mask that breaks up visible plaid.
 Every window of 10 symbols and every window's complement differ in at least
 2 bits, so about 13 cells along each axis fix an address. Addresses repeat
-every 2048 cells (about 1.39 m at 600 dpi) each way; give each chart its own
-`--origin`. Turned, a US Letter sheet spans about 450 × 500 cells; `encode`
-warns when a chart runs past the period.
+every 2048 cells (about 1.39 m at 600 dpi) each way, therefore multiple charts
+can be spatially separated by using a different origin.
 
 Why 2048? A longer code gives more room, but more places for a misread to
 match by chance. 2048 × 2048 cells is about 18 US Letter sheets. In
