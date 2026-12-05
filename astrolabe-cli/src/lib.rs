@@ -53,7 +53,7 @@ USAGE
   astrolabe calibrate [options]
       --out <file>          write calibration PDF for printing
       --tones <file>        tone curves file
-      --calculate <image>   calculate tone curves from a photo or scan of
+      --image <file>        calculate tone curves from a photo or scan of
                             sheet 3, and write the tones file
       --caption <text>      add caption to calibration sheets
       --turn <deg>          rotation of cells, in half degrees
@@ -98,7 +98,7 @@ fn parse(cmd: &str, args: &[String]) -> (Vec<String>, Opts) {
             &["size-mm", "size-px", "gray", "dpi", "cell-mm", "cell-px", "origin", "turn", "caption", "puzzle", "tones"],
         ),
         "decode" => (&["homography"], &["mask", "measure", "min-confidence"]),
-        "calibrate" => (&[], &["caption", "turn", "calculate", "tones"]),
+        "calibrate" => (&[], &["caption", "turn", "image", "tones"]),
         _ => (&[], &[]),
     };
     let (mut pos, mut opts) = (Vec::new(), HashMap::new());
@@ -667,16 +667,16 @@ fn cmd_calibrate(pos: &[String], o: &Opts) -> Result<(), String> {
     if !pos.is_empty() {
         return Err(USAGE.into());
     }
-    // --calculate measures a photo or scan of sheet 3 into the --tones
+    // --image measures a photo or scan of sheet 3 into the --tones
     // file; --out prints the sheets (sheet 2 with those tones).
-    let image = o.get("calculate");
+    let image = o.get("image");
     let out_path = o.get("out.pdf");
     if image.is_none() && out_path.is_none() {
-        return Err("calibrate wants --out <file.pdf> or --calculate <image>".into());
+        return Err("calibrate wants --out <file.pdf> or --image <file>".into());
     }
     let tones_path = o.get("tones");
     if image.is_some() && tones_path.is_none() {
-        return Err("calibrate --calculate wants --tones <file> to write".into());
+        return Err("calibrate --image wants --tones <file> to write".into());
     }
     // Each page's title: name, date and any --caption (the page is a full
     // Letter sheet, so no room for one under it).
@@ -739,7 +739,7 @@ fn cmd_calibrate(pos: &[String], o: &Opts) -> Result<(), String> {
         let top = mm(52.0);
         labels.push((mm(40.0), mm(25.0), 16.0, title.clone()));
         labels.push((mm(40.0), mm(32.0), 7.0, "Tone calibration: photograph or scan flat and evenly lit, then run".into()));
-        labels.push((mm(40.0), mm(36.0), 7.0, "astrolabe calibrate --calculate <image> --tones <file>.".into()));
+        labels.push((mm(40.0), mm(36.0), 7.0, "astrolabe calibrate --image <file> --tones <file>.".into()));
         for i in 0..=10 {
             labels.push((x0 + i * pitch, top - mm(3.0), 7.0, format!("{}%", i * 10)));
         }
@@ -830,7 +830,7 @@ fn cmd_calibrate(pos: &[String], o: &Opts) -> Result<(), String> {
         labels.push((tx, ty + size + mm(4.0), 7.0, format!("turn {chart_turn} deg")));
         ((astrolabe_core::encode::Separations { width: w, height: h, planes }, rects, labels), patches)
     };
-    // With --calculate: find sheet 3 and its turn, measure it at that turn,
+    // With --image: find sheet 3 and its turn, measure it at that turn,
     // write the tones; sheet 2 then uses them.
     let tones = match image {
         Some(image) => {

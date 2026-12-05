@@ -47,7 +47,7 @@ US Letter. Tones are tuned for a Brother HL-3170CDW; other printers print a litt
 | gray.pdf | flat 25 % gray, easiest to print and decode | 1100, 900 |
 | calibrate.pdf | printer checks, patches to decode, tone calibration | 1580, 1500 |
 
-To calibrate a printer, scan the third sheet of calibrate.pdf (or photograph it flat and evenly lit), run \`astrolabe calibrate --calculate scan.jpg --tones my-printer.json\`, and make charts with \`encode --tones my-printer.json\`.
+To calibrate a printer, scan the third sheet of calibrate.pdf (or photograph it flat and evenly lit), run \`astrolabe calibrate --image scan.jpg --tones my-printer.json\`, and make charts with \`encode --tones my-printer.json\`.
 
 Pillars of Creation: NASA, ESA, CSA, STScI; J. DePasquale, A. Koekemoer, A. Pagan (STScI), CC BY 4.0. The Moon: NASA's Scientific Visualization Studio.
 EOF

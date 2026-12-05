@@ -121,7 +121,7 @@ the printed chart. Run `astrolabe` alone for every option.
      printer's tone curves and print with them:
 
      ```bash
-     astrolabe calibrate --calculate photo.jpg --tones out/my-printer.json
+     astrolabe calibrate --image photo.jpg --tones out/my-printer.json
      astrolabe encode picture.jpg --tones out/my-printer.json --out out/chart.pdf
      ```
 
