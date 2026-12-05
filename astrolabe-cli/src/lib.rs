@@ -50,7 +50,7 @@ USAGE
       --min-confidence <z>  aceept a fix only if its margin over the next
                             best address is at least z (default 1.5)
 
-  astrolabe calibrate --out <file> [options]
+  astrolabe calibrate [options]
       --out <file>          .pdf: the calibration sheets; .json: tone curves
                             measured from --image
       --image <file>        photo or scan of sheet 3
