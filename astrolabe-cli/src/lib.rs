@@ -54,10 +54,10 @@ USAGE
       --caption <text>      added to each page's title, e.g. printer and paper
       --origin <x>,<y>      address of the top-left cell
       --turn <deg>          rotation of cells
-      --tones <file>        sheet 2's colors with these tone curves
-      --linear              sheet 2's colors with no tone curves
+      --tones <file>        apply these tone curves
+      --linear              do not apply any tone curves
       --out <file.pdf>      create a calibration print
-      --photo <image>       analyze an image of sheet 3
+      --run <image> <file>  analyze image an create tone curve file
 ";
 
 /// Runs the `astrolabe` command on `args` (without the program name);
