@@ -149,12 +149,12 @@ Click for fullscreen.
 `encode --puzzle 3x3` makes a test puzzle to demonstrate self-location: a
 square chart cut into 3 x 3 jigsaw pieces and scattered. Puzzles are printed,
 or shown on a black screen with `--screen`.
-A picture that isn't square is cropped to a square; `--anchor` picks which
-part is used.
+The chart keeps the picture's shape; `examples/` has square crops of
+both pictures for puzzles.
 
 ```bash
-astrolabe encode examples/pillars-of-creation.jpg --screen --puzzle 3x3 --png screen/puzzle.png --origin 700,300
-astrolabe encode examples/pillars-of-creation.jpg --puzzle 3x3 --pdf out/pillars-puzzle.pdf --anchor 0.36 --origin 540,300
+astrolabe encode examples/pillars-of-creation-square.jpg --screen --puzzle 3x3 --png screen/puzzle.png --origin 700,300
+astrolabe encode examples/pillars-of-creation-square.jpg --puzzle 3x3 --pdf out/pillars-puzzle.pdf --origin 540,300
 ```
 
 ## Decoding

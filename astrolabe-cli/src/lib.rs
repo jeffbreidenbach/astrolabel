@@ -15,13 +15,11 @@ astrolabe — self-locating halftone charts
 
 USAGE
   astrolabe encode [<picture>] [--pdf <out.pdf>] [--png <out.png>] [--tiff <out.tif>] [options]
-      --size-mm <w>x<h>     output size, rounded down to whole cells
-                            (default 207x262 printed)
+      --size-mm <w>x<h>     output size, rounded down to whole cells; a
+                            picture keeps its shape, the chart shrinking
+                            to fit it (default 207x262 printed)
       --size-px <w>x<h>     output size in device px (default 3840x2160 with
                             --screen)
-      --anchor <0-1>        the picture is cropped to the chart's shape;
-                            where the crop keeps it: 0 = top (left),
-                            1 = bottom (right), default 0.5
       --gray <f>            plain gray chart's black coverage (default 0.45)
       --dpi <n>             device resolution (default 600; 96 with --screen)
       --cell-mm <mm>        cell size (default 0.677: 16 px at 600 dpi;
@@ -207,8 +205,8 @@ fn print_view_hint(out: &str) {
     println!("show 1:1 with screen/view.html?img={name} (served over http)");
 }
 
-/// A chart for a screen (see `screen_chart`), --size-px (default 3840x2160)
-/// in whole cells, the picture scaled to cover it and cropped at --anchor.
+/// A chart for a screen (see `screen_chart`): the picture scaled to the
+/// largest whole-cell size that fits --size-px (default 3840x2160).
 fn cmd_screen(pos: &[String], o: &Opts) -> Result<(), String> {
     let [input] = pos else { return Err("--screen wants a picture".into()) };
     want_output(o)?;
@@ -218,19 +216,12 @@ fn cmd_screen(pos: &[String], o: &Opts) -> Result<(), String> {
     let cell = screen_cell(o, dpi)?;
     let (cw, ch) = size_px(o, dpi, (3840, 2160))?;
     let src = image::open(input).map_err(|e| format!("{input}: {e}"))?.to_rgb8();
-    // Scale to cover the size (Lanczos, sharpening gently when enlarging so
-    // detail survives on screen), then crop at --anchor.
-    let anchor: f64 = opt(o, "anchor", 0.5)?;
-    let s = (cw as f64 / src.width() as f64).max(ch as f64 / src.height() as f64);
-    let (bw, bh) = ((src.width() as f64 * s).ceil() as u32, (src.height() as f64 * s).ceil() as u32);
-    let big = fit_picture(&src, bw.div_ceil(cell as u32) * cell as u32, bh.div_ceil(cell as u32) * cell as u32, cell);
-    let (tw, th) = (cw / cell as u32 * cell as u32, ch / cell as u32 * cell as u32);
-    if tw == 0 || th == 0 {
+    // The largest whole-cell size of the picture's shape that fits (Lanczos,
+    // sharpening gently when enlarging so detail survives on screen).
+    if cw < cell as u32 || ch < cell as u32 {
         return Err("output would be empty".into());
     }
-    let x0 = ((big.width() - tw) as f64 * anchor.clamp(0.0, 1.0)).round() as u32;
-    let y0 = ((big.height() - th) as f64 * anchor.clamp(0.0, 1.0)).round() as u32;
-    let src = image::imageops::crop_imm(&big, x0, y0, tw, th).to_image();
+    let src = fit_picture(&src, cw, ch, cell);
     let (cols, rows) = (src.width() as usize / cell, src.height() as usize / cell);
     let (w, h) = (cols * cell, rows * cell);
     let mut img = image::RgbImage::new(w as u32, h as u32);
@@ -449,7 +440,21 @@ fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
     let mm = |v: f64| (v / 25.4 * dpi as f64).round() as u32;
     let (sw, sh) = size_px(o, dpi, (mm(FILL_MM.0), mm(FILL_MM.1)))?;
     let cells = |px: u32| ((px as f64 / cell_dev + 1e-9).floor() * cell_dev).round() as usize;
-    let (w, h) = (cells(sw), cells(sh));
+    let (mut w, mut h) = (cells(sw), cells(sh));
+    // A picture keeps its shape: the chart shrinks to it, in whole cells.
+    let src = match input {
+        Some(input) => Some(image::open(input).map_err(|e| format!("{input}: {e}"))?.to_rgb8()),
+        None => None,
+    };
+    if let Some(src) = &src {
+        let aspect = src.width() as f64 / src.height() as f64;
+        if aspect > w as f64 / h as f64 {
+            h = cells((w as f64 / aspect).round() as u32);
+        } else {
+            w = cells((h as f64 * aspect).round() as u32);
+        }
+    }
+    let (w, h) = (w, h);
     if w == 0 || h == 0 {
         return Err("output would be empty".into());
     }
@@ -459,11 +464,9 @@ fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
     let mono = o.contains_key("mono") || input.is_none();
     let turn: f64 = opt(o, "turn", astrolabe_core::chart::TILT_DEG)?;
     let fill_planes = |cov: &(dyn Fn(usize, usize) -> [f32; 4] + Sync)| astrolabe_core::chart::encode_chart_cmyk_scaled(w, h, origin, turn, scale, &codes, cov);
-    let planes = match input {
-        Some(input) => {
-            let src = image::open(input).map_err(|e| format!("{input}: {e}"))?.to_rgb8();
-            let src = crop_to(&src, w as f64 / h as f64, opt(o, "anchor", 0.5)?);
-            let big = resize_triangle(&src, w as u32, h as u32);
+    let planes = match &src {
+        Some(src) => {
+            let big = resize_triangle(src, w as u32, h as u32);
             let raw = big.as_raw();
             let px = |x: usize, y: usize| {
                 let k = (y * w + x) * 3;
@@ -861,16 +864,6 @@ fn deep_coverage(dark: f32, deep: bool, linear: bool) -> [f32; 4] {
 /// Black coverage of a chart made without a picture (--gray).
 const GRAY_DEFAULT: f32 = 0.45;
 
-/// The largest part of `src` with aspect `aspect` (width / height), placed
-/// at `anchor` (0 = top or left, 1 = bottom or right) along the axis cut.
-fn crop_to(src: &image::RgbImage, aspect: f64, anchor: f64) -> image::RgbImage {
-    let (w, h) = (src.width() as f64, src.height() as f64);
-    let a = anchor.clamp(0.0, 1.0);
-    let (cw, ch) = if w / h > aspect { ((h * aspect).round(), h) } else { (w, (w / aspect).round()) };
-    let (x0, y0) = (((w - cw) * a).round() as u32, ((h - ch) * a).round() as u32);
-    image::imageops::crop_imm(src, x0, y0, cw as u32, ch as u32).to_image()
-}
-
 /// `image::imageops::resize` with `FilterType::Triangle`, the same to the
 /// bit, its rows spread over all cores: a vertical pass to f32, then a
 /// horizontal pass rounded to bytes.
@@ -1093,7 +1086,7 @@ fn write_cell_plot(name: &str, src: &image::RgbImage, codes: &CodeSet, out: &str
 /// A chart cut into jigsaw pieces and scattered, for testing the app's map:
 /// on a sheet (toner hatch lines, as `encode` prints them) or, with --screen, on
 /// a --size-px screen over black (soft hatch lines, as `encode --screen` draws
-/// them). The picture becomes a square chart (sized to the output), cut into --puzzle CxR
+/// them). The picture becomes a chart of its own shape (sized to the output), cut into --puzzle CxR
 /// pieces with tabs and blanks, each placed at a random spot (fixed seed)
 /// and turned --turn plus a random quarter turn. Every pixel is drawn from
 /// its chart point, so turned pieces keep straight hatch lines. Writes the image
@@ -1136,28 +1129,31 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
     let (pc, pr) = wh("puzzle", (3, 3))?;
     let (pc, pr) = (pc.max(1) as usize, pr.max(1) as usize);
     let origin = parse_origin(o)?;
-    // The chart's side: a share of the output's shorter side (158 cells on
-    // the default sheet, 120 on a 3840x2160 screen).
+    // The chart's longer side: a share of the output's shorter side (158
+    // cells on the default sheet, 120 on a 3840x2160 screen); the other side
+    // follows the picture's shape.
+    let src = image::open(input).map_err(|e| format!("{input}: {e}"))?.to_rgb8();
     let share = if print { 0.52 } else { 2.0 / 3.0 };
     let n = ((share * cw.min(ch) as f64 / cell as f64).floor() as usize).max(pc.max(pr));
+    let aspect = src.width() as f64 / src.height() as f64;
+    let (nx, ny) = if aspect >= 1.0 { (n, ((n as f64 / aspect).round() as usize).max(pr)) } else { (((n as f64 * aspect).round() as usize).max(pc), n) };
 
-    // The picture as an n × n-cell chart (cropped square at --anchor, scaled).
-    let src = image::open(input).map_err(|e| format!("{input}: {e}"))?.to_rgb8();
-    let src = crop_to(&src, 1.0, opt(o, "anchor", 0.5)?);
-    let side = (n * cell) as u32;
-    let s = (side as f64 / src.width() as f64).max(side as f64 / src.height() as f64);
+    // The picture as an nx × ny-cell chart, scaled to cover it (trimming
+    // under a cell of rounding).
+    let (sw, sh) = ((nx * cell) as u32, (ny * cell) as u32);
+    let s = (sw as f64 / src.width() as f64).max(sh as f64 / src.height() as f64);
     let big = fit_picture(
         &src,
         ((src.width() as f64 * s).ceil() as u32).div_ceil(cell as u32) * cell as u32,
         ((src.height() as f64 * s).ceil() as u32).div_ceil(cell as u32) * cell as u32,
         cell,
     );
-    let pic = image::imageops::crop_imm(&big, (big.width() - side) / 2, (big.height() - side) / 2, side, side).to_image();
+    let pic = image::imageops::crop_imm(&big, (big.width() - sw) / 2, (big.height() - sh) / 2, sw, sh).to_image();
     let pic_at = |x: f64, y: f64| -> [f64; 3] {
-        let (x, y) = (x.clamp(0.0, side as f64 - 1.001), y.clamp(0.0, side as f64 - 1.001));
+        let (x, y) = (x.clamp(0.0, sw as f64 - 1.001), y.clamp(0.0, sh as f64 - 1.001));
         let (ix, iy) = (x as u32, y as u32);
         let (fx, fy) = (x - ix as f64, y - iy as f64);
-        let p = |a: u32, b: u32| pic.get_pixel(a.min(side - 1), b.min(side - 1)).0;
+        let p = |a: u32, b: u32| pic.get_pixel(a.min(sw - 1), b.min(sh - 1)).0;
         let (a, b, c, d) = (p(ix, iy), p(ix + 1, iy), p(ix, iy + 1), p(ix + 1, iy + 1));
         std::array::from_fn(|k| ((1.0 - fy) * ((1.0 - fx) * a[k] as f64 + fx * b[k] as f64) + fy * ((1.0 - fx) * c[k] as f64 + fx * d[k] as f64)) / 255.0)
     };
@@ -1200,7 +1196,7 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
     // of the chart, with classic tabs on inner edges (see jigsaw_edge). Pieces
     // are polygons in chart cells, filled into a label map at LR samples per
     // cell so membership is a lookup.
-    let (pw, ph) = (n as f64 / pc as f64, n as f64 / pr as f64);
+    let (pw, ph) = (nx as f64 / pc as f64, ny as f64 / pr as f64);
     let mut rng = Rng::new(seed);
     let corner = |a: usize, b: usize| (a as f64 * pw - 0.5, b as f64 * ph - 0.5);
     let mut edge = |rng: &mut Rng, p: (f64, f64), q: (f64, f64), inner: bool| {
@@ -1223,8 +1219,8 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
         }
     }
     const LR: usize = 8;
-    let lsize = n * LR;
-    let mut label = vec![u8::MAX; lsize * lsize];
+    let (lw, lh) = (nx * LR, ny * LR);
+    let mut label = vec![u8::MAX; lw * lh];
     for b in 0..pr {
         for a in 0..pc {
             // Clockwise: top, right, bottom (reversed), left (reversed); each list
@@ -1245,7 +1241,7 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
             let id = (b * pc + a) as u8;
             let to_l = |c: f64| (c + 0.5) * LR as f64 - 0.5;
             let (ymin, ymax) = poly.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |m, p| (m.0.min(p.1), m.1.max(p.1)));
-            let (r0, r1) = (to_l(ymin).floor().max(0.0) as usize, (to_l(ymax).ceil() as usize).min(lsize - 1));
+            let (r0, r1) = (to_l(ymin).floor().max(0.0) as usize, (to_l(ymax).ceil() as usize).min(lh - 1));
             let mut xs = Vec::new();
             for row in r0..=r1 {
                 let y = (row as f64 + 0.5) / LR as f64 - 0.5;
@@ -1262,9 +1258,9 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
                         break;
                     }
                     let c0 = to_l(pair[0]).ceil().max(0.0) as usize;
-                    let c1 = (to_l(pair[1]).floor() as i64).min(lsize as i64 - 1);
+                    let c1 = (to_l(pair[1]).floor() as i64).min(lw as i64 - 1);
                     for c in c0 as i64..=c1 {
-                        label[row * lsize + c as usize] = id;
+                        label[row * lw + c as usize] = id;
                     }
                 }
             }
@@ -1274,10 +1270,10 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
     // Which piece chart point (x, y) belongs to.
     let owner = |x: f64, y: f64| -> Option<(usize, usize)> {
         let (c, r) = (((x + 0.5) * LR as f64).floor(), ((y + 0.5) * LR as f64).floor());
-        if c < 0.0 || r < 0.0 || c >= lsize as f64 || r >= lsize as f64 {
+        if c < 0.0 || r < 0.0 || c >= lw as f64 || r >= lh as f64 {
             return None;
         }
-        let id = label[r as usize * lsize + c as usize];
+        let id = label[r as usize * lw + c as usize];
         (id != u8::MAX).then(|| (id as usize % pc, id as usize / pc))
     };
 
@@ -1332,12 +1328,11 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
                         continue;
                     }
                     let (lx, ly) = ((u + 0.5) * cellf, (v + 0.5) * cellf);
-                    let side = n * cell;
-                    let (sx, sy) = ((lx.floor().max(0.0) as usize).min(side - 1), (ly.floor().max(0.0) as usize).min(side - 1));
+                    let (sx, sy) = ((lx.floor().max(0.0) as usize).min(sw as usize - 1), (ly.floor().max(0.0) as usize).min(sh as usize - 1));
                     let (cx, cy) = (lx + (origin.0 * cell as i64) as f64, ly + (origin.1 * cell as i64) as f64);
                     let bit = codes.cell_bits((cx / cellf).floor() as i64, (cy / cellf).floor() as i64).0;
                     let di = y as usize * cw as usize + x as usize;
-                    for (q, &c) in lc[sy * side + sx].iter().enumerate() {
+                    for (q, &c) in lc[sy * sw as usize + sx].iter().enumerate() {
                         if astrolabe_core::chart::hatch_at(cx, cy, bit, c * astrolabe_core::chart::PERIOD as f32) {
                             sheet.planes[q][di] = 1;
                         }
