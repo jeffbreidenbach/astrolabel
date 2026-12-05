@@ -22,8 +22,7 @@ USAGE
                             --screen)
       --gray <f>            plain gray chart's black coverage (default 0.45)
       --dpi <n>             device resolution (default 600; 96 with --screen)
-      --cell-mm <mm>        cell size (default 0.677: 16 px at 600 dpi;
-                            12 px with --screen)
+      --cell-mm <mm>        cell size (default 0.677)
       --cell-px <px>        cell size in device px
       --origin <x>,<y>      address of the top-left cell (default 0,0;
                             addresses repeat every 2048 cells)
