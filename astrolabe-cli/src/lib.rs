@@ -37,18 +37,15 @@ USAGE
       --tiff <out.tif>      write a TIFF, with CMYK separations for a press
       --caption <text>      caption printed under the chart and inside metadata
                             (default: <picture stem>.credit.txt)
-      --screen              optimize for computer display: continuous tone,
-                            soft hatch lines darkening it
-      --puzzle <c>x<r>      cut into c x r jigsaw pieces, scattered over the output, 
-                            for demonstrating self-location
+      --screen              optimize for computer display instead of printer
+      --puzzle <c>x<r>      cut into c x r jigsaw pieces
 
   astrolabe decode <chart image> [options]
       --homography          print the homography from chart cells to
                             photo pixels (3 x 3, row-major, last entry 1)
       --mask <out.png>      write a mask: white where the fix holds
       --measure <out.html>  find every cell's position and plot how far
-                            each sits from a perfect lattice, for a 
-                            scanned flat gray chart
+                            each sits from a perfect lattice
       --min-confidence <z>  report a fix only if its margin over the next
                             best address is at least z (default 1.5)
 
