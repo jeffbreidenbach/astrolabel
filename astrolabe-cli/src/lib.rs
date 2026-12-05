@@ -44,7 +44,8 @@ USAGE
                             photo pixels (3 x 3, row-major, last entry 1)
       --mask <out.png>      write a mask: white where the fix holds
       --measure <out.html>  find every cell's position and plot how far
-                            each sits from a perfect lattice
+                            each sits from a perfect lattice; out.csv
+                            writes a table instead (x,y,dx,dy,i,j)
       --min-confidence <z>  report a fix only if its margin over the next
                             best address is at least z (default 1.5)
 
@@ -1088,7 +1089,9 @@ fn write_mask(src: &image::RgbImage, codes: &CodeSet, f: &astrolabe_core::decode
 }
 
 /// Finds every cell in `src` and writes `out`, a zoomable HTML plot of each
-/// cell's deviation from the projective lattice that best fits them all.
+/// cell's deviation from the projective lattice that best fits them all; or,
+/// for a `.csv` `out`, a table: each cell's position (x, y), deviation
+/// (dx, dy), both photo px, and address (i, j).
 fn write_cell_plot(name: &str, src: &image::RgbImage, codes: &CodeSet, out: &str) -> Result<(), String> {
     use astrolabe_core::region::{lattice_residuals, locate_cells, Pixels};
     let (w, h) = (src.width() as usize, src.height() as usize);
@@ -1104,6 +1107,17 @@ fn write_cell_plot(name: &str, src: &image::RgbImage, codes: &CodeSet, out: &str
     let rms = (mags.iter().map(|m| m * m).sum::<f64>() / mags.len() as f64).sqrt();
     mags.sort_by(f64::total_cmp);
     let p95 = mags[(mags.len() - 1) * 95 / 100];
+    let csv = std::path::Path::new(out).extension().is_some_and(|e| e.eq_ignore_ascii_case("csv"));
+    if csv {
+        let mut t = String::with_capacity(cells.len() * 48 + 16);
+        t += "x,y,dx,dy,i,j\n";
+        for (c, d) in cells.iter().zip(&dev) {
+            t += &format!("{:.2},{:.2},{:.4},{:.4},{},{}\n", c.x, c.y, d.0, d.1, c.i, c.j);
+        }
+        std::fs::write(out, t).map_err(|e| format!("{out}: {e}"))?;
+        println!("{} cells in {secs:.1} s; off the lattice: RMS {rms:.3} px, 95% under {p95:.3} px\nwrote {out}", cells.len());
+        return Ok(());
+    }
     let mut data = String::with_capacity(cells.len() * 48);
     for (c, d) in cells.iter().zip(&dev) {
         data += &format!("{:.2},{:.2},{:.4},{:.4},{},{},", c.x, c.y, d.0, d.1, c.i, c.j);
