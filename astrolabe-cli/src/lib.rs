@@ -31,8 +31,7 @@ USAGE
       --mono                black toner only (with --screen, grayscale)
       --mono-deep           --mono, and printed, the darkest tone uses cyan
                             and magenta filling between the black hatch strokes
-      --tones <file>        printed: the printer's tone curves, from
-                            calibrate (default: a Brother HL-3170CDW's)
+      --tones <file>        the printer's tone curves, (default Brother HL-3170CDW)
       --linear              printed: no tone curves
       --out <file>          write the chart; .pdf, .png or .tif
       --caption <text>      caption in metadata, and under PDF charts
@@ -56,8 +55,7 @@ USAGE
       --calculate <image>   calculate tone curves from a photo or scan of
                             sheet 3, and write the tones file
       --caption <text>      add caption to calibration sheets
-      --turn <deg>          rotation of cells (--calculate reads it from
-                            the image)
+      --turn <deg>          rotation of cells
 ";
 
 /// Runs the `astrolabe` command on `args` (without the program name);
