@@ -47,9 +47,6 @@ USAGE
                             best address is at least z (default 1.5)
 
   astrolabe printer-check --out <file.pdf> [options]
-      Create a three page PDF for printer testing. Includes patches optimized
-      for human visual inspection, machine decoding, and color calibrating the
-      printer.
       --layout <file>       write color calibration metadata (JSON)
       --caption <text>      added to each page's title, e.g. printer and paper
       --origin <x>,<y>      address of the top-left cell
