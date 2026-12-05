@@ -686,14 +686,26 @@ fn cmd_printer_check(pos: &[String], o: &Opts) -> Result<(), String> {
         let mut cache = std::collections::HashMap::new();
         // A patch's hatch lines turned by `turn` deg: left half at 45 - turn, right
         // half at 135 - turn (as seen); charts are turned by --turn.
+        let main = astrolabe_core::chart::tilted_map(w, h, chart_turn);
         let mut patch = |x0: usize, y0: usize, cov: [f32; 4], turn: f64| {
             // The chart's mapping, as for a chart filling the sheet.
             let map = astrolabe_core::chart::tilted_map(w, h, turn);
             let square = same_pair(turn, 45.0);
+            // Coded at another turn: the sheet chart's own cells here, turned
+            // about the patch's center, in a disk (its cells at any turn), so
+            // no patch shares cells with another.
+            let local = coded && !same_pair(turn, chart_turn);
+            let (pcx, pcy) = (x0 as f64 + p as f64 / 2.0, y0 as f64 + p as f64 / 2.0);
+            let (mc, tc) = (main(pcx, pcy), map(pcx, pcy));
+            let r2 = (p as f64 / 2.0).powi(2);
             for y in y0..y0 + p {
                 for x in x0..x0 + p {
                     let (px, py) = (x as f64 + 0.5, y as f64 + 0.5);
+                    if local && (px - pcx).powi(2) + (py - pcy).powi(2) > r2 {
+                        continue;
+                    }
                     let (mx, my) = map(px, py);
+                    let (mx, my) = if local { (mc.0 + mx - tc.0, mc.1 + my - tc.1) } else { (mx, my) };
                     let (cx, cy) = (gx0 + mx, gy0 + my);
                     let bit = if coded {
                         let cell = ((cx / CELL as f64).floor() as i64, (cy / CELL as f64).floor() as i64);
