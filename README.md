@@ -116,17 +116,19 @@ the printed chart. Run `astrolabe` alone for every option.
      printer needs its color registration run. The black rows compare hatch
      angles; `--turn` prints charts at another.
    * **Sheet 2:** the same patches with codes; each should decode in the app.
-   * **Sheet 3:** tone calibration. Photograph it flat and evenly lit, then
-     measure the printer's tone curves and print with them:
+   * **Sheet 3:** tone calibration. Scan it at 300 dpi or more, or
+     photograph it flat, evenly lit and filling the frame, then measure the
+     printer's tone curves and print with them:
 
      ```bash
-     astrolabe calibrate --image photo.jpg --out out/my-printer.json
+     astrolabe calibrate --calculate photo.jpg --tones out/my-printer.json
      astrolabe encode picture.jpg --tones out/my-printer.json --out out/chart.pdf
      ```
 
-     If the sheet was printed with `--turn`, measure it with the same
-     `--turn`. Without `--tones`, charts use the curves measured on a
-     Brother HL-3170CDW.
+     The gray Astrolabe patches in its corners place the sheet in the
+     image, and the one at the bottom gives the `--turn` it was printed
+     with. Without `--tones`, charts use the curves measured on a Brother
+     HL-3170CDW.
 4. **Commercial printing.** A print shop's offset or digital press normally
    re-screens images with its own halftone, which would erase the hatching.
    Make the chart at the press's resolution as a `.tif` (for example

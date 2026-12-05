@@ -1,6 +1,10 @@
-//! Tone calibration: measures a photo of `astrolabe calibrate`'s third sheet and
-//! finds, per toner, the chart coverage that looks like each plain tone the
-//! printer screens itself.
+//! Tone calibration: measures a photo or scan of `astrolabe calibrate`'s
+//! third sheet and finds, per toner, the chart coverage that looks like each
+//! plain tone the printer screens itself.
+//!
+//! The sheet is found by its Astrolabe patches: four reference patches at a
+//! fixed turn and addresses place the sheet in the image, and a patch drawn
+//! like the hatch patches, at the sheet's --turn, gives that turn.
 //!
 //! Each patch is read in the camera channel its toner absorbs (red for cyan,
 //! green for magenta, blue for yellow, green for black), linearized from
@@ -31,45 +35,6 @@ const TONERS: [char; 4] = ['c', 'm', 'y', 'k'];
 /// The camera channel each toner absorbs.
 const CHANNEL: [usize; 4] = [0, 1, 2, 1];
 
-struct Photo {
-    w: usize,
-    h: usize,
-    rgb: Vec<u8>,
-}
-
-impl Photo {
-    fn gray(&self, x: usize, y: usize) -> f64 {
-        let k = 3 * (y * self.w + x);
-        (self.rgb[k] as f64 + self.rgb[k + 1] as f64 + self.rgb[k + 2] as f64) / 3.0
-    }
-}
-
-/// The projective map taking `src` to `dst` (four points each).
-fn homography(src: &[(f64, f64); 4], dst: &[(f64, f64); 4]) -> [f64; 9] {
-    let mut a = [[0.0f64; 9]; 8];
-    for (k, (&(x, y), &(u, v))) in src.iter().zip(dst).enumerate() {
-        a[2 * k] = [x, y, 1.0, 0.0, 0.0, 0.0, -u * x, -u * y, u];
-        a[2 * k + 1] = [0.0, 0.0, 0.0, x, y, 1.0, -v * x, -v * y, v];
-    }
-    for c in 0..8 {
-        let p = (c..8).max_by(|&i, &j| a[i][c].abs().total_cmp(&a[j][c].abs())).unwrap();
-        a.swap(c, p);
-        for r in 0..8 {
-            if r != c {
-                let f = a[r][c] / a[c][c];
-                for k in c..9 {
-                    a[r][k] -= f * a[c][k];
-                }
-            }
-        }
-    }
-    let mut h = [1.0; 9];
-    for c in 0..8 {
-        h[c] = a[c][8] / a[c][c];
-    }
-    h
-}
-
 fn apply(h: &[f64; 9], x: f64, y: f64) -> (f64, f64) {
     let w = h[6] * x + h[7] * y + h[8];
     ((h[0] * x + h[1] * y + h[2]) / w, (h[3] * x + h[4] * y + h[5]) / w)
@@ -86,110 +51,308 @@ fn median(v: &mut [f64]) -> f64 {
     if n % 2 == 1 { v[n / 2] } else { 0.5 * (v[n / 2 - 1] + v[n / 2]) }
 }
 
-/// Guesses the four corner marks: the solid dark squares on paper nearest
-/// the photo's corners. Text is never solid over a square's width, and a
-/// dark background is not mostly paper around, so neither is taken.
-fn corner_guesses(p: &Photo) -> Result<[(f64, f64); 4], String> {
-    let step = 4;
-    let (sw, sh) = (p.w.div_ceil(step), p.h.div_ceil(step));
-    let small: Vec<f64> = (0..sh).flat_map(|y| (0..sw).map(move |x| (x, y))).map(|(x, y)| p.gray(x * step, y * step)).collect();
-    let thresh = 0.5 * median(&mut small.clone());
-    // Summed-area table of the dark pixels.
-    let mut s = vec![0.0f64; (sw + 1) * (sh + 1)];
-    for y in 0..sh {
-        for x in 0..sw {
-            let d = (small[y * sw + x] < thresh) as u8 as f64;
-            s[(y + 1) * (sw + 1) + x + 1] = d + s[y * (sw + 1) + x + 1] + s[(y + 1) * (sw + 1) + x] - s[y * (sw + 1) + x];
-        }
-    }
-    // Dark share of the n × n box around (x, y); 1 where it leaves the image.
-    let boxed = |x: usize, y: usize, n: usize| -> f64 {
-        let r = n / 2;
-        if x < r || y < r || x - r + n > sw || y - r + n > sh {
-            return 1.0;
-        }
-        let (x0, y0, x1, y1) = (x - r, y - r, x - r + n, y - r + n);
-        let at = |x: usize, y: usize| s[y * (sw + 1) + x];
-        (at(x1, y1) - at(x1, y0) - at(x0, y1) + at(x0, y0)) / (n * n) as f64
-    };
-    let k = 3.max((0.010 * sw.max(sh) as f64) as usize);
-    let mut pts = Vec::new();
-    for y in 0..sh {
-        for x in 0..sw {
-            if boxed(x, y, k) > 0.9 && boxed(x, y, 4 * k) < 0.4 {
-                pts.push(((x * step) as f64, (y * step) as f64));
-            }
-        }
-    }
-    if pts.is_empty() {
-        return Err("no solid corner marks found in the photo".into());
-    }
-    let (w, h) = (p.w as f64, p.h as f64);
-    Ok([(0.0, 0.0), (w, 0.0), (0.0, h), (w, h)].map(|(cx, cy)| {
-        *pts.iter().min_by(|a, b| (a.0 - cx).hypot(a.1 - cy).total_cmp(&(b.0 - cx).hypot(b.1 - cy))).unwrap()
-    }))
+/// A photo or scan, RGB.
+pub struct Photo {
+    w: usize,
+    h: usize,
+    rgb: Vec<u8>,
 }
 
-/// Centroids (photo px) of the dark corner squares near each guess.
-fn find_marks(p: &Photo, guesses: &[(f64, f64); 4]) -> Result<[(f64, f64); 4], String> {
-    let mut out = [(0.0, 0.0); 4];
-    for (o, &(gx, gy)) in out.iter_mut().zip(guesses) {
-        let r = (0.035 * p.w.max(p.h) as f64) as i64;
-        let (x0, y0) = ((gx as i64 - r).max(0) as usize, (gy as i64 - r).max(0) as usize);
-        let (x1, y1) = (((gx as i64 + r).max(0) as usize).min(p.w), ((gy as i64 + r).max(0) as usize).min(p.h));
-        let mut win: Vec<f64> = (y0..y1).flat_map(|y| (x0..x1).map(move |x| (x, y))).map(|(x, y)| p.gray(x, y)).collect();
-        if win.is_empty() {
-            return Err(format!("no corner mark near {gx:.0},{gy:.0}"));
-        }
-        let mut sorted = win.clone();
-        sorted.sort_by(f64::total_cmp);
-        let t = 0.9 * (sorted.len() - 1) as f64;
-        let p90 = sorted[t as usize] + (t - t.floor()) * (sorted[(t as usize + 1).min(sorted.len() - 1)] - sorted[t as usize]);
-        let ww = x1 - x0;
-        let dark: Vec<(f64, f64)> = win
-            .drain(..)
-            .enumerate()
-            .filter(|&(_, v)| v < 0.45 * p90)
-            .map(|(k, _)| ((k % ww) as f64, (k / ww) as f64))
-            .collect();
-        if dark.len() < 50 {
-            return Err(format!("no corner mark near {gx:.0},{gy:.0}"));
-        }
-        let mean = |v: &mut dyn Iterator<Item = &(f64, f64)>| {
-            let (mut sx, mut sy, mut n) = (0.0, 0.0, 0.0);
-            for &(x, y) in v {
-                sx += x;
-                sy += y;
-                n += 1.0;
-            }
-            (sx / n, sy / n)
-        };
-        // The centroid, then only the dark pixels near it (the square).
-        let (mut mx, mut my) = mean(&mut dark.iter());
-        let half = r as f64 / 2.0;
-        for _ in 0..3 {
-            (mx, my) = mean(&mut dark.iter().filter(|&&(x, y)| (x - mx).abs() < half && (y - my).abs() < half));
-        }
-        *o = (x0 as f64 + mx, y0 as f64 + my);
-    }
-    Ok(out)
-}
-
-/// Measures `photo` of the calibration sheet whose corner marks' centers
-/// are `marks` and patches `patches` (sheet px); returns the report and the
-/// printer's tones.
-pub fn measure(photo: &str, marks: &[(f64, f64); 4], patches: &[Patch]) -> Result<(String, Tones), String> {
-    let err = |e: image::ImageError| format!("{photo}: {e}");
-    let mut dec = image::ImageReader::open(photo).map_err(|e| format!("{photo}: {e}"))?.with_guessed_format().map_err(|e| format!("{photo}: {e}"))?.into_decoder().map_err(err)?;
+/// Loads `path`, upright by its EXIF orientation.
+pub fn load(path: &str) -> Result<Photo, String> {
     use image::ImageDecoder;
+    let err = |e: image::ImageError| format!("{path}: {e}");
+    let mut dec = image::ImageReader::open(path).map_err(|e| format!("{path}: {e}"))?.with_guessed_format().map_err(|e| format!("{path}: {e}"))?.into_decoder().map_err(err)?;
     let orient = dec.orientation().map_err(err)?;
     let mut img = image::DynamicImage::from_decoder(dec).map_err(err)?;
     img.apply_orientation(orient);
     let img = img.to_rgb8();
-    let p = Photo { w: img.width() as usize, h: img.height() as usize, rgb: img.into_raw() };
+    Ok(Photo { w: img.width() as usize, h: img.height() as usize, rgb: img.into_raw() })
+}
+
+/// A chart frame on the sheet, as `chart::tilted_map` draws it: turned
+/// `turn` degrees, its turned bounding box starting at chart px `g0`.
+pub struct Frame {
+    cs: f64,
+    sn: f64,
+    x0: f64,
+    y0: f64,
+    g0: (f64, f64),
+}
+
+impl Frame {
+    pub fn new(w: usize, h: usize, turn: f64, g0: (f64, f64)) -> Self {
+        let (sn, cs) = turn.to_radians().sin_cos();
+        let to = |px: f64, py: f64| (cs * px + sn * py, -sn * px + cs * py);
+        let c = [(0.0, 0.0), (w as f64, 0.0), (0.0, h as f64), (w as f64, h as f64)].map(|(x, y)| to(x, y));
+        let x0 = c.iter().map(|c| c.0).fold(f64::INFINITY, f64::min);
+        let y0 = c.iter().map(|c| c.1).fold(f64::INFINITY, f64::min);
+        Frame { cs, sn, x0, y0, g0 }
+    }
+
+    /// Sheet px → chart cells (cell centers at integers, as the decoder has them).
+    fn cell(&self, sx: f64, sy: f64) -> (f64, f64) {
+        let (cx, cy) = (self.cs * sx + self.sn * sy - self.x0 + self.g0.0, -self.sn * sx + self.cs * sy - self.y0 + self.g0.1);
+        (cx / CELL - 0.5, cy / CELL - 0.5)
+    }
+
+    /// Chart cells → sheet px.
+    fn sheet(&self, x: f64, y: f64) -> (f64, f64) {
+        let (cx, cy) = ((x + 0.5) * CELL - self.g0.0 + self.x0, (y + 0.5) * CELL - self.g0.1 + self.y0);
+        (self.cs * cx - self.sn * cy, self.sn * cx + self.cs * cy)
+    }
+}
+
+const CELL: f64 = astrolabe_core::chart::CELL as f64;
+
+/// Where sheet 3's Astrolabe patches are (sheet px, top-left corners, all
+/// `size` square): four references in frame `refs`, at fixed addresses and
+/// turn, and one in the sheet's own frame (the hatch patches'), whose chart
+/// starts at chart px `main_g0` at an unknown turn.
+pub struct Marks {
+    pub w: usize,
+    pub h: usize,
+    pub size: f64,
+    pub refs: [(f64, f64); 4],
+    pub ref_frame: Frame,
+    pub turn_patch: (f64, f64),
+    pub main_g0: (f64, f64),
+}
+
+/// The least-squares projective map taking `src` to `dst`.
+fn fit_homography(src: &[(f64, f64)], dst: &[(f64, f64)]) -> Option<[f64; 9]> {
+    // Normalized coordinates keep the normal equations well conditioned.
+    let norm = |p: &[(f64, f64)]| {
+        let n = p.len() as f64;
+        let (mx, my) = (p.iter().map(|q| q.0).sum::<f64>() / n, p.iter().map(|q| q.1).sum::<f64>() / n);
+        let s = p.iter().map(|q| (q.0 - mx).hypot(q.1 - my)).sum::<f64>() / n;
+        (mx, my, if s > 0.0 { 1.0 / s } else { 1.0 })
+    };
+    let ((sx, sy, ss), (dx, dy, ds)) = (norm(src), norm(dst));
+    let mut a = [[0.0f64; 9]; 8];
+    for (&(x, y), &(u, v)) in src.iter().zip(dst) {
+        let (x, y, u, v) = ((x - sx) * ss, (y - sy) * ss, (u - dx) * ds, (v - dy) * ds);
+        for row in [[x, y, 1.0, 0.0, 0.0, 0.0, -u * x, -u * y, u], [0.0, 0.0, 0.0, x, y, 1.0, -v * x, -v * y, v]] {
+            for i in 0..8 {
+                for j in 0..9 {
+                    a[i][j] += row[i] * row[j];
+                }
+            }
+        }
+    }
+    for c in 0..8 {
+        let p = (c..8).max_by(|&i, &j| a[i][c].abs().total_cmp(&a[j][c].abs()))?;
+        a.swap(c, p);
+        if a[c][c].abs() < 1e-12 {
+            return None;
+        }
+        for r in 0..8 {
+            if r != c {
+                let f = a[r][c] / a[c][c];
+                for k in c..9 {
+                    a[r][k] -= f * a[c][k];
+                }
+            }
+        }
+    }
+    let n: [f64; 9] = std::array::from_fn(|i| if i < 8 { a[i][8] / a[i][i] } else { 1.0 });
+    // Undo the normalizations: H = Td⁻¹ · N · Ts.
+    let ts = [ss, 0.0, -ss * sx, 0.0, ss, -ss * sy, 0.0, 0.0, 1.0];
+    let td_inv = [1.0 / ds, 0.0, dx, 0.0, 1.0 / ds, dy, 0.0, 0.0, 1.0];
+    let h = mul(&td_inv, &mul(&n, &ts));
+    Some(h.map(|v| v / h[8]))
+}
+
+fn mul(a: &[f64; 9], b: &[f64; 9]) -> [f64; 9] {
+    std::array::from_fn(|k| (0..3).map(|j| a[k / 3 * 3 + j] * b[j * 3 + k % 3]).sum())
+}
+
+fn invert(m: &[f64; 9]) -> Option<[f64; 9]> {
+    let [a, b, c, d, e, f, g, h, i] = *m;
+    let det = a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g);
+    if det.abs() < 1e-18 {
+        return None;
+    }
+    Some([e * i - f * h, c * h - b * i, b * f - c * e, f * g - d * i, a * i - c * g, c * d - a * f, d * h - e * g, b * g - a * h, a * e - b * d].map(|v| v / det))
+}
+
+/// A fit affine map (as a homography) taking `src` to `dst`.
+fn fit_affine(src: &[(f64, f64)], dst: &[(f64, f64)]) -> Option<[f64; 9]> {
+    // Least squares, x and y alike: [x y 1] · (a, b, c) = u.
+    let mut m = [[0.0f64; 3]; 3];
+    let (mut bu, mut bv) = ([0.0f64; 3], [0.0f64; 3]);
+    for (&(x, y), &(u, v)) in src.iter().zip(dst) {
+        let r = [x, y, 1.0];
+        for i in 0..3 {
+            for j in 0..3 {
+                m[i][j] += r[i] * r[j];
+            }
+            bu[i] += r[i] * u;
+            bv[i] += r[i] * v;
+        }
+    }
+    let inv = invert(&[m[0][0], m[0][1], m[0][2], m[1][0], m[1][1], m[1][2], m[2][0], m[2][1], m[2][2]])?;
+    let solve = |b: [f64; 3]| -> [f64; 3] { std::array::from_fn(|i| (0..3).map(|j| inv[i * 3 + j] * b[j]).sum()) };
+    let (a, b) = (solve(bu), solve(bv));
+    Some([a[0], a[1], a[2], b[0], b[1], b[2], 0.0, 0.0, 1.0])
+}
+
+/// A decoded patch: its address (cells), quality and homography (chart
+/// cells → image px).
+type Found = (f64, f64, f64, [f64; 9]);
+
+/// Finds sheet 3 in `p` by decoding its Astrolabe patches: returns the map
+/// from sheet px to image px, the sheet's turn (deg) and a report.
+pub fn locate(p: &Photo, marks: &Marks) -> Result<([f64; 9], f64, String), String> {
+    use astrolabe_core::chart::decode_chart;
+    use astrolabe_core::decode::{DecodeParams, Image};
+    let img = Image::darkness_from_rgb8(p.w, p.h, &p.rgb);
+    let codes = astrolabe_core::codes::CodeSet::chart();
+    // Decodes a square of side `side` centered at (cx, cy) (moved inside
+    // the image); the decoder reads from the center out.
+    let decode_at = |cx: f64, cy: f64, side: f64| -> Option<Found> {
+        let t = (side as usize).clamp(64, p.w.min(p.h));
+        let x0 = ((cx - t as f64 / 2.0).max(0.0) as usize).min(p.w - t);
+        let y0 = ((cy - t as f64 / 2.0).max(0.0) as usize).min(p.h - t);
+        let mut sub = Image::new(t, t);
+        for y in 0..t {
+            sub.data[y * t..(y + 1) * t].copy_from_slice(&img.data[(y0 + y) * p.w + x0..(y0 + y) * p.w + x0 + t]);
+        }
+        let f = decode_chart(&sub, &codes, &DecodeParams::default()).ok()?;
+        let (ox, oy) = (x0 as f64, y0 as f64);
+        let h = f.h;
+        let h = [h[0] + ox * h[6], h[1] + ox * h[7], h[2] + ox * h[8], h[3] + oy * h[6], h[4] + oy * h[7], h[5] + oy * h[8], h[6], h[7], h[8]];
+        Some((f.x, f.y, f.confidence * f.cells as f64, h))
+    };
+    let inside = |(sx, sy): (f64, f64), (x, y): (f64, f64)| sx >= x && sy >= y && sx < x + marks.size && sy < y + marks.size;
+    let which_ref = |f: &Found| marks.refs.iter().position(|&c| inside(marks.ref_frame.sheet(f.0, f.1), c));
+    let mut refs: [Option<Found>; 4] = [None; 4];
+
+    // First, any reference: tiles about a patch across, if the sheet filled
+    // the image, nearest the image's corners first (where the references
+    // usually are), a few at a time on all cores.
+    let est = p.w.max(p.h) as f64 * marks.size / marks.h as f64;
+    let step = 0.4 * est;
+    let mut centers: Vec<(f64, f64)> = Vec::new();
+    let mut y = est / 2.0;
+    while y < p.h as f64 {
+        let mut x = est / 2.0;
+        while x < p.w as f64 {
+            centers.push((x, y));
+            x += step;
+        }
+        y += step;
+    }
+    let corner_dist = |&(x, y): &(f64, f64)| x.min(p.w as f64 - x).hypot(y.min(p.h as f64 - y));
+    centers.sort_by(|a, b| corner_dist(a).total_cmp(&corner_dist(b)));
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+    for batch in centers.chunks(threads) {
+        let got: Vec<Option<Found>> = std::thread::scope(|sc| {
+            let hs: Vec<_> = batch.iter().map(|&(x, y)| sc.spawn(move || decode_at(x, y, 1.2 * est))).collect();
+            hs.into_iter().map(|h| h.join().unwrap()).collect()
+        });
+        for f in got.into_iter().flatten() {
+            if let Some(k) = which_ref(&f) {
+                if refs[k].is_none_or(|r| r.2 < f.2) {
+                    refs[k] = Some(f);
+                }
+            }
+        }
+        // Two references place the rest well enough to find them.
+        if refs.iter().flatten().count() >= 2 {
+            break;
+        }
+    }
+    // Points across each found reference: sheet px → image px.
+    let points = |refs: &[Option<Found>; 4]| {
+        let (mut src, mut dst) = (Vec::new(), Vec::new());
+        for (corner, f) in marks.refs.iter().zip(refs) {
+            let Some(f) = f else { continue };
+            for sy in linspace(corner.1 + 0.15 * marks.size, corner.1 + 0.85 * marks.size, 5) {
+                for sx in linspace(corner.0 + 0.15 * marks.size, corner.0 + 0.85 * marks.size, 5) {
+                    let (cx, cy) = marks.ref_frame.cell(sx, sy);
+                    src.push((sx, sy));
+                    dst.push(apply(&f.3, cx, cy));
+                }
+            }
+        }
+        (src, dst)
+    };
+    // The sheet as known so far (affine until there are enough references
+    // for perspective); then decode where it puts a patch: at its predicted
+    // center, else a little around it.
+    let model = |refs: &[Option<Found>; 4]| {
+        let (src, dst) = points(refs);
+        if refs.iter().flatten().count() >= 3 { fit_homography(&src, &dst) } else { fit_affine(&src, &dst) }
+    };
+    let search = |m: &[f64; 9], corner: (f64, f64), want: &dyn Fn(&Found) -> bool| -> Option<Found> {
+        let (cx, cy) = apply(m, corner.0 + marks.size / 2.0, corner.1 + marks.size / 2.0);
+        let a = apply(m, corner.0, corner.1);
+        let b = apply(m, corner.0 + marks.size, corner.1 + marks.size);
+        let side = (b.0 - a.0).hypot(b.1 - a.1) / std::f64::consts::SQRT_2;
+        let mut offsets = vec![(0.0, 0.0)];
+        for (r, n) in [(0.35, 8), (0.7, 12), (1.05, 16)] {
+            for k in 0..n {
+                let t = k as f64 * std::f64::consts::TAU / n as f64;
+                offsets.push((r * side * t.cos(), r * side * t.sin()));
+            }
+        }
+        offsets.into_iter().find_map(|(dx, dy)| decode_at(cx + dx, cy + dy, 1.3 * side).filter(|f| want(f)))
+    };
+    if refs.iter().all(Option::is_none) {
+        return Err("found none of the sheet's 4 reference patches (the gray squares in its corners); \
+                    scan at 300 dpi or more, or photograph the sheet filling the frame"
+            .into());
+    }
+    // Twice: a reference missed with a rough model may be found with a
+    // better one.
+    for _ in 0..2 {
+        for k in 0..4 {
+            if refs[k].is_some() {
+                continue;
+            }
+            let Some(m) = model(&refs) else { break };
+            refs[k] = search(&m, marks.refs[k], &|f| which_ref(f) == Some(k));
+        }
+    }
+    let found = refs.iter().flatten().count();
+    if found < 3 {
+        return Err(format!("found {found} of the sheet's 4 reference patches (the gray squares in its corners); need 3"));
+    }
+    let h = model(&refs).ok_or("could not place the sheet in the image")?;
+    let hi = invert(&h).ok_or("could not place the sheet in the image")?;
+    // How well one map fits all references (image px, RMS).
+    let (src, dst) = points(&refs);
+    let rms = (src.iter().zip(&dst).map(|(&(x, y), &(u, v))| {
+        let (a, b) = apply(&h, x, y);
+        (a - u).powi(2) + (b - v).powi(2)
+    }).sum::<f64>() / src.len() as f64).sqrt();
+    let mut report = format!("found {found} of 4 reference patches (fit within {rms:.1} px)\n");
+    // The turn: how the turn patch's chart x axis lies on the sheet, if its
+    // address agrees with where it is at that turn.
+    let turn_of = |f: &Found| -> Option<f64> {
+        let at = |dx: f64| {
+            let (u, v) = apply(&f.3, f.0 + dx, f.1);
+            apply(&hi, u, v)
+        };
+        let (a, b) = (at(-5.0), at(5.0));
+        let turn = (b.1 - a.1).atan2(b.0 - a.0).to_degrees();
+        let seen = at(0.0);
+        let want = Frame::new(marks.w, marks.h, turn, marks.main_g0).sheet(f.0, f.1);
+        ((seen.0 - want.0).hypot(seen.1 - want.1) < marks.size / 3.0 && inside(seen, marks.turn_patch)).then_some(turn)
+    };
+    let f = search(&h, marks.turn_patch, &|f| turn_of(f).is_some()).ok_or("could not read the turn patch (the gray square at the bottom center)")?;
+    let measured = turn_of(&f).unwrap();
+    // Turns are given in round numbers: snap to the nearest half degree.
+    let turn = (measured * 2.0).round() / 2.0 + 0.0;
+    report += &format!("turn {turn} deg (measured {measured:.2})\n");
+    Ok((h, turn, report))
+}
+
+/// Measures `p`, sheet 3 placed by `h` (sheet px → image px), at
+/// `patches` (sheet px); returns the report and the printer's tones.
+pub fn measure(p: &Photo, h: &[f64; 9], patches: &[Patch]) -> Result<(String, Tones), String> {
     let mut report = String::new();
-    let found = find_marks(&p, &corner_guesses(&p)?)?;
-    report += &format!("corner marks at {}\n", found.iter().map(|(x, y)| format!("{x:.0},{y:.0}")).collect::<Vec<_>>().join(" "));
     let lin: [f64; 256] = std::array::from_fn(|v| {
         let v = v as f64 / 255.0;
         if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
@@ -198,44 +361,6 @@ pub fn measure(photo: &str, marks: &[(f64, f64); 4], patches: &[Patch]) -> Resul
         let (x, y) = (u.round_ties_even().clamp(0.0, (p.w - 1) as f64) as usize, v.round_ties_even().clamp(0.0, (p.h - 1) as f64) as usize);
         lin[p.rgb[3 * (y * p.w + x) + ch] as usize]
     };
-
-    // The page may be turned in the photo: of the four quarter turns, take
-    // the one under which the darkest plain patch reads darkest against the
-    // lightest (only the right one puts them on those patches).
-    let plains: Vec<&Patch> = patches.iter().filter(|q| q.kind == "plain").collect();
-    let darkest = plains.iter().max_by_key(|q| (q.toner == 3, q.pct)).ok_or("no plain patches")?;
-    let lightest = plains.iter().min_by_key(|q| q.pct).unwrap();
-    let center = |h: &[f64; 9], q: &Patch| -> Option<f64> {
-        let (u, v) = apply(h, q.x + q.w / 2.0, q.y + q.h / 2.0);
-        let (u, v) = (u.round_ties_even(), v.round_ties_even());
-        if !(0.0..p.w as f64).contains(&u) || !(0.0..p.h as f64).contains(&v) {
-            return None;
-        }
-        let (u, v) = (u as usize, v as usize);
-        let (mut s, mut n) = (0.0, 0.0);
-        for y in v.saturating_sub(5)..(v + 6).min(p.h) {
-            for x in u.saturating_sub(5)..(u + 6).min(p.w) {
-                s += p.gray(x, y);
-                n += 1.0;
-            }
-        }
-        Some(s / n)
-    };
-    // Corners in order around the page.
-    let ring = [0usize, 1, 3, 2];
-    let mut best: Option<(f64, [f64; 9], usize)> = None;
-    for r in 0..4 {
-        let order: [(f64, f64); 4] = std::array::from_fn(|i| found[ring[(ring.iter().position(|&c| c == i).unwrap() + r) % 4]]);
-        let h = homography(marks, &order);
-        let (Some(d), Some(l)) = (center(&h, darkest), center(&h, lightest)) else { continue };
-        if best.as_ref().is_none_or(|b| d / l < b.0) {
-            best = Some((d / l, h, r));
-        }
-    }
-    let (_, h, turned) = best.ok_or("could not place the sheet on the photo")?;
-    if turned > 0 {
-        report += &format!("page turned {} deg in the photo\n", 90 * turned);
-    }
 
     // A patch's reflectance relative to the paper above and below it.
     let read = |q: &Patch| -> f64 {
@@ -247,14 +372,14 @@ pub fn measure(photo: &str, marks: &[(f64, f64); 4], patches: &[Patch]) -> Resul
         let mut sum = 0.0;
         for &x in &xs {
             let col = ys.iter().map(|&y| {
-                let (u, v) = apply(&h, x, y);
+                let (u, v) = apply(h, x, y);
                 px(u, v, ch)
             });
             let col = col.sum::<f64>() / ys.len() as f64;
             let mut paper: Vec<f64> = strips
                 .iter()
                 .map(|&y| {
-                    let (u, v) = apply(&h, x, y);
+                    let (u, v) = apply(h, x, y);
                     px(u, v, ch)
                 })
                 .collect();
@@ -266,7 +391,8 @@ pub fn measure(photo: &str, marks: &[(f64, f64); 4], patches: &[Patch]) -> Resul
     // Reflectance per toner, kind and coverage (tenths of a percent: the
     // patch's drawn coverage where it has one); patches repeated on the
     // sheet are averaged. Kinds keep the sheet's order.
-    let mut acc: [Vec<(&str, BTreeMap<i64, Vec<f64>>)>; 4] = Default::default();
+    type Kinds<'a> = Vec<(&'a str, BTreeMap<i64, Vec<f64>>)>;
+    let mut acc: [Kinds; 4] = Default::default();
     for q in patches {
         let c = q.coverage.map_or(q.pct as i64 * 10, |c| (1000.0 * c).round() as i64);
         let kinds = &mut acc[q.toner];
@@ -330,14 +456,15 @@ fn rising(pts: &[(f64, f64)]) -> Vec<[f32; 2]> {
     curve
 }
 
-/// A tone profile as JSON: per toner and for magenta in yellow, points
-/// [coverage %, looks like %].
-pub fn tones_json(t: &Tones, caption: Option<&str>) -> String {
+/// A tone profile as JSON: the turn its sheet was printed at, and per toner
+/// and for magenta in yellow, points [coverage %, looks like %].
+pub fn tones_json(t: &Tones, caption: Option<&str>, turn: f64) -> String {
     let curve = |c: &[[f32; 2]]| c.iter().map(|[a, b]| format!("[{a:.1}, {b:.1}]")).collect::<Vec<_>>().join(", ");
     let mut out = String::from("{\n");
     if let Some(c) = caption {
         out += &format!("  \"caption\": \"{}\",\n", c.replace('\\', "\\\\").replace('"', "\\\""));
     }
+    out += &format!("  \"turn\": {turn},\n");
     for (k, name) in TONERS.iter().enumerate() {
         out += &format!("  \"{name}\": [{}],\n", curve(&t.curves[k]));
     }
@@ -345,8 +472,8 @@ pub fn tones_json(t: &Tones, caption: Option<&str>) -> String {
     out
 }
 
-/// Reads a tone profile written by [`tones_json`].
-pub fn read_tones(path: &str) -> Result<Tones, String> {
+/// Reads a tone profile written by [`tones_json`]; with its turn.
+pub fn read_tones(path: &str) -> Result<(Tones, Option<f64>), String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
     let bad = |what: &str| format!("{path}: {what}");
     let mut j = Json { s: text.as_bytes(), i: 0 };
@@ -369,7 +496,11 @@ pub fn read_tones(path: &str) -> Result<Tones, String> {
         }
         Ok(c)
     };
-    Ok(Tones { curves: [curve("c")?, curve("m")?, curve("y")?, curve("k")?], nested: curve("m in y")? })
+    let turn = fields.iter().find_map(|(k, v)| match v {
+        Value::Num(t) if k == "turn" => Some(*t),
+        _ => None,
+    });
+    Ok((Tones { curves: [curve("c")?, curve("m")?, curve("y")?, curve("k")?], nested: curve("m in y")? }, turn))
 }
 
 /// Just enough JSON for a tone profile.
