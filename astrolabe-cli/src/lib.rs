@@ -15,22 +15,26 @@ astrolabe — self-locating halftone charts
 
 USAGE
   astrolabe encode [<picture>] [--pdf <out.pdf>] [--png <out.png>] [--tiff <out.tif>] [options]
-      --size-mm <w>x<h>     output size (default 207x262)
-      --size-px <w>x<h>     output size (default 3840x2160 with --screen)
+      --size-mm <w>x<h>     largest output size; the chart keeps the picture's
+                            shape (default 207x262; with --puzzle, the area
+                            the pieces scatter over)
+      --size-px <w>x<h>     the same in device px (default 3840x2160 with
+                            --screen)
       --gray <f>            plain gray chart's black coverage (default 0.45)
       --dpi <n>             device resolution (default 600; 96 with --screen)
-      --cell-mm <mm>        cell size (default 0.677)
+      --cell-mm <mm>        cell size (default 0.677; 12 px with --screen;
+                            printed puzzles always 0.677)
       --cell-px <px>        cell size in device px
       --origin <x>,<y>      address of the top-left cell (default 0,0)
-      --turn <deg>          how far the chart is turned on the paper (default 22.5)
-      --mono                black toner only
-      --deep-black          with --mono, the darkest tone uses cyan and
-                            magenta filling between the black hatch strokes
-      --linear              skip the printer's measured tone curves
+      --turn <deg>          how far the chart is turned (default 22.5)
+      --mono                black toner only (with --screen, grayscale)
+      --deep-black          printed, with --mono: the darkest tone uses cyan
+                            and magenta filling between the black hatch strokes
+      --linear              printed: skip the printer's measured tone curves
       --pdf <out.pdf>       write a PDF
       --png <out.png>       write a PNG
-      --tiff <out.tif>      write a TIFF, with CMYK separations for a press
-      --caption <text>      caption printed under the chart and inside metadata
+      --tiff <out.tif>      write a TIFF (printed: CMYK separations for a press)
+      --caption <text>      caption in metadata, and under printed charts
                             (default: <picture stem>.credit.txt)
       --screen              optimize for computer display instead of printer
       --puzzle <c>x<r>      cut into c x r jigsaw pieces
@@ -209,6 +213,19 @@ fn picture_or_gray(input: Option<&str>, o: &Opts, w: u32, h: u32) -> Result<imag
     }
 }
 
+/// `img` in gray (its luma) with --mono, for screen charts.
+fn mono_screen(img: image::RgbImage, o: &Opts) -> image::RgbImage {
+    if !o.contains_key("mono") {
+        return img;
+    }
+    let mut img = img;
+    for p in img.pixels_mut() {
+        let y = (0.299 * p[0] as f32 + 0.587 * p[1] as f32 + 0.114 * p[2] as f32).round() as u8;
+        p.0 = [y; 3];
+    }
+    img
+}
+
 /// The picture argument, if any.
 fn picture_arg(pos: &[String]) -> Result<Option<&str>, String> {
     match pos {
@@ -237,7 +254,7 @@ fn cmd_screen(pos: &[String], o: &Opts) -> Result<(), String> {
     let dpi: u32 = opt(o, "dpi", SCREEN_DPI)?;
     let cell = screen_cell(o, dpi)?;
     let (cw, ch) = size_px(o, dpi, (3840, 2160))?;
-    let src = picture_or_gray(input, o, cw, ch)?;
+    let src = mono_screen(picture_or_gray(input, o, cw, ch)?, o);
     // The largest whole-cell size of the picture's shape that fits (Lanczos,
     // sharpening gently when enlarging so detail survives on screen).
     if cw < cell as u32 || ch < cell as u32 {
@@ -1158,6 +1175,7 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
     // follows the picture's shape.
     // Without a picture, a square of plain gray.
     let src = picture_or_gray(input, o, 1000, 1000)?;
+    let src = if print { src } else { mono_screen(src, o) };
     let share = if print { 0.52 } else { 2.0 / 3.0 };
     let n = ((share * cw.min(ch) as f64 / cell as f64).floor() as usize).max(pc.max(pr));
     let aspect = src.width() as f64 / src.height() as f64;
