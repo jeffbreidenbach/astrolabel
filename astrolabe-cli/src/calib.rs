@@ -107,16 +107,24 @@ const CELL: f64 = astrolabe_core::chart::CELL as f64;
 
 /// Where sheet 3's Astrolabe patches are (sheet px, top-left corners, all
 /// `size` square): four references in frame `refs`, at fixed addresses and
-/// turn, and one in the sheet's own frame (the hatch patches'), whose chart
-/// starts at chart px `main_g0` at an unknown turn.
+/// turn, and the turn patch, whose center cell's address says the sheet's
+/// turn ([`turn_address`]).
 pub struct Marks {
-    pub w: usize,
     pub h: usize,
     pub size: f64,
     pub refs: [(f64, f64); 4],
     pub ref_frame: Frame,
     pub turn_patch: (f64, f64),
-    pub main_g0: (f64, f64),
+}
+
+/// The turn patch's center cell: (TURN_BASE.0 + 2n, TURN_BASE.1) for a turn
+/// of n half degrees (mod 360 deg). Two cells a step, so a read within a
+/// cell is enough; far from the sheet's other addresses.
+const TURN_BASE: (i64, i64) = (300, 100);
+
+pub fn turn_address(turn: f64) -> (i64, i64) {
+    let n = ((turn * 2.0).round() as i64).rem_euclid(720);
+    (TURN_BASE.0 + 2 * n, TURN_BASE.1)
 }
 
 /// The least-squares projective map taking `src` to `dst`.
@@ -369,7 +377,6 @@ pub fn locate(p: &Photo, marks: &Marks) -> Result<([f64; 9], f64, String), Strin
         }
     }
     let h = fit_homography(&src, &dst).ok_or("could not place the sheet in the image")?;
-    let hi = invert(&h).ok_or("could not place the sheet in the image")?;
     // How well one map fits all references (image px, RMS).
     let rms = (src.iter().zip(&dst).map(|(&(x, y), &(u, v))| {
         let (a, b) = apply(&h, x, y);
@@ -377,46 +384,19 @@ pub fn locate(p: &Photo, marks: &Marks) -> Result<([f64; 9], f64, String), Strin
     }).sum::<f64>() / src.len() as f64).sqrt();
     let mut report = format!("found {found} of 4 reference patches ({} cells, fit within {rms:.2} px)\n", src.len());
 
-    // The turn: the turn patch's cells, where the chart turned by t puts
-    // them on the sheet against where they are. Roughly from one fix's
-    // strokes, then exactly from all its cells: the chart turns about the
-    // page's corner, so here a tenth of a degree moves them about 10 px.
-    let turn_of = |f: &Found| -> Option<f64> {
-        let at = |dx: f64| {
-            let (u, v) = apply(&f.3, f.0 + dx, f.1);
-            apply(&hi, u, v)
-        };
-        let (a, b) = (at(-5.0), at(5.0));
-        let turn = (b.1 - a.1).atan2(b.0 - a.0).to_degrees();
-        let seen = at(0.0);
-        let want = Frame::new(marks.w, marks.h, turn, marks.main_g0).sheet(f.0, f.1);
-        ((seen.0 - want.0).hypot(seen.1 - want.1) < marks.size / 3.0 && inside(seen, marks.turn_patch)).then_some(turn)
-    };
-    let f = search(&h, marks.turn_patch, &|f| turn_of(f).is_some()).ok_or("could not read the turn patch (the gray square at the bottom center)")?;
-    let rough_turn = turn_of(&f).unwrap();
-    let mut cells: Vec<((f64, f64), (f64, f64))> =
-        cells_of(marks.turn_patch).into_iter().map(|(c, (u, v))| (c, apply(&hi, u, v))).filter(|&(_, s)| inside(s, marks.turn_patch)).collect();
-    if cells.is_empty() {
-        let (u, v) = apply(&f.3, f.0, f.1);
-        cells.push(((f.0, f.1), apply(&hi, u, v)));
+    // The turn: the address at the turn patch's center, read through its
+    // own fix. It needs no geometry but where the patch is.
+    let center = apply(&h, marks.turn_patch.0 + marks.size / 2.0, marks.turn_patch.1 + marks.size / 2.0);
+    let address = |f: &Found| invert(&f.3).map(|fi| apply(&fi, center.0, center.1));
+    let near_base = |f: &Found| address(f).is_some_and(|(_, y)| (y - TURN_BASE.1 as f64).abs() < 1.5);
+    let f = search(&h, marks.turn_patch, &near_base).ok_or("could not read the turn patch (the gray square at the bottom center)")?;
+    let (ax, _) = address(&f).unwrap();
+    let n = ((ax - TURN_BASE.0 as f64) / 2.0).round();
+    if !(0.0..720.0).contains(&n) || (ax - TURN_BASE.0 as f64 - 2.0 * n).abs() > 0.75 {
+        return Err(format!("the turn patch reads {ax:.2}, not a turn"));
     }
-    let miss = |t: f64| {
-        let frame = Frame::new(marks.w, marks.h, t, marks.main_g0);
-        cells.iter().map(|&((i, j), s)| {
-            let w = frame.sheet(i, j);
-            (w.0 - s.0).powi(2) + (w.1 - s.1).powi(2)
-        }).sum::<f64>()
-    };
-    let mut measured = rough_turn;
-    for k in -400..=400 {
-        let t = rough_turn + k as f64 * 0.0025;
-        if miss(t) < miss(measured) {
-            measured = t;
-        }
-    }
-    // Turns are given in round numbers: snap to the nearest half degree.
-    let turn = (measured * 2.0).round() / 2.0 + 0.0;
-    report += &format!("turn {turn} deg (measured {measured:.3} from {} cells)\n", cells.len());
+    let turn = if n > 360.0 { n / 2.0 - 360.0 } else { n / 2.0 } + 0.0;
+    report += &format!("turn {turn} deg (from the turn patch)\n");
     Ok((h, turn, report))
 }
 

@@ -56,7 +56,7 @@ USAGE
       --calculate <image>   calculate tone curves from a photo or scan of
                             sheet 3, and write the tones file
       --caption <text>      add caption to calibration sheets
-      --turn <deg>          rotation of cells
+      --turn <deg>          rotation of cells, in half degrees
 ";
 
 /// Runs the `astrolabe` command on `args` (without the program name);
@@ -695,17 +695,19 @@ fn cmd_calibrate(pos: &[String], o: &Opts) -> Result<(), String> {
     let origin = (1580i64, 1500i64);
     let (gx0, gy0) = ((origin.0 * CELL as i64) as f64, (origin.1 * CELL as i64) as f64);
     let chart_turn: f64 = opt(o, "turn", TILT_DEG)?;
+    // Sheet 3 says its turn in half degrees.
+    if (chart_turn * 2.0).fract() != 0.0 {
+        return Err("calibrate --turn must be a multiple of 0.5".into());
+    }
     // Sheet 3's Astrolabe patches: four references (fixed turn and
     // addresses, far from the sheet's own) and one at the sheet's turn.
     let ref_g0 = ((REF_ORIGIN.0 * CELL as i64) as f64, (REF_ORIGIN.1 * CELL as i64) as f64);
     let marks = calib::Marks {
-        w,
         h,
         size: mm(25.0) as f64,
         refs: [(mm(10.0), mm(10.0)), (w - mm(35.0), mm(10.0)), (mm(10.0), mm(225.0)), (w - mm(35.0), mm(225.0))].map(|(x, y)| (x as f64, y as f64)),
         ref_frame: calib::Frame::new(w, h, TILT_DEG, ref_g0),
         turn_patch: (((w - mm(25.0)) / 2) as f64, mm(225.0) as f64),
-        main_g0: (gx0, gy0),
     };
     // Same pair of directions: turns a quarter turn apart.
     let same_pair = |a: f64, b: f64| {
@@ -741,18 +743,36 @@ fn cmd_calibrate(pos: &[String], o: &Opts) -> Result<(), String> {
         for i in 0..=10 {
             labels.push((x0 + i * pitch, top - mm(3.0), 7.0, format!("{}%", i * 10)));
         }
-        // The sheet's chart frame, and the references'.
-        let frames = [(astrolabe_core::chart::tilted_map(w, h, chart_turn), (gx0, gy0)), (astrolabe_core::chart::tilted_map(w, h, TILT_DEG), ref_g0)];
+        // Chart frames, sheet px → chart px: the sheet's own, the
+        // references', and the turn patch's: turned about its center, where
+        // its address says the turn (calib::turn_address).
+        let (main, refs) = (astrolabe_core::chart::tilted_map(w, h, chart_turn), astrolabe_core::chart::tilted_map(w, h, TILT_DEG));
+        let tc = (marks.turn_patch.0 + marks.size / 2.0, marks.turn_patch.1 + marks.size / 2.0);
+        let ta = calib::turn_address(chart_turn);
+        let (sn, cs) = chart_turn.to_radians().sin_cos();
+        type ChartMap<'a> = Box<dyn Fn(f64, f64) -> (f64, f64) + 'a>;
+        let frames: [ChartMap; 3] = [
+            Box::new(|x, y| {
+                let (mx, my) = main(x, y);
+                (gx0 + mx, gy0 + my)
+            }),
+            Box::new(|x, y| {
+                let (mx, my) = refs(x, y);
+                (ref_g0.0 + mx, ref_g0.1 + my)
+            }),
+            Box::new(move |x, y| {
+                let (dx, dy) = (x - tc.0, y - tc.1);
+                ((ta.0 as f64 + 0.5) * CELL as f64 + cs * dx + sn * dy, (ta.1 as f64 + 0.5) * CELL as f64 - sn * dx + cs * dy)
+            }),
+        ];
         let mut cache = std::collections::HashMap::new();
         // Hatch lines of coverages `cov` in a `size` patch of frame `f`, as
         // the chart draws them; returns each toner's share of its pixels.
         let mut lines = |x0: usize, y0: usize, size: usize, cov: [f32; 4], f: usize| -> [f64; 4] {
-            let (map, (gx0, gy0)) = &frames[f];
             let mut n = [0usize; 4];
             for y in y0..y0 + size {
                 for x in x0..x0 + size {
-                    let (mx, my) = map(x as f64 + 0.5, y as f64 + 0.5);
-                    let (cx, cy) = (gx0 + mx, gy0 + my);
+                    let (cx, cy) = frames[f](x as f64 + 0.5, y as f64 + 0.5);
                     let cell = ((cx / CELL as f64).floor() as i64, (cy / CELL as f64).floor() as i64);
                     let bit = *cache.entry(cell).or_insert_with(|| codes.cell_bits(cell.0, cell.1).0);
                     for t in 0..4 {
@@ -806,7 +826,7 @@ fn cmd_calibrate(pos: &[String], o: &Opts) -> Result<(), String> {
             lines(x as usize, y as usize, size, gray, 1);
         }
         let (tx, ty) = (marks.turn_patch.0 as usize, marks.turn_patch.1 as usize);
-        lines(tx, ty, size, gray, 0);
+        lines(tx, ty, size, gray, 2);
         labels.push((tx, ty + size + mm(4.0), 7.0, format!("turn {chart_turn} deg")));
         ((astrolabe_core::encode::Separations { width: w, height: h, planes }, rects, labels), patches)
     };
