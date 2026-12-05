@@ -31,8 +31,7 @@ USAGE
       --mono-deep           --mono, and printed, the darkest tone uses cyan
                             and magenta filling between the black hatch strokes
       --linear              printed: skip the printer's measured tone curves
-      --out <file>          write the chart; .pdf, .png or .tif (printed: CMYK
-                            separations for a press); repeat for several
+      --out <file>          write the chart; .pdf, .png or .tif
       --caption <text>      caption in metadata, and under printed charts
                             (default: <picture stem>.caption.txt)
       --screen              optimize for computer display instead of printer
