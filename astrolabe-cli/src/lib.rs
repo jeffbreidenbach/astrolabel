@@ -702,9 +702,9 @@ fn cmd_calibrate(pos: &[String], o: &Opts) -> Result<(), String> {
     let marks = calib::Marks {
         h,
         size: mm(25.0) as f64,
-        refs: [(mm(10.0), mm(10.0)), (w - mm(35.0), mm(10.0)), (mm(10.0), mm(225.0)), (w - mm(35.0), mm(225.0))].map(|(x, y)| (x as f64, y as f64)),
+        refs: [(mm(10.0), mm(10.0)), (w - mm(35.0), mm(10.0)), (mm(10.0), mm(245.0)), (w - mm(35.0), mm(245.0))].map(|(x, y)| (x as f64, y as f64)),
         ref_frame: calib::Frame::new(w, h, TILT_DEG, ref_g0),
-        turn_patch: (((w - mm(25.0)) / 2) as f64, mm(225.0) as f64),
+        turn_patch: (((w - mm(25.0)) / 2) as f64, mm(245.0) as f64),
     };
     // Same pair of directions: turns a quarter turn apart.
     let same_pair = |a: f64, b: f64| {
@@ -713,14 +713,16 @@ fn cmd_calibrate(pos: &[String], o: &Opts) -> Result<(), String> {
     };
     // Page 3: tone calibration. Per toner a plain ramp the printer screens
     // itself (0-100 %) and chart hatch lines at 10-80 % coverage below it, then
-    // magenta hatch lines inside 75 % yellow hatch lines (as in oranges); a photo of it,
+    // hatch lines inside 75 % hatch lines of another toner (magenta in yellow
+    // as in oranges, cyan in yellow, magenta in cyan, cyan in magenta), each
+    // from 0 % (the outer lines alone, what the row is read against); a photo of it,
     // measured by `calibrate --image` (calib.rs), gives the coverage that looks
     // like each plain tone (chart::HATCH_COVERAGE / HATCH_LOOKS).
     let sheet3 = |chart_turn: f64| {
         let mut planes: [Vec<u8>; 4] = std::array::from_fn(|_| vec![0u8; w * h]);
         let mut rects: Vec<Rect> = Vec::new();
         let mut labels: Vec<Label> = Vec::new();
-        let (pw, pitch, rpitch) = (mm(13.0), mm(15.0), mm(18.0));
+        let (pw, pitch, rpitch) = (mm(13.0), mm(15.0), mm(16.0));
         let mut patches: Vec<calib::Patch> = Vec::new();
         let patch = |toner, kind, pct: usize, coverage: Option<f64>, x: usize, y: usize| calib::Patch {
             toner,
@@ -810,11 +812,16 @@ fn cmd_calibrate(pos: &[String], o: &Opts) -> Result<(), String> {
             }
             y += rpitch;
         }
-        labels.push((mm(5.0), y + pw / 2 + 20, 7.0, "magenta in yellow".into()));
-        for i in 1..=7 {
-            let x = x0 + i * pitch;
-            let got = lines(x, y, pw, [0.0, i as f32 / 10.0, 0.75, 0.0], 0)[1];
-            patches.push(patch(1, "chart in yellow", i * 10, Some(got), x, y));
+        for (inner, outer, kind) in [(1, 2, "in y"), (0, 2, "in y"), (1, 0, "in c"), (0, 1, "in m")] {
+            labels.push((mm(5.0), y + pw / 2 + 20, 7.0, format!("{} in {}", toners[inner].1, toners[outer].1)));
+            for i in 0..=7 {
+                let x = x0 + i * pitch;
+                let mut cov = [0.0f32; 4];
+                (cov[inner], cov[outer]) = (i as f32 / 10.0, 0.75);
+                let got = lines(x, y, pw, cov, 0)[inner];
+                patches.push(patch(inner, kind, i * 10, Some(got), x, y));
+            }
+            y += rpitch;
         }
         // The Astrolabe patches that place the sheet and give its turn.
         let gray = [0.0, 0.0, 0.0, astrolabe_core::chart::coverage_for(GRAY_DEFAULT)];

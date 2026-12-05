@@ -18,7 +18,8 @@ use astrolabe_core::chart::Tones;
 use std::collections::BTreeMap;
 
 /// A patch on the sheet (sheet px): toner 0-3 (C, M, Y, K); kind "plain",
-/// "chart" or "chart in yellow"; its nominal percent and, for hatch lines,
+/// "chart", or "in y", "in c", "in m" (hatch lines inside 75 % hatch lines of
+/// that toner); its nominal percent and, for hatch lines,
 /// the coverage actually drawn.
 pub struct Patch {
     pub toner: usize,
@@ -457,6 +458,7 @@ pub fn measure(p: &Photo, h: &[f64; 9], patches: &[Patch]) -> Result<(String, To
     }
     let mean = |v: &Vec<f64>| v.iter().sum::<f64>() / v.len() as f64;
     let mut tones = Tones::default();
+    let mut nested: Vec<(usize, &str, Vec<[f32; 2]>)> = Vec::new();
     for (t, kinds) in acc.iter().enumerate() {
         let Some((_, plain)) = kinds.iter().find(|(k, _)| *k == "plain") else { return Err(format!("no plain {} patches", TONERS[t])) };
         let (pp, pr): (Vec<f64>, Vec<f64>) = plain.iter().map(|(&c, v)| (c as f64 / 10.0, mean(v))).unzip();
@@ -473,25 +475,36 @@ pub fn measure(p: &Photo, h: &[f64; 9], patches: &[Patch]) -> Result<(String, To
             pp[i] + (pp[i + 1] - pp[i]) * (pr[i] - r) / (pr[i] - pr[i + 1])
         };
         for (kind, chart) in kinds.iter().filter(|(k, _)| *k != "plain") {
-            let pts: Vec<(f64, f64)> = chart.iter().map(|(&c, v)| (c as f64 / 10.0, looks_like(mean(v)))).collect();
+            // Lines inside another toner's are read against its 0 % patch (the
+            // outer lines alone), so the outer toner's own darkening drops out.
+            let r0 = chart.get(&0).map_or(1.0, mean);
+            let pts: Vec<(f64, f64)> = chart.iter().map(|(&c, v)| (c as f64 / 10.0, looks_like(mean(v) / r0))).collect();
             let curve = rising(&pts);
             match *kind {
                 "chart" => tones.curves[t] = curve,
-                _ => tones.nested = curve,
+                _ => nested.push((t, kind, curve)),
             }
         }
     }
-    Ok((table(&tones), tones))
+    // In sheet order.
+    let first = |t: usize, kind: &str| patches.iter().position(|q| q.toner == t && q.kind == kind);
+    nested.sort_by_key(|&(t, kind, _)| first(t, kind));
+    if let Some((_, _, c)) = nested.iter().find(|&&(t, kind, _)| t == 1 && kind == "in y") {
+        tones.nested = c.clone();
+    }
+    let mut rows: Vec<(String, &Vec<[f32; 2]>)> = TONERS.iter().map(char::to_string).zip(&tones.curves).collect();
+    rows.extend(nested.iter().map(|(t, kind, c)| (format!("{} {kind}", TONERS[*t]), c)));
+    Ok((table(&rows), tones))
 }
 
-/// The measured tones as a table: per toner, the plain tone % each line
+/// The measured tones as a table: per row, the plain tone % each hatch
 /// coverage % looks like.
-fn table(t: &Tones) -> String {
-    let rows: Vec<(String, &Vec<[f32; 2]>)> = TONERS.iter().map(char::to_string).zip(&t.curves).chain([("m in y".into(), &t.nested)]).collect();
-    let key = |c: f32| (c * 10.0).round() as i64;
-    let mut cols: Vec<f32> = rows.iter().flat_map(|(_, c)| c.iter().map(|p| p[0])).filter(|&c| c > 0.0 && c < 100.0).collect();
-    cols.sort_by(f32::total_cmp);
-    cols.dedup_by(|a, b| key(*a) == key(*b));
+fn table(rows: &[(String, &Vec<[f32; 2]>)]) -> String {
+    // Columns by nominal coverage (the drawn one can be a little off it).
+    let key = |c: f32| (c / 10.0).round() as i64 * 10;
+    let mut cols: Vec<i64> = rows.iter().flat_map(|(_, c)| c.iter().map(|p| key(p[0]))).filter(|&c| c > 0 && c < 100).collect();
+    cols.sort();
+    cols.dedup();
     let mut s = String::from("\nlooks like plain %, by hatch coverage %\n      ");
     for c in &cols {
         s += &format!("{c:>6}");
@@ -499,7 +512,7 @@ fn table(t: &Tones) -> String {
     for (name, curve) in rows {
         s += &format!("\n{name:<6}");
         for &c in &cols {
-            match curve.iter().find(|p| key(p[0]) == key(c)) {
+            match curve.iter().find(|p| key(p[0]) == c) {
                 Some(p) => s += &format!("{:>6.1}", p[1]),
                 None => s += "      ",
             }
