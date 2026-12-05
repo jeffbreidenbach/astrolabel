@@ -44,10 +44,10 @@ USAGE
       --homography          print the homography from chart cells to
                             image pixels (3 x 3, row-major, last entry 1)
       --mask <file>         write a PNG mask: white where the fix holds
-      --measure <file>      find every cell's position and how far each
+      --measure <file>      write every cell's position and how far each
                             sits from a perfect lattice: .html, a plot;
                             .csv, a table (x,y,dx,dy,i,j)
-      --min-confidence <z>  report a fix only if its margin over the next
+      --min-confidence <z>  aceept a fix only if its margin over the next
                             best address is at least z (default 1.5)
 
   astrolabe calibrate --out <file> [options]
