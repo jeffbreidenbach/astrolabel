@@ -86,9 +86,9 @@ writes a full-resolution PNG. `--tiff` writes CMYK
 separations for commercial printing. Without a picture, `encode --pdf out/gray.pdf`
 makes a flat gray chart in black toner. A light
 gray chart, every hatch stroke 2 px wide (25 %), is the easiest to print and
-decode: `encode --pdf out/gray.pdf --gray 0.25`. Picture captions from
-(`<picture>.credit.txt` or `--caption`) go in the metadata and a caption
-under the picture. Run `astrolabe` alone for every option.
+decode: `encode --pdf out/gray.pdf --gray 0.25`. A caption
+(`<picture>.caption.txt` or `--caption`) goes in the metadata and under
+the printed chart. Run `astrolabe` alone for every option.
 
 ## Printing
 
@@ -315,7 +315,7 @@ astrolabe-cli/      `astrolabe` command: charts for paper and screens, puzzles, 
 astrolabe-android/  JNI bridge (cdylib) and the store behind the app's Chart View
 astrolabe-python/   Python package astrolabe-chart (PyO3, built with maturin from pyproject.toml)
 android/            Kotlin + CameraX app
-examples/           example pictures and their credits
+examples/           example pictures and their captions
 screen/view.html    shows a screen chart one image pixel per screen pixel
 tools/              printing (ipp-print.sh), tone measurement, example preparation
 ```

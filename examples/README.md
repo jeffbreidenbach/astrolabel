@@ -9,8 +9,8 @@ by the James Webb Space Telescope in 2022. NASA, ESA, CSA, STScI;
 J. DePasquale, A. Koekemoer, A. Pagan (STScI),
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), from
 [NASA Science](https://science.nasa.gov/asset/webb/pillars-of-creation-nircam-image/).
-The credit is in `pillars-of-creation.credit.txt`; charts carry it in their
-metadata and a caption.
+The caption is in `pillars-of-creation.caption.txt`; charts carry it in their
+metadata and under the printed chart.
 
 **`full-moon.jpg`** (gray): the full Moon, from NASA's Scientific
 Visualization Studio, [Moon Phase and Libration](https://svs.gsfc.nasa.gov/5048/).

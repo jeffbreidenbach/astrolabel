@@ -35,7 +35,7 @@ USAGE
       --png <out.png>       write a PNG
       --tiff <out.tif>      write a TIFF (printed: CMYK separations for a press)
       --caption <text>      caption in metadata, and under printed charts
-                            (default: <picture stem>.credit.txt)
+                            (default: <picture stem>.caption.txt)
       --screen              optimize for computer display instead of printer
       --puzzle <c>x<r>      cut into c x r jigsaw pieces
 
@@ -112,14 +112,14 @@ fn opt<T: std::str::FromStr>(o: &Opts, k: &str, default: T) -> Result<T, String>
     }
 }
 
-/// Credit line for a chart made from `input`: --caption, or else the first
-/// line of `<input stem>.credit.txt` beside the picture. The credit travels
-/// with the chart as metadata and captions, never drawn into the picture.
-fn credit_for(input: &str, o: &Opts) -> Result<Option<String>, String> {
+/// Caption for a chart made from `input`: --caption, or else the first
+/// line of `<input stem>.caption.txt` beside the picture. It travels with
+/// the chart as metadata and, printed, under it; never drawn into the picture.
+fn caption_for(input: &str, o: &Opts) -> Result<Option<String>, String> {
     if let Some(c) = o.get("caption") {
         return Ok(Some(c.clone()));
     }
-    let side = std::path::Path::new(input).with_extension("credit.txt");
+    let side = std::path::Path::new(input).with_extension("caption.txt");
     match std::fs::read_to_string(&side) {
         Ok(t) => Ok(t.lines().map(str::trim).find(|l| !l.is_empty()).map(String::from)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
@@ -127,10 +127,10 @@ fn credit_for(input: &str, o: &Opts) -> Result<Option<String>, String> {
     }
 }
 
-/// PNG with the chart's description and the credit, if any, in its standard
+/// PNG with the chart's description and the caption, if any, in its standard
 /// text fields (Description, Copyright), where viewers and image tools show
 /// them.
-fn save_png(img: &image::RgbImage, out: &str, about: &str, credit: Option<&str>) -> Result<(), String> {
+fn save_png(img: &image::RgbImage, out: &str, about: &str, caption: Option<&str>) -> Result<(), String> {
     let f = std::fs::File::create(out).map_err(|e| format!("{out}: {e}"))?;
     let mut enc = png::Encoder::new(std::io::BufWriter::new(f), img.width(), img.height());
     enc.set_color(png::ColorType::Rgb);
@@ -139,7 +139,7 @@ fn save_png(img: &image::RgbImage, out: &str, about: &str, credit: Option<&str>)
     if !about.is_empty() {
         enc.add_itxt_chunk("Description".into(), about.into()).map_err(|e| e.to_string())?;
     }
-    if let Some(c) = credit {
+    if let Some(c) = caption {
         enc.add_itxt_chunk("Copyright".into(), c.into()).map_err(|e| e.to_string())?;
     }
     let mut w = enc.write_header().map_err(|e| e.to_string())?;
@@ -149,9 +149,9 @@ fn save_png(img: &image::RgbImage, out: &str, about: &str, credit: Option<&str>)
 
 /// A sheet as a PNG at full resolution, every printer pixel the solid color
 /// the PDF gives it (see [`pdf_pages`]): 1-bit gray for `mono`, else an
-/// 8-color palette. Its resolution is `dpi`; `about` and the credit go in
+/// 8-color palette. Its resolution is `dpi`; `about` and the caption go in
 /// its text fields, as in [`save_png`].
-fn save_sheet_png(sep: &astrolabe_core::encode::Separations, dpi: u32, mono: bool, out: &str, about: &str, credit: Option<&str>) -> Result<(), String> {
+fn save_sheet_png(sep: &astrolabe_core::encode::Separations, dpi: u32, mono: bool, out: &str, about: &str, caption: Option<&str>) -> Result<(), String> {
     let (w, h) = (sep.width, sep.height);
     let f = std::fs::File::create(out).map_err(|e| format!("{out}: {e}"))?;
     let mut enc = png::Encoder::new(std::io::BufWriter::new(f), w as u32, h as u32);
@@ -172,7 +172,7 @@ fn save_sheet_png(sep: &astrolabe_core::encode::Separations, dpi: u32, mono: boo
     };
     enc.add_itxt_chunk("Software".into(), format!("astrolabe, symbology {SYMBOLOGY_VERSION}")).map_err(|e| e.to_string())?;
     enc.add_itxt_chunk("Description".into(), about.into()).map_err(|e| e.to_string())?;
-    if let Some(c) = credit {
+    if let Some(c) = caption {
         enc.add_itxt_chunk("Copyright".into(), c.into()).map_err(|e| e.to_string())?;
     }
     let row_bytes = (bits * w).div_ceil(8);
@@ -194,8 +194,8 @@ fn one_line(text: &str) -> String {
     text.lines().map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join("; ")
 }
 
-/// Tell the user how to show a screen chart (view.html captions it with
-/// the credit stored in the PNG).
+/// Tell the user how to show a screen chart (view.html shows the caption
+/// stored in the PNG beside it).
 fn print_view_hint(out: &str) {
     let name = std::path::Path::new(out).file_name().map_or(out.into(), |n| n.to_string_lossy());
     println!("show 1:1 with screen/view.html?img={name} (served over http)");
@@ -235,10 +235,10 @@ fn picture_arg(pos: &[String]) -> Result<Option<&str>, String> {
     }
 }
 
-/// [`credit_for`] a picture, if any.
-fn credit_opt(input: Option<&str>, o: &Opts) -> Result<Option<String>, String> {
+/// [`caption_for`] a picture, if any.
+fn caption_opt(input: Option<&str>, o: &Opts) -> Result<Option<String>, String> {
     match input {
-        Some(i) => credit_for(i, o),
+        Some(i) => caption_for(i, o),
         None => Ok(o.get("caption").cloned()),
     }
 }
@@ -265,9 +265,9 @@ fn cmd_screen(pos: &[String], o: &Opts) -> Result<(), String> {
     let (w, h) = (cols * cell, rows * cell);
     let mut img = image::RgbImage::new(w as u32, h as u32);
     screen_chart(&src, &mut img, cell, origin, &codes, o)?;
-    let credit = credit_opt(input, o)?;
+    let caption = caption_opt(input, o)?;
     let about = format!("Astrolabe screen chart; {cols} x {rows} cells of {cell} px; origin {} {}", origin.0, origin.1);
-    let wrote = save_screen(&img, o, dpi, &about, credit.as_deref())?;
+    let wrote = save_screen(&img, o, dpi, &about, caption.as_deref())?;
     println!("wrote {}: {about}", wrote.join(", "));
     Ok(())
 }
@@ -330,18 +330,18 @@ const SCREEN_DPI: u32 = 96;
 
 /// Write a screen image to each of --pdf, --png and --tiff given; returns
 /// the paths written.
-fn save_screen<'a>(img: &image::RgbImage, o: &'a Opts, dpi: u32, about: &str, credit: Option<&str>) -> Result<Vec<&'a str>, String> {
+fn save_screen<'a>(img: &image::RgbImage, o: &'a Opts, dpi: u32, about: &str, caption: Option<&str>) -> Result<Vec<&'a str>, String> {
     let mut wrote = vec![];
     if let Some(path) = o.get("pdf") {
-        std::fs::write(path, pdf_rgb(img, dpi, about, credit)).map_err(|e| format!("{path}: {e}"))?;
+        std::fs::write(path, pdf_rgb(img, dpi, about, caption)).map_err(|e| format!("{path}: {e}"))?;
         wrote.push(path.as_str());
     }
     if let Some(path) = o.get("png") {
-        save_png(img, path, about, credit)?;
+        save_png(img, path, about, caption)?;
         wrote.push(path.as_str());
     }
     if let Some(path) = o.get("tiff") {
-        write_rgb_tiff(img, dpi, about, credit, path)?;
+        write_rgb_tiff(img, dpi, about, caption, path)?;
         wrote.push(path.as_str());
     }
     if let Some(path) = o.get("png") {
@@ -467,7 +467,7 @@ fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
             (a.trim().parse().map_err(|_| "bad origin")?, b.trim().parse().map_err(|_| "bad origin")?)
         }
     };
-    let credit = credit_opt(input, o)?;
+    let caption = caption_opt(input, o)?;
     // Cells keep their size on paper at any --dpi: CELL px at 600 dpi
     // (0.68 mm), or --cell-px or --cell-mm. `scale`: chart px per device px.
     let cell_dev = cell_px(o, dpi, CELL as f64 / 600.0 * dpi as f64)?;
@@ -564,15 +564,15 @@ fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
     let about = one_line(&meta);
     let mut wrote = vec![];
     if let Some(path) = pdf {
-        std::fs::write(path, pdf_page(&sep, dpi, mono && !deep, &about, credit.as_deref(), &[])).map_err(|e| format!("{path}: {e}"))?;
+        std::fs::write(path, pdf_page(&sep, dpi, mono && !deep, &about, caption.as_deref(), &[])).map_err(|e| format!("{path}: {e}"))?;
         wrote.push(path.as_str());
     }
     if let Some(path) = png {
-        save_sheet_png(&sep, dpi, mono && !deep, path, &about, credit.as_deref())?;
+        save_sheet_png(&sep, dpi, mono && !deep, path, &about, caption.as_deref())?;
         wrote.push(path);
     }
     if let Some(path) = tiff {
-        write_cmyk_tiff(&sep, dpi, &about, credit.as_deref(), path)?;
+        write_cmyk_tiff(&sep, dpi, &about, caption.as_deref(), path)?;
         wrote.push(path);
     }
     print!("wrote {}\n{meta}", wrote.join(", "));
@@ -993,7 +993,7 @@ fn par_rows<T: Send>(out: &mut [T], row_len: usize, f: impl Fn(usize, &mut [T]) 
 
 /// Default printed size (mm) of a chart: US Letter (215.9 × 279.4 mm) to
 /// within 4.3 mm of each edge (what color lasers commonly reach), less room
-/// at the bottom for a credit caption.
+/// at the bottom for a caption.
 const FILL_MM: (f64, f64) = (207.0, 262.0);
 
 fn cmd_decode(pos: &[String], o: &Opts) -> Result<(), String> {
@@ -1419,7 +1419,7 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
             ccy + origin.1 as f64
         );
     }
-    let credit = credit_opt(input, o)?;
+    let caption = caption_opt(input, o)?;
     if let Some(sheet) = &sheet {
         let coverage: Vec<String> =
             sheet.planes.iter().zip(CHANNELS).map(|(p, n)| format!("{n} {:.1}%", 100.0 * p.iter().map(|&v| v as f64).sum::<f64>() / p.len() as f64)).collect();
@@ -1427,15 +1427,15 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
         let about = one_line(&listing);
         let mut wrote = vec![];
         if let Some(path) = pdf {
-            std::fs::write(path, pdf_page(sheet, dpi, mono && !deep, &about, credit.as_deref(), &[])).map_err(|e| format!("{path}: {e}"))?;
+            std::fs::write(path, pdf_page(sheet, dpi, mono && !deep, &about, caption.as_deref(), &[])).map_err(|e| format!("{path}: {e}"))?;
             wrote.push(path.as_str());
         }
         if let Some(path) = png {
-            save_sheet_png(sheet, dpi, mono && !deep, path, &about, credit.as_deref())?;
+            save_sheet_png(sheet, dpi, mono && !deep, path, &about, caption.as_deref())?;
             wrote.push(path);
         }
         if let Some(path) = tiff {
-            write_cmyk_tiff(sheet, dpi, &about, credit.as_deref(), path)?;
+            write_cmyk_tiff(sheet, dpi, &about, caption.as_deref(), path)?;
             wrote.push(path);
         }
         print!("{listing}");
@@ -1443,7 +1443,7 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
         return Ok(());
     }
     print!("{listing}");
-    let wrote = save_screen(&img, o, dpi, &one_line(&listing), credit.as_deref())?;
+    let wrote = save_screen(&img, o, dpi, &one_line(&listing), caption.as_deref())?;
     println!("wrote {}", wrote.join(", "));
     Ok(())
 }
@@ -1487,10 +1487,10 @@ fn jigsaw_edge(rng: &mut Rng, p: (f64, f64), q: (f64, f64)) -> Vec<(f64, f64)> {
 }
 
 /// Writes separations as a CMYK TIFF with 0/255 samples (LZW), tagged
-/// with the dpi and any credit, so a RIP passes them through unscreened.
+/// with the dpi and any caption, so a RIP passes them through unscreened.
 /// Every toner keeps its own pixels: color runs on under black, as a press
 /// prints black over the colors.
-fn write_cmyk_tiff(sep: &astrolabe_core::encode::Separations, dpi: u32, about: &str, credit: Option<&str>, path: &str) -> Result<(), String> {
+fn write_cmyk_tiff(sep: &astrolabe_core::encode::Separations, dpi: u32, about: &str, caption: Option<&str>, path: &str) -> Result<(), String> {
     let (w, h) = (sep.width, sep.height);
     let mut cmyk = vec![0u8; w * h * 4];
     for (c, plane) in sep.planes.iter().enumerate() {
@@ -1503,30 +1503,30 @@ fn write_cmyk_tiff(sep: &astrolabe_core::encode::Separations, dpi: u32, about: &
     let mut img = enc.new_image::<tiff::encoder::colortype::CMYK8>(w as u32, h as u32).map_err(|e| e.to_string())?;
     img.resolution(tiff::tags::ResolutionUnit::Inch, tiff::encoder::Rational { n: dpi, d: 1 });
     img.encoder().write_tag(tiff::tags::Tag::ImageDescription, about).map_err(|e| e.to_string())?;
-    if let Some(c) = credit {
+    if let Some(c) = caption {
         img.encoder().write_tag(tiff::tags::Tag::Copyright, c).map_err(|e| e.to_string())?;
     }
     img.write_data(&cmyk).map_err(|e| e.to_string())
 }
 
-/// An RGB image as a TIFF at `dpi`, with `about` and the credit in its text
+/// An RGB image as a TIFF at `dpi`, with `about` and the caption in its text
 /// fields, as in [`write_cmyk_tiff`].
-fn write_rgb_tiff(img: &image::RgbImage, dpi: u32, about: &str, credit: Option<&str>, path: &str) -> Result<(), String> {
+fn write_rgb_tiff(img: &image::RgbImage, dpi: u32, about: &str, caption: Option<&str>, path: &str) -> Result<(), String> {
     let f = std::fs::File::create(path).map_err(|e| format!("{path}: {e}"))?;
     let mut enc = tiff::encoder::TiffEncoder::new(std::io::BufWriter::new(f)).map_err(|e| e.to_string())?.with_compression(tiff::encoder::Compression::Lzw);
     let mut t = enc.new_image::<tiff::encoder::colortype::RGB8>(img.width(), img.height()).map_err(|e| e.to_string())?;
     t.resolution(tiff::tags::ResolutionUnit::Inch, tiff::encoder::Rational { n: dpi, d: 1 });
     t.encoder().write_tag(tiff::tags::Tag::ImageDescription, about).map_err(|e| e.to_string())?;
-    if let Some(c) = credit {
+    if let Some(c) = caption {
         t.encoder().write_tag(tiff::tags::Tag::Copyright, c).map_err(|e| e.to_string())?;
     }
     t.write_data(img.as_raw()).map_err(|e| e.to_string())
 }
 
 /// One-page PDF holding an RGB image (8 bits, lossless) at `dpi`, the page
-/// the image's size. `about` and the credit go in the document info, as in
+/// the image's size. `about` and the caption go in the document info, as in
 /// [`pdf_pages`].
-fn pdf_rgb(img: &image::RgbImage, dpi: u32, about: &str, credit: Option<&str>) -> Vec<u8> {
+fn pdf_rgb(img: &image::RgbImage, dpi: u32, about: &str, caption: Option<&str>) -> Vec<u8> {
     use std::io::Write;
     let lit = |t: &str| -> String {
         t.chars().filter(|&c| c.is_ascii() && !c.is_ascii_control()).flat_map(|c| if matches!(c, '(' | ')' | '\\') { vec!['\\', c] } else { vec![c] }).collect()
@@ -1537,7 +1537,7 @@ fn pdf_rgb(img: &image::RgbImage, dpi: u32, about: &str, credit: Option<&str>) -
     z.write_all(img.as_raw()).unwrap();
     let data = z.finish().unwrap();
     let mut info = format!("<< /Producer (astrolabe, symbology {SYMBOLOGY_VERSION}) /Subject ({})", lit(about));
-    if let Some(c) = credit {
+    if let Some(c) = caption {
         info += &format!(" /Copyright ({})", lit(c));
     }
     info += " >>";
@@ -1584,8 +1584,8 @@ type Page<'a> = (&'a astrolabe_core::encode::Separations, &'a [Rect], &'a [Label
 
 /// One-page PDF holding the separations as a 1-bit image at exactly `dpi`;
 /// see [`pdf_pages`].
-fn pdf_page(sep: &astrolabe_core::encode::Separations, dpi: u32, mono: bool, about: &str, credit: Option<&str>, labels: &[Label]) -> Vec<u8> {
-    pdf_pages(&[(sep, &[], labels)], dpi, mono, about, credit)
+fn pdf_page(sep: &astrolabe_core::encode::Separations, dpi: u32, mono: bool, about: &str, caption: Option<&str>, labels: &[Label]) -> Vec<u8> {
+    pdf_pages(&[(sep, &[], labels)], dpi, mono, about, caption)
 }
 
 /// PDF with one page per separations, each a 1-bit image at exactly `dpi`.
@@ -1602,9 +1602,9 @@ fn pdf_page(sep: &astrolabe_core::encode::Separations, dpi: u32, mono: bool, abo
 /// Pages are US Letter (or larger if the image doesn't fit), and each image
 /// sits on a whole number of device pixels so it lines up with the printer's
 /// grid when printed at actual size. `about` goes in the document info's
-/// Subject. A credit goes there too and as a small caption in the margin
-/// under each image, not on it.
-fn pdf_pages(pages: &[Page], dpi: u32, mono: bool, about: &str, credit: Option<&str>) -> Vec<u8> {
+/// Subject. A caption goes there too, and is set small in the margin under
+/// each image, not on it.
+fn pdf_pages(pages: &[Page], dpi: u32, mono: bool, about: &str, caption: Option<&str>) -> Vec<u8> {
     use std::io::Write;
     // PDF literal string: keep printable ASCII, escape the delimiters.
     let lit = |t: &str| -> String {
@@ -1623,12 +1623,12 @@ fn pdf_pages(pages: &[Page], dpi: u32, mono: bool, about: &str, credit: Option<&
     let page_obj = |i: usize| 6 + 3 * i;
     let kids: Vec<String> = (0..pages.len()).map(|i| format!("{} 0 R", page_obj(i))).collect();
     let subject: Vec<String> =
-        [about.to_string(), credit.map_or(String::new(), |c| format!("picture credit: {c}"))].into_iter().filter(|t| !t.is_empty()).collect();
+        [about.to_string(), caption.map_or(String::new(), |c| format!("caption: {c}"))].into_iter().filter(|t| !t.is_empty()).collect();
     let mut info = format!("<< /Producer (astrolabe, symbology {SYMBOLOGY_VERSION})");
     if !subject.is_empty() {
         info += &format!(" /Subject ({})", lit(&subject.join("; ")));
     }
-    if let Some(c) = credit {
+    if let Some(c) = caption {
         info += &format!(" /Copyright ({})", lit(c));
     }
     info += " >>";
@@ -1671,13 +1671,13 @@ fn pdf_pages(pages: &[Page], dpi: u32, mono: bool, about: &str, credit: Option<&
         let pt = |px: f64| px * 72.0 / dpi as f64;
         let (img_w, img_h) = (pt(w as f64), pt(h as f64));
         // A margin only for the caption; a chart without one may fill the page.
-        let pad = if credit.is_some() { 24.0 } else { 0.0 };
+        let pad = if caption.is_some() { 24.0 } else { 0.0 };
         let page_w = 612f64.max(img_w + pad);
         let page_h = 792f64.max(img_h + pad);
-        // Centered on the page, snapped to device pixels; with a credit, the
+        // Centered on the page, snapped to device pixels; with a caption, the
         // image sits higher, leaving room for the caption under it.
         let snap = |v: f64| pt((v * dpi as f64 / 72.0).round());
-        let lift = if credit.is_some() { 6.0 } else { 0.0 };
+        let lift = if caption.is_some() { 6.0 } else { 0.0 };
         let (ox, oy) = (snap((page_w - img_w) / 2.0), snap((page_h - img_h) / 2.0 + lift));
         let mut content = if mono {
             format!("q 0 g {img_w:.4} 0 0 {img_h:.4} {ox:.4} {oy:.4} cm /Im0 Do Q\n")
@@ -1693,7 +1693,7 @@ fn pdf_pages(pages: &[Page], dpi: u32, mono: bool, about: &str, credit: Option<&
                 pt(*rh as f64)
             );
         }
-        if let Some(c) = credit {
+        if let Some(c) = caption {
             // 6 pt, its baseline 8 pt below the image.
             content += &format!("BT /F1 6 Tf 0 g {ox:.2} {:.2} Td ({}) Tj ET\n", oy - 8.0, lit(c));
         }
