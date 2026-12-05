@@ -22,8 +22,8 @@ USAGE
                             --screen)
       --gray <f>            plain gray chart's black coverage (default 0.45)
       --dpi <n>             device resolution (default 600; 96 with --screen)
-      --cell-mm <mm>        cell size (default 0.677; 12 px with --screen)
-      --cell-px <px>        cell size in device px
+      --cell-mm <mm>        cell size (default 0.677)
+      --cell-px <px>        cell size in device px (default 12 with --screen)
       --origin <x>,<y>      address of the top-left cell (default 0,0)
       --turn <deg>          how far the chart is turned (default 22.5)
       --mono                black toner only (with --screen, grayscale)
