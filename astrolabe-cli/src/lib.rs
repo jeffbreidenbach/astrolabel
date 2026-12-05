@@ -38,7 +38,7 @@ USAGE
 
   astrolabe decode <chart image> [options]
       --homography          print the homography from chart cells to
-                            photo pixels (3 x 3, row-major, last entry 1)
+                            image pixels (3 x 3, row-major, last entry 1)
       --mask <file>         write a PNG mask: white where the fix holds
       --measure <file>      find every cell's position and how far each
                             sits from a perfect lattice: .html, a plot;
@@ -1136,14 +1136,14 @@ fn write_mask(src: &image::RgbImage, codes: &CodeSet, f: &astrolabe_core::decode
     wr.write_image_data(&data).map_err(|e| e.to_string())?;
     wr.finish().map_err(|e| e.to_string())?;
     let n = mask.pixels().filter(|v| v.0[0] != 0).count();
-    println!("fix holds on {:.1}% of the photo\nwrote {out}", 100.0 * n as f64 / (w as f64 * h as f64));
+    println!("fix holds on {:.1}% of the image\nwrote {out}", 100.0 * n as f64 / (w as f64 * h as f64));
     Ok(())
 }
 
 /// Finds every cell in `src` and writes `out`, a zoomable HTML plot of each
 /// cell's deviation from the projective lattice that best fits them all; or,
 /// for a `.csv` `out`, a table: each cell's position (x, y), deviation
-/// (dx, dy), both photo px, and address (i, j).
+/// (dx, dy), both image px, and address (i, j).
 fn write_cell_plot(name: &str, src: &image::RgbImage, codes: &CodeSet, out: &str) -> Result<(), String> {
     use astrolabe_core::region::{lattice_residuals, locate_cells, Pixels};
     let (w, h) = (src.width() as usize, src.height() as usize);

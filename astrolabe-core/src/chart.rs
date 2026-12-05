@@ -954,7 +954,7 @@ const FIT_REACH: f64 = 40.0;
 
 const FIT_SCHEDULE: [(f64, bool, usize); 5] = [(4.0, false, 1), (7.0, false, 1), (12.0, false, 2), (20.0, true, 2), (FIT_REACH, true, 2)];
 
-/// Decodes a photo of a chart (see the module notes).
+/// Decodes an image of a chart (see the module notes).
 pub fn decode_chart(img: &Image, codes: &CodeSet, p: &DecodeParams) -> Result<Fix, DecodeError> {
     if img.width < 32 || img.height < 32 {
         return Err(DecodeError::TooSmall);
