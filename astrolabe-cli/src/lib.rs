@@ -54,6 +54,7 @@ USAGE
       --caption <text>      added to each page's title, e.g. printer and paper
       --origin <x>,<y>      address of the top-left cell
       --turn <deg>          rotation of cells
+      --linear              skip the printer's measured tone curves
 ";
 
 /// Runs the `astrolabe` command on `args` (without the program name);
@@ -64,9 +65,9 @@ pub fn run(args: &[String]) -> u8 {
         eprintln!("\nSymbology {SYMBOLOGY_VERSION} (not final: charts may need reprinting for a later version)");
         return 1;
     };
-    let (pos, opts) = parse(&args[1..]);
+    let (pos, opts) = parse(cmd, &args[1..]);
     let res = match cmd.as_str() {
-        _ if opts.contains_key("bad-out") => Err(opts["bad-out"].clone()),
+        _ if opts.contains_key("bad") => Err(opts["bad"].clone()),
         "encode" => cmd_encode(&pos, &opts),
         "decode" => cmd_decode(&pos, &opts),
         "printer-check" => cmd_printer_check(&pos, &opts),
@@ -85,14 +86,25 @@ type Opts = HashMap<String, String>;
 
 /// Splits `args` into positional arguments and options. Each `--out <file>`
 /// becomes option `out.pdf`, `out.png` or `out.tiff` by the
-/// file's extension; an unknown one becomes `bad-out`, an error.
-fn parse(args: &[String]) -> (Vec<String>, Opts) {
+/// file's extension. An unknown option, a missing value or an unknown
+/// --out extension becomes `bad`, an error.
+fn parse(cmd: &str, args: &[String]) -> (Vec<String>, Opts) {
+    // Each mode's options: switches, then those taking a value.
+    let (switches, valued): (&[&str], &[&str]) = match cmd {
+        "encode" => (
+            &["mono", "mono-deep", "linear", "screen"],
+            &["size-mm", "size-px", "gray", "dpi", "cell-mm", "cell-px", "origin", "turn", "caption", "puzzle"],
+        ),
+        "decode" => (&["homography"], &["mask", "measure", "min-confidence"]),
+        "printer-check" => (&["linear"], &["layout", "caption", "origin", "turn"]),
+        _ => (&[], &[]),
+    };
     let (mut pos, mut opts) = (Vec::new(), HashMap::new());
     let mut i = 0;
     while i < args.len() {
-        if args[i] == "--out" {
+        if args[i] == "--out" && cmd != "decode" {
             let Some(f) = args.get(i + 1) else {
-                opts.insert("bad-out".into(), "--out wants a file".into());
+                opts.insert("bad".into(), "--out wants a file".into());
                 break;
             };
             let ext = std::path::Path::new(f).extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
@@ -100,20 +112,24 @@ fn parse(args: &[String]) -> (Vec<String>, Opts) {
                 "pdf" => "out.pdf",
                 "png" => "out.png",
                 "tif" | "tiff" => "out.tiff",
-                _ => "bad-out",
+                _ => "bad",
             };
-            let v = if key == "bad-out" { format!("{f}: --out writes .pdf, .png or .tif") } else { f.clone() };
+            let v = if key == "bad" { format!("{f}: --out writes .pdf, .png or .tif") } else { f.clone() };
             opts.insert(key.into(), v);
             i += 2;
         } else if let Some(name) = args[i].strip_prefix("--") {
-            // Switches take no value.
-            let takes_value = !matches!(name, "mono" | "linear" | "homography" | "screen" | "mono-deep");
-            if takes_value && i + 1 < args.len() {
-                opts.insert(name.to_string(), args[i + 1].clone());
-                i += 2;
-            } else {
+            if switches.contains(&name) {
                 opts.insert(name.to_string(), String::new());
                 i += 1;
+            } else if !valued.contains(&name) {
+                opts.insert("bad".into(), format!("{cmd} takes no --{name}"));
+                break;
+            } else if let Some(v) = args.get(i + 1) {
+                opts.insert(name.to_string(), v.clone());
+                i += 2;
+            } else {
+                opts.insert("bad".into(), format!("--{name} wants a value"));
+                break;
             }
         } else {
             pos.push(args[i].clone());
