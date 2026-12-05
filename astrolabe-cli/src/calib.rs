@@ -319,17 +319,68 @@ pub fn locate(p: &Photo, marks: &Marks) -> Result<([f64; 9], f64, String), Strin
     if found < 3 {
         return Err(format!("found {found} of the sheet's 4 reference patches (the gray squares in its corners); need 3"));
     }
-    let h = model(&refs).ok_or("could not place the sheet in the image")?;
+    let rough = model(&refs).ok_or("could not place the sheet in the image")?;
+
+    // Every cell of a patch, measured on its own (region::locate_cells, to
+    // about a hundredth of a cell): (cell, image px). A decoder fix's own
+    // homography can be off by a few px at a patch's edges.
+    let cells_of = |corner: (f64, f64)| -> Vec<((f64, f64), (f64, f64))> {
+        let (cx, cy) = apply(&rough, corner.0 + marks.size / 2.0, corner.1 + marks.size / 2.0);
+        let a = apply(&rough, corner.0, corner.1);
+        let b = apply(&rough, corner.0 + marks.size, corner.1 + marks.size);
+        let t = (((b.0 - a.0).hypot(b.1 - a.1) / std::f64::consts::SQRT_2 * 1.3) as usize).clamp(64, p.w.min(p.h));
+        let x0 = ((cx - t as f64 / 2.0).max(0.0) as usize).min(p.w - t);
+        let y0 = ((cy - t as f64 / 2.0).max(0.0) as usize).min(p.h - t);
+        let gray: Vec<u8> = (y0..y0 + t)
+            .flat_map(|y| (x0..x0 + t).map(move |x| (y, x)))
+            .map(|(y, x)| {
+                let k = 3 * (y * p.w + x);
+                (0.299 * p.rgb[k] as f64 + 0.587 * p.rgb[k + 1] as f64 + 0.114 * p.rgb[k + 2] as f64).round() as u8
+            })
+            .collect();
+        match astrolabe_core::region::locate_cells(t, t, astrolabe_core::region::Pixels::Gray(&gray), &codes) {
+            Ok((_, cells)) => cells.iter().filter(|c| c.x.is_finite() && c.y.is_finite()).map(|c| ((c.i as f64, c.j as f64), (x0 as f64 + c.x, y0 as f64 + c.y))).collect(),
+            Err(_) => vec![],
+        }
+    };
+    // The references' cells, kept where their address is inside their
+    // patch, place the sheet.
+    let (mut src, mut dst) = (Vec::new(), Vec::new());
+    for (k, corner) in marks.refs.iter().enumerate() {
+        let before = src.len();
+        for ((i, j), at) in cells_of(*corner) {
+            let s = marks.ref_frame.sheet(i, j);
+            if inside(s, (corner.0 + 16.0, corner.1 + 16.0)) && inside(s, (corner.0 - 16.0, corner.1 - 16.0)) {
+                src.push(s);
+                dst.push(at);
+            }
+        }
+        // None measured: the fix's points instead.
+        if src.len() == before {
+            if let Some(f) = refs[k] {
+                for sy in linspace(corner.1 + 0.15 * marks.size, corner.1 + 0.85 * marks.size, 5) {
+                    for sx in linspace(corner.0 + 0.15 * marks.size, corner.0 + 0.85 * marks.size, 5) {
+                        let (cx, cy) = marks.ref_frame.cell(sx, sy);
+                        src.push((sx, sy));
+                        dst.push(apply(&f.3, cx, cy));
+                    }
+                }
+            }
+        }
+    }
+    let h = fit_homography(&src, &dst).ok_or("could not place the sheet in the image")?;
     let hi = invert(&h).ok_or("could not place the sheet in the image")?;
     // How well one map fits all references (image px, RMS).
-    let (src, dst) = points(&refs);
     let rms = (src.iter().zip(&dst).map(|(&(x, y), &(u, v))| {
         let (a, b) = apply(&h, x, y);
         (a - u).powi(2) + (b - v).powi(2)
     }).sum::<f64>() / src.len() as f64).sqrt();
-    let mut report = format!("found {found} of 4 reference patches (fit within {rms:.1} px)\n");
-    // The turn: how the turn patch's chart x axis lies on the sheet, if its
-    // address agrees with where it is at that turn.
+    let mut report = format!("found {found} of 4 reference patches ({} cells, fit within {rms:.2} px)\n", src.len());
+
+    // The turn: the turn patch's cells, where the chart turned by t puts
+    // them on the sheet against where they are. Roughly from one fix's
+    // strokes, then exactly from all its cells: the chart turns about the
+    // page's corner, so here a tenth of a degree moves them about 10 px.
     let turn_of = |f: &Found| -> Option<f64> {
         let at = |dx: f64| {
             let (u, v) = apply(&f.3, f.0 + dx, f.1);
@@ -342,10 +393,30 @@ pub fn locate(p: &Photo, marks: &Marks) -> Result<([f64; 9], f64, String), Strin
         ((seen.0 - want.0).hypot(seen.1 - want.1) < marks.size / 3.0 && inside(seen, marks.turn_patch)).then_some(turn)
     };
     let f = search(&h, marks.turn_patch, &|f| turn_of(f).is_some()).ok_or("could not read the turn patch (the gray square at the bottom center)")?;
-    let measured = turn_of(&f).unwrap();
+    let rough_turn = turn_of(&f).unwrap();
+    let mut cells: Vec<((f64, f64), (f64, f64))> =
+        cells_of(marks.turn_patch).into_iter().map(|(c, (u, v))| (c, apply(&hi, u, v))).filter(|&(_, s)| inside(s, marks.turn_patch)).collect();
+    if cells.is_empty() {
+        let (u, v) = apply(&f.3, f.0, f.1);
+        cells.push(((f.0, f.1), apply(&hi, u, v)));
+    }
+    let miss = |t: f64| {
+        let frame = Frame::new(marks.w, marks.h, t, marks.main_g0);
+        cells.iter().map(|&((i, j), s)| {
+            let w = frame.sheet(i, j);
+            (w.0 - s.0).powi(2) + (w.1 - s.1).powi(2)
+        }).sum::<f64>()
+    };
+    let mut measured = rough_turn;
+    for k in -400..=400 {
+        let t = rough_turn + k as f64 * 0.0025;
+        if miss(t) < miss(measured) {
+            measured = t;
+        }
+    }
     // Turns are given in round numbers: snap to the nearest half degree.
     let turn = (measured * 2.0).round() / 2.0 + 0.0;
-    report += &format!("turn {turn} deg (measured {measured:.2})\n");
+    report += &format!("turn {turn} deg (measured {measured:.3} from {} cells)\n", cells.len());
     Ok((h, turn, report))
 }
 
