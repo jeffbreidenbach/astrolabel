@@ -994,9 +994,6 @@ fn par_rows<T: Send>(out: &mut [T], row_len: usize, f: impl Fn(usize, &mut [T]) 
 /// within 4.3 mm of each edge (what color lasers commonly reach), less room
 /// at the bottom for a credit caption.
 const FILL_MM: (f64, f64) = (207.0, 262.0);
-/// Default printed size (mm) of a chart without a picture: the whole US
-/// Letter sheet, edge to edge; the printer leaves off what it can't reach.
-const FILL_GRAY_MM: (f64, f64) = (215.9, 279.4);
 
 fn cmd_decode(pos: &[String], o: &Opts) -> Result<(), String> {
     let [input] = pos else { return Err(USAGE.into()) };
@@ -1159,15 +1156,10 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
             }
         }
     };
-    // Printed: the canvas is what the printer can reach (or, with a credit,
-    // the area above its caption), as encode fills the sheet.
+    // Printed: the default chart size, as encode fills the sheet.
     let print_canvas = {
         let mm = |v: f64| (v / 25.4 * dpi as f64).round() as u32;
-        if credit_opt(input, o)?.is_some() {
-            (mm(FILL_MM.0), mm(FILL_MM.1))
-        } else {
-            (mm(FILL_GRAY_MM.0 - 10.0), mm(FILL_GRAY_MM.1 - 10.0))
-        }
+        (mm(FILL_MM.0), mm(FILL_MM.1))
     };
     let (cw, ch) = size_px(o, dpi, if print { print_canvas } else { (3840, 2160) })?;
     let (pc, pr) = wh("puzzle", (3, 3))?;
