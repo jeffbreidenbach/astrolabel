@@ -31,7 +31,7 @@ USAGE
                             and magenta filling between the black hatch strokes
       --linear              printed: skip the printer's measured tone curves
       --out <file>          write the chart; .pdf, .png or .tif
-      --caption <text>      caption in metadata, and under printed charts
+      --caption <text>      caption in metadata, and under PDF charts
                             (default: <picture stem>.caption.txt)
       --screen              optimize for computer display instead of printer
       --puzzle <c>x<r>      cut into c x r jigsaw pieces
@@ -51,6 +51,7 @@ USAGE
       for human visual inspection, machine decoding, and color calibrating the
       printer.
       --layout <file>       write color calibration metadata (JSON)
+      --caption <text>      added to each page's title, e.g. printer and paper
       --origin <x>,<y>      address of the top-left cell
       --turn <deg>          rotation of cells
 ";
@@ -648,6 +649,13 @@ fn cmd_printer_check(pos: &[String], o: &Opts) -> Result<(), String> {
         return Err(USAGE.into());
     }
     let pdf_path = o.get("out.pdf").ok_or("printer-check wants --out <file.pdf>")?;
+    // Each page's title: name, date and any --caption (the page is a full
+    // Letter sheet, so no room for one under it).
+    let caption = o.get("caption");
+    let title = match caption {
+        Some(c) => format!("Astrolabe Printer Check   {}   {c}", today()),
+        None => format!("Astrolabe Printer Check   {}", today()),
+    };
     let dpi = 600;
     let mm = |v: f64| (v * dpi as f64 / 25.4).round() as usize;
     let (w, h) = (mm(215.9), mm(279.4));
@@ -709,10 +717,10 @@ fn cmd_printer_check(pos: &[String], o: &Opts) -> Result<(), String> {
         };
         let row_label = |labels: &mut Vec<Label>, x: usize, y: usize, t: String| labels.push((x, y + p / 2 + 20, 7.0, t));
         if coded {
-            labels.push((mm(12.0), mm(30.0), 16.0, format!("Astrolabe Printer Check   {}", today())));
+            labels.push((mm(12.0), mm(30.0), 16.0, title.clone()));
             labels.push((mm(12.0), mm(37.0), 7.0, "Every patch should decode in the app.".into()));
         } else {
-            labels.push((mm(12.0), mm(30.0), 16.0, format!("Astrolabe Printer Check   {}", today())));
+            labels.push((mm(12.0), mm(30.0), 16.0, title.clone()));
             labels.push((
                 mm(12.0),
                 mm(37.0),
@@ -808,7 +816,7 @@ fn cmd_printer_check(pos: &[String], o: &Opts) -> Result<(), String> {
         let (pw, pitch, rpitch) = (mm(13.0), mm(15.0), mm(18.0));
         let x0 = (w - (10 * pitch + pw)) / 2;
         let top = mm(52.0);
-        labels.push((mm(12.0), mm(30.0), 16.0, format!("Astrolabe Printer Check   {}", today())));
+        labels.push((mm(12.0), mm(30.0), 16.0, title.clone()));
         labels.push((mm(12.0), mm(37.0), 7.0, "Tone calibration: photograph flat and evenly lit, then measure with tools/calib_measure.py.".into()));
         for i in 0..=10 {
             labels.push((x0 + i * pitch, top - mm(3.0), 7.0, format!("{}%", i * 10)));
@@ -892,7 +900,7 @@ fn cmd_printer_check(pos: &[String], o: &Opts) -> Result<(), String> {
     };
     pages.push(cal);
     let refs: Vec<Page> = pages.iter().map(|(s, r, l)| (s, r.as_slice(), l.as_slice())).collect();
-    std::fs::write(pdf_path, pdf_pages(&refs, dpi, false, "Astrolabe printer check", None)).map_err(|e| format!("{pdf_path}: {e}"))?;
+    std::fs::write(pdf_path, pdf_pages(&refs, dpi, false, &caption.map_or("Astrolabe printer check".into(), |c| format!("Astrolabe printer check; {c}")), None)).map_err(|e| format!("{pdf_path}: {e}"))?;
     println!("wrote {pdf_path}");
     if let Some(layout_path) = o.get("layout") {
         std::fs::write(layout_path, layout).map_err(|e| format!("{layout_path}: {e}"))?;
@@ -1559,7 +1567,7 @@ fn write_rgb_tiff(img: &image::RgbImage, dpi: u32, about: &str, caption: Option<
 }
 
 /// One-page PDF holding an RGB image (8 bits, lossless) at `dpi`, the page
-/// the image's size. `about` and the caption go in the document info, as in
+/// the image's size (plus a strip for a caption). `about` and the caption go in the document info, as in
 /// [`pdf_pages`].
 fn pdf_rgb(img: &image::RgbImage, dpi: u32, about: &str, caption: Option<&str>) -> Vec<u8> {
     use std::io::Write;
@@ -1568,6 +1576,8 @@ fn pdf_rgb(img: &image::RgbImage, dpi: u32, about: &str, caption: Option<&str>) 
     };
     let (w, h) = (img.width(), img.height());
     let (pw, ph) = (w as f64 * 72.0 / dpi as f64, h as f64 * 72.0 / dpi as f64);
+    // A caption goes in a 14 pt strip under the image, as in [`pdf_pages`].
+    let pad = if caption.is_some() { 14.0 } else { 0.0 };
     let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
     z.write_all(img.as_raw()).unwrap();
     let data = z.finish().unwrap();
@@ -1576,17 +1586,25 @@ fn pdf_rgb(img: &image::RgbImage, dpi: u32, about: &str, caption: Option<&str>) 
         info += &format!(" /Copyright ({})", lit(c));
     }
     info += " >>";
-    let content = format!("q {pw:.4} 0 0 {ph:.4} 0 0 cm /Im0 Do Q\n");
+    let mut content = format!("q {pw:.4} 0 0 {ph:.4} 0 {pad:.4} cm /Im0 Do Q\n");
+    if let Some(c) = caption {
+        content += &format!("BT /F1 6 Tf 0 g 2 {:.2} Td ({}) Tj ET\n", pad - 8.0, lit(c));
+    }
     let mut image = format!("<< /Type /XObject /Subtype /Image /Width {w} /Height {h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode /Length {} >>\nstream\n", data.len()).into_bytes();
     image.extend_from_slice(&data);
     image.extend_from_slice(b"\nendstream");
     let objs: Vec<Vec<u8>> = vec![
         b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
         b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
-        format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {pw:.2} {ph:.2}] /Resources << /XObject << /Im0 5 0 R >> >> /Contents 4 0 R >>").into_bytes(),
+        format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {pw:.2} {:.2}] /Resources << /XObject << /Im0 5 0 R >> /Font << /F1 7 0 R >> >> /Contents 4 0 R >>",
+            ph + pad
+        )
+        .into_bytes(),
         format!("<< /Length {} >>\nstream\n{content}endstream", content.len()).into_bytes(),
         image,
         info.into_bytes(),
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>".to_vec(),
     ];
     let mut out: Vec<u8> = b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n".to_vec();
     let mut offsets = Vec::new();
