@@ -43,8 +43,8 @@ USAGE
       --measure <out.html>  find every cell's position and plot how far
                             each sits from a perfect lattice, for a 
                             scanned flat gray chart
-      --min-confidence <z>  mimimum confidence for cell correctness
-                            (default 1.5)
+      --min-confidence <z>  report a fix only if its margin over the next
+                            best address is at least z (default 1.5)
 
   astrolabe screen <picture> <out.png> [options]
       Create a chart for optimized for a computer display screen. The chart
