@@ -403,7 +403,6 @@ pub fn locate(p: &Photo, marks: &Marks) -> Result<([f64; 9], f64, String), Strin
 /// Measures `p`, sheet 3 placed by `h` (sheet px → image px), at
 /// `patches` (sheet px); returns the report and the printer's tones.
 pub fn measure(p: &Photo, h: &[f64; 9], patches: &[Patch]) -> Result<(String, Tones), String> {
-    let mut report = String::new();
     let lin: [f64; 256] = std::array::from_fn(|v| {
         let v = v as f64 / 255.0;
         if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
@@ -461,11 +460,6 @@ pub fn measure(p: &Photo, h: &[f64; 9], patches: &[Patch]) -> Result<(String, To
     for (t, kinds) in acc.iter().enumerate() {
         let Some((_, plain)) = kinds.iter().find(|(k, _)| *k == "plain") else { return Err(format!("no plain {} patches", TONERS[t])) };
         let (pp, pr): (Vec<f64>, Vec<f64>) = plain.iter().map(|(&c, v)| (c as f64 / 10.0, mean(v))).unzip();
-        report += &format!(
-            "{} plain reflectance: {}\n",
-            TONERS[t],
-            pp.iter().zip(&pr).map(|(c, r)| format!("{c}:{r:.3}")).collect::<Vec<_>>().join(" ")
-        );
         // Plain coverage of reflectance r (the plain ramp falls with coverage).
         let looks_like = |r: f64| -> f64 {
             let n = pr.len();
@@ -480,8 +474,6 @@ pub fn measure(p: &Photo, h: &[f64; 9], patches: &[Patch]) -> Result<(String, To
         };
         for (kind, chart) in kinds.iter().filter(|(k, _)| *k != "plain") {
             let pts: Vec<(f64, f64)> = chart.iter().map(|(&c, v)| (c as f64 / 10.0, looks_like(mean(v)))).collect();
-            let row: Vec<String> = pts.iter().map(|(c, l)| format!("{c:.1}->{l:.0}")).collect();
-            report += &format!("  {kind}: chart % -> looks like plain %: {}\n", row.join("  "));
             let curve = rising(&pts);
             match *kind {
                 "chart" => tones.curves[t] = curve,
@@ -489,7 +481,31 @@ pub fn measure(p: &Photo, h: &[f64; 9], patches: &[Patch]) -> Result<(String, To
             }
         }
     }
-    Ok((report, tones))
+    Ok((table(&tones), tones))
+}
+
+/// The measured tones as a table: per toner, the plain tone % each line
+/// coverage % looks like.
+fn table(t: &Tones) -> String {
+    let rows: Vec<(String, &Vec<[f32; 2]>)> = TONERS.iter().map(char::to_string).zip(&t.curves).chain([("m in y".into(), &t.nested)]).collect();
+    let key = |c: f32| (c * 10.0).round() as i64;
+    let mut cols: Vec<f32> = rows.iter().flat_map(|(_, c)| c.iter().map(|p| p[0])).filter(|&c| c > 0.0 && c < 100.0).collect();
+    cols.sort_by(f32::total_cmp);
+    cols.dedup_by(|a, b| key(*a) == key(*b));
+    let mut s = String::from("\nlooks like plain %, by line coverage %\n      ");
+    for c in &cols {
+        s += &format!("{c:>6}");
+    }
+    for (name, curve) in rows {
+        s += &format!("\n{name:<6}");
+        for &c in &cols {
+            match curve.iter().find(|p| key(p[0]) == key(c)) {
+                Some(p) => s += &format!("{:>6.1}", p[1]),
+                None => s += "      ",
+            }
+        }
+    }
+    s.lines().map(str::trim_end).collect::<Vec<_>>().join("\n") + "\n\n"
 }
 
 /// A tone curve through measured points (coverage %, looks like %): from
