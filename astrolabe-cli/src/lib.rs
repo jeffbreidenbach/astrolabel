@@ -47,14 +47,15 @@ USAGE
       --measure <file>      write every cell's position and how far each
                             sits from a perfect lattice: .html, a plot;
                             .csv, a table (x,y,dx,dy,i,j)
-      --min-confidence <z>  aceept a fix only if its margin over the next
+      --min-confidence <z>  accept a fix only if its margin over the next
                             best address is at least z (default 1.5)
 
   astrolabe calibrate [options]
-      --pdf <file>          write calibration sheets for printing
+      --out <file>          write calibration PDF for printing
       --tones <file>        tone curves file
-      --calculate <image>   recalculate tone curves from calibration image
-      --caption <text>      add caption to calibration sheets, e.g. printer and paper
+      --calculate <image>   calculate tone curves from a photo or scan of
+                            sheet 3, and write the tones file
+      --caption <text>      add caption to calibration sheets
       --turn <deg>          rotation of cells (measure with the same --turn)
 ";
 
