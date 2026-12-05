@@ -17,8 +17,7 @@ USAGE
   astrolabe encode [<picture>] --out <file> [options]
       --size-mm <w>x<h>     output size; the chart fills it as far as it can
                             while retaining the picture's aspect ratio
-                            (default 207x262; with --puzzle, the area the
-                            pieces scatter over)
+                            (default 207x262)
       --size-px <w>x<h>     the same in device px (default 3840x2160 with
                             --screen)
       --gray <f>            plain gray chart's black coverage (default 0.45)
