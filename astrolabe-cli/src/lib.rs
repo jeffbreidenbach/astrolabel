@@ -42,21 +42,9 @@ USAGE
                             (default: <picture stem>.credit.txt)
       --screen              a chart for a computer display: continuous tone,
                             soft hatch lines darkening it
-      --puzzle <c>x<r>      a chart cut into c x r jigsaw pieces and scattered,
-                            for demonstrating self-location
-
-    With --screen:
-      --strength <a>        how much hatch lines darken (default 0.5)
-      --hatch-width <f>     hatch line's share of its period (default 0.5)
-      --black <f>           how far pure black is lifted (default 0.06)
-
-    With --puzzle:
-      --chart-cells <n>     n x n cells in the square chart (default 158
-                            printed, 120 on screen)
-      --seed <n>            seed for cutting and scattering (default 1)
-      --background <color>  with --screen, the color the pieces lie on:
-                            black (default), white, RRGGBB
-      The size options give the area the pieces scatter over.
+      --puzzle <c>x<r>      a square chart cut into c x r jigsaw pieces,
+                            scattered over the output, for demonstrating
+                            self-location
 
   astrolabe decode <chart image> [options]
       --homography          print the homography from chart cells to
@@ -300,17 +288,13 @@ fn want_output(o: &Opts) -> Result<(), String> {
     }
 }
 
-/// `--background`: black (default), white, or a hex color RRGGBB.
-fn parse_background(o: &Opts) -> Result<[u8; 3], String> {
-    Ok(match o.get("background").map(String::as_str).unwrap_or("black") {
-        "black" => [0, 0, 0],
-        "white" => [236, 236, 232],
-        hex => {
-            let v = u32::from_str_radix(hex.trim_start_matches('#'), 16).map_err(|_| "--background: black, white or RRGGBB")?;
-            [(v >> 16) as u8, (v >> 8) as u8, v as u8]
-        }
-    })
-}
+/// How much a screen chart's hatch lines darken it.
+const SCREEN_STRENGTH: f64 = 0.5;
+/// A screen chart's hatch line, as a share of its period.
+const SCREEN_HATCH_WIDTH: f32 = 0.5;
+/// How far a screen chart lifts pure black, so the deepest shadows still
+/// carry hatch lines.
+const SCREEN_BLACK: f64 = 0.06;
 
 /// --dpi of screen charts: CSS px, so a PDF viewer at 100 % shows them
 /// about 1:1, and --size-mm means about what it says.
@@ -350,19 +334,17 @@ fn parse_origin(o: &Opts) -> Result<(i64, i64), String> {
 }
 
 /// Screen chart: the picture in continuous tone, each cell's
-/// hatch lines darkening it softly (--strength, default 0.5; --hatch-width, the hatch line's
-/// share of the period, default 0.5), drawn as charts draw them, turned
+/// hatch lines darkening it softly (by [`SCREEN_STRENGTH`], each line
+/// [`SCREEN_HATCH_WIDTH`] of the period), drawn as charts draw them, turned
 /// --turn (default as printed, so the app shows the picture upright), and
 /// anti-aliased from 4 x 4 samples per screen pixel. A screen shows any
 /// tone exactly, so nothing is screened and the hatch lines need no fixed pixel
 /// widths. Darkening is proportional to the pixel's value, keeping the
-/// picture's color; --black (default 0.06) lifts pure black so the deepest
+/// picture's color; [`SCREEN_BLACK`] lifts pure black so the deepest
 /// shadows still carry hatch lines.
 fn screen_chart(src: &image::RgbImage, img: &mut image::RgbImage, cell: usize, origin: (i64, i64), codes: &CodeSet, o: &Opts) -> Result<(), String> {
     use astrolabe_core::chart::{hatch_at, tilted_map, CELL, PERIOD, TILT_DEG};
-    let strength: f64 = opt(o, "strength", 0.5)?;
-    let width: f32 = opt(o, "hatch-width", 0.5)?;
-    let black: f64 = opt(o, "black", 0.06)?;
+    let (strength, width, black) = (SCREEN_STRENGTH, SCREEN_HATCH_WIDTH, SCREEN_BLACK);
     let turn: f64 = opt(o, "turn", TILT_DEG)?;
     let (w, h) = (img.width() as usize, img.height() as usize);
     // Chart px per screen px.
@@ -1112,9 +1094,9 @@ fn write_cell_plot(name: &str, src: &image::RgbImage, codes: &CodeSet, out: &str
 
 /// A chart cut into jigsaw pieces and scattered, for testing the app's map:
 /// on a sheet (toner hatch lines, as `encode` prints them) or, with --screen, on
-/// a --size-px screen over a --background (soft hatch lines, as `encode --screen` draws
-/// them). The picture becomes a --chart-cells square chart, cut into --puzzle CxR
-/// pieces with tabs and blanks, each placed at a random spot (seed --seed)
+/// a --size-px screen over black (soft hatch lines, as `encode --screen` draws
+/// them). The picture becomes a square chart (sized to the output), cut into --puzzle CxR
+/// pieces with tabs and blanks, each placed at a random spot (fixed seed)
 /// and turned --turn plus a random quarter turn. Every pixel is drawn from
 /// its chart point, so turned pieces keep straight hatch lines. Writes the image
 /// (PDF, PNG or TIFF), its metadata listing each piece's cells, center and
@@ -1131,11 +1113,8 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
     let mono = o.contains_key("mono");
     // Printed: 16 px cells at 600 dpi. On screen: --cell-px or --cell-mm.
     let cell: usize = if print { astrolabe_core::chart::CELL } else { screen_cell(o, dpi)? };
-    let strength: f64 = opt(o, "strength", 0.5)?;
-    let width: f32 = opt(o, "hatch-width", 0.5)?;
-    let black: f64 = opt(o, "black", 0.06)?;
-    let n: usize = opt(o, "chart-cells", if print { 158 } else { 120 })?;
-    let seed: u64 = opt(o, "seed", 1)?;
+    let (strength, width, black) = (SCREEN_STRENGTH, SCREEN_HATCH_WIDTH, SCREEN_BLACK);
+    let seed: u64 = 1;
     let wh = |k: &str, d: (u32, u32)| -> Result<(u32, u32), String> {
         match o.get(k) {
             None => Ok(d),
@@ -1159,6 +1138,10 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
     let (pc, pr) = wh("puzzle", (3, 3))?;
     let (pc, pr) = (pc.max(1) as usize, pr.max(1) as usize);
     let origin = parse_origin(o)?;
+    // The chart's side: a share of the output's shorter side (158 cells on
+    // the default sheet, 120 on a 3840x2160 screen).
+    let share = if print { 0.52 } else { 2.0 / 3.0 };
+    let n = ((share * cw.min(ch) as f64 / cell as f64).floor() as usize).max(pc.max(pr));
 
     // The picture as an n × n-cell chart (cropped square at --anchor, scaled).
     let src = image::open(input).map_err(|e| format!("{input}: {e}"))?.to_rgb8();
@@ -1327,8 +1310,7 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
         places.push((best.0, best.1, ang.to_radians()));
     }
 
-    let background = parse_background(o)?;
-    let mut img = if print { image::RgbImage::new(1, 1) } else { image::RgbImage::from_pixel(cw, ch, image::Rgb(background)) };
+    let mut img = if print { image::RgbImage::new(1, 1) } else { image::RgbImage::new(cw, ch) };
     let mut listing = format!("Astrolabe puzzle\nsymbology {SYMBOLOGY_VERSION}\n");
     const SS: usize = 3;
     for (k, &(a, b)) in order.iter().enumerate() {

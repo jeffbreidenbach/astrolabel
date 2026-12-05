@@ -148,7 +148,7 @@ Click for fullscreen.
 
 `encode --puzzle 3x3` makes a test puzzle to demonstrate self-location: a
 square chart cut into 3 x 3 jigsaw pieces and scattered. Puzzles are printed,
-or shown on a screen with `--screen` (`--background black|white|RRGGBB`).
+or shown on a black screen with `--screen`.
 A picture that isn't square is cropped to a square; `--anchor` picks which
 part is used.
 
