@@ -31,7 +31,8 @@ USAGE
       --mono                black toner only (with --screen, grayscale)
       --mono-deep           --mono, and printed, the darkest tone uses cyan
                             and magenta filling between the black hatch strokes
-      --tones <file>        the printer's tone curves, (default Brother HL-3170CDW)
+      --tones <file>        the printer's tone curves, from calibrate; also
+                            the default --turn (default: Brother HL-3170CDW)
       --linear              printed: no tone curves
       --out <file>          write the chart; .pdf, .png or .tif
       --caption <text>      caption in metadata, and under PDF charts
@@ -540,7 +541,7 @@ fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
     // picture), else the picture's colors as CMYK hatch lines, yellow lifting the
     // highlights to the floor.
     let mono = is_mono(o) || input.is_none();
-    let turn: f64 = opt(o, "turn", astrolabe_core::chart::TILT_DEG)?;
+    let turn = chart_turn(o)?;
     let fill_planes = |cov: &(dyn Fn(usize, usize) -> [f32; 4] + Sync)| astrolabe_core::chart::encode_chart_cmyk_scaled(w, h, origin, turn, scale, &codes, cov);
     let planes = match &src {
         Some(src) => {
@@ -999,11 +1000,29 @@ fn tones(o: &Opts) -> Result<Option<Tones>, String> {
     let Some(path) = o.get("tones") else { return Ok(Some(Tones::default())) };
     let (tones, measured_at) = calib::read_tones(path)?;
     // Printers render hatch lines differently at different angles.
-    let turn: f64 = opt(o, "turn", astrolabe_core::chart::TILT_DEG)?;
-    if let Some(t) = measured_at.filter(|&t| (t - turn).rem_euclid(90.0).min((turn - t).rem_euclid(90.0)) > 0.25) {
-        eprintln!("warning: {path} was measured at --turn {t}; this chart is turned {turn}");
+    if let (Some(t), true) = (measured_at, o.contains_key("turn")) {
+        let turn: f64 = opt(o, "turn", t)?;
+        if (t - turn).rem_euclid(90.0).min((turn - t).rem_euclid(90.0)) > 0.25 {
+            eprintln!("warning: {path} was measured at --turn {t}; this chart is turned {turn}");
+        }
     }
     Ok(Some(tones))
+}
+
+/// A printed chart's turn: --turn; else the turn its --tones were measured
+/// at (they hold only there); else the default.
+fn chart_turn(o: &Opts) -> Result<f64, String> {
+    let default = astrolabe_core::chart::TILT_DEG;
+    if o.contains_key("turn") || o.contains_key("screen") || o.contains_key("linear") {
+        return opt(o, "turn", default);
+    }
+    if let Some(path) = o.get("tones") {
+        if let (_, Some(t)) = calib::read_tones(path)? {
+            println!("turn {t} deg (from {path})");
+            return Ok(t);
+        }
+    }
+    Ok(default)
 }
 
 /// Addresses of calibrate's reference patches (top-left cell of their
@@ -1258,7 +1277,7 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
     let print = !o.contains_key("screen");
     let (pdf, png, tiff) = (o.get("out.pdf"), o.get("out.png"), o.get("out.tiff"));
     let dpi: u32 = opt(o, "dpi", if print { 600 } else { SCREEN_DPI })?;
-    let hatch_turn: f64 = opt(o, "turn", astrolabe_core::chart::TILT_DEG)?;
+    let hatch_turn = chart_turn(o)?;
     let deep = o.contains_key("mono-deep");
     let mono = is_mono(o) || input.is_none();
     // `cell`: picture px per cell, CELL printed (chart px, as hatch lines
