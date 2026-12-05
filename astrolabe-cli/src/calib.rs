@@ -1,5 +1,5 @@
 //! Tone calibration: measures a photo or scan of `astrolabe calibrate`'s
-//! third sheet and finds, per toner, the chart coverage that looks like each
+//! sheet and finds, per toner, the chart coverage that looks like each
 //! plain tone the printer screens itself.
 //!
 //! The sheet is found by its Astrolabe patches: three reference patches at a
@@ -107,7 +107,7 @@ impl Frame {
 
 const CELL: f64 = astrolabe_core::chart::CELL as f64;
 
-/// Where sheet 3's Astrolabe patches are (sheet px, top-left corners, all
+/// Where the calibration sheet's Astrolabe patches are (sheet px, top-left corners, all
 /// `size` square): three references (in three corners) in frame `refs`, at
 /// fixed addresses and turn, and the turn patch, whose center cell's address says the sheet's
 /// turn ([`turn_address`]).
@@ -124,7 +124,7 @@ pub struct Marks {
 /// at 600 dpi. Two cells a step, so a read within a cell is enough; far from
 /// the sheet's other addresses.
 const TURN_BASE: (i64, i64) = (300, 100);
-/// The cell sizes sheet 3 can say (px at 600 dpi).
+/// The cell sizes the sheet can say (px at 600 dpi).
 pub const CELLS: std::ops::RangeInclusive<i64> = 8..=64;
 
 pub fn turn_address(turn: f64, cell: i64) -> (i64, i64) {
@@ -214,7 +214,7 @@ fn fit_affine(src: &[(f64, f64)], dst: &[(f64, f64)]) -> Option<[f64; 9]> {
 /// cells → image px).
 type Found = (f64, f64, f64, [f64; 9]);
 
-/// Finds sheet 3 in `p` by decoding its Astrolabe patches: returns the map
+/// Finds the calibration sheet in `p` by decoding its Astrolabe patches: returns the map
 /// from sheet px to image px, the sheet's turn (deg), its hatch patches' cell
 /// size (px at 600 dpi) and a report.
 pub fn locate(p: &Photo, marks: &Marks) -> Result<([f64; 9], f64, i64, String), String> {
@@ -429,7 +429,7 @@ pub fn locate(p: &Photo, marks: &Marks) -> Result<([f64; 9], f64, i64, String), 
     Ok((h, turn, cell, report))
 }
 
-/// Measures `p`, sheet 3 placed by `h` (sheet px → image px), at
+/// Measures `p`, the sheet placed by `h` (sheet px → image px), at
 /// `patches` (sheet px); returns the report and the printer's tones.
 pub fn measure(p: &Photo, h: &[f64; 9], patches: &[Patch]) -> Result<(String, Tones), String> {
     let lin: [f64; 256] = std::array::from_fn(|v| {

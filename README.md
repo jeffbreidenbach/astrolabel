@@ -105,33 +105,27 @@ the printed chart. Run `astrolabe` alone for every option.
 2. **Set up the printer.** Run its color registration and calibration
    routines, if it has them (usually in its menu or maintenance tool), and
    turn off color management in the driver.
-3. **Check and calibrate a new printer.**
+3. **Calibrate a new printer.** Print the calibration sheet:
 
    ```bash
    astrolabe calibrate --out out/calibrate.pdf
    ```
 
-   * **Sheet 1:** each patch's halves have the two hatch directions and
-     should look the same; color missing beside black in one half means the
-     printer needs its color registration run. The black rows compare hatch
-     angles; `--turn` prints charts at another.
-   * **Sheet 2:** the same patches with codes; each should decode in the app.
-   * **Sheet 3:** tone calibration. Scan it at 300 dpi or more, or
-     photograph it flat, evenly lit and filling the frame, then measure the
-     printer's tone curves and print with them:
+   Scan it at 300 dpi or more, or photograph it flat, evenly lit and
+   filling the frame, then measure the printer's tone curves and print
+   with them:
 
-     ```bash
-     astrolabe calibrate --image photo.jpg --tones out/my-printer.json
-     astrolabe encode picture.jpg --tones out/my-printer.json --out out/chart.pdf
-     ```
+   ```bash
+   astrolabe calibrate --image photo.jpg --tones out/my-printer.json
+   astrolabe encode picture.jpg --tones out/my-printer.json --out out/chart.pdf
+   ```
 
-     The gray Astrolabe patches in three of its corners place the sheet
-     in the image, and the one labeled turn gives the `--turn` and
-     `--cell-mm` it was printed with; charts made with those tones use them
-     too. For bigger cells, more robust to blur and distance, calibrate
-     at that size, for example `calibrate --cell-mm 1.355 --out ...`.
-     Without `--tones`, charts use the curves measured on a Brother
-     HL-3170CDW.
+   The gray Astrolabe patches in three of its corners place the sheet in
+   the image, and the one labeled turn gives the `--turn` and `--cell-mm`
+   it was printed with; charts made with those tones use them too. For
+   bigger cells, more robust to blur and distance, calibrate at that size,
+   for example `calibrate --cell-mm 1.355 --out ...`. Without `--tones`,
+   charts use the curves measured on a Brother HL-3170CDW.
 4. **Commercial printing.** A print shop's offset or digital press normally
    re-screens images with its own halftone, which would erase the hatching.
    Make the chart at the press's resolution as a `.tif` (for example

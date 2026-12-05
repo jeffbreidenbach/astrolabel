@@ -55,8 +55,8 @@ USAGE
       --out <file>          write calibration PDF for printing
       --tones <file>        tone curves file
       --image <file>        calculate tone curves from a photo or scan of
-                            sheet 3, and write them to any --tones file
-      --caption <text>      add caption to calibration sheets
+                            the sheet, and write them to any --tones file
+      --caption <text>      add caption to calibration sheet
       --turn <deg>          rotation of cells, in half degrees
       --cell-mm <mm>        cell size (default 0.677)
 ";
@@ -670,16 +670,19 @@ fn cmd_calibrate(pos: &[String], o: &Opts) -> Result<(), String> {
     if !pos.is_empty() {
         return Err(USAGE.into());
     }
-    // --image measures a photo or scan of sheet 3 (into the --tones
-    // file, if given); --out prints the sheets (sheet 2 with those tones).
+    // --out prints the calibration sheet; --image measures a photo or scan
+    // of it (into the --tones file, if given).
     let image = o.get("image");
     let out_path = o.get("out.pdf");
     if image.is_none() && out_path.is_none() {
         return Err("calibrate wants --out <file.pdf> or --image <file>".into());
     }
     let tones_path = o.get("tones");
-    // Each page's title: name, date and any --caption (the page is a full
-    // Letter sheet, so no room for one under it).
+    if tones_path.is_some() && image.is_none() {
+        return Err("calibrate --tones is written from --image <file>".into());
+    }
+    // The title: name, date and any --caption (the page is a full Letter
+    // sheet, so no room for one under it).
     let caption = o.get("caption");
     let title = match caption {
         Some(c) => format!("Astrolabe Calibration   {}   {c}", today()),
@@ -688,18 +691,16 @@ fn cmd_calibrate(pos: &[String], o: &Opts) -> Result<(), String> {
     let dpi = 600;
     let mm = |v: f64| (v * dpi as f64 / 25.4).round() as usize;
     let (w, h) = (mm(215.9), mm(279.4));
-    let p = mm(11.0) / 2 * 2;
-    let (step, row) = (mm(14.0), mm(14.0));
     let codes = CodeSet::chart();
     // Fixed, so every sheet has the same addresses (those of the release's).
     let origin = (1580i64, 1500i64);
     let (gx0, gy0) = ((origin.0 * CELL as i64) as f64, (origin.1 * CELL as i64) as f64);
     let chart_turn: f64 = opt(o, "turn", TILT_DEG)?;
-    // Sheet 3 says its turn in half degrees.
+    // The sheet says its turn in half degrees.
     if (chart_turn * 2.0).fract() != 0.0 {
         return Err("calibrate --turn must be a multiple of 0.5".into());
     }
-    // The patches' cell size: whole px at 600 dpi (sheet 3 says it).
+    // The patches' cell size: whole px at 600 dpi (the sheet says it).
     let chart_cell: i64 = match o.get("cell-mm") {
         None => CELL as i64,
         Some(_) => {
@@ -710,7 +711,7 @@ fn cmd_calibrate(pos: &[String], o: &Opts) -> Result<(), String> {
             c
         }
     };
-    // Sheet 3's Astrolabe patches: three references (fixed turn and
+    // The sheet's Astrolabe patches: three references (fixed turn and
     // addresses, far from the sheet's own) and one at the sheet's turn.
     let ref_g0 = ((REF_ORIGIN.0 * CELL as i64) as f64, (REF_ORIGIN.1 * CELL as i64) as f64);
     let marks = calib::Marks {
@@ -720,12 +721,7 @@ fn cmd_calibrate(pos: &[String], o: &Opts) -> Result<(), String> {
         ref_frame: calib::Frame::new(w, h, TILT_DEG, ref_g0),
         turn_patch: (mm(160.0) as f64, mm(186.0) as f64),
     };
-    // Same pair of directions: turns a quarter turn apart.
-    let same_pair = |a: f64, b: f64| {
-        let d = (a - b).rem_euclid(90.0);
-        d < 1e-6 || d > 90.0 - 1e-6
-    };
-    // Page 3: tone calibration. Per toner a plain ramp the printer screens
+    // The sheet: tone calibration. Per toner a plain ramp the printer screens
     // itself (0-100 %) and chart hatch lines at 10-80 % coverage below it, then
     // hatch lines inside 75 % hatch lines of another toner (every pair of
     // colored toners; magenta in yellow as in oranges), each
@@ -850,169 +846,25 @@ fn cmd_calibrate(pos: &[String], o: &Opts) -> Result<(), String> {
         labels.push((tx, ty + size + mm(4.0), 7.0, format!("turn {chart_turn} deg, cells {} mm", calib::cell_mm(chart_cell))));
         ((astrolabe_core::encode::Separations { width: w, height: h, planes }, rects, labels), patches)
     };
-    // With --image: find sheet 3 and its turn, measure it at that turn,
-    // write the tones; sheet 2 then uses them.
-    let tones = match image {
-        Some(image) => {
-            let photo = calib::load(image)?;
-            let (place, turn, cell, report) = calib::locate(&photo, &marks)?;
-            print!("{report}");
-            let (report, measured) = calib::measure(&photo, &place, &sheet3(turn, cell).1)?;
-            print!("{report}");
-            match tones_path {
-                Some(path) => {
-                    std::fs::write(path, calib::tones_json(&measured, caption.map(String::as_str), turn, calib::cell_mm(cell))).map_err(|e| format!("{path}: {e}"))?;
-                    println!("wrote {path} (for encode --tones)");
-                }
-                None => println!("to write these tone curves, use --tones <file>"),
+    // With --image: find the sheet and its turn and cell size, measure it
+    // at those, write the tones.
+    if let Some(image) = image {
+        let photo = calib::load(image)?;
+        let (place, turn, cell, report) = calib::locate(&photo, &marks)?;
+        print!("{report}");
+        let (report, measured) = calib::measure(&photo, &place, &sheet3(turn, cell).1)?;
+        print!("{report}");
+        match tones_path {
+            Some(path) => {
+                std::fs::write(path, calib::tones_json(&measured, caption.map(String::as_str), turn, calib::cell_mm(cell))).map_err(|e| format!("{path}: {e}"))?;
+                println!("wrote {path} (for encode --tones)");
             }
-            measured
+            None => println!("to write these tone curves, use --tones <file>"),
         }
-        None => tones(o)?.unwrap_or_default(),
-    };
-    // Page 1: each patch's halves forced to the two directions; page 2: the
-    // same patches with the code's own directions, to decode.
-    let mut pages = Vec::new();
-    for coded in if out_path.is_some() { vec![false, true] } else { vec![] } {
-        let mut planes: [Vec<u8>; 4] = std::array::from_fn(|_| vec![0u8; w * h]);
-        let mut labels: Vec<Label> = Vec::new();
-        let mut cache = std::collections::HashMap::new();
-        // A patch's hatch lines turned by `turn` deg: left half at 45 - turn, right
-        // half at 135 - turn (as seen); charts are turned by --turn.
-        let main = astrolabe_core::chart::tilted_map(w, h, chart_turn);
-        // Chart px per sheet px: cells of `chart_cell` sheet px.
-        let k = CELL as f64 / chart_cell as f64;
-        let mut patch = |x0: usize, y0: usize, cov: [f32; 4], turn: f64| {
-            // The chart's mapping, as for a chart filling the sheet.
-            let map = astrolabe_core::chart::tilted_map(w, h, turn);
-            let square = same_pair(turn, 45.0);
-            // Coded at another turn: the sheet chart's own cells here, turned
-            // about the patch's center, in a disk (its cells at any turn), so
-            // no patch shares cells with another.
-            let local = coded && !same_pair(turn, chart_turn);
-            let (pcx, pcy) = (x0 as f64 + p as f64 / 2.0, y0 as f64 + p as f64 / 2.0);
-            let (mc, tc) = (main(pcx, pcy), map(pcx, pcy));
-            let r2 = (p as f64 / 2.0).powi(2);
-            for y in y0..y0 + p {
-                for x in x0..x0 + p {
-                    let (px, py) = (x as f64 + 0.5, y as f64 + 0.5);
-                    if local && (px - pcx).powi(2) + (py - pcy).powi(2) > r2 {
-                        continue;
-                    }
-                    let (mx, my) = map(px, py);
-                    let (mx, my) = if local { (mc.0 + mx - tc.0, mc.1 + my - tc.1) } else { (mx, my) };
-                    let (cx, cy) = (gx0 + k * mx, gy0 + k * my);
-                    let bit = if coded {
-                        let cell = ((cx / CELL as f64).floor() as i64, (cy / CELL as f64).floor() as i64);
-                        *cache.entry(cell).or_insert_with(|| codes.cell_bits(cell.0, cell.1).0)
-                    } else {
-                        (x < x0 + p / 2) as u8
-                    };
-                    for (plane, &c) in planes.iter_mut().zip(&cov) {
-                        // Hatch lines square to the pixels (0 / 90) at the chart's
-                        // 5.66 px spacing: one thinner than a pixel can miss
-                        // every pixel center and vanish, so each keeps at
-                        // least the pixel nearest its center (√2 in u).
-                        let wu = c * PERIOD as f32;
-                        let wu = if square && c > 0.0 { wu.max(std::f32::consts::SQRT_2 * k as f32) } else { wu };
-                        if hatch_at(cx, cy, bit, wu) {
-                            plane[y * w + x] = 1;
-                        }
-                    }
-                }
-            }
-        };
-        let row_label = |labels: &mut Vec<Label>, x: usize, y: usize, t: String| labels.push((x, y + p / 2 + 20, 7.0, t));
-        if coded {
-            labels.push((mm(12.0), mm(30.0), 16.0, title.clone()));
-            labels.push((mm(12.0), mm(37.0), 7.0, "Every patch should decode in the app.".into()));
-        } else {
-            labels.push((mm(12.0), mm(30.0), 16.0, title.clone()));
-            labels.push((
-                mm(12.0),
-                mm(37.0),
-                7.0,
-                "Visual test, each patch should look even with no banding. For best results, run printer's color registration.".into(),
-            ));
-        }
-
-        // Left block: toners with black.
-        let (lx, x0) = (mm(12.0), mm(36.0));
-        let colors = [0.30f32, 0.50, 0.70, 0.90, 1.0];
-        let blacks = [0.0f32, 0.15, 0.25, 0.40];
-        let mut y = mm(50.0);
-        for (i, c) in colors.iter().enumerate() {
-            labels.push((x0 + i * step, y - mm(1.5), 7.0, format!("color {c:.2}")));
-        }
-        for (t, toner) in ["cyan", "magenta", "yellow"].iter().enumerate() {
-            for &k in &blacks {
-                row_label(&mut labels, lx, y, if k == 0.0 { format!("{toner} alone") } else { format!("{toner} K{k:.2}") });
-                for (i, &c) in colors.iter().enumerate() {
-                    let mut cov = [0.0; 4];
-                    cov[t] = c;
-                    cov[3] = k;
-                    patch(x0 + i * step, y, cov, chart_turn);
-                }
-                y += row;
-            }
-            y += mm(3.0);
-        }
-
-        // Right, top: black alone at every pair of hatch line directions 22.5 deg
-        // apart (charts: 22.5 / 112.5), to compare printers.
-        let (rx, x1) = (mm(112.0), mm(130.0));
-        let ks = [0.15f32, 0.25, 0.40, 0.60, 0.75];
-        let mut y = mm(50.0);
-        for (i, k) in ks.iter().enumerate() {
-            labels.push((x1 + i * step, y - mm(1.5), 7.0, format!("{k:.2}")));
-        }
-        let mut turns = vec![45.0, 22.5, 0.0, -22.5];
-        if !turns.iter().any(|&t| same_pair(t, chart_turn)) {
-            turns.push(chart_turn);
-        }
-        for turn in turns {
-            let a = |v: f64| {
-                let v = (v.rem_euclid(180.0) * 100.0).round() / 100.0;
-                format!("{v}").replace(".0", "")
-            };
-            // Bold: the directions charts print at.
-            let t = format!("{}° / {}°", a(45.0 - turn), a(135.0 - turn));
-            row_label(&mut labels, rx, y, if same_pair(turn, chart_turn) { format!("*{t}") } else { t });
-            for (i, &k) in ks.iter().enumerate() {
-                patch(x1 + i * step, y, [0.0, 0.0, 0.0, k], turn);
-            }
-            y += row;
-        }
-
-        // Right, below: dark colors as charts print them.
-        let hues: [(&str, [f32; 3]); 8] = [
-            ("red", [1.0, 0.0, 0.0]),
-            ("orange", [1.0, 0.5, 0.0]),
-            ("yellow", [1.0, 1.0, 0.0]),
-            ("green", [0.0, 1.0, 0.0]),
-            ("teal", [0.0, 1.0, 1.0]),
-            ("blue", [0.0, 0.0, 1.0]),
-            ("purple", [0.6, 0.0, 1.0]),
-            ("gray", [1.0, 1.0, 1.0]),
-        ];
-        let levels = [0.8f32, 0.6, 0.4, 0.2];
-        y += mm(6.0);
-        for (i, l) in levels.iter().enumerate() {
-            labels.push((x1 + i * step, y - mm(1.5), 7.0, format!("{l:.1}")));
-        }
-        for (hue, rgb) in hues {
-            row_label(&mut labels, rx, y, hue.into());
-            for (i, &l) in levels.iter().enumerate() {
-                let [r, g, b] = rgb.map(|v| v * l);
-                patch(x1 + i * step, y, hatch_color(r, g, b, Some(&tones)), chart_turn);
-            }
-            y += row;
-        }
-        pages.push((astrolabe_core::encode::Separations { width: w, height: h, planes }, Vec::<Rect>::new(), labels));
     }
     let Some(out_path) = out_path else { return Ok(()) };
-    pages.push(sheet3(chart_turn, chart_cell).0);
-    let refs: Vec<Page> = pages.iter().map(|(s, r, l)| (s, r.as_slice(), l.as_slice())).collect();
+    let (sep, rects, labels) = sheet3(chart_turn, chart_cell).0;
+    let refs: Vec<Page> = vec![(&sep, rects.as_slice(), labels.as_slice())];
     std::fs::write(out_path, pdf_pages(&refs, dpi, false, &caption.map_or("Astrolabe calibration".into(), |c| format!("Astrolabe calibration; {c}")), None)).map_err(|e| format!("{out_path}: {e}"))?;
     println!("wrote {out_path}");
     Ok(())
