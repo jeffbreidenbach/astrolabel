@@ -74,25 +74,41 @@ const HATCH_LOOKS: [[f32; 10]; 4] = [
     [0.0, 4.3, 12.5, 20.5, 31.2, 40.9, 48.3, 62.7, 80.6, 100.0],
     [0.0, 10.8, 22.2, 29.6, 36.6, 42.7, 53.9, 67.0, 82.7, 100.0],
 ];
-/// The same for magenta hatch lines inside 75 % yellow hatch lines (as orange is
-/// printed): lighter still at the middle (50 % looks like 29 %).
-const NESTED_COVERAGE: [f32; 9] = [0.0, 10.0, 20.0, 30.0, 40.0, 50.0, 60.0, 70.0, 100.0];
-const NESTED_LOOKS: [f32; 9] = [0.0, 9.0, 16.1, 22.7, 27.1, 29.3, 36.0, 48.7, 100.0];
+/// The same for hatch lines (inner toner) inside 75 % hatch lines of another
+/// (outer), at 10-70 % coverage, read against the outer lines alone. Lines
+/// printed on another toner look lighter, most where it absorbs the same
+/// light: 70 % magenta inside cyan looks like 23 %.
+const NESTED_LOOKS: [(usize, usize, [f32; 7]); 4] = [
+    (1, 2, [5.5, 12.7, 19.8, 25.6, 29.1, 35.0, 41.6]),
+    (0, 2, [2.3, 7.0, 12.4, 18.7, 24.8, 29.0, 35.9]),
+    (1, 0, [1.7, 5.6, 9.7, 12.7, 17.5, 19.7, 22.9]),
+    (0, 1, [4.2, 9.5, 17.1, 21.7, 27.7, 34.3, 45.1]),
+];
 
 /// A printer's tone response: per toner (C, M, Y, K), points (hatch line
 /// coverage %, the plain tone % it looks like), rising from (0, 0) to
-/// (100, 100); and the same for magenta inside 75 % yellow (`nested`).
+/// (100, 100); and the same for a toner's hatch lines inside another's
+/// (`nested`: inner toner, outer toner, curve).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Tones {
     pub curves: [Vec<[f32; 2]>; 4],
-    pub nested: Vec<[f32; 2]>,
+    pub nested: Vec<(usize, usize, Vec<[f32; 2]>)>,
 }
 
 impl Default for Tones {
     /// The measured Brother HL-3170CDW.
     fn default() -> Self {
         let zip = |c: &[f32], l: &[f32]| c.iter().zip(l).map(|(&c, &l)| [c, l]).collect();
-        Tones { curves: std::array::from_fn(|t| zip(&HATCH_COVERAGE[t], &HATCH_LOOKS[t])), nested: zip(&NESTED_COVERAGE, &NESTED_LOOKS) }
+        let nested = NESTED_LOOKS
+            .iter()
+            .map(|&(i, o, looks)| {
+                let mut c = vec![[0.0, 0.0]];
+                c.extend(looks.iter().enumerate().map(|(k, &l)| [10.0 * (k + 1) as f32, l]));
+                c.push([100.0, 100.0]);
+                (i, o, c)
+            })
+            .collect();
+        Tones { curves: std::array::from_fn(|t| zip(&HATCH_COVERAGE[t], &HATCH_LOOKS[t])), nested }
     }
 }
 
@@ -118,9 +134,8 @@ impl Tones {
     }
 
     /// Hatch coverages for a color's plain toner tones (C, M, Y, K). A colored
-    /// toner inside a wider hatch line of another colored toner prints lighter (as
-    /// measured for magenta inside yellow; taken alike for every pair): it gets
-    /// that curve, blended in as the outer hatch line grows from as wide as it to a
+    /// toner inside a wider hatch line of another colored toner prints lighter: it
+    /// gets that pair's curve (if measured; the widest other toner's), blended in as the outer hatch line grows from as wide as it to a
     /// quarter period wider, so equal tones meet without a step.
     pub fn coverages(&self, t: [f32; 4]) -> [f32; 4] {
         let alone: [f32; 4] = std::array::from_fn(|i| self.coverage(i, t[i]));
@@ -128,12 +143,14 @@ impl Tones {
             if i == 3 {
                 return alone[3];
             }
-            let outer = (0..3).filter(|&j| j != i).map(|j| alone[j]).fold(0.0f32, f32::max);
+            let Some(o) = (0..3).filter(|&j| j != i).max_by(|&a, &b| alone[a].total_cmp(&alone[b])) else { return alone[i] };
+            let outer = alone[o];
             let w = ((outer - alone[i]) / 0.25).clamp(0.0, 1.0);
+            let Some((_, _, curve)) = self.nested.iter().find(|n| (n.0, n.1) == (i, o)) else { return alone[i] };
             if w == 0.0 {
                 return alone[i];
             }
-            let nested = invert_curve(&self.nested, t[i]);
+            let nested = invert_curve(curve, t[i]);
             // Never past the outer hatch line: then it would no longer be inside it.
             let nested = nested.min(outer).max(alone[i]);
             alone[i] + w * (nested - alone[i])
@@ -1324,9 +1341,11 @@ mod tests {
                 last = c;
             }
         }
-        // Magenta inside much wider yellow gets the nested curve; alone, its own.
-        let orange = printer_coverages([0.0, 0.293, 0.95, 0.0]);
+        // Magenta inside much wider yellow or cyan gets that pair's curve; alone, its own.
+        let orange = printer_coverages([0.0, 0.291, 0.95, 0.0]);
         assert!((orange[1] - 0.50).abs() < 1e-3, "{orange:?}");
+        let blue = printer_coverages([0.95, 0.175, 0.0, 0.0]);
+        assert!((blue[1] - 0.50).abs() < 1e-3, "{blue:?}");
         assert!((printer_coverages([0.0, 0.293, 0.0, 0.0])[1] - printer_coverage(1, 0.293)).abs() < 1e-6);
     }
 

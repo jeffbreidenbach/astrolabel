@@ -489,9 +489,8 @@ pub fn measure(p: &Photo, h: &[f64; 9], patches: &[Patch]) -> Result<(String, To
     // In sheet order.
     let first = |t: usize, kind: &str| patches.iter().position(|q| q.toner == t && q.kind == kind);
     nested.sort_by_key(|&(t, kind, _)| first(t, kind));
-    if let Some((_, _, c)) = nested.iter().find(|&&(t, kind, _)| t == 1 && kind == "in y") {
-        tones.nested = c.clone();
-    }
+    let outer = |kind: &str| TONERS.iter().position(|&t| kind.ends_with(t)).unwrap();
+    tones.nested = nested.iter().map(|(t, kind, c)| (*t, outer(kind), c.clone())).collect();
     let mut rows: Vec<(String, &Vec<[f32; 2]>)> = TONERS.iter().map(char::to_string).zip(&tones.curves).collect();
     rows.extend(nested.iter().map(|(t, kind, c)| (format!("{} {kind}", TONERS[*t]), c)));
     Ok((table(&rows), tones))
@@ -537,7 +536,7 @@ fn rising(pts: &[(f64, f64)]) -> Vec<[f32; 2]> {
 }
 
 /// A tone profile as JSON: the turn its sheet was printed at, and per toner
-/// and for magenta in yellow, points [coverage %, looks like %].
+/// and per toner inside another's ("m in y"), points [coverage %, looks like %].
 pub fn tones_json(t: &Tones, caption: Option<&str>, turn: f64) -> String {
     let curve = |c: &[[f32; 2]]| c.iter().map(|[a, b]| format!("[{a:.1}, {b:.1}]")).collect::<Vec<_>>().join(", ");
     let mut out = String::from("{\n");
@@ -545,11 +544,9 @@ pub fn tones_json(t: &Tones, caption: Option<&str>, turn: f64) -> String {
         out += &format!("  \"caption\": \"{}\",\n", c.replace('\\', "\\\\").replace('"', "\\\""));
     }
     out += &format!("  \"turn\": {turn},\n");
-    for (k, name) in TONERS.iter().enumerate() {
-        out += &format!("  \"{name}\": [{}],\n", curve(&t.curves[k]));
-    }
-    out += &format!("  \"m in y\": [{}]\n}}\n", curve(&t.nested));
-    out
+    let mut fields: Vec<String> = TONERS.iter().zip(&t.curves).map(|(name, c)| format!("  \"{name}\": [{}]", curve(c))).collect();
+    fields.extend(t.nested.iter().map(|(i, o, c)| format!("  \"{} in {}\": [{}]", TONERS[*i], TONERS[*o], curve(c))));
+    out + &fields.join(",\n") + "\n}\n"
 }
 
 /// Reads a tone profile written by [`tones_json`]; with its turn.
@@ -580,7 +577,19 @@ pub fn read_tones(path: &str) -> Result<(Tones, Option<f64>), String> {
         Value::Num(t) if k == "turn" => Some(*t),
         _ => None,
     });
-    Ok((Tones { curves: [curve("c")?, curve("m")?, curve("y")?, curve("k")?], nested: curve("m in y")? }, turn))
+    // Toner inside another's: "m in y" and the like, any that were measured.
+    let mut nested = Vec::new();
+    let toner = |c: u8| TONERS[..3].iter().position(|&t| t as u8 == c);
+    for (k, _) in &fields {
+        if let &[i, b' ', b'i', b'n', b' ', o] = k.as_bytes() {
+            if let (Some(i), Some(o)) = (toner(i), toner(o)) {
+                if i != o {
+                    nested.push((i, o, curve(k)?));
+                }
+            }
+        }
+    }
+    Ok((Tones { curves: [curve("c")?, curve("m")?, curve("y")?, curve("k")?], nested }, turn))
 }
 
 /// Just enough JSON for a tone profile.
