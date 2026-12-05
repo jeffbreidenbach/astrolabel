@@ -22,8 +22,7 @@ USAGE
                             --screen)
       --gray <f>            plain gray chart's black coverage (default 0.45)
       --dpi <n>             device resolution (default 600; 96 with --screen)
-      --cell-mm <mm>        cell size (default 0.677; 12 px with --screen;
-                            printed puzzles always 0.677)
+      --cell-mm <mm>        cell size (default 0.677; 12 px with --screen)
       --cell-px <px>        cell size in device px
       --origin <x>,<y>      address of the top-left cell (default 0,0)
       --turn <deg>          how far the chart is turned (default 22.5)
@@ -1143,8 +1142,16 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
     let hatch_turn: f64 = opt(o, "turn", astrolabe_core::chart::TILT_DEG)?;
     let deep = o.contains_key("deep-black");
     let mono = o.contains_key("mono") || input.is_none();
-    // Printed: 16 px cells at 600 dpi. On screen: --cell-px or --cell-mm.
-    let cell: usize = if print { astrolabe_core::chart::CELL } else { screen_cell(o, dpi)? };
+    // `cell`: picture px per cell, CELL printed (chart px, as hatch lines
+    // are drawn). `cellf`: device px per cell on the output, --cell-px or
+    // --cell-mm (printed default 0.677 mm, as encode).
+    let chart_cell = astrolabe_core::chart::CELL;
+    let (cell, cellf) = if print {
+        (chart_cell, cell_px(o, dpi, chart_cell as f64 / 600.0 * dpi as f64)?)
+    } else {
+        let c = screen_cell(o, dpi)?;
+        (c, c as f64)
+    };
     let (strength, width, black) = (SCREEN_STRENGTH, SCREEN_HATCH_WIDTH, SCREEN_BLACK);
     let seed: u64 = 1;
     let wh = |k: &str, d: (u32, u32)| -> Result<(u32, u32), String> {
@@ -1177,7 +1184,7 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
     let src = picture_or_gray(input, o, 1000, 1000)?;
     let src = if print { src } else { mono_screen(src, o) };
     let share = if print { 0.52 } else { 2.0 / 3.0 };
-    let n = ((share * cw.min(ch) as f64 / cell as f64).floor() as usize).max(pc.max(pr));
+    let n = ((share * cw.min(ch) as f64 / cellf).floor() as usize).max(pc.max(pr));
     let aspect = src.width() as f64 / src.height() as f64;
     let (nx, ny) = if aspect >= 1.0 { (n, ((n as f64 / aspect).round() as usize).max(pr)) } else { (((n as f64 * aspect).round() as usize).max(pc), n) };
 
@@ -1326,7 +1333,6 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
     };
 
     // Scatter: random centers at least ~1.2 piece widths apart, random angles.
-    let cellf = cell as f64;
     let reach = pw.max(ph) * cellf * 1.05; // half-diagonal plus a tab, px
     let mut places: Vec<(f64, f64, f64)> = Vec::new();
     let order: Vec<(usize, usize)> = {
@@ -1375,10 +1381,11 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
                     if owner(u, v) != Some((a, b)) {
                         continue;
                     }
-                    let (lx, ly) = ((u + 0.5) * cellf, (v + 0.5) * cellf);
+                    let ccf = chart_cell as f64;
+                    let (lx, ly) = ((u + 0.5) * ccf, (v + 0.5) * ccf);
                     let (sx, sy) = ((lx.floor().max(0.0) as usize).min(sw as usize - 1), (ly.floor().max(0.0) as usize).min(sh as usize - 1));
-                    let (cx, cy) = (lx + (origin.0 * cell as i64) as f64, ly + (origin.1 * cell as i64) as f64);
-                    let bit = codes.cell_bits((cx / cellf).floor() as i64, (cy / cellf).floor() as i64).0;
+                    let (cx, cy) = (lx + origin.0 as f64 * ccf, ly + origin.1 as f64 * ccf);
+                    let bit = codes.cell_bits((cx / ccf).floor() as i64, (cy / ccf).floor() as i64).0;
                     let di = y as usize * cw as usize + x as usize;
                     for (q, &c) in lc[sy * sw as usize + sx].iter().enumerate() {
                         if astrolabe_core::chart::hatch_at(cx, cy, bit, c * astrolabe_core::chart::PERIOD as f32) {
@@ -1427,7 +1434,7 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
     if let Some(sheet) = &sheet {
         let coverage: Vec<String> =
             sheet.planes.iter().zip(CHANNELS).map(|(p, n)| format!("{n} {:.1}%", 100.0 * p.iter().map(|&v| v as f64).sum::<f64>() / p.len() as f64)).collect();
-        listing += &format!("cell_px {cell}\ndpi {dpi}\ncoverage {}\n", coverage.join(", "));
+        listing += &format!("cell_px {cellf}\ndpi {dpi}\ncoverage {}\n", coverage.join(", "));
         let about = one_line(&listing);
         let mut wrote = vec![];
         if let Some(path) = pdf {
