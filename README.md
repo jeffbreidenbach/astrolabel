@@ -76,7 +76,7 @@ Size 1024 gained nothing over 2048.
 Encoding creates an Astrolabe chart.
 
 ```bash
-astrolabe encode examples/pillars-of-creation.jpg --pdf out/pillars.pdf --origin 0,512
+astrolabe encode examples/pillars-of-creation-sheet.jpg --pdf out/pillars.pdf --origin 0,512
 ```
 
 `--pdf` writes a PDF, including metadata containing the chart's origin, 

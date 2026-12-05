@@ -441,17 +441,19 @@ fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
     let (sw, sh) = size_px(o, dpi, (mm(FILL_MM.0), mm(FILL_MM.1)))?;
     let cells = |px: u32| ((px as f64 / cell_dev + 1e-9).floor() * cell_dev).round() as usize;
     let (mut w, mut h) = (cells(sw), cells(sh));
-    // A picture keeps its shape: the chart shrinks to it, in whole cells.
+    // A picture keeps its shape: the chart shrinks to it, to the nearest
+    // whole cell (stretching it under half a cell).
     let src = match input {
         Some(input) => Some(image::open(input).map_err(|e| format!("{input}: {e}"))?.to_rgb8()),
         None => None,
     };
     if let Some(src) = &src {
         let aspect = src.width() as f64 / src.height() as f64;
+        let nearest = |px: f64, max: usize| (((px / cell_dev).round() * cell_dev).round() as usize).min(max);
         if aspect > w as f64 / h as f64 {
-            h = cells((w as f64 / aspect).round() as u32);
+            h = nearest(w as f64 / aspect, h);
         } else {
-            w = cells((h as f64 * aspect).round() as u32);
+            w = nearest(h as f64 * aspect, w);
         }
     }
     let (w, h) = (w, h);
