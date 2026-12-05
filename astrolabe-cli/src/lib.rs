@@ -43,9 +43,10 @@ USAGE
       --homography          print the homography from chart cells to
                             photo pixels (3 x 3, row-major, last entry 1)
       --mask <out.png>      write a mask: white where the fix holds
-      --measure <out.html>  find every cell's position and plot how far
-                            each sits from a perfect lattice; out.csv
-                            writes a table instead (x,y,dx,dy,i,j)
+      --measure <out.html|out.csv>
+                            find every cell's position and how far each
+                            sits from a perfect lattice: a plot, or a table
+                            (x,y,dx,dy,i,j)
       --min-confidence <z>  report a fix only if its margin over the next
                             best address is at least z (default 1.5)
 
