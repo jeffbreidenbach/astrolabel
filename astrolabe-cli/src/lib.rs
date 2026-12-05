@@ -25,7 +25,9 @@ USAGE
                             1 = bottom (right), default 0.5
       --gray <f>            plain gray chart's black coverage (default 0.45)
       --dpi <n>             device resolution (default 600; 96 with --screen)
-      --cell-mm <mm>        cell size on paper (default 0.677: 16 px at 600 dpi)
+      --cell-mm <mm>        cell size (default 0.677: 16 px at 600 dpi;
+                            12 px with --screen)
+      --cell-px <px>        cell size in device px
       --origin <x>,<y>      address of the top-left cell (default 0,0;
                             addresses repeat every 2048 cells)
       --turn <deg>          how far the chart is turned on the paper (default 22.5)
@@ -44,7 +46,6 @@ USAGE
                             for demonstrating self-location
 
     With --screen:
-      --cell <px>           cell size in screen px (default 12)
       --strength <a>        how much hatch lines darken (default 0.5)
       --hatch-width <f>     hatch line's share of its period (default 0.5)
       --black <f>           how far pure black is lifted (default 0.06)
@@ -226,9 +227,9 @@ fn cmd_screen(pos: &[String], o: &Opts) -> Result<(), String> {
     let [input] = pos else { return Err("--screen wants a picture".into()) };
     want_output(o)?;
     let codes = CodeSet::chart();
-    let cell: usize = opt(o, "cell", 12)?;
     let origin = parse_origin(o)?;
     let dpi: u32 = opt(o, "dpi", SCREEN_DPI)?;
+    let cell = screen_cell(o, dpi)?;
     let (cw, ch) = size_px(o, dpi, (3840, 2160))?;
     let src = image::open(input).map_err(|e| format!("{input}: {e}"))?.to_rgb8();
     // Scale to cover the size (Lanczos, sharpening gently when enlarging so
@@ -272,6 +273,22 @@ fn size_px(o: &Opts, dpi: u32, default: (u32, u32)) -> Result<(u32, u32), String
         return Ok((px(w), px(h)));
     }
     Ok(default)
+}
+
+/// Cell size in device px: --cell-px, else --cell-mm at `dpi`, else
+/// `default`.
+fn cell_px(o: &Opts, dpi: u32, default: f64) -> Result<f64, String> {
+    let px = match (o.contains_key("cell-px"), o.contains_key("cell-mm")) {
+        (true, _) => opt(o, "cell-px", default)?,
+        (false, true) => opt::<f64>(o, "cell-mm", 0.0)? / 25.4 * dpi as f64,
+        _ => default,
+    };
+    if px > 0.0 { Ok(px) } else { Err("cell size must be positive".into()) }
+}
+
+/// A screen chart's cell size: whole px (default 12).
+fn screen_cell(o: &Opts, dpi: u32) -> Result<usize, String> {
+    Ok((cell_px(o, dpi, 12.0)?.round() as usize).max(1))
 }
 
 /// Fail unless --pdf, --png or --tiff names an output.
@@ -446,10 +463,9 @@ fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
         None => None,
     };
     // Cells keep their size on paper at any --dpi: CELL px at 600 dpi
-    // (0.68 mm), or --cell-mm. `scale`: chart px per device px.
-    let cell_mm: f64 = opt(o, "cell-mm", CELL as f64 / 600.0 * 25.4)?;
-    let scale = CELL as f64 / (cell_mm / 25.4 * dpi as f64);
-    let cell_dev = CELL as f64 / scale;
+    // (0.68 mm), or --cell-px or --cell-mm. `scale`: chart px per device px.
+    let cell_dev = cell_px(o, dpi, CELL as f64 / 600.0 * dpi as f64)?;
+    let scale = CELL as f64 / cell_dev;
     let mm = |v: f64| (v / 25.4 * dpi as f64).round() as u32;
     let (sw, sh) = size_px(o, dpi, (mm(FILL_MM.0), mm(FILL_MM.1)))?;
     let cells = |px: u32| ((px as f64 / cell_dev + 1e-9).floor() * cell_dev).round() as usize;
@@ -1113,8 +1129,8 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
     let hatch_turn: f64 = opt(o, "turn", astrolabe_core::chart::TILT_DEG)?;
     let deep = o.contains_key("deep-black");
     let mono = o.contains_key("mono");
-    // Printed: 16 px cells at 600 dpi. On screen: --cell screen px.
-    let cell: usize = if print { astrolabe_core::chart::CELL } else { opt(o, "cell", 12)? };
+    // Printed: 16 px cells at 600 dpi. On screen: --cell-px or --cell-mm.
+    let cell: usize = if print { astrolabe_core::chart::CELL } else { screen_cell(o, dpi)? };
     let strength: f64 = opt(o, "strength", 0.5)?;
     let width: f32 = opt(o, "hatch-width", 0.5)?;
     let black: f64 = opt(o, "black", 0.06)?;
