@@ -126,8 +126,11 @@ the printed chart. Run `astrolabe` alone for every option.
      ```
 
      The gray Astrolabe patches in three of its corners place the sheet
-     in the image, and the one labeled turn gives the `--turn` it was
-     printed with. Without `--tones`, charts use the curves measured on a Brother
+     in the image, and the one labeled turn gives the `--turn` and
+     `--cell-mm` it was printed with; charts made with those tones use them
+     too. For bigger cells, more robust to blur and distance, calibrate
+     at that size, for example `calibrate --cell-mm 1.355 --out ...`.
+     Without `--tones`, charts use the curves measured on a Brother
      HL-3170CDW.
 4. **Commercial printing.** A print shop's offset or digital press normally
    re-screens images with its own halftone, which would erase the hatching.
@@ -277,7 +280,7 @@ let codes = CodeSet::chart();
 let [c, m, y, k] = encode_chart_cmyk_tilted(5100, 6600, (540, 512), TILT_DEG, &codes, &|_x, _y| [0.0, 0.0, 0.0, 0.25]);
 ```
 
-`chart::color_coverage` and `chart::printer_coverages` turn a color into
+`chart::color_coverage` and `chart::Tones::coverages` turn a color into
 hatch coverages and apply the tone curves, as `encode` does.
 
 One call decodes a frame:

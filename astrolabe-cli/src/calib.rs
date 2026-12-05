@@ -119,14 +119,17 @@ pub struct Marks {
     pub turn_patch: (f64, f64),
 }
 
-/// The turn patch's center cell: (TURN_BASE.0 + 2n, TURN_BASE.1) for a turn
-/// of n half degrees (mod 360 deg). Two cells a step, so a read within a
-/// cell is enough; far from the sheet's other addresses.
+/// The turn patch's center cell: (TURN_BASE.0 + 2n, TURN_BASE.1 + 2(c - 16))
+/// for a turn of n half degrees (mod 360 deg) and hatch patches of c px cells
+/// at 600 dpi. Two cells a step, so a read within a cell is enough; far from
+/// the sheet's other addresses.
 const TURN_BASE: (i64, i64) = (300, 100);
+/// The cell sizes sheet 3 can say (px at 600 dpi).
+pub const CELLS: std::ops::RangeInclusive<i64> = 8..=64;
 
-pub fn turn_address(turn: f64) -> (i64, i64) {
+pub fn turn_address(turn: f64, cell: i64) -> (i64, i64) {
     let n = ((turn * 2.0).round() as i64).rem_euclid(720);
-    (TURN_BASE.0 + 2 * n, TURN_BASE.1)
+    (TURN_BASE.0 + 2 * n, TURN_BASE.1 + 2 * (cell - 16))
 }
 
 /// The least-squares projective map taking `src` to `dst`.
@@ -212,8 +215,9 @@ fn fit_affine(src: &[(f64, f64)], dst: &[(f64, f64)]) -> Option<[f64; 9]> {
 type Found = (f64, f64, f64, [f64; 9]);
 
 /// Finds sheet 3 in `p` by decoding its Astrolabe patches: returns the map
-/// from sheet px to image px, the sheet's turn (deg) and a report.
-pub fn locate(p: &Photo, marks: &Marks) -> Result<([f64; 9], f64, String), String> {
+/// from sheet px to image px, the sheet's turn (deg), its hatch patches' cell
+/// size (px at 600 dpi) and a report.
+pub fn locate(p: &Photo, marks: &Marks) -> Result<([f64; 9], f64, i64, String), String> {
     use astrolabe_core::chart::decode_chart;
     use astrolabe_core::decode::{DecodeParams, Image};
     let img = Image::darkness_from_rgb8(p.w, p.h, &p.rgb);
@@ -385,18 +389,21 @@ pub fn locate(p: &Photo, marks: &Marks) -> Result<([f64; 9], f64, String), Strin
     // own fix. It needs no geometry but where the patch is.
     let center = apply(&h, marks.turn_patch.0 + marks.size / 2.0, marks.turn_patch.1 + marks.size / 2.0);
     let address = |f: &Found| invert(&f.3).map(|fi| apply(&fi, center.0, center.1));
-    let near_base = |f: &Found| address(f).is_some_and(|(_, y)| (y - TURN_BASE.1 as f64).abs() < 1.5);
+    let ys = (TURN_BASE.1 + 2 * (CELLS.start() - 16)) as f64 - 1.5..(TURN_BASE.1 + 2 * (CELLS.end() - 16)) as f64 + 1.5;
+    let near_base = |f: &Found| address(f).is_some_and(|(_, y)| ys.contains(&y));
     let f = search(&h, marks.turn_patch, &near_base).ok_or("could not read the turn patch (the gray square labeled turn)")?;
-    let (ax, _) = address(&f).unwrap();
+    let (ax, ay) = address(&f).unwrap();
     let n = ((ax - TURN_BASE.0 as f64) / 2.0).round();
-    if !(0.0..720.0).contains(&n) || (ax - TURN_BASE.0 as f64 - 2.0 * n).abs() > 0.75 {
-        return Err(format!("the turn patch reads {ax:.2}, not a turn"));
+    let m = ((ay - TURN_BASE.1 as f64) / 2.0).round();
+    if !(0.0..720.0).contains(&n) || (ax - TURN_BASE.0 as f64 - 2.0 * n).abs() > 0.75 || (ay - TURN_BASE.1 as f64 - 2.0 * m).abs() > 0.75 {
+        return Err(format!("the turn patch reads {ax:.2}, {ay:.2}: not a turn and cell size"));
     }
     let turn = if n > 360.0 { n / 2.0 - 360.0 } else { n / 2.0 } + 0.0;
+    let cell = 16 + m as i64;
 
     // With the turn known, the turn patch's cells place the sheet too: cell
     // (i, j) is (i, j) - turn_address cells from its center, turned by `turn`.
-    let ta = turn_address(turn);
+    let ta = turn_address(turn, cell);
     let (sn, cs) = turn.to_radians().sin_cos();
     let tc = (marks.turn_patch.0 + marks.size / 2.0, marks.turn_patch.1 + marks.size / 2.0);
     for ((i, j), at) in cells_of(marks.turn_patch) {
@@ -414,11 +421,12 @@ pub fn locate(p: &Photo, marks: &Marks) -> Result<([f64; 9], f64, String), Strin
         (a - u).powi(2) + (b - v).powi(2)
     }).sum::<f64>() / src.len() as f64).sqrt();
     let report = format!(
-        "found {found} of {} reference patches and the turn patch ({} cells, fit within {rms:.2} px)\nturn {turn} deg (from the turn patch)\n",
+        "found {found} of {} reference patches and the turn patch ({} cells, fit within {rms:.2} px)\nturn {turn} deg, cells {:.3} mm (from the turn patch)\n",
         refs.len(),
-        src.len()
+        src.len(),
+        cell_mm(cell)
     );
-    Ok((h, turn, report))
+    Ok((h, turn, cell, report))
 }
 
 /// Measures `p`, sheet 3 placed by `h` (sheet px → image px), at
@@ -555,22 +563,36 @@ fn rising(pts: &[(f64, f64)]) -> Vec<[f32; 2]> {
     curve
 }
 
-/// A tone profile as JSON: the turn its sheet was printed at, and per toner
-/// and per toner inside another's ("m in y"), points [coverage %, looks like %].
-pub fn tones_json(t: &Tones, caption: Option<&str>, turn: f64) -> String {
+/// A cell of `px` px at 600 dpi, in mm.
+pub fn cell_mm(px: i64) -> f64 {
+    (px as f64 * 25.4 / 600.0 * 1000.0).round() / 1000.0
+}
+
+/// A tone profile as JSON: the turn and cell size its sheet was printed at,
+/// and per toner and per toner inside another's ("m in y"), points
+/// [coverage %, looks like %].
+pub fn tones_json(t: &Tones, caption: Option<&str>, turn: f64, cell_mm: f64) -> String {
     let curve = |c: &[[f32; 2]]| c.iter().map(|[a, b]| format!("[{a:.1}, {b:.1}]")).collect::<Vec<_>>().join(", ");
     let mut out = String::from("{\n");
     if let Some(c) = caption {
         out += &format!("  \"caption\": \"{}\",\n", c.replace('\\', "\\\\").replace('"', "\\\""));
     }
-    out += &format!("  \"turn\": {turn},\n");
+    out += &format!("  \"turn\": {turn},\n  \"cell mm\": {cell_mm},\n");
     let mut fields: Vec<String> = TONERS.iter().zip(&t.curves).map(|(name, c)| format!("  \"{name}\": [{}]", curve(c))).collect();
     fields.extend(t.nested.iter().map(|(i, o, c)| format!("  \"{} in {}\": [{}]", TONERS[*i], TONERS[*o], curve(c))));
     out + &fields.join(",\n") + "\n}\n"
 }
 
-/// Reads a tone profile written by [`tones_json`]; with its turn.
-pub fn read_tones(path: &str) -> Result<(Tones, Option<f64>), String> {
+/// A tone profile: the curves, and the turn and cell size (mm) they were
+/// measured at.
+pub struct Profile {
+    pub tones: Tones,
+    pub turn: Option<f64>,
+    pub cell_mm: Option<f64>,
+}
+
+/// Reads a tone profile written by [`tones_json`].
+pub fn read_tones(path: &str) -> Result<Profile, String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
     let bad = |what: &str| format!("{path}: {what}");
     let mut j = Json { s: text.as_bytes(), i: 0 };
@@ -593,10 +615,13 @@ pub fn read_tones(path: &str) -> Result<(Tones, Option<f64>), String> {
         }
         Ok(c)
     };
-    let turn = fields.iter().find_map(|(k, v)| match v {
-        Value::Num(t) if k == "turn" => Some(*t),
-        _ => None,
-    });
+    let num = |name: &str| {
+        fields.iter().find_map(|(k, v)| match v {
+            Value::Num(t) if k == name => Some(*t),
+            _ => None,
+        })
+    };
+    let (turn, cell_mm) = (num("turn"), num("cell mm"));
     // Toner inside another's: "m in y" and the like, any that were measured.
     let mut nested = Vec::new();
     let toner = |c: u8| TONERS[..3].iter().position(|&t| t as u8 == c);
@@ -609,7 +634,7 @@ pub fn read_tones(path: &str) -> Result<(Tones, Option<f64>), String> {
             }
         }
     }
-    Ok((Tones { curves: [curve("c")?, curve("m")?, curve("y")?, curve("k")?], nested }, turn))
+    Ok(Profile { tones: Tones { curves: [curve("c")?, curve("m")?, curve("y")?, curve("k")?], nested }, turn, cell_mm })
 }
 
 /// Just enough JSON for a tone profile.

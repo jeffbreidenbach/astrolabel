@@ -32,7 +32,8 @@ USAGE
       --mono-deep           --mono, and printed, the darkest tone uses cyan
                             and magenta filling between the black hatch strokes
       --tones <file>        the printer's tone curves, from calibrate; also
-                            the default --turn (default: Brother HL-3170CDW)
+                            the default --turn and --cell-mm (default:
+                            Brother HL-3170CDW)
       --linear              printed: no tone curves
       --out <file>          write the chart; .pdf, .png or .tif
       --caption <text>      caption in metadata, and under PDF charts
@@ -57,6 +58,7 @@ USAGE
                             sheet 3, and write them to any --tones file
       --caption <text>      add caption to calibration sheets
       --turn <deg>          rotation of cells, in half degrees
+      --cell-mm <mm>        cell size (default 0.677)
 ";
 
 /// Runs the `astrolabe` command on `args` (without the program name);
@@ -98,7 +100,7 @@ fn parse(cmd: &str, args: &[String]) -> (Vec<String>, Opts) {
             &["size-mm", "size-px", "gray", "dpi", "cell-mm", "cell-px", "origin", "turn", "caption", "puzzle", "tones"],
         ),
         "decode" => (&["homography"], &["mask", "measure", "min-confidence"]),
-        "calibrate" => (&[], &["caption", "turn", "image", "tones"]),
+        "calibrate" => (&[], &["caption", "turn", "cell-mm", "image", "tones"]),
         _ => (&[], &[]),
     };
     let (mut pos, mut opts) = (Vec::new(), HashMap::new());
@@ -511,8 +513,9 @@ fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
     };
     let caption = caption_opt(input, o)?;
     // Cells keep their size on paper at any --dpi: CELL px at 600 dpi
-    // (0.68 mm), or --cell-px or --cell-mm. `scale`: chart px per device px.
-    let cell_dev = cell_px(o, dpi, CELL as f64 / 600.0 * dpi as f64)?;
+    // (0.68 mm), or --cell-px, --cell-mm or the --tones' (chart_cell). `scale`:
+    // chart px per device px.
+    let cell_dev = chart_cell(o, dpi)?;
     let scale = CELL as f64 / cell_dev;
     let mm = |v: f64| (v / 25.4 * dpi as f64).round() as u32;
     let (sw, sh) = size_px(o, dpi, (mm(FILL_MM.0), mm(FILL_MM.1)))?;
@@ -590,7 +593,7 @@ fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
         .collect::<Vec<_>>()
         .join(", ");
     let meta = format!(
-        "Astrolabe chart\nsymbology {SYMBOLOGY_VERSION}\nturned {} deg\ncells {} x {} (turned: chart cells {} to {:.0} x {} to {:.0})\norigin {} {}\ncell_px {CELL}\ndpi {dpi}\nsize_mm {:.2} x {:.2}\ncoverage {cov}\n",
+        "Astrolabe chart\nsymbology {SYMBOLOGY_VERSION}\nturned {} deg\ncells {} x {} (turned: chart cells {} to {:.0} x {} to {:.0})\norigin {} {}\ncell_px {cell_dev:.2}\ndpi {dpi}\nsize_mm {:.2} x {:.2}\ncoverage {cov}\n",
         turn,
         (w as f64 * scale / CELL as f64).round(),
         (h as f64 * scale / CELL as f64).round(),
@@ -696,6 +699,17 @@ fn cmd_calibrate(pos: &[String], o: &Opts) -> Result<(), String> {
     if (chart_turn * 2.0).fract() != 0.0 {
         return Err("calibrate --turn must be a multiple of 0.5".into());
     }
+    // The patches' cell size: whole px at 600 dpi (sheet 3 says it).
+    let chart_cell: i64 = match o.get("cell-mm") {
+        None => CELL as i64,
+        Some(_) => {
+            let c = (opt::<f64>(o, "cell-mm", 0.0)? / 25.4 * 600.0).round() as i64;
+            if !calib::CELLS.contains(&c) {
+                return Err(format!("calibrate --cell-mm must be {} to {} mm", calib::cell_mm(*calib::CELLS.start()), calib::cell_mm(*calib::CELLS.end())));
+            }
+            c
+        }
+    };
     // Sheet 3's Astrolabe patches: three references (fixed turn and
     // addresses, far from the sheet's own) and one at the sheet's turn.
     let ref_g0 = ((REF_ORIGIN.0 * CELL as i64) as f64, (REF_ORIGIN.1 * CELL as i64) as f64);
@@ -718,7 +732,7 @@ fn cmd_calibrate(pos: &[String], o: &Opts) -> Result<(), String> {
     // from 0 % (the outer lines alone, what the row is read against); a photo of it,
     // measured by `calibrate --image` (calib.rs), gives the coverage that looks
     // like each plain tone (chart::HATCH_COVERAGE / HATCH_LOOKS).
-    let sheet3 = |chart_turn: f64| {
+    let sheet3 = |chart_turn: f64, chart_cell: i64| {
         let mut planes: [Vec<u8>; 4] = std::array::from_fn(|_| vec![0u8; w * h]);
         let mut rects: Vec<Rect> = Vec::new();
         let mut labels: Vec<Label> = Vec::new();
@@ -747,13 +761,15 @@ fn cmd_calibrate(pos: &[String], o: &Opts) -> Result<(), String> {
         // its address says the turn (calib::turn_address).
         let (main, refs) = (astrolabe_core::chart::tilted_map(w, h, chart_turn), astrolabe_core::chart::tilted_map(w, h, TILT_DEG));
         let tc = (marks.turn_patch.0 + marks.size / 2.0, marks.turn_patch.1 + marks.size / 2.0);
-        let ta = calib::turn_address(chart_turn);
+        let ta = calib::turn_address(chart_turn, chart_cell);
+        // Chart px per sheet px: cells of `chart_cell` sheet px.
+        let k = CELL as f64 / chart_cell as f64;
         let (sn, cs) = chart_turn.to_radians().sin_cos();
         type ChartMap<'a> = Box<dyn Fn(f64, f64) -> (f64, f64) + 'a>;
         let frames: [ChartMap; 3] = [
-            Box::new(|x, y| {
+            Box::new(move |x, y| {
                 let (mx, my) = main(x, y);
-                (gx0 + mx, gy0 + my)
+                (gx0 + k * mx, gy0 + k * my)
             }),
             Box::new(|x, y| {
                 let (mx, my) = refs(x, y);
@@ -831,7 +847,7 @@ fn cmd_calibrate(pos: &[String], o: &Opts) -> Result<(), String> {
         }
         let (tx, ty) = (marks.turn_patch.0 as usize, marks.turn_patch.1 as usize);
         lines(tx, ty, size, gray, 2);
-        labels.push((tx, ty + size + mm(4.0), 7.0, format!("turn {chart_turn} deg")));
+        labels.push((tx, ty + size + mm(4.0), 7.0, format!("turn {chart_turn} deg, cells {} mm", calib::cell_mm(chart_cell))));
         ((astrolabe_core::encode::Separations { width: w, height: h, planes }, rects, labels), patches)
     };
     // With --image: find sheet 3 and its turn, measure it at that turn,
@@ -839,13 +855,13 @@ fn cmd_calibrate(pos: &[String], o: &Opts) -> Result<(), String> {
     let tones = match image {
         Some(image) => {
             let photo = calib::load(image)?;
-            let (place, turn, report) = calib::locate(&photo, &marks)?;
+            let (place, turn, cell, report) = calib::locate(&photo, &marks)?;
             print!("{report}");
-            let (report, measured) = calib::measure(&photo, &place, &sheet3(turn).1)?;
+            let (report, measured) = calib::measure(&photo, &place, &sheet3(turn, cell).1)?;
             print!("{report}");
             match tones_path {
                 Some(path) => {
-                    std::fs::write(path, calib::tones_json(&measured, caption.map(String::as_str), turn)).map_err(|e| format!("{path}: {e}"))?;
+                    std::fs::write(path, calib::tones_json(&measured, caption.map(String::as_str), turn, calib::cell_mm(cell))).map_err(|e| format!("{path}: {e}"))?;
                     println!("wrote {path} (for encode --tones)");
                 }
                 None => println!("to write these tone curves, use --tones <file>"),
@@ -864,6 +880,8 @@ fn cmd_calibrate(pos: &[String], o: &Opts) -> Result<(), String> {
         // A patch's hatch lines turned by `turn` deg: left half at 45 - turn, right
         // half at 135 - turn (as seen); charts are turned by --turn.
         let main = astrolabe_core::chart::tilted_map(w, h, chart_turn);
+        // Chart px per sheet px: cells of `chart_cell` sheet px.
+        let k = CELL as f64 / chart_cell as f64;
         let mut patch = |x0: usize, y0: usize, cov: [f32; 4], turn: f64| {
             // The chart's mapping, as for a chart filling the sheet.
             let map = astrolabe_core::chart::tilted_map(w, h, turn);
@@ -883,7 +901,7 @@ fn cmd_calibrate(pos: &[String], o: &Opts) -> Result<(), String> {
                     }
                     let (mx, my) = map(px, py);
                     let (mx, my) = if local { (mc.0 + mx - tc.0, mc.1 + my - tc.1) } else { (mx, my) };
-                    let (cx, cy) = (gx0 + mx, gy0 + my);
+                    let (cx, cy) = (gx0 + k * mx, gy0 + k * my);
                     let bit = if coded {
                         let cell = ((cx / CELL as f64).floor() as i64, (cy / CELL as f64).floor() as i64);
                         *cache.entry(cell).or_insert_with(|| codes.cell_bits(cell.0, cell.1).0)
@@ -896,7 +914,7 @@ fn cmd_calibrate(pos: &[String], o: &Opts) -> Result<(), String> {
                         // every pixel center and vanish, so each keeps at
                         // least the pixel nearest its center (√2 in u).
                         let wu = c * PERIOD as f32;
-                        let wu = if square && c > 0.0 { wu.max(std::f32::consts::SQRT_2) } else { wu };
+                        let wu = if square && c > 0.0 { wu.max(std::f32::consts::SQRT_2 * k as f32) } else { wu };
                         if hatch_at(cx, cy, bit, wu) {
                             plane[y * w + x] = 1;
                         }
@@ -993,7 +1011,7 @@ fn cmd_calibrate(pos: &[String], o: &Opts) -> Result<(), String> {
         pages.push((astrolabe_core::encode::Separations { width: w, height: h, planes }, Vec::<Rect>::new(), labels));
     }
     let Some(out_path) = out_path else { return Ok(()) };
-    pages.push(sheet3(chart_turn).0);
+    pages.push(sheet3(chart_turn, chart_cell).0);
     let refs: Vec<Page> = pages.iter().map(|(s, r, l)| (s, r.as_slice(), l.as_slice())).collect();
     std::fs::write(out_path, pdf_pages(&refs, dpi, false, &caption.map_or("Astrolabe calibration".into(), |c| format!("Astrolabe calibration; {c}")), None)).map_err(|e| format!("{out_path}: {e}"))?;
     println!("wrote {out_path}");
@@ -1026,15 +1044,21 @@ fn tones(o: &Opts) -> Result<Option<Tones>, String> {
         return Ok(None);
     }
     let Some(path) = o.get("tones") else { return Ok(Some(Tones::default())) };
-    let (tones, measured_at) = calib::read_tones(path)?;
-    // Printers render hatch lines differently at different angles.
-    if let (Some(t), true) = (measured_at, o.contains_key("turn")) {
+    let profile = calib::read_tones(path)?;
+    // Printers render hatch lines differently at different angles and widths.
+    if let (Some(t), true) = (profile.turn, o.contains_key("turn")) {
         let turn: f64 = opt(o, "turn", t)?;
         if (t - turn).rem_euclid(90.0).min((turn - t).rem_euclid(90.0)) > 0.25 {
             eprintln!("warning: {path} was measured at --turn {t}; this chart is turned {turn}");
         }
     }
-    Ok(Some(tones))
+    if let (Some(c), Some(_)) = (profile.cell_mm, o.get("cell-mm")) {
+        let cell: f64 = opt(o, "cell-mm", c)?;
+        if (cell / c - 1.0).abs() > 0.02 {
+            eprintln!("warning: {path} was measured at --cell-mm {c}; this chart's cells are {cell} mm");
+        }
+    }
+    Ok(Some(profile.tones))
 }
 
 /// A printed chart's turn: --turn; else the turn its --tones were measured
@@ -1045,9 +1069,26 @@ fn chart_turn(o: &Opts) -> Result<f64, String> {
         return opt(o, "turn", default);
     }
     if let Some(path) = o.get("tones") {
-        if let (_, Some(t)) = calib::read_tones(path)? {
+        if let Some(t) = calib::read_tones(path)?.turn {
             println!("turn {t} deg (from {path})");
             return Ok(t);
+        }
+    }
+    Ok(default)
+}
+
+/// A printed chart's cell size in device px at `dpi`: --cell-px or
+/// --cell-mm; else the size its --tones were measured at; else the default
+/// (0.677 mm).
+fn chart_cell(o: &Opts, dpi: u32) -> Result<f64, String> {
+    let default = astrolabe_core::chart::CELL as f64 / 600.0 * dpi as f64;
+    if o.contains_key("cell-px") || o.contains_key("cell-mm") || o.contains_key("screen") || o.contains_key("linear") {
+        return cell_px(o, dpi, default);
+    }
+    if let Some(path) = o.get("tones") {
+        if let Some(c) = calib::read_tones(path)?.cell_mm {
+            println!("cells {c} mm (from {path})");
+            return Ok(c / 25.4 * dpi as f64);
         }
     }
     Ok(default)
@@ -1313,7 +1354,7 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
     // --cell-mm (printed default 0.677 mm, as encode).
     let chart_cell = astrolabe_core::chart::CELL;
     let (cell, cellf) = if print {
-        (chart_cell, cell_px(o, dpi, chart_cell as f64 / 600.0 * dpi as f64)?)
+        (chart_cell, self::chart_cell(o, dpi)?)
     } else {
         let c = screen_cell(o, dpi)?;
         (c, c as f64)
