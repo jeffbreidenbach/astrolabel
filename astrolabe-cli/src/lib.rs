@@ -51,13 +51,11 @@ USAGE
                             best address is at least z (default 1.5)
 
   astrolabe calibrate [options]
-      --out <file>          .pdf: the calibration sheets; .json: tone curves
-                            measured from --image
-      --image <file>        photo or scan of sheet 3
-      --caption <text>      added to each page's title, e.g. printer and paper
+      --pdf <file>          write calibration sheets for printing
+      --tones <file>        tone curves file
+      --calculate <file>    recalculate tone curves from calibraion image
+      --caption <text>      add caption to calibration sheets, e.g. printer and paper
       --turn <deg>          rotation of cells (measure with the same --turn)
-      --tones <file>        sheet 2's colors with these tone curves
-      --linear              sheet 2's colors with no tone curves
 ";
 
 /// Runs the `astrolabe` command on `args` (without the program name);
