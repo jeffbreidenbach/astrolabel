@@ -50,17 +50,14 @@ USAGE
       --min-confidence <z>  report a fix only if its margin over the next
                             best address is at least z (default 1.5)
 
-  astrolabe calibrate --out <file.pdf> [options]
-      Print three sheets: printer checks, and tone patches for --photo.
+  astrolabe calibrate [options]
       --caption <text>      added to each page's title, e.g. printer and paper
       --origin <x>,<y>      address of the top-left cell
       --turn <deg>          rotation of cells
       --tones <file>        sheet 2's colors with these tone curves
       --linear              sheet 2's colors with no tone curves
-
-  astrolabe calibrate --photo <photo of sheet 3> --out <file.json>
-      Measure the printer's tone curves, for encode --tones. Give the
-      --origin and --turn the sheet was printed with.
+      --out <file.pdf>      create a calibration print
+      --photo <image>       analyze an image of sheet 3
 ";
 
 /// Runs the `astrolabe` command on `args` (without the program name);
