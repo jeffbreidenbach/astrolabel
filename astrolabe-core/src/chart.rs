@@ -55,8 +55,8 @@ impl CodeSet {
 }
 
 /// Measured tone response of chart hatch lines on a Brother HL-3170CDW at 600
-/// dpi, turned 22.5 deg (sheet 3 of `astrolabe calibrate`, scanned at 600
-/// dpi and measured, 2026-12-02), the built-in [`Tones`]: per toner, hatch line
+/// dpi, turned 22.5 deg, cells 0.677 mm (`astrolabe calibrate`'s sheet,
+/// scanned at 600 dpi and measured, 2026-12-02), the built-in [`Tones`]: per toner, hatch line
 /// coverage (%) and the plain tone (%) the printer's own screening needs to
 /// look the same, in the toner's camera channel. Hatch lines look lighter than
 /// their coverage, colored toners more than black (50 % magenta hatch lines look
@@ -74,6 +74,17 @@ const HATCH_LOOKS: [[f32; 10]; 4] = [
     [0.0, 4.3, 12.5, 20.5, 31.2, 40.9, 48.3, 62.7, 80.6, 100.0],
     [0.0, 10.8, 22.2, 29.6, 36.6, 42.7, 53.9, 67.0, 82.7, 100.0],
 ];
+/// The same with cells of 1.355 mm (2026-12-05): lighter, as toner spreading
+/// a fixed distance past each line's edges darkens the wider gaps less (80 %
+/// black looks like 63 %, not 83 %).
+const HATCH_LOOKS_BIG: [[f32; 10]; 4] = [
+    [0.0, 4.9, 8.9, 12.2, 17.4, 23.5, 28.7, 39.9, 50.2, 100.0],
+    [0.0, 5.8, 9.9, 15.0, 20.2, 25.5, 29.7, 38.3, 58.6, 100.0],
+    [0.0, 4.6, 9.2, 13.5, 18.9, 31.0, 39.2, 46.7, 62.8, 100.0],
+    [0.0, 10.0, 15.7, 20.2, 26.4, 33.0, 39.7, 48.9, 62.7, 100.0],
+];
+/// The cell sizes (mm) of HATCH_LOOKS and HATCH_LOOKS_BIG.
+const LOOKS_CELL_MM: (f64, f64) = (CELL as f64 * 25.4 / 600.0, 1.355);
 /// The same for hatch lines (inner toner) inside 75 % hatch lines of another
 /// (outer), at 10-70 % coverage, read against the outer lines alone. Lines
 /// printed on another toner look lighter, most where it absorbs the same
@@ -96,8 +107,20 @@ pub struct Tones {
 }
 
 impl Default for Tones {
-    /// The measured Brother HL-3170CDW.
+    /// The measured Brother HL-3170CDW, at the default cell size.
     fn default() -> Self {
+        Tones::brother(LOOKS_CELL_MM.0)
+    }
+}
+
+impl Tones {
+    /// The measured Brother HL-3170CDW with cells of `cell_mm`: between the
+    /// two measured sizes, interpolated by 1 / cell size (the share of each
+    /// gap toner spreads into); beyond them, the nearer.
+    pub fn brother(cell_mm: f64) -> Self {
+        let inv = |c: f64| 1.0 / c;
+        let t = ((inv(cell_mm) - inv(LOOKS_CELL_MM.0)) / (inv(LOOKS_CELL_MM.1) - inv(LOOKS_CELL_MM.0))).clamp(0.0, 1.0) as f32;
+        let looks: [[f32; 10]; 4] = std::array::from_fn(|k| std::array::from_fn(|i| HATCH_LOOKS[k][i] + t * (HATCH_LOOKS_BIG[k][i] - HATCH_LOOKS[k][i])));
         let zip = |c: &[f32], l: &[f32]| c.iter().zip(l).map(|(&c, &l)| [c, l]).collect();
         let nested = NESTED_LOOKS
             .iter()
@@ -108,7 +131,7 @@ impl Default for Tones {
                 (i, o, c)
             })
             .collect();
-        Tones { curves: std::array::from_fn(|t| zip(&HATCH_COVERAGE[t], &HATCH_LOOKS[t])), nested }
+        Tones { curves: std::array::from_fn(|k| zip(&HATCH_COVERAGE[k], &looks[k])), nested }
     }
 }
 

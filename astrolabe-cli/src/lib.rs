@@ -501,8 +501,6 @@ fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
     }
     let codes = CodeSet::chart();
     let deep = o.contains_key("mono-deep");
-    let tones = tones(o)?;
-    let tones = tones.as_ref();
     let dpi: u32 = opt(o, "dpi", 600)?;
     let origin = match o.get("origin") {
         None => (0i64, 0i64),
@@ -517,6 +515,8 @@ fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
     // chart px per device px.
     let cell_dev = chart_cell(o, dpi)?;
     let scale = CELL as f64 / cell_dev;
+    let tones = tones(o, cell_dev / dpi as f64 * 25.4)?;
+    let tones = tones.as_ref();
     let mm = |v: f64| (v / 25.4 * dpi as f64).round() as u32;
     let (sw, sh) = size_px(o, dpi, (mm(FILL_MM.0), mm(FILL_MM.1)))?;
     let cells = |px: u32| ((px as f64 / cell_dev + 1e-9).floor() * cell_dev).round() as usize;
@@ -889,13 +889,13 @@ fn deep_coverage(dark: f32, deep: bool, tones: Option<&Tones>) -> [f32; 4] {
     [fill, fill, 0.0, coverage_for(k)]
 }
 
-/// The printer's tone curves: --tones, or the built-in ones; none with
-/// --linear.
-fn tones(o: &Opts) -> Result<Option<Tones>, String> {
+/// The printer's tone curves: --tones, or the built-in ones for cells of
+/// `cell_mm`; none with --linear.
+fn tones(o: &Opts, cell_mm: f64) -> Result<Option<Tones>, String> {
     if o.contains_key("linear") {
         return Ok(None);
     }
-    let Some(path) = o.get("tones") else { return Ok(Some(Tones::default())) };
+    let Some(path) = o.get("tones") else { return Ok(Some(Tones::brother(cell_mm))) };
     let profile = calib::read_tones(path)?;
     // Printers render hatch lines differently at different angles and widths.
     if let (Some(t), true) = (profile.turn, o.contains_key("turn")) {
@@ -1275,7 +1275,7 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
     // Printed hatch lines: each toner's hatch coverage per chart pixel, following
     // the picture pixel by pixel. The hatch lines themselves are drawn per sheet
     // pixel, at the piece's turn (see the scatter below).
-    let tones = tones(o)?;
+    let tones = tones(o, cellf / dpi as f64 * 25.4)?;
     let hatch_cov: Option<Vec<[f32; 4]>> = print.then(|| {
         if input.is_none() {
             // As encode prints plain gray: black toner at --gray's coverage.
