@@ -14,7 +14,7 @@ const USAGE: &str = "\
 astrolabe — self-locating halftone charts
 
 USAGE
-  astrolabe encode [<picture>] [--pdf <out.pdf>] [--png <out.png>] [--tiff <out.tif>] [options]
+  astrolabe encode [<picture>] --out <file> [options]
       --size-mm <w>x<h>     output size; the chart fills it as far as it can
                             while retaining the picture's aspect ratio
                             (default 207x262; with --puzzle, the area the
@@ -31,9 +31,8 @@ USAGE
       --mono-deep           --mono, and printed, the darkest tone uses cyan
                             and magenta filling between the black hatch strokes
       --linear              printed: skip the printer's measured tone curves
-      --pdf <out.pdf>       write a PDF
-      --png <out.png>       write a PNG
-      --tiff <out.tif>      write a TIFF (printed: CMYK separations for a press)
+      -o, --out <file>      write the chart; .pdf, .png or .tif (printed: CMYK
+                            separations for a press); repeat for several
       --caption <text>      caption in metadata, and under printed charts
                             (default: <picture stem>.caption.txt)
       --screen              optimize for computer display instead of printer
@@ -42,19 +41,18 @@ USAGE
   astrolabe decode <chart image> [options]
       --homography          print the homography from chart cells to
                             photo pixels (3 x 3, row-major, last entry 1)
-      --mask <out.png>      write a mask: white where the fix holds
-      --measure <out.html|out.csv>
-                            find every cell's position and how far each
-                            sits from a perfect lattice: a plot, or a table
-                            (x,y,dx,dy,i,j)
+      --mask <file>         write a PNG mask: white where the fix holds
+      --measure <file>      find every cell's position and how far each
+                            sits from a perfect lattice: .html, a plot;
+                            .csv, a table (x,y,dx,dy,i,j)
       --min-confidence <z>  report a fix only if its margin over the next
                             best address is at least z (default 1.5)
 
-  astrolabe printer-check --pdf <out.pdf> [options]
+  astrolabe printer-check --out <file.pdf> [options]
       Create a three page PDF for printer testing. Includes patches optimized
       for human visual inspection, machine decoding, and color calibrating the
       printer.
-      --layout <out.json>   write color calibration metadata
+      --layout <file>       write color calibration metadata (JSON)
       --origin <x>,<y>      address of the top-left cell
       --turn <deg>          rotation of cells
 ";
@@ -69,6 +67,7 @@ pub fn run(args: &[String]) -> u8 {
     };
     let (pos, opts) = parse(&args[1..]);
     let res = match cmd.as_str() {
+        _ if opts.contains_key("bad-out") => Err(opts["bad-out"].clone()),
         "encode" => cmd_encode(&pos, &opts),
         "decode" => cmd_decode(&pos, &opts),
         "printer-check" => cmd_printer_check(&pos, &opts),
@@ -85,11 +84,29 @@ pub fn run(args: &[String]) -> u8 {
 
 type Opts = HashMap<String, String>;
 
+/// Splits `args` into positional arguments and options. Each `--out <file>`
+/// (or `-o`) becomes option `out.pdf`, `out.png` or `out.tiff` by the
+/// file's extension; an unknown one becomes `bad-out`, an error.
 fn parse(args: &[String]) -> (Vec<String>, Opts) {
     let (mut pos, mut opts) = (Vec::new(), HashMap::new());
     let mut i = 0;
     while i < args.len() {
-        if let Some(name) = args[i].strip_prefix("--") {
+        if matches!(args[i].as_str(), "-o" | "--out") {
+            let Some(f) = args.get(i + 1) else {
+                opts.insert("bad-out".into(), "--out wants a file".into());
+                break;
+            };
+            let ext = std::path::Path::new(f).extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+            let key = match ext.as_str() {
+                "pdf" => "out.pdf",
+                "png" => "out.png",
+                "tif" | "tiff" => "out.tiff",
+                _ => "bad-out",
+            };
+            let v = if key == "bad-out" { format!("{f}: --out writes .pdf, .png or .tif") } else { f.clone() };
+            opts.insert(key.into(), v);
+            i += 2;
+        } else if let Some(name) = args[i].strip_prefix("--") {
             // Switches take no value.
             let takes_value = !matches!(name, "mono" | "linear" | "homography" | "screen" | "mono-deep");
             if takes_value && i + 1 < args.len() {
@@ -314,12 +331,12 @@ fn screen_cell(o: &Opts, dpi: u32) -> Result<usize, String> {
     Ok((cell_px(o, dpi, 12.0)?.round() as usize).max(1))
 }
 
-/// Fail unless --pdf, --png or --tiff names an output.
+/// Fail unless --out names an output.
 fn want_output(o: &Opts) -> Result<(), String> {
-    if ["pdf", "png", "tiff"].iter().any(|k| o.contains_key(*k)) {
+    if ["out.pdf", "out.png", "out.tiff"].iter().any(|k| o.contains_key(*k)) {
         Ok(())
     } else {
-        Err("encode wants --pdf, --png or --tiff <file>".into())
+        Err("encode wants --out <file> (.pdf, .png or .tif)".into())
     }
 }
 
@@ -335,23 +352,23 @@ const SCREEN_BLACK: f64 = 0.06;
 /// about 1:1, and --size-mm means about what it says.
 const SCREEN_DPI: u32 = 96;
 
-/// Write a screen image to each of --pdf, --png and --tiff given; returns
+/// Write a screen image to each --out given (PDF, PNG, TIFF); returns
 /// the paths written.
 fn save_screen<'a>(img: &image::RgbImage, o: &'a Opts, dpi: u32, about: &str, caption: Option<&str>) -> Result<Vec<&'a str>, String> {
     let mut wrote = vec![];
-    if let Some(path) = o.get("pdf") {
+    if let Some(path) = o.get("out.pdf") {
         std::fs::write(path, pdf_rgb(img, dpi, about, caption)).map_err(|e| format!("{path}: {e}"))?;
         wrote.push(path.as_str());
     }
-    if let Some(path) = o.get("png") {
+    if let Some(path) = o.get("out.png") {
         save_png(img, path, about, caption)?;
         wrote.push(path.as_str());
     }
-    if let Some(path) = o.get("tiff") {
+    if let Some(path) = o.get("out.tiff") {
         write_rgb_tiff(img, dpi, about, caption, path)?;
         wrote.push(path.as_str());
     }
-    if let Some(path) = o.get("png") {
+    if let Some(path) = o.get("out.png") {
         print_view_hint(path);
     }
     Ok(wrote)
@@ -459,9 +476,9 @@ fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
         [] => None,
         _ => return Err(USAGE.into()),
     };
-    let (pdf, png, tiff) = (o.get("pdf"), o.get("png"), o.get("tiff"));
+    let (pdf, png, tiff) = (o.get("out.pdf"), o.get("out.png"), o.get("out.tiff"));
     if pdf.is_none() && png.is_none() && tiff.is_none() {
-        return Err("encode wants --pdf, --png or --tiff <file>".into());
+        return Err("encode wants --out <file> (.pdf, .png or .tif)".into());
     }
     let codes = CodeSet::chart();
     let deep = o.contains_key("mono-deep");
@@ -632,7 +649,7 @@ fn cmd_printer_check(pos: &[String], o: &Opts) -> Result<(), String> {
     if !pos.is_empty() {
         return Err(USAGE.into());
     }
-    let pdf_path = o.get("pdf").ok_or("printer-check wants --pdf <file>")?;
+    let pdf_path = o.get("out.pdf").ok_or("printer-check wants --out <file.pdf>")?;
     let dpi = 600;
     let mm = |v: f64| (v * dpi as f64 / 25.4).round() as usize;
     let (w, h) = (mm(215.9), mm(279.4));
@@ -1151,7 +1168,7 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
     want_output(o)?;
     let codes = CodeSet::chart();
     let print = !o.contains_key("screen");
-    let (pdf, png, tiff) = (o.get("pdf"), o.get("png"), o.get("tiff"));
+    let (pdf, png, tiff) = (o.get("out.pdf"), o.get("out.png"), o.get("out.tiff"));
     let dpi: u32 = opt(o, "dpi", if print { 600 } else { SCREEN_DPI })?;
     let hatch_turn: f64 = opt(o, "turn", astrolabe_core::chart::TILT_DEG)?;
     let deep = o.contains_key("mono-deep");

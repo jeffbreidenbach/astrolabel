@@ -76,17 +76,17 @@ Size 1024 gained nothing over 2048.
 Encoding creates an Astrolabe chart.
 
 ```bash
-astrolabe encode examples/pillars-of-creation-sheet.jpg --pdf out/pillars.pdf --origin 0,512
+astrolabe encode examples/pillars-of-creation-sheet.jpg --out out/pillars.pdf --origin 0,512
 ```
 
-`--pdf` writes a PDF, including metadata containing the chart's origin, 
-turn and size. The PDF holds every device pixel as a solid RGB color (or, with
-`--mono`, a black image mask) so the printer has nothing to re-screen. `--png`
-writes a full-resolution PNG. `--tiff` writes CMYK
-separations for commercial printing. Without a picture, `encode --pdf out/gray.pdf`
+`--out` (or `-o`) writes the format its extension names, and may be
+repeated. A PDF carries metadata giving the chart's origin, turn and size,
+and holds every device pixel as a solid RGB color (or, with `--mono`, a
+black image mask) so the printer has nothing to re-screen. A `.png` is
+full resolution. A `.tif` holds CMYK separations for commercial printing. Without a picture, `encode --out out/gray.pdf`
 makes a flat gray chart in black toner. A light
 gray chart, every hatch stroke 2 px wide (25 %), is the easiest to print and
-decode: `encode --pdf out/gray.pdf --gray 0.25`. A caption
+decode: `encode --out out/gray.pdf --gray 0.25`. A caption
 (`<picture>.caption.txt` or `--caption`) goes in the metadata and under
 the printed chart. Run `astrolabe` alone for every option.
 
@@ -108,7 +108,7 @@ the printed chart. Run `astrolabe` alone for every option.
 3. **Check a new printer.**
 
    ```bash
-   astrolabe printer-check --pdf out/printer-check.pdf --layout out/printer-check-layout.json
+   astrolabe printer-check --out out/printer-check.pdf --layout out/printer-check-layout.json
    ```
 
    * **Sheet 1:** each patch's halves have the two hatch directions and
@@ -121,8 +121,8 @@ the printed chart. Run `astrolabe` alone for every option.
      for the curves in `chart.rs`.
 4. **Commercial printing.** A print shop's offset or digital press normally
    re-screens images with its own halftone, which would erase the hatching.
-   Make the chart at the press's resolution with `--tiff` (for example
-   `--dpi 2400 --tiff out/chart.tif`; cells keep their size on paper): CMYK separations,
+   Make the chart at the press's resolution as a `.tif` (for example
+   `--dpi 2400 --out out/chart.tif`; cells keep their size on paper): CMYK separations,
    one 1-bit image per ink. Ask the shop to output them as is, a
    "copydot" pass-through, with no re-screening. Each press needs its own
    tone curves.
@@ -134,7 +134,7 @@ An Astrolabe Chart optimized for displays is the picture in continuous tone with
 hatching darkening it.
 
 ```bash
-astrolabe encode examples/pillars-of-creation.jpg --screen --png screen/pillars.png --size-px 1236x2160 --origin 700,0
+astrolabe encode examples/pillars-of-creation.jpg --screen --out screen/pillars.png --size-px 1236x2160 --origin 700,0
 ```
 
 Display the image on the screen without rescaling; rescaling blurs the
@@ -153,8 +153,8 @@ The chart keeps the picture's shape; `examples/` has square crops of
 both pictures for puzzles.
 
 ```bash
-astrolabe encode examples/pillars-of-creation-square.jpg --screen --puzzle 3x3 --png screen/puzzle.png --origin 700,300
-astrolabe encode examples/pillars-of-creation-square.jpg --puzzle 3x3 --pdf out/pillars-puzzle.pdf --origin 540,300
+astrolabe encode examples/pillars-of-creation-square.jpg --screen --puzzle 3x3 --out screen/puzzle.png --origin 700,300
+astrolabe encode examples/pillars-of-creation-square.jpg --puzzle 3x3 --out out/pillars-puzzle.pdf --origin 540,300
 ```
 
 ## Decoding
@@ -234,7 +234,7 @@ Measuring finds the position of every cell of a chart in an image.
 astrolabe decode scan.png --measure measure.html
 ```
 
-measures every cell of a scanned flat gray chart (`encode --pdf out/gray.pdf
+measures every cell of a scanned flat gray chart (`encode --out out/gray.pdf
 --gray 0.25`) and writes **Astrolabe Measure**, a plot of how far, and
 which way, each cell sits from a perfect lattice fitted to them all: hue for
 direction, color strength for size, a cell's numbers on hover. Name the
