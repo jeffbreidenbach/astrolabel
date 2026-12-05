@@ -1,6 +1,6 @@
 #!/bin/sh
 # Makes the downloadable chart set: the example charts of examples/README.md
-# and the printer check, with a README, in a folder astrolabe-<symbology>/,
+# and the calibration sheets, with a README, in a folder astrolabe-<symbology>/,
 # zipped as astrolabe-<symbology>.zip; and NOTES.md for the release. The
 # charts workflow (.github/workflows/charts.yml) runs it; it runs the same
 # anywhere.
@@ -22,12 +22,12 @@ ver=$(sed -n 's/^pub const SYMBOLOGY_VERSION: &str = "\(.*\)";$/\1/p' astrolabe-
 "$bin" encode examples/pillars-of-creation-square.jpg --puzzle 3x3 --out "$tmp/pillars-puzzle.pdf" --origin 540,300
 "$bin" encode examples/full-moon-square.jpg --puzzle 3x3 --out "$tmp/moon-puzzle.pdf" --mono-deep --origin 1100,300
 "$bin" encode --out "$tmp/gray.pdf" --gray 0.25 --origin 1100,900
-"$bin" printer-check --out "$tmp/printer-check.pdf" --origin 1580,1500
+"$bin" calibrate --out "$tmp/calibrate.pdf" --origin 1580,1500
 
 dir="$out/astrolabe-$ver"
 rm -rf "$dir" "$dir.zip"
 mkdir -p "$dir"
-for n in moon pillars pillars-puzzle moon-puzzle gray printer-check; do
+for n in moon pillars pillars-puzzle moon-puzzle gray calibrate; do
     cp "$tmp/$n.pdf" "$dir/$n.pdf"
 done
 
@@ -45,9 +45,9 @@ US Letter. Tones are tuned for a Brother HL-3170CDW; other printers print a litt
 | pillars-puzzle.pdf | the Pillars, cut into nine pieces | 540, 300 |
 | moon-puzzle.pdf | the Moon, cut into nine pieces | 1100, 300 |
 | gray.pdf | flat 25 % gray, easiest to print and decode | 1100, 900 |
-| printer-check.pdf | printer check: patches, patches to decode, tone calibration | 1580, 1500 |
+| calibrate.pdf | printer checks, patches to decode, tone calibration | 1580, 1500 |
 
-To measure the printer check's third sheet, photograph it flat and evenly lit and run \`astrolabe printer-check photo.jpg --origin 1580,1500\`.
+To calibrate a printer, photograph the third sheet of calibrate.pdf flat and evenly lit, run \`astrolabe calibrate --photo photo.jpg --origin 1580,1500 --out my-printer.json\`, and make charts with \`encode --tones my-printer.json\`.
 
 Pillars of Creation: NASA, ESA, CSA, STScI; J. DePasquale, A. Koekemoer, A. Pagan (STScI), CC BY 4.0. The Moon: NASA's Scientific Visualization Studio.
 EOF

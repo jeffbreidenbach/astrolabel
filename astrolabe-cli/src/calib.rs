@@ -1,4 +1,4 @@
-//! Tone calibration: measures a photo of printer-check's third sheet and
+//! Tone calibration: measures a photo of `astrolabe calibrate`'s third sheet and
 //! finds, per toner, the chart coverage that looks like each plain tone the
 //! printer screens itself.
 //!
@@ -10,6 +10,7 @@
 //! p(c), interpolated along the plain ramp. Comparing within one photo
 //! cancels the camera's own tone curve.
 
+use astrolabe_core::chart::Tones;
 use std::collections::BTreeMap;
 
 /// A patch on the sheet (sheet px): toner 0-3 (C, M, Y, K); kind "plain",
@@ -175,8 +176,9 @@ fn find_marks(p: &Photo, guesses: &[(f64, f64); 4]) -> Result<[(f64, f64); 4], S
 }
 
 /// Measures `photo` of the calibration sheet whose corner marks' centers
-/// are `marks` and patches `patches` (sheet px); returns the report.
-pub fn measure(photo: &str, marks: &[(f64, f64); 4], patches: &[Patch]) -> Result<String, String> {
+/// are `marks` and patches `patches` (sheet px); returns the report and the
+/// printer's tones.
+pub fn measure(photo: &str, marks: &[(f64, f64); 4], patches: &[Patch]) -> Result<(String, Tones), String> {
     let err = |e: image::ImageError| format!("{photo}: {e}");
     let mut dec = image::ImageReader::open(photo).map_err(|e| format!("{photo}: {e}"))?.with_guessed_format().map_err(|e| format!("{photo}: {e}"))?.into_decoder().map_err(err)?;
     use image::ImageDecoder;
@@ -278,8 +280,9 @@ pub fn measure(photo: &str, marks: &[(f64, f64); 4], patches: &[Patch]) -> Resul
         kinds[k].1.entry(c).or_default().push(read(q));
     }
     let mean = |v: &Vec<f64>| v.iter().sum::<f64>() / v.len() as f64;
+    let mut tones = Tones::default();
     for (t, kinds) in acc.iter().enumerate() {
-        let Some((_, plain)) = kinds.iter().find(|(k, _)| *k == "plain") else { continue };
+        let Some((_, plain)) = kinds.iter().find(|(k, _)| *k == "plain") else { return Err(format!("no plain {} patches", TONERS[t])) };
         let (pp, pr): (Vec<f64>, Vec<f64>) = plain.iter().map(|(&c, v)| (c as f64 / 10.0, mean(v))).unzip();
         report += &format!(
             "{} plain reflectance: {}\n",
@@ -299,9 +302,178 @@ pub fn measure(photo: &str, marks: &[(f64, f64); 4], patches: &[Patch]) -> Resul
             pp[i] + (pp[i + 1] - pp[i]) * (pr[i] - r) / (pr[i] - pr[i + 1])
         };
         for (kind, chart) in kinds.iter().filter(|(k, _)| *k != "plain") {
-            let row: Vec<String> = chart.iter().map(|(&c, v)| format!("{:.1}->{:.0}", c as f64 / 10.0, looks_like(mean(v)))).collect();
+            let pts: Vec<(f64, f64)> = chart.iter().map(|(&c, v)| (c as f64 / 10.0, looks_like(mean(v)))).collect();
+            let row: Vec<String> = pts.iter().map(|(c, l)| format!("{c:.1}->{l:.0}")).collect();
             report += &format!("  {kind}: chart % -> looks like plain %: {}\n", row.join("  "));
+            let curve = rising(&pts);
+            match *kind {
+                "chart" => tones.curves[t] = curve,
+                _ => tones.nested = curve,
+            }
         }
     }
-    Ok(report)
+    Ok((report, tones))
+}
+
+/// A tone curve through measured points (coverage %, looks like %): from
+/// (0, 0) to (100, 100), never falling (noise can make a point read a
+/// little lighter than the one before).
+fn rising(pts: &[(f64, f64)]) -> Vec<[f32; 2]> {
+    let mut curve = vec![[0.0f32, 0.0]];
+    for &(c, l) in pts {
+        let last = curve[curve.len() - 1];
+        if c > last[0] as f64 && c < 100.0 {
+            curve.push([c as f32, (l as f32).clamp(last[1], 100.0)]);
+        }
+    }
+    curve.push([100.0, 100.0]);
+    curve
+}
+
+/// A tone profile as JSON: per toner and for magenta in yellow, points
+/// [coverage %, looks like %].
+pub fn tones_json(t: &Tones, caption: Option<&str>) -> String {
+    let curve = |c: &[[f32; 2]]| c.iter().map(|[a, b]| format!("[{a:.1}, {b:.1}]")).collect::<Vec<_>>().join(", ");
+    let mut out = String::from("{\n");
+    if let Some(c) = caption {
+        out += &format!("  \"caption\": \"{}\",\n", c.replace('\\', "\\\\").replace('"', "\\\""));
+    }
+    for (k, name) in TONERS.iter().enumerate() {
+        out += &format!("  \"{name}\": [{}],\n", curve(&t.curves[k]));
+    }
+    out += &format!("  \"m in y\": [{}]\n}}\n", curve(&t.nested));
+    out
+}
+
+/// Reads a tone profile written by [`tones_json`].
+pub fn read_tones(path: &str) -> Result<Tones, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+    let bad = |what: &str| format!("{path}: {what}");
+    let mut j = Json { s: text.as_bytes(), i: 0 };
+    let Value::Obj(fields) = j.value().ok_or_else(|| bad("not JSON"))? else { return Err(bad("not a JSON object")) };
+    let curve = |name: &str| -> Result<Vec<[f32; 2]>, String> {
+        let Some((_, Value::Arr(pts))) = fields.iter().find(|(k, _)| k == name) else { return Err(bad(&format!("no \"{name}\" curve"))) };
+        let mut c = Vec::new();
+        for p in pts {
+            match p {
+                Value::Arr(xy) => match xy[..] {
+                    [Value::Num(a), Value::Num(b)] => c.push([a as f32, b as f32]),
+                    _ => return Err(bad(&format!("\"{name}\": points are [coverage, looks like]"))),
+                },
+                _ => return Err(bad(&format!("\"{name}\": points are [coverage, looks like]"))),
+            }
+        }
+        let ok = c.first() == Some(&[0.0, 0.0]) && c.last() == Some(&[100.0, 100.0]) && c.windows(2).all(|w| w[1][0] > w[0][0] && w[1][1] >= w[0][1]);
+        if !ok {
+            return Err(bad(&format!("\"{name}\" must rise from [0, 0] to [100, 100]")));
+        }
+        Ok(c)
+    };
+    Ok(Tones { curves: [curve("c")?, curve("m")?, curve("y")?, curve("k")?], nested: curve("m in y")? })
+}
+
+/// Just enough JSON for a tone profile.
+enum Value {
+    Num(f64),
+    Arr(Vec<Value>),
+    Obj(Vec<(String, Value)>),
+    Other,
+}
+
+struct Json<'a> {
+    s: &'a [u8],
+    i: usize,
+}
+
+impl Json<'_> {
+    fn ws(&mut self) {
+        while self.s.get(self.i).is_some_and(|c| c.is_ascii_whitespace()) {
+            self.i += 1;
+        }
+    }
+
+    fn eat(&mut self, c: u8) -> bool {
+        self.ws();
+        let ok = self.s.get(self.i) == Some(&c);
+        self.i += ok as usize;
+        ok
+    }
+
+    fn string(&mut self) -> Option<String> {
+        if !self.eat(b'"') {
+            return None;
+        }
+        let mut out = Vec::new();
+        loop {
+            match *self.s.get(self.i)? {
+                b'"' => break,
+                b'\\' => {
+                    self.i += 1;
+                    out.push(match *self.s.get(self.i)? {
+                        b'n' => b'\n',
+                        b't' => b'\t',
+                        c => c,
+                    });
+                }
+                c => out.push(c),
+            }
+            self.i += 1;
+        }
+        self.i += 1;
+        String::from_utf8(out).ok()
+    }
+
+    fn value(&mut self) -> Option<Value> {
+        self.ws();
+        match *self.s.get(self.i)? {
+            b'{' => {
+                self.i += 1;
+                let mut f = Vec::new();
+                if !self.eat(b'}') {
+                    loop {
+                        let k = self.string()?;
+                        if !self.eat(b':') {
+                            return None;
+                        }
+                        f.push((k, self.value()?));
+                        if self.eat(b'}') {
+                            break;
+                        }
+                        if !self.eat(b',') {
+                            return None;
+                        }
+                    }
+                }
+                Some(Value::Obj(f))
+            }
+            b'[' => {
+                self.i += 1;
+                let mut a = Vec::new();
+                if !self.eat(b']') {
+                    loop {
+                        a.push(self.value()?);
+                        if self.eat(b']') {
+                            break;
+                        }
+                        if !self.eat(b',') {
+                            return None;
+                        }
+                    }
+                }
+                Some(Value::Arr(a))
+            }
+            b'"' => self.string().map(|_| Value::Other),
+            _ => {
+                let start = self.i;
+                while self.s.get(self.i).is_some_and(|c| c.is_ascii_alphanumeric() || b"+-.".contains(c)) {
+                    self.i += 1;
+                }
+                let w = std::str::from_utf8(&self.s[start..self.i]).ok()?;
+                match w {
+                    "true" | "false" | "null" => Some(Value::Other),
+                    _ => w.parse().ok().map(Value::Num),
+                }
+            }
+        }
+    }
 }

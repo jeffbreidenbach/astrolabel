@@ -55,8 +55,8 @@ impl CodeSet {
 }
 
 /// Measured tone response of chart hatch lines on a Brother HL-3170CDW at 600
-/// dpi, turned 22.5 deg (page 3 of `astrolabe printer-check`, scanned at 600
-/// dpi and measured with `astrolabe printer-check <photo>`, 2026-12-02): per toner, hatch line
+/// dpi, turned 22.5 deg (sheet 3 of `astrolabe calibrate`, scanned at 600
+/// dpi and measured, 2026-12-02), the built-in [`Tones`]: per toner, hatch line
 /// coverage (%) and the plain tone (%) the printer's own screening needs to
 /// look the same, in the toner's camera channel. Hatch lines look lighter than
 /// their coverage, colored toners more than black (50 % magenta hatch lines look
@@ -79,75 +79,95 @@ const HATCH_LOOKS: [[f32; 10]; 4] = [
 const NESTED_COVERAGE: [f32; 9] = [0.0, 10.0, 20.0, 30.0, 40.0, 50.0, 60.0, 70.0, 100.0];
 const NESTED_LOOKS: [f32; 9] = [0.0, 9.0, 16.1, 22.7, 27.1, 29.3, 36.0, 48.7, 100.0];
 
+/// A printer's tone response: per toner (C, M, Y, K), points (hatch line
+/// coverage %, the plain tone % it looks like), rising from (0, 0) to
+/// (100, 100); and the same for magenta inside 75 % yellow (`nested`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Tones {
+    pub curves: [Vec<[f32; 2]>; 4],
+    pub nested: Vec<[f32; 2]>,
+}
+
+impl Default for Tones {
+    /// The measured Brother HL-3170CDW.
+    fn default() -> Self {
+        let zip = |c: &[f32], l: &[f32]| c.iter().zip(l).map(|(&c, &l)| [c, l]).collect();
+        Tones { curves: std::array::from_fn(|t| zip(&HATCH_COVERAGE[t], &HATCH_LOOKS[t])), nested: zip(&NESTED_COVERAGE, &NESTED_LOOKS) }
+    }
+}
+
 /// Inverse of a rising piecewise-linear curve: the coverage (0..=1) whose
 /// look is `plain` (0..=1).
-fn invert_curve(cov: &[f32], looks: &[f32], plain: f32) -> f32 {
+fn invert_curve(curve: &[[f32; 2]], plain: f32) -> f32 {
     let p = 100.0 * plain.clamp(0.0, 1.0);
-    for k in 1..looks.len() {
-        if p <= looks[k] {
-            let t = (p - looks[k - 1]) / (looks[k] - looks[k - 1]);
-            return (cov[k - 1] + t * (cov[k] - cov[k - 1])) / 100.0;
+    for k in 1..curve.len() {
+        let ([c0, l0], [c1, l1]) = (curve[k - 1], curve[k]);
+        if p <= l1 {
+            let t = if l1 > l0 { (p - l0) / (l1 - l0) } else { 0.0 };
+            return (c0 + t * (c1 - c0)) / 100.0;
         }
     }
     1.0
 }
 
-/// Hatch coverage of toner `toner` (0 c, 1 m, 2 y, 3 k) that looks like
-/// plain tone `plain`.
-pub fn printer_coverage(toner: usize, plain: f32) -> f32 {
-    invert_curve(&HATCH_COVERAGE[toner], &HATCH_LOOKS[toner], plain)
-}
+impl Tones {
+    /// Hatch coverage of toner `toner` (0 c, 1 m, 2 y, 3 k) that looks like
+    /// plain tone `plain`.
+    pub fn coverage(&self, toner: usize, plain: f32) -> f32 {
+        invert_curve(&self.curves[toner], plain)
+    }
 
-/// Hatch coverages for a color's plain toner tones (C, M, Y, K). A colored
-/// toner inside a wider hatch line of another colored toner prints lighter (as
-/// measured for magenta inside yellow; taken alike for every pair): it gets
-/// that curve, blended in as the outer hatch line grows from as wide as it to a
-/// quarter period wider, so equal tones meet without a step.
-pub fn printer_coverages(t: [f32; 4]) -> [f32; 4] {
-    let alone: [f32; 4] = std::array::from_fn(|i| printer_coverage(i, t[i]));
-    let mut out: [f32; 4] = std::array::from_fn(|i| {
-        if i == 3 {
-            return alone[3];
+    /// Hatch coverages for a color's plain toner tones (C, M, Y, K). A colored
+    /// toner inside a wider hatch line of another colored toner prints lighter (as
+    /// measured for magenta inside yellow; taken alike for every pair): it gets
+    /// that curve, blended in as the outer hatch line grows from as wide as it to a
+    /// quarter period wider, so equal tones meet without a step.
+    pub fn coverages(&self, t: [f32; 4]) -> [f32; 4] {
+        let alone: [f32; 4] = std::array::from_fn(|i| self.coverage(i, t[i]));
+        let mut out: [f32; 4] = std::array::from_fn(|i| {
+            if i == 3 {
+                return alone[3];
+            }
+            let outer = (0..3).filter(|&j| j != i).map(|j| alone[j]).fold(0.0f32, f32::max);
+            let w = ((outer - alone[i]) / 0.25).clamp(0.0, 1.0);
+            if w == 0.0 {
+                return alone[i];
+            }
+            let nested = invert_curve(&self.nested, t[i]);
+            // Never past the outer hatch line: then it would no longer be inside it.
+            let nested = nested.min(outer).max(alone[i]);
+            alone[i] + w * (nested - alone[i])
+        });
+        // Gap fill. The printer's own screens place toners independently, so
+        // the paper left bare is the product of what each leaves, Π(1 − t): in
+        // dark blue space (cyan 82 %, magenta 78 %, yellow 64 %, black 30 %)
+        // about 1 %. Hatch lines share centers, so here the bare paper is what the
+        // widest hatch line leaves (there 14 %, the gaps mostly white). In colors dark
+        // enough to fill their gaps (black from FILL_BLACK, see color_coverage;
+        // partly below it), every color of the hue is widened by the same
+        // factor of its tone, the widest to leave only Π(1 − t) bare, so the
+        // gaps take the hue's colors in its own balance. (Widening each to the
+        // same tone instead turned orange red: magenta needs more coverage
+        // for its tone than yellow, so it caught up with yellow's width.)
+        let bare: f32 = t.iter().map(|&v| 1.0 - v.clamp(0.0, 1.0)).product();
+        let g = (out[3] / FILL_BLACK).clamp(0.0, 1.0);
+        let least = t[..3].iter().copied().fold(f32::INFINITY, f32::min);
+        let most = t[..3].iter().copied().fold(0.0f32, f32::max);
+        if g == 0.0 || most <= 0.0 {
+            return out;
         }
-        let outer = (0..3).filter(|&j| j != i).map(|j| alone[j]).fold(0.0f32, f32::max);
-        let w = ((outer - alone[i]) / 0.25).clamp(0.0, 1.0);
-        if w == 0.0 {
-            return alone[i];
+        for i in 0..3 {
+            // By how far the color stands above the least (fully from 0.15):
+            // the colors of the hue, never the gray all three share, and no
+            // jumps where two are nearly equal.
+            let weight = g * ((t[i] - least) / 0.15).clamp(0.0, 1.0);
+            let target = self.coverage(i, t[i] * (1.0 - bare) / most);
+            if target > out[i] {
+                out[i] += weight * (target - out[i]);
+            }
         }
-        let nested = invert_curve(&NESTED_COVERAGE, &NESTED_LOOKS, t[i]);
-        // Never past the outer hatch line: then it would no longer be inside it.
-        let nested = nested.min(outer).max(alone[i]);
-        alone[i] + w * (nested - alone[i])
-    });
-    // Gap fill. The printer's own screens place toners independently, so
-    // the paper left bare is the product of what each leaves, Π(1 − t): in
-    // dark blue space (cyan 82 %, magenta 78 %, yellow 64 %, black 30 %)
-    // about 1 %. Hatch lines share centers, so here the bare paper is what the
-    // widest hatch line leaves (there 14 %, the gaps mostly white). In colors dark
-    // enough to fill their gaps (black from FILL_BLACK, see color_coverage;
-    // partly below it), every color of the hue is widened by the same
-    // factor of its tone, the widest to leave only Π(1 − t) bare, so the
-    // gaps take the hue's colors in its own balance. (Widening each to the
-    // same tone instead turned orange red: magenta needs more coverage
-    // for its tone than yellow, so it caught up with yellow's width.)
-    let bare: f32 = t.iter().map(|&v| 1.0 - v.clamp(0.0, 1.0)).product();
-    let g = (out[3] / FILL_BLACK).clamp(0.0, 1.0);
-    let least = t[..3].iter().copied().fold(f32::INFINITY, f32::min);
-    let most = t[..3].iter().copied().fold(0.0f32, f32::max);
-    if g == 0.0 || most <= 0.0 {
-        return out;
+        out
     }
-    for i in 0..3 {
-        // By how far the color stands above the least (fully from 0.15):
-        // the colors of the hue, never the gray all three share, and no
-        // jumps where two are nearly equal.
-        let weight = g * ((t[i] - least) / 0.15).clamp(0.0, 1.0);
-        let target = printer_coverage(i, t[i] * (1.0 - bare) / most);
-        if target > out[i] {
-            out[i] += weight * (target - out[i]);
-        }
-    }
-    out
 }
 
 /// Hatch coverage for a darkness (0 = white, 1 = black): the darkness itself,
@@ -1289,6 +1309,9 @@ mod tests {
 
     #[test]
     fn printer_curves() {
+        let tones = Tones::default();
+        let printer_coverage = |t, p| tones.coverage(t, p);
+        let printer_coverages = |t| tones.coverages(t);
         // Measured points come back, ends stay put, curves rise.
         assert!((printer_coverage(1, 0.295) - 0.50).abs() < 1e-4);
         assert_eq!(printer_coverage(0, 0.0), 0.0);

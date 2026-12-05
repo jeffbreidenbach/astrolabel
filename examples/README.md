@@ -39,7 +39,7 @@ astrolabe encode examples/pillars-of-creation-sheet.jpg --out out/pillars.pdf --
 astrolabe encode examples/pillars-of-creation-square.jpg --puzzle 3x3 --out out/pillars-puzzle.pdf --origin 540,300
 astrolabe encode examples/full-moon-square.jpg --puzzle 3x3 --out out/moon-puzzle.pdf --mono-deep --origin 1100,300
 astrolabe encode --out out/gray.pdf --gray 0.25 --origin 1100,900
-astrolabe printer-check --out out/printer-check.pdf --origin 1580,1500
+astrolabe calibrate --out out/calibrate.pdf --origin 1580,1500
 
 astrolabe encode examples/pillars-of-creation.jpg --screen --out screen/pillars.png --size-px 1236x2160 --origin 700,0
 astrolabe encode examples/pillars-of-creation-square.jpg --screen --puzzle 3x3 --out screen/puzzle.png --origin 700,300

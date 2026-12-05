@@ -4,7 +4,7 @@
 
 #![forbid(unsafe_code)]
 
-use astrolabe_core::chart::{decode_chart, SYMBOLOGY_VERSION};
+use astrolabe_core::chart::{decode_chart, Tones, SYMBOLOGY_VERSION};
 use astrolabe_core::codes::{CodeSet, Rng};
 use astrolabe_core::decode::{DecodeError, DecodeParams, Image};
 use astrolabe_core::encode::{rgb_to_cmyk, CHANNELS};
@@ -31,7 +31,9 @@ USAGE
       --mono                black toner only (with --screen, grayscale)
       --mono-deep           --mono, and printed, the darkest tone uses cyan
                             and magenta filling between the black hatch strokes
-      --linear              printed: skip the printer's measured tone curves
+      --tones <file>        printed: the printer's tone curves, from
+                            calibrate (default: a Brother HL-3170CDW's)
+      --linear              printed: no tone curves
       --out <file>          write the chart; .pdf, .png or .tif
       --caption <text>      caption in metadata, and under PDF charts
                             (default: <picture stem>.caption.txt)
@@ -48,12 +50,17 @@ USAGE
       --min-confidence <z>  report a fix only if its margin over the next
                             best address is at least z (default 1.5)
 
-  astrolabe printer-check --out <file.pdf> [options]
-  astrolabe printer-check <photo of sheet 3> [--origin, --turn as printed]
+  astrolabe calibrate --out <file.pdf> [options]
+      Print three sheets: printer checks, and tone patches for --photo.
       --caption <text>      added to each page's title, e.g. printer and paper
       --origin <x>,<y>      address of the top-left cell
       --turn <deg>          rotation of cells
-      --linear              skip the printer's measured tone curves
+      --tones <file>        sheet 2's colors with these tone curves
+      --linear              sheet 2's colors with no tone curves
+
+  astrolabe calibrate --photo <photo of sheet 3> --out <file.json>
+      Measure the printer's tone curves, for encode --tones. Give the
+      --origin and --turn the sheet was printed with.
 ";
 
 /// Runs the `astrolabe` command on `args` (without the program name);
@@ -69,7 +76,7 @@ pub fn run(args: &[String]) -> u8 {
         _ if opts.contains_key("bad") => Err(opts["bad"].clone()),
         "encode" => cmd_encode(&pos, &opts),
         "decode" => cmd_decode(&pos, &opts),
-        "printer-check" => cmd_printer_check(&pos, &opts),
+        "calibrate" => cmd_calibrate(&pos, &opts),
         _ => Err(USAGE.to_string()),
     };
     match res {
@@ -92,10 +99,10 @@ fn parse(cmd: &str, args: &[String]) -> (Vec<String>, Opts) {
     let (switches, valued): (&[&str], &[&str]) = match cmd {
         "encode" => (
             &["mono", "mono-deep", "linear", "screen"],
-            &["size-mm", "size-px", "gray", "dpi", "cell-mm", "cell-px", "origin", "turn", "caption", "puzzle"],
+            &["size-mm", "size-px", "gray", "dpi", "cell-mm", "cell-px", "origin", "turn", "caption", "puzzle", "tones"],
         ),
         "decode" => (&["homography"], &["mask", "measure", "min-confidence"]),
-        "printer-check" => (&["linear"], &["caption", "origin", "turn"]),
+        "calibrate" => (&["linear"], &["caption", "origin", "turn", "photo", "tones"]),
         _ => (&[], &[]),
     };
     let (mut pos, mut opts) = (Vec::new(), HashMap::new());
@@ -111,6 +118,7 @@ fn parse(cmd: &str, args: &[String]) -> (Vec<String>, Opts) {
                 "pdf" => "out.pdf",
                 "png" => "out.png",
                 "tif" | "tiff" => "out.tiff",
+                "json" if cmd == "calibrate" => "out.json",
                 _ => "bad",
             };
             let v = if key == "bad" { format!("{f}: --out writes .pdf, .png or .tif") } else { f.clone() };
@@ -496,7 +504,8 @@ fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
     }
     let codes = CodeSet::chart();
     let deep = o.contains_key("mono-deep");
-    let linear = o.contains_key("linear");
+    let tones = tones(o)?;
+    let tones = tones.as_ref();
     let dpi: u32 = opt(o, "dpi", 600)?;
     let origin = match o.get("origin") {
         None => (0i64, 0i64),
@@ -555,11 +564,11 @@ fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
             // percentile) becomes solid, so its darks reach past the ceiling.
             let gain = if deep { deep_gain((0..w * h).step_by(7).map(|n| 1.0 - luma(n % w, n / w)).collect()) } else { 1.0 };
             if mono {
-                fill_planes(&|x, y| deep_coverage((1.0 - luma(x, y)) * gain, deep, linear))
+                fill_planes(&|x, y| deep_coverage((1.0 - luma(x, y)) * gain, deep, tones))
             } else {
                 fill_planes(&|x, y| {
                     let [r, g, b] = px(x, y);
-                    hatch_color(r, g, b, linear)
+                    hatch_color(r, g, b, tones)
                 })
             }
         }
@@ -620,10 +629,10 @@ fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
 /// Hatch coverages (C, M, Y, K) for a color in color charts: its toner
 /// tones, through the printer's measured curves (unless `linear`), then
 /// [`astrolabe_core::chart::color_coverage`].
-fn hatch_color(r: f32, g: f32, b: f32, linear: bool) -> [f32; 4] {
-    use astrolabe_core::chart::{color_coverage, printer_coverages, HATCH_GCR};
+fn hatch_color(r: f32, g: f32, b: f32, tones: Option<&Tones>) -> [f32; 4] {
+    use astrolabe_core::chart::{color_coverage, HATCH_GCR};
     let t = rgb_to_cmyk(r, g, b, HATCH_GCR);
-    let t = if linear { t } else { printer_coverages(t) };
+    let t = tones.map_or(t, |c| c.coverages(t));
     color_coverage(t, astrolabe_core::encode::YELLOW)
 }
 
@@ -658,24 +667,24 @@ fn today() -> String {
 /// Right: black alone at every pair of directions (0 / 90, 22.5 / 112.5,
 /// 45 / 135, 67.5 / 157.5), to compare printers; below it, dark colors
 /// through the color hatch line encoder, as charts print them.
-fn cmd_printer_check(pos: &[String], o: &Opts) -> Result<(), String> {
+fn cmd_calibrate(pos: &[String], o: &Opts) -> Result<(), String> {
     use astrolabe_core::chart::{hatch_at, CELL, PERIOD, TILT_DEG};
-    // With a photo of sheet 3: measure it instead of printing.
-    let photo = match pos {
-        [] => None,
-        [p] => Some(p),
-        _ => return Err(USAGE.into()),
+    if !pos.is_empty() {
+        return Err(USAGE.into());
+    }
+    // With --photo of sheet 3: measure it, write the profile.
+    let photo = o.get("photo");
+    let out_path = match photo {
+        Some(_) => o.get("out.json").ok_or("calibrate --photo wants --out <file.json>")?,
+        None => o.get("out.pdf").ok_or("calibrate wants --out <file.pdf>")?,
     };
-    let pdf_path = match photo {
-        Some(_) => "",
-        None => o.get("out.pdf").ok_or("printer-check wants --out <file.pdf>")?,
-    };
+    let tones = tones(o)?;
     // Each page's title: name, date and any --caption (the page is a full
     // Letter sheet, so no room for one under it).
     let caption = o.get("caption");
     let title = match caption {
-        Some(c) => format!("Astrolabe Printer Check   {}   {c}", today()),
-        None => format!("Astrolabe Printer Check   {}", today()),
+        Some(c) => format!("Astrolabe Calibration   {}   {c}", today()),
+        None => format!("Astrolabe Calibration   {}", today()),
     };
     let dpi = 600;
     let mm = |v: f64| (v * dpi as f64 / 25.4).round() as usize;
@@ -691,7 +700,6 @@ fn cmd_printer_check(pos: &[String], o: &Opts) -> Result<(), String> {
         }
     };
     let (gx0, gy0) = ((origin.0 * CELL as i64) as f64, (origin.1 * CELL as i64) as f64);
-    let linear = o.contains_key("linear");
     let chart_turn: f64 = opt(o, "turn", TILT_DEG)?;
     // Same pair of directions: turns a quarter turn apart.
     let same_pair = |a: f64, b: f64| {
@@ -830,7 +838,7 @@ fn cmd_printer_check(pos: &[String], o: &Opts) -> Result<(), String> {
             row_label(&mut labels, rx, y, hue.into());
             for (i, &l) in levels.iter().enumerate() {
                 let [r, g, b] = rgb.map(|v| v * l);
-                patch(x1 + i * step, y, hatch_color(r, g, b, linear), chart_turn);
+                patch(x1 + i * step, y, hatch_color(r, g, b, tones.as_ref()), chart_turn);
             }
             y += row;
         }
@@ -839,7 +847,7 @@ fn cmd_printer_check(pos: &[String], o: &Opts) -> Result<(), String> {
     // Page 3: tone calibration. Per toner a plain ramp the printer screens
     // itself (0-100 %) and chart hatch lines at 10-80 % coverage below it, then
     // magenta hatch lines inside 75 % yellow hatch lines (as in oranges); a photo of it,
-    // measured by `printer-check <photo>` (calib.rs), gives the coverage that looks
+    // measured by `calibrate --photo` (calib.rs), gives the coverage that looks
     // like each plain tone (chart::HATCH_COVERAGE / HATCH_LOOKS).
     let (cal, layout) = {
         let mut planes: [Vec<u8>; 4] = std::array::from_fn(|_| vec![0u8; w * h]);
@@ -860,7 +868,7 @@ fn cmd_printer_check(pos: &[String], o: &Opts) -> Result<(), String> {
         let x0 = (w - (10 * pitch + pw)) / 2;
         let top = mm(52.0);
         labels.push((mm(12.0), mm(30.0), 16.0, title.clone()));
-        labels.push((mm(12.0), mm(37.0), 7.0, "Tone calibration: photograph flat and evenly lit, then run astrolabe printer-check <photo>.".into()));
+        labels.push((mm(12.0), mm(37.0), 7.0, "Tone calibration: photograph flat and evenly lit, then run astrolabe calibrate --photo <photo> --out <printer.json>.".into()));
         for i in 0..=10 {
             labels.push((x0 + i * pitch, top - mm(3.0), 7.0, format!("{}%", i * 10)));
         }
@@ -935,13 +943,16 @@ fn cmd_printer_check(pos: &[String], o: &Opts) -> Result<(), String> {
         ((astrolabe_core::encode::Separations { width: w, height: h, planes }, rects, labels), (fids, patches))
     };
     if let Some(photo) = photo {
-        print!("{}", calib::measure(photo, &layout.0, &layout.1)?);
+        let (report, measured) = calib::measure(photo, &layout.0, &layout.1)?;
+        print!("{report}");
+        std::fs::write(out_path, calib::tones_json(&measured, caption.map(String::as_str))).map_err(|e| format!("{out_path}: {e}"))?;
+        println!("wrote {out_path} (for encode --tones)");
         return Ok(());
     }
     pages.push(cal);
     let refs: Vec<Page> = pages.iter().map(|(s, r, l)| (s, r.as_slice(), l.as_slice())).collect();
-    std::fs::write(pdf_path, pdf_pages(&refs, dpi, false, &caption.map_or("Astrolabe printer check".into(), |c| format!("Astrolabe printer check; {c}")), None)).map_err(|e| format!("{pdf_path}: {e}"))?;
-    println!("wrote {pdf_path}");
+    std::fs::write(out_path, pdf_pages(&refs, dpi, false, &caption.map_or("Astrolabe calibration".into(), |c| format!("Astrolabe calibration; {c}")), None)).map_err(|e| format!("{out_path}: {e}"))?;
+    println!("wrote {out_path}");
     Ok(())
 }
 
@@ -956,12 +967,21 @@ fn deep_gain(mut dark: Vec<f32>) -> f32 {
 /// through the printer's measured black curve (unless `linear`), and with
 /// `deep`, darks past the ceiling also get cyan and magenta hatch lines that fill
 /// the gaps (narrower ones would lie hidden under the black).
-fn deep_coverage(dark: f32, deep: bool, linear: bool) -> [f32; 4] {
-    use astrolabe_core::chart::{coverage_for, printer_coverage, CEILING};
+fn deep_coverage(dark: f32, deep: bool, tones: Option<&Tones>) -> [f32; 4] {
+    use astrolabe_core::chart::{coverage_for, CEILING};
     let dark = dark.clamp(0.0, 1.0);
     let fill = if deep && dark > CEILING { dark } else { 0.0 };
-    let k = if linear { dark } else { printer_coverage(3, dark) };
+    let k = tones.map_or(dark, |c| c.coverage(3, dark));
     [fill, fill, 0.0, coverage_for(k)]
+}
+
+/// The printer's tone curves: --tones, or the built-in ones; none with
+/// --linear.
+fn tones(o: &Opts) -> Result<Option<Tones>, String> {
+    if o.contains_key("linear") {
+        return Ok(None);
+    }
+    o.get("tones").map_or(Ok(Tones::default()), |p| calib::read_tones(p)).map(Some)
 }
 
 /// Black coverage of a chart made without a picture (--gray).
@@ -1289,6 +1309,7 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
     // Printed hatch lines: each toner's hatch coverage per chart pixel, following
     // the picture pixel by pixel. The hatch lines themselves are drawn per sheet
     // pixel, at the piece's turn (see the scatter below).
+    let tones = tones(o)?;
     let hatch_cov: Option<Vec<[f32; 4]>> = print.then(|| {
         if input.is_none() {
             // As encode prints plain gray: black toner at --gray's coverage.
@@ -1297,15 +1318,15 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
         }
         let dark: Vec<f32> = pic.pixels().map(|p| 1.0 - (0.299 * p[0] as f32 + 0.587 * p[1] as f32 + 0.114 * p[2] as f32) / 255.0).collect();
         let gain = if deep { deep_gain(dark.iter().step_by(7).copied().collect()) } else { 1.0 };
-        let linear = o.contains_key("linear");
+        let tones = tones.as_ref();
         pic.pixels()
             .zip(&dark)
             .map(|(p, &d)| {
                 if mono {
-                    return deep_coverage(d * gain, deep, linear);
+                    return deep_coverage(d * gain, deep, tones);
                 }
                 let [r, g, b] = p.0.map(|v| v as f32 / 255.0);
-                hatch_color(r, g, b, linear)
+                hatch_color(r, g, b, tones)
             })
             .collect()
     });
