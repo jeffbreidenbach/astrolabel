@@ -34,10 +34,10 @@ paints two sheets over each other. `tools/make-charts.sh` makes the printed
 ones, for the charts release.
 
 ```bash
-astrolabe encode examples/full-moon-sheet.jpg --pdf out/moon.pdf --mono --deep-black --origin 0,0
+astrolabe encode examples/full-moon-sheet.jpg --pdf out/moon.pdf --mono-deep --origin 0,0
 astrolabe encode examples/pillars-of-creation-sheet.jpg --pdf out/pillars.pdf --origin 0,512
 astrolabe encode examples/pillars-of-creation-square.jpg --puzzle 3x3 --pdf out/pillars-puzzle.pdf --origin 540,300
-astrolabe encode examples/full-moon-square.jpg --puzzle 3x3 --pdf out/moon-puzzle.pdf --mono --deep-black --origin 1100,300
+astrolabe encode examples/full-moon-square.jpg --puzzle 3x3 --pdf out/moon-puzzle.pdf --mono-deep --origin 1100,300
 astrolabe encode --pdf out/gray.pdf --gray 0.25 --origin 1100,900
 astrolabe printer-check --pdf out/printer-check.pdf --layout out/printer-check-layout.json --origin 1580,1500
 

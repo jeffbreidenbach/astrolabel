@@ -18,10 +18,10 @@ ver=$(sed -n 's/^pub const SYMBOLOGY_VERSION: &str = "\(.*\)";$/\1/p' astrolabe-
 [ -n "$ver" ] || { echo "no SYMBOLOGY_VERSION" >&2; exit 1; }
 
 # Each sheet at its own origin (see examples/README.md).
-"$bin" encode examples/full-moon-sheet.jpg --pdf "$tmp/moon.pdf" --mono --deep-black --origin 0,0
+"$bin" encode examples/full-moon-sheet.jpg --pdf "$tmp/moon.pdf" --mono-deep --origin 0,0
 "$bin" encode examples/pillars-of-creation-sheet.jpg --pdf "$tmp/pillars.pdf" --origin 0,512
 "$bin" encode examples/pillars-of-creation-square.jpg --puzzle 3x3 --pdf "$tmp/pillars-puzzle.pdf" --origin 540,300
-"$bin" encode examples/full-moon-square.jpg --puzzle 3x3 --pdf "$tmp/moon-puzzle.pdf" --mono --deep-black --origin 1100,300
+"$bin" encode examples/full-moon-square.jpg --puzzle 3x3 --pdf "$tmp/moon-puzzle.pdf" --mono-deep --origin 1100,300
 "$bin" encode --pdf "$tmp/gray.pdf" --gray 0.25 --origin 1100,900
 "$bin" printer-check --pdf "$tmp/printer-check.pdf" --layout "$tmp/printer-check-layout.json" --origin 1580,1500
 

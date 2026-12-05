@@ -28,7 +28,7 @@ USAGE
       --origin <x>,<y>      address of the top-left cell (default 0,0)
       --turn <deg>          how far the chart is turned (default 22.5)
       --mono                black toner only (with --screen, grayscale)
-      --deep-black          printed, with --mono: the darkest tone uses cyan
+      --mono-deep           --mono, and printed, the darkest tone uses cyan
                             and magenta filling between the black hatch strokes
       --linear              printed: skip the printer's measured tone curves
       --pdf <out.pdf>       write a PDF
@@ -89,7 +89,7 @@ fn parse(args: &[String]) -> (Vec<String>, Opts) {
     while i < args.len() {
         if let Some(name) = args[i].strip_prefix("--") {
             // Switches take no value.
-            let takes_value = !matches!(name, "mono" | "linear" | "homography" | "screen" | "deep-black");
+            let takes_value = !matches!(name, "mono" | "linear" | "homography" | "screen" | "mono-deep");
             if takes_value && i + 1 < args.len() {
                 opts.insert(name.to_string(), args[i + 1].clone());
                 i += 2;
@@ -215,7 +215,7 @@ fn picture_or_gray(input: Option<&str>, o: &Opts, w: u32, h: u32) -> Result<imag
 
 /// `img` in gray (its luma) with --mono, for screen charts.
 fn mono_screen(img: image::RgbImage, o: &Opts) -> image::RgbImage {
-    if !o.contains_key("mono") {
+    if !is_mono(o) {
         return img;
     }
     let mut img = img;
@@ -224,6 +224,11 @@ fn mono_screen(img: image::RgbImage, o: &Opts) -> image::RgbImage {
         p.0 = [y; 3];
     }
     img
+}
+
+/// --mono, or --mono-deep, which implies it.
+fn is_mono(o: &Opts) -> bool {
+    o.contains_key("mono") || o.contains_key("mono-deep")
 }
 
 /// The picture argument, if any.
@@ -457,7 +462,7 @@ fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
         return Err("encode wants --pdf, --png or --tiff <file>".into());
     }
     let codes = CodeSet::chart();
-    let deep = o.contains_key("deep-black");
+    let deep = o.contains_key("mono-deep");
     let linear = o.contains_key("linear");
     let dpi: u32 = opt(o, "dpi", 600)?;
     let origin = match o.get("origin") {
@@ -498,7 +503,7 @@ fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
     // Toner coverage per device pixel: black only with --mono (or without a
     // picture), else the picture's colors as CMYK hatch lines, yellow lifting the
     // highlights to the floor.
-    let mono = o.contains_key("mono") || input.is_none();
+    let mono = is_mono(o) || input.is_none();
     let turn: f64 = opt(o, "turn", astrolabe_core::chart::TILT_DEG)?;
     let fill_planes = |cov: &(dyn Fn(usize, usize) -> [f32; 4] + Sync)| astrolabe_core::chart::encode_chart_cmyk_scaled(w, h, origin, turn, scale, &codes, cov);
     let planes = match &src {
@@ -513,7 +518,7 @@ fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
                 let [r, g, b] = px(x, y);
                 0.299 * r + 0.587 * g + 0.114 * b
             };
-            // With --deep-black, the picture's darkest tone (its 99.5th
+            // With --mono-deep, the picture's darkest tone (its 99.5th
             // percentile) becomes solid, so its darks reach past the ceiling.
             let gain = if deep { deep_gain((0..w * h).step_by(7).map(|n| 1.0 - luma(n % w, n / w)).collect()) } else { 1.0 };
             if mono {
@@ -879,7 +884,7 @@ fn cmd_printer_check(pos: &[String], o: &Opts) -> Result<(), String> {
     Ok(())
 }
 
-/// For --deep-black: the gain that makes a picture's darkest tone (the
+/// For --mono-deep: the gain that makes a picture's darkest tone (the
 /// 99.5th percentile of `dark`) solid.
 fn deep_gain(mut dark: Vec<f32>) -> f32 {
     dark.sort_by(f32::total_cmp);
@@ -1134,8 +1139,8 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
     let (pdf, png, tiff) = (o.get("pdf"), o.get("png"), o.get("tiff"));
     let dpi: u32 = opt(o, "dpi", if print { 600 } else { SCREEN_DPI })?;
     let hatch_turn: f64 = opt(o, "turn", astrolabe_core::chart::TILT_DEG)?;
-    let deep = o.contains_key("deep-black");
-    let mono = o.contains_key("mono") || input.is_none();
+    let deep = o.contains_key("mono-deep");
+    let mono = is_mono(o) || input.is_none();
     // `cell`: picture px per cell, CELL printed (chart px, as hatch lines
     // are drawn). `cellf`: device px per cell on the output, --cell-px or
     // --cell-mm (printed default 0.677 mm, as encode).
