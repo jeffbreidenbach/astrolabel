@@ -15,7 +15,6 @@ astrolabe — self-locating halftone charts
 
 USAGE
   astrolabe encode [<picture>] [--pdf <out.pdf>] [--png <out.png>] [--tiff <out.tif>] [options]
-      Create a chart, for printing unless --screen.
       --size-mm <w>x<h>     output size, rounded down to whole cells
                             (default 207x262 printed)
       --size-px <w>x<h>     output size in device px (default 3840x2160 with
@@ -35,16 +34,15 @@ USAGE
       --deep-black          with --mono, the darkest tone uses cyan and
                             magenta filling between the black hatch strokes
       --linear              skip the printer's measured tone curves
-      --pdf <out.pdf>       write the chart as a PDF
-      --png <out.png>       write it as a PNG, every printer pixel
-      --tiff <out.tif>      write it as a TIFF, CMYK separations for a press
+      --pdf <out.pdf>       write a PDF
+      --png <out.png>       write a PNG
+      --tiff <out.tif>      write a TIFF, with CMYK separations for a press
       --caption <text>      caption printed under the chart and inside metadata
                             (default: <picture stem>.credit.txt)
-      --screen              a chart for a computer display: continuous tone,
+      --screen              optimize for computer display: continuous tone,
                             soft hatch lines darkening it
-      --puzzle <c>x<r>      a square chart cut into c x r jigsaw pieces,
-                            scattered over the output, for demonstrating
-                            self-location
+      --puzzle <c>x<r>      cut into c x r jigsaw pieces, scattered over the output, 
+                            for demonstrating self-location
 
   astrolabe decode <chart image> [options]
       --homography          print the homography from chart cells to
