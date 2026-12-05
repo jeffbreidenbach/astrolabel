@@ -492,7 +492,7 @@ fn table(t: &Tones) -> String {
     let mut cols: Vec<f32> = rows.iter().flat_map(|(_, c)| c.iter().map(|p| p[0])).filter(|&c| c > 0.0 && c < 100.0).collect();
     cols.sort_by(f32::total_cmp);
     cols.dedup_by(|a, b| key(*a) == key(*b));
-    let mut s = String::from("\nlooks like plain %, by line coverage %\n      ");
+    let mut s = String::from("\nlooks like plain %, by hatch coverage %\n      ");
     for c in &cols {
         s += &format!("{c:>6}");
     }
