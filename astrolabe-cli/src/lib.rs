@@ -466,11 +466,7 @@ fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
             (a.trim().parse().map_err(|_| "bad origin")?, b.trim().parse().map_err(|_| "bad origin")?)
         }
     };
-    let credit = match input {
-        Some(i) => credit_for(i, o)?,
-        None if o.contains_key("caption") => return Err("--caption needs a picture".into()),
-        None => None,
-    };
+    let credit = credit_opt(input, o)?;
     // Cells keep their size on paper at any --dpi: CELL px at 600 dpi
     // (0.68 mm), or --cell-px or --cell-mm. `scale`: chart px per device px.
     let cell_dev = cell_px(o, dpi, CELL as f64 / 600.0 * dpi as f64)?;
