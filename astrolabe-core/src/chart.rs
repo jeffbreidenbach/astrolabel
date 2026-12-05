@@ -575,6 +575,17 @@ fn phasors() -> &'static [[f32; 2]; TABLE] {
     })
 }
 
+/// Strips of block rows that [`accumulate`] sums in parallel.
+const STRIPS: usize = 16;
+
+/// `x.floor()` as an integer, without the library call `floor` is on x86-64
+/// before SSE4.1: truncate, then step down for negatives.
+#[inline]
+fn ffloor(x: f64) -> i64 {
+    let t = x as i64;
+    t - (x < t as f64) as i64
+}
+
 /// Sums the carriers over chart blocks, from every `stride`-th pixel each
 /// way within `radius` of the image center.
 fn accumulate(img: &Image, pm: &PhaseMap, radius: f64, stride: usize) -> Option<Blocks> {
@@ -629,62 +640,102 @@ fn accumulate(img: &Image, pm: &PhaseMap, radius: f64, stride: usize) -> Option<
         }
     }
     let mean = (mean / cnt.max(1) as f64) as f32;
-    // Along a row the map's numerators and denominator are linear in x:
-    // step them, one division per pixel.
+    // Block rows are split into strips summed in parallel. Each strip owns
+    // its blocks and visits their pixels in image order, so every block's
+    // sum is the same whatever the number of threads.
     let m = &pm.m;
     let sc = pm.scale;
-    let step = stride as f64 / sc;
-    let (d1, d2, dw) = (m[0] * step, m[3] * step, m[6] * step);
     let tabn = TABLE as f64;
-    for y in yr.step_by(stride) {
-        let py = y as f64 + 0.5;
-        let dy = py - cy;
-        // The row's x range inside the circle.
-        let half = if radius.is_finite() { (r2 - dy * dy).max(-1.0) } else { f64::INFINITY };
-        if half < 0.0 {
-            continue;
-        }
-        let half = half.sqrt();
-        // First pixel on the stride grid (from xr.start) inside the circle.
-        let xa0 = ((cx - half - 0.5).ceil().max(xr.start as f64)) as usize;
-        let xa = xr.start + (xa0 - xr.start).div_ceil(stride) * stride;
-        let xb = ((cx + half - 0.5).floor() + 1.0).min(xr.end as f64) as usize;
-        if xa >= xb {
-            continue;
-        }
-        let qx0 = (xa as f64 + 0.5 - pm.center[0]) / sc;
-        let qy = (py - pm.center[1]) / sc;
-        let mut n1 = m[0] * qx0 + m[1] * qy + m[2];
-        let mut n2 = m[3] * qx0 + m[4] * qy + m[5];
-        let mut wd = m[6] * qx0 + m[7] * qy + m[8];
-        let row = &img.data[y * w..(y + 1) * w];
-        let mut x = xa;
-        while x < xb {
-            let inv = 1.0 / wd;
-            let (u1, u2) = (n1 * inv, n2 * inv);
-            n1 += d1;
-            n2 += d2;
-            wd += dw;
-            let xx = x;
-            x += stride;
-            let (gx, gy) = (4.0 * (u1 + u2), 4.0 * (u1 - u2));
-            let bx = (gx * (1.0 / BLOCK)).floor() as i64 - bx0;
-            let by = (gy * (1.0 / BLOCK)).floor() as i64 - by0;
-            if bx < 0 || by < 0 || bx as usize >= nx || by as usize >= ny {
+    let rows_per = ny.div_ceil(STRIPS);
+    let strip = |s0: usize, z1: &mut [[f64; 2]], z2: &mut [[f64; 2]], n: &mut [u32], sx: &mut [f64], sy: &mut [f64]| {
+        let (r0, r1) = (s0 * rows_per, ((s0 + 1) * rows_per).min(ny));
+        // Chart y (px) of the strip: gy = 4(u1 − u2) = P/W, both linear in qx.
+        let (glo, ghi) = ((by0 + r0 as i64) as f64 * BLOCK, (by0 + r1 as i64) as f64 * BLOCK);
+        let (pq, wq) = (4.0 * (m[0] - m[3]), m[6]);
+        for y in yr.clone().step_by(stride) {
+            let py = y as f64 + 0.5;
+            let dy = py - cy;
+            // The row's x range inside the circle.
+            let half = if radius.is_finite() { (r2 - dy * dy).max(-1.0) } else { f64::INFINITY };
+            if half < 0.0 {
                 continue;
             }
-            let k = by as usize * nx + bx as usize;
-            let v = row[xx] - mean;
-            let [c1, s1] = tab[((u1 - u1.floor()) * tabn) as usize & (TABLE - 1)];
-            let [c2, s2] = tab[((u2 - u2.floor()) * tabn) as usize & (TABLE - 1)];
-            b.z1[k][0] += (v * c1) as f64;
-            b.z1[k][1] -= (v * s1) as f64;
-            b.z2[k][0] += (v * c2) as f64;
-            b.z2[k][1] -= (v * s2) as f64;
-            b.n[k] += 1;
-            b.sx[k] += xx as f64 + 0.5;
-            b.sy[k] += py;
+            let half = half.sqrt();
+            // First pixel on the stride grid (from xr.start) inside the circle.
+            let xa0 = ((cx - half - 0.5).ceil().max(xr.start as f64)) as usize;
+            let xa = xr.start + (xa0 - xr.start).div_ceil(stride) * stride;
+            let mut xb = ((cx + half - 0.5).floor() + 1.0).min(xr.end as f64) as usize;
+            let qy = (py - pm.center[1]) / sc;
+            let (p0, w0) = (4.0 * ((m[1] - m[4]) * qy + m[2] - m[5]), m[7] * qy + m[8]);
+            // Narrow to the strip: gy is monotone along the row, so its
+            // pixels are an interval (padded; each pixel is checked below).
+            let mut xs = xa;
+            let at = |g: f64| ((g * w0 - p0) / (pq - g * wq)) * sc + pm.center[0] - 0.5;
+            let (xl, xh) = (at(glo), at(ghi));
+            if xl.is_finite() && xh.is_finite() {
+                let (lo, hi) = (xl.min(xh) - 2.0, xl.max(xh) + 2.0);
+                if lo > xa as f64 {
+                    xs = xa + ((lo - xa as f64) as usize).div_ceil(stride) * stride;
+                }
+                xb = xb.min(hi.max(0.0) as usize + 1);
+            }
+            let row = &img.data[y * w..(y + 1) * w];
+            let mut x = xs;
+            while x < xb {
+                let qx = (x as f64 + 0.5 - pm.center[0]) / sc;
+                let inv = 1.0 / (m[6] * qx + m[7] * qy + m[8]);
+                let (u1, u2) = ((m[0] * qx + m[1] * qy + m[2]) * inv, (m[3] * qx + m[4] * qy + m[5]) * inv);
+                let xx = x;
+                x += stride;
+                let (gx, gy) = (4.0 * (u1 + u2), 4.0 * (u1 - u2));
+                let by = ffloor(gy * (1.0 / BLOCK)) - by0;
+                if by < r0 as i64 || by >= r1 as i64 {
+                    continue;
+                }
+                let bx = ffloor(gx * (1.0 / BLOCK)) - bx0;
+                if bx < 0 || bx as usize >= nx {
+                    continue;
+                }
+                let k = (by as usize - r0) * nx + bx as usize;
+                let v = row[xx] - mean;
+                let [c1, s1] = tab[((u1 - ffloor(u1) as f64) * tabn) as usize & (TABLE - 1)];
+                let [c2, s2] = tab[((u2 - ffloor(u2) as f64) * tabn) as usize & (TABLE - 1)];
+                z1[k][0] += (v * c1) as f64;
+                z1[k][1] -= (v * s1) as f64;
+                z2[k][0] += (v * c2) as f64;
+                z2[k][1] -= (v * s2) as f64;
+                n[k] += 1;
+                sx[k] += xx as f64 + 0.5;
+                sy[k] += py;
+            }
         }
+    };
+    let chunk = rows_per * nx;
+    let parts = b
+        .z1
+        .chunks_mut(chunk)
+        .zip(b.z2.chunks_mut(chunk))
+        .zip(b.n.chunks_mut(chunk))
+        .zip(b.sx.chunks_mut(chunk))
+        .zip(b.sy.chunks_mut(chunk))
+        .enumerate();
+    // Threads only pay for themselves on larger regions.
+    let pixels = (xr.len() / stride + 1) * (yr.len() / stride + 1);
+    let threads = if pixels < 40_000 { 1 } else { std::thread::available_parallelism().map_or(1, |n| n.get()).min(STRIPS) };
+    if threads == 1 {
+        for (s0, ((((z1, z2), n), sx), sy)) in parts {
+            strip(s0, z1, z2, n, sx, sy);
+        }
+    } else {
+        let next = std::sync::Mutex::new(parts);
+        std::thread::scope(|sc| {
+            for _ in 0..threads {
+                sc.spawn(|| loop {
+                    let Some((s0, ((((z1, z2), n), sx), sy))) = next.lock().unwrap().next() else { break };
+                    strip(s0, z1, z2, n, sx, sy);
+                });
+            }
+        });
     }
     Some(b)
 }
