@@ -12,7 +12,7 @@ pip install astrolabe-chart
 ```
 
 This installs the Python module `astrolabe_chart` and the `astrolabe` command
-(`astrolabe encode`, `decode`, `puzzle`, `screen`, `printer-check`).
+(`astrolabe encode`, `decode`, `printer-check`).
 
 ## Encode
 

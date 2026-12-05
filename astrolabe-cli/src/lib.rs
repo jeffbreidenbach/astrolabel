@@ -15,6 +15,7 @@ astrolabe — self-locating halftone charts
 
 USAGE
   astrolabe encode [<picture>] [--pdf <out.pdf>] [--png <out.png>] [--tiff <out.tif>] [options]
+      Create a chart, for printing unless --screen.
       --width-mm <mm>       chart width, rounded down to whole cells (default 207)
       --height-mm <mm>      chart height (default 262)
       --anchor <0-1>        the picture is cropped to the chart's shape;
@@ -35,6 +36,27 @@ USAGE
       --tiff <out.tif>      write it as a TIFF, CMYK separations for a press
       --caption <text>      caption printed under the chart and inside metadata
                             (default: <picture stem>.credit.txt)
+      --screen              a chart for a computer display: continuous tone,
+                            soft hatch lines darkening it
+      --puzzle <c>x<r>      a chart cut into c x r jigsaw pieces and scattered,
+                            for demonstrating self-location
+
+    With --screen:
+      --cell <px>           cell size in screen px (default 12)
+      --strength <a>        how much hatch lines darken (default 0.5)
+      --hatch-width <f>     hatch line's share of its period (default 0.5)
+      --black <f>           how far pure black is lifted (default 0.06)
+      --canvas <w>x<h>      center the chart on a canvas this size
+      --fit contain|cover   fit the picture inside the canvas, or fill it
+      --background <color>  canvas color: black (default), white, RRGGBB
+
+    With --puzzle:
+      --chart-cells <n>     n x n cells in the square chart (default 158
+                            printed, 120 on screen)
+      --seed <n>            seed for cutting and scattering (default 1)
+      --canvas <w>x<h>      area the pieces scatter over (default the sheet,
+                            or 3840x2160 with --screen)
+      --background <color>  with --screen, as above
 
   astrolabe decode <chart image> [options]
       --homography          print the homography from chart cells to
@@ -45,27 +67,6 @@ USAGE
                             scanned flat gray chart
       --min-confidence <z>  report a fix only if its margin over the next
                             best address is at least z (default 1.5)
-
-  astrolabe screen <picture> <out.png> [options]
-      Create a chart for optimized for a computer display screen. The chart
-      uses continuous tones, with soft hatching darkening it. Accepts
-      most of the options for encode, sometimes with different defaults.
-      --cell <px>           default 12
-      --strength <a>        default 0.5
-      --width <f>           default 0.5
-      --black               default 0.05
-      --canvas <w>x<h>      center the chart on black background canvas
-
-  astrolabe puzzle <picture> --png <out.png> [options]
-  astrolabe puzzle <picture> --print --pdf <out.pdf> [options]
-      Create a chart separated into jigsaw pieces. Meant for simple
-      demonstrations of self-location, not a serious jigsaw puzzle 
-      creation tool. Works for either computer display screen or 
-      printering, and  accepts most options from those tools.
-      --seed <n>            psuedorandom seed for puzzle piece slicing
-      --pieces <c>x<r>      number of pieces to cut (default 3x3)
-      --background <color>  black, white, RRGGBB
-      --chart-cells <n>     n x n cells in square puzzle
 
   astrolabe printer-check --pdf <out.pdf> [options]
       Create a three page PDF for printer testing. Includes patches optimized
@@ -88,8 +89,6 @@ pub fn run(args: &[String]) -> u8 {
     let res = match cmd.as_str() {
         "encode" => cmd_encode(&pos, &opts),
         "decode" => cmd_decode(&pos, &opts),
-        "puzzle" => cmd_puzzle(&pos, &opts),
-        "screen" => cmd_screen(&pos, &opts),
         "printer-check" => cmd_printer_check(&pos, &opts),
         _ => Err(USAGE.to_string()),
     };
@@ -110,7 +109,7 @@ fn parse(args: &[String]) -> (Vec<String>, Opts) {
     while i < args.len() {
         if let Some(name) = args[i].strip_prefix("--") {
             // Switches take no value.
-            let takes_value = !matches!(name, "mono" | "linear" | "homography" | "print" | "deep-black");
+            let takes_value = !matches!(name, "mono" | "linear" | "homography" | "screen" | "deep-black");
             if takes_value && i + 1 < args.len() {
                 opts.insert(name.to_string(), args[i + 1].clone());
                 i += 2;
@@ -225,7 +224,8 @@ fn print_view_hint(out: &str) {
 /// A chart for a screen (see `screen_chart`), fitted to --canvas if given,
 /// else the picture trimmed to whole cells.
 fn cmd_screen(pos: &[String], o: &Opts) -> Result<(), String> {
-    let [input, out] = pos else { return Err(USAGE.into()) };
+    let [input] = pos else { return Err("--screen wants a picture".into()) };
+    want_output(o)?;
     let codes = CodeSet::chart();
     let cell: usize = opt(o, "cell", 12)?;
     let origin = parse_origin(o)?;
@@ -265,7 +265,7 @@ fn cmd_screen(pos: &[String], o: &Opts) -> Result<(), String> {
     let img = match canvas {
         None => img,
         Some((cw, ch)) => {
-            let mut canvas = image::RgbImage::new(cw, ch);
+            let mut canvas = image::RgbImage::from_pixel(cw, ch, image::Rgb(parse_background(o)?));
             let (ox, oy) = ((cw.saturating_sub(w as u32)) / 2, (ch.saturating_sub(h as u32)) / 2);
             image::imageops::overlay(&mut canvas, &img, ox as i64, oy as i64);
             canvas
@@ -273,10 +273,56 @@ fn cmd_screen(pos: &[String], o: &Opts) -> Result<(), String> {
     };
     let credit = credit_for(input, o)?;
     let about = format!("Astrolabe screen chart; {cols} x {rows} cells of {cell} px; origin {} {}", origin.0, origin.1);
-    save_png(&img, out, &about, credit.as_deref())?;
-    println!("wrote {out}: {about}");
-    print_view_hint(out);
+    let wrote = save_screen(&img, o, &about, credit.as_deref())?;
+    println!("wrote {}: {about}", wrote.join(", "));
     Ok(())
+}
+
+/// Fail unless --pdf, --png or --tiff names an output.
+fn want_output(o: &Opts) -> Result<(), String> {
+    if ["pdf", "png", "tiff"].iter().any(|k| o.contains_key(*k)) {
+        Ok(())
+    } else {
+        Err("encode wants --pdf, --png or --tiff <file>".into())
+    }
+}
+
+/// `--background`: black (default), white, or a hex color RRGGBB.
+fn parse_background(o: &Opts) -> Result<[u8; 3], String> {
+    Ok(match o.get("background").map(String::as_str).unwrap_or("black") {
+        "black" => [0, 0, 0],
+        "white" => [236, 236, 232],
+        hex => {
+            let v = u32::from_str_radix(hex.trim_start_matches('#'), 16).map_err(|_| "--background: black, white or RRGGBB")?;
+            [(v >> 16) as u8, (v >> 8) as u8, v as u8]
+        }
+    })
+}
+
+/// Screen px per inch in a screen chart's PDF and TIFF: CSS px, so a viewer
+/// at 100 % shows it about 1:1.
+const SCREEN_DPI: u32 = 96;
+
+/// Write a screen image to each of --pdf, --png and --tiff given; returns
+/// the paths written.
+fn save_screen<'a>(img: &image::RgbImage, o: &'a Opts, about: &str, credit: Option<&str>) -> Result<Vec<&'a str>, String> {
+    let mut wrote = vec![];
+    if let Some(path) = o.get("pdf") {
+        std::fs::write(path, pdf_rgb(img, SCREEN_DPI, about, credit)).map_err(|e| format!("{path}: {e}"))?;
+        wrote.push(path.as_str());
+    }
+    if let Some(path) = o.get("png") {
+        save_png(img, path, about, credit)?;
+        wrote.push(path.as_str());
+    }
+    if let Some(path) = o.get("tiff") {
+        write_rgb_tiff(img, SCREEN_DPI, about, credit, path)?;
+        wrote.push(path.as_str());
+    }
+    if let Some(path) = o.get("png") {
+        print_view_hint(path);
+    }
+    Ok(wrote)
 }
 
 /// `--origin x,y` (default 0,0).
@@ -291,7 +337,7 @@ fn parse_origin(o: &Opts) -> Result<(i64, i64), String> {
 }
 
 /// Screen chart: the picture in continuous tone, each cell's
-/// hatch lines darkening it softly (--strength, default 0.5; --width, the hatch line's
+/// hatch lines darkening it softly (--strength, default 0.5; --hatch-width, the hatch line's
 /// share of the period, default 0.5), drawn as charts draw them, turned
 /// --turn (default as printed, so the app shows the picture upright), and
 /// anti-aliased from 4 x 4 samples per screen pixel. A screen shows any
@@ -302,7 +348,7 @@ fn parse_origin(o: &Opts) -> Result<(i64, i64), String> {
 fn screen_chart(src: &image::RgbImage, img: &mut image::RgbImage, cell: usize, origin: (i64, i64), codes: &CodeSet, o: &Opts) -> Result<(), String> {
     use astrolabe_core::chart::{hatch_at, tilted_map, CELL, PERIOD, TILT_DEG};
     let strength: f64 = opt(o, "strength", 0.5)?;
-    let width: f32 = opt(o, "width", 0.5)?;
+    let width: f32 = opt(o, "hatch-width", 0.5)?;
     let black: f64 = opt(o, "black", 0.06)?;
     let turn: f64 = opt(o, "turn", TILT_DEG)?;
     let (w, h) = (img.width() as usize, img.height() as usize);
@@ -372,6 +418,12 @@ fn fit_picture(src: &image::RgbImage, cw: u32, ch: u32, cell: usize) -> image::R
 /// gray chart in black toner (--gray).
 fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
     use astrolabe_core::chart::{coverage_for, CELL};
+    if o.contains_key("puzzle") {
+        return cmd_puzzle(pos, o);
+    }
+    if o.contains_key("screen") {
+        return cmd_screen(pos, o);
+    }
     let input = match pos {
         [input] => Some(input.as_str()),
         [] => None,
@@ -1046,25 +1098,20 @@ fn write_cell_plot(name: &str, src: &image::RgbImage, codes: &CodeSet, out: &str
 }
 
 /// A chart cut into jigsaw pieces and scattered, for testing the app's map:
-/// on a --canvas screen over a --background (soft hatch lines, as `screen` draws them),
-/// or with --print on a sheet (toner hatch lines, as `encode` prints them). The
-/// picture becomes a --chart-cells square chart, cut into --pieces CxR
+/// on a sheet (toner hatch lines, as `encode` prints them) or, with --screen, on
+/// a --canvas over a --background (soft hatch lines, as `encode --screen` draws
+/// them). The picture becomes a --chart-cells square chart, cut into --puzzle CxR
 /// pieces with tabs and blanks, each placed at a random spot (seed --seed)
 /// and turned --turn plus a random quarter turn. Every pixel is drawn from
 /// its chart point, so turned pieces keep straight hatch lines. Writes the image
-/// (printed: a PDF or full-resolution PNG), its metadata listing each piece's cells, center and
+/// (PDF, PNG or TIFF), its metadata listing each piece's cells, center and
 /// angle.
 fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
-    let [input] = pos else { return Err(USAGE.into()) };
+    let [input] = pos else { return Err("--puzzle wants a picture".into()) };
+    want_output(o)?;
     let codes = CodeSet::chart();
-    let print = o.contains_key("print");
-    let (pdf, png) = (o.get("pdf"), o.get("png"));
-    match (print, pdf, png) {
-        (true, None, None) => return Err("puzzle --print wants --pdf or --png <file>".into()),
-        (false, Some(_), _) => return Err("puzzle --pdf needs --print".into()),
-        (false, _, None) => return Err("puzzle wants --png <file>".into()),
-        _ => {}
-    }
+    let print = !o.contains_key("screen");
+    let (pdf, png, tiff) = (o.get("pdf"), o.get("png"), o.get("tiff"));
     let dpi: u32 = opt(o, "dpi", 600)?;
     let hatch_turn: f64 = opt(o, "turn", astrolabe_core::chart::TILT_DEG)?;
     let deep = o.contains_key("deep-black");
@@ -1072,7 +1119,7 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
     // Printed: 16 px cells at 600 dpi. On screen: --cell screen px.
     let cell: usize = if print { astrolabe_core::chart::CELL } else { opt(o, "cell", 12)? };
     let strength: f64 = opt(o, "strength", 0.5)?;
-    let width: f32 = opt(o, "width", 0.5)?;
+    let width: f32 = opt(o, "hatch-width", 0.5)?;
     let black: f64 = opt(o, "black", 0.06)?;
     let n: usize = opt(o, "chart-cells", if print { 158 } else { 120 })?;
     let seed: u64 = opt(o, "seed", 1)?;
@@ -1096,7 +1143,7 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
         }
     };
     let (cw, ch) = wh("canvas", if print { print_canvas } else { (3840, 2160) })?;
-    let (pc, pr) = wh("pieces", (3, 3))?;
+    let (pc, pr) = wh("puzzle", (3, 3))?;
     let (pc, pr) = (pc.max(1) as usize, pr.max(1) as usize);
     let origin = parse_origin(o)?;
 
@@ -1267,15 +1314,7 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
         places.push((best.0, best.1, ang.to_radians()));
     }
 
-    // Background (--background): black (default), white, or a hex color RRGGBB.
-    let background = match o.get("background").map(String::as_str).unwrap_or("black") {
-        "black" => [0, 0, 0],
-        "white" => [236, 236, 232],
-        hex => {
-            let v = u32::from_str_radix(hex.trim_start_matches('#'), 16).map_err(|_| "--background: black, white or RRGGBB")?;
-            [(v >> 16) as u8, (v >> 8) as u8, v as u8]
-        }
-    };
+    let background = parse_background(o)?;
     let mut img = if print { image::RgbImage::new(1, 1) } else { image::RgbImage::from_pixel(cw, ch, image::Rgb(background)) };
     let mut listing = format!("Astrolabe puzzle\nsymbology {SYMBOLOGY_VERSION}\n");
     const SS: usize = 3;
@@ -1363,15 +1402,17 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
             save_sheet_png(sheet, dpi, mono && !deep, path, &about, credit.as_deref())?;
             wrote.push(path);
         }
+        if let Some(path) = tiff {
+            write_cmyk_tiff(sheet, dpi, &about, credit.as_deref(), path)?;
+            wrote.push(path);
+        }
         print!("{listing}");
         println!("wrote {}", wrote.join(", "));
         return Ok(());
     }
-    let out = png.expect("checked above");
-    save_png(&img, out, &one_line(&listing), credit.as_deref())?;
     print!("{listing}");
-    println!("wrote {out}");
-    print_view_hint(out);
+    let wrote = save_screen(&img, o, &one_line(&listing), credit.as_deref())?;
+    println!("wrote {}", wrote.join(", "));
     Ok(())
 }
 
@@ -1434,6 +1475,67 @@ fn write_cmyk_tiff(sep: &astrolabe_core::encode::Separations, dpi: u32, about: &
         img.encoder().write_tag(tiff::tags::Tag::Copyright, c).map_err(|e| e.to_string())?;
     }
     img.write_data(&cmyk).map_err(|e| e.to_string())
+}
+
+/// An RGB image as a TIFF at `dpi`, with `about` and the credit in its text
+/// fields, as in [`write_cmyk_tiff`].
+fn write_rgb_tiff(img: &image::RgbImage, dpi: u32, about: &str, credit: Option<&str>, path: &str) -> Result<(), String> {
+    let f = std::fs::File::create(path).map_err(|e| format!("{path}: {e}"))?;
+    let mut enc = tiff::encoder::TiffEncoder::new(std::io::BufWriter::new(f)).map_err(|e| e.to_string())?.with_compression(tiff::encoder::Compression::Lzw);
+    let mut t = enc.new_image::<tiff::encoder::colortype::RGB8>(img.width(), img.height()).map_err(|e| e.to_string())?;
+    t.resolution(tiff::tags::ResolutionUnit::Inch, tiff::encoder::Rational { n: dpi, d: 1 });
+    t.encoder().write_tag(tiff::tags::Tag::ImageDescription, about).map_err(|e| e.to_string())?;
+    if let Some(c) = credit {
+        t.encoder().write_tag(tiff::tags::Tag::Copyright, c).map_err(|e| e.to_string())?;
+    }
+    t.write_data(img.as_raw()).map_err(|e| e.to_string())
+}
+
+/// One-page PDF holding an RGB image (8 bits, lossless) at `dpi`, the page
+/// the image's size. `about` and the credit go in the document info, as in
+/// [`pdf_pages`].
+fn pdf_rgb(img: &image::RgbImage, dpi: u32, about: &str, credit: Option<&str>) -> Vec<u8> {
+    use std::io::Write;
+    let lit = |t: &str| -> String {
+        t.chars().filter(|&c| c.is_ascii() && !c.is_ascii_control()).flat_map(|c| if matches!(c, '(' | ')' | '\\') { vec!['\\', c] } else { vec![c] }).collect()
+    };
+    let (w, h) = (img.width(), img.height());
+    let (pw, ph) = (w as f64 * 72.0 / dpi as f64, h as f64 * 72.0 / dpi as f64);
+    let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+    z.write_all(img.as_raw()).unwrap();
+    let data = z.finish().unwrap();
+    let mut info = format!("<< /Producer (astrolabe, symbology {SYMBOLOGY_VERSION}) /Subject ({})", lit(about));
+    if let Some(c) = credit {
+        info += &format!(" /Copyright ({})", lit(c));
+    }
+    info += " >>";
+    let content = format!("q {pw:.4} 0 0 {ph:.4} 0 0 cm /Im0 Do Q\n");
+    let mut image = format!("<< /Type /XObject /Subtype /Image /Width {w} /Height {h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode /Length {} >>\nstream\n", data.len()).into_bytes();
+    image.extend_from_slice(&data);
+    image.extend_from_slice(b"\nendstream");
+    let objs: Vec<Vec<u8>> = vec![
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+        format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {pw:.2} {ph:.2}] /Resources << /XObject << /Im0 5 0 R >> >> /Contents 4 0 R >>").into_bytes(),
+        format!("<< /Length {} >>\nstream\n{content}endstream", content.len()).into_bytes(),
+        image,
+        info.into_bytes(),
+    ];
+    let mut out: Vec<u8> = b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n".to_vec();
+    let mut offsets = Vec::new();
+    for (i, body) in objs.iter().enumerate() {
+        offsets.push(out.len());
+        out.extend_from_slice(format!("{} 0 obj\n", i + 1).as_bytes());
+        out.extend_from_slice(body);
+        out.extend_from_slice(b"\nendobj\n");
+    }
+    let xref = out.len();
+    out.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", offsets.len() + 1).as_bytes());
+    for o in &offsets {
+        out.extend_from_slice(format!("{o:010} 00000 n \n").as_bytes());
+    }
+    out.extend_from_slice(format!("trailer\n<< /Size {} /Root 1 0 R /Info 6 0 R >>\nstartxref\n{xref}\n%%EOF\n", offsets.len() + 1).as_bytes());
+    out
 }
 
 /// A text label on a PDF page: device px (x, y) of the image where its

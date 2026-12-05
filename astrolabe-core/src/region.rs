@@ -1291,7 +1291,7 @@ mod tests {
         // Color of the picture under chart point (u, v): smooth, saturated.
         let picture = |u: f64, v: f64| [0.55 + 0.35 * (u * 0.11).sin(), 0.45 + 0.3 * (v * 0.09).cos(), 0.6 + 0.3 * ((u + v) * 0.07).sin()];
         // One screen-chart pixel: the picture darkened where a hatch line runs
-        // (as `astrolabe screen` draws it; cell centers at integers).
+        // (as `astrolabe encode --screen` draws it; cell centers at integers).
         let chart = |u: f64, v: f64, du: i64, dv: i64| {
             let cf = CELL as f64;
             let (cx, cy) = ((u + 0.5 + du as f64) * cf, (v + 0.5 + dv as f64) * cf);

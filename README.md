@@ -134,7 +134,7 @@ An Astrolabe Chart optimized for displays is the picture in continuous tone with
 hatching darkening it.
 
 ```bash
-astrolabe screen examples/pillars-of-creation.jpg screen/pillars.png --canvas 3840x2160 --origin 700,0
+astrolabe encode examples/pillars-of-creation.jpg --screen --png screen/pillars.png --canvas 3840x2160 --origin 700,0
 ```
 
 Display the image on the screen without rescaling; rescaling blurs the
@@ -146,15 +146,15 @@ Click for fullscreen.
 
 <img src="docs/puzzle.png" alt="A chart cut into nine jigsaw pieces, scattered on a black screen">
 
-`puzzle` makes a test puzzle to demonstrate self-location capability. This is a 
-square chart cut into jigsaw pieces (`--pieces`, default 3x3) and scattered.
-Puzzles can be optimized for a screen (`--background black|white|RRGGBB`), or a 
-printer (`--print`). A picture that isn't square is cropped to a
-square; `--anchor` picks which part is used.
+`encode --puzzle 3x3` makes a test puzzle to demonstrate self-location: a
+square chart cut into 3 x 3 jigsaw pieces and scattered. Puzzles are printed,
+or shown on a screen with `--screen` (`--background black|white|RRGGBB`).
+A picture that isn't square is cropped to a square; `--anchor` picks which
+part is used.
 
 ```bash
-astrolabe puzzle examples/pillars-of-creation.jpg --png screen/puzzle.png --origin 700,300
-astrolabe puzzle examples/pillars-of-creation.jpg --print --pdf out/pillars-puzzle.pdf --anchor 0.36 --origin 540,300
+astrolabe encode examples/pillars-of-creation.jpg --screen --puzzle 3x3 --png screen/puzzle.png --origin 700,300
+astrolabe encode examples/pillars-of-creation.jpg --puzzle 3x3 --pdf out/pillars-puzzle.pdf --anchor 0.36 --origin 540,300
 ```
 
 ## Decoding
