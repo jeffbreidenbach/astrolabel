@@ -646,7 +646,17 @@ fn accumulate(img: &Image, pm: &PhaseMap, radius: f64, stride: usize) -> Option<
     let m = &pm.m;
     let sc = pm.scale;
     let tabn = TABLE as f64;
-    let rows_per = ny.div_ceil(STRIPS);
+    // Threads only pay for themselves on larger regions, and not on phones:
+    // there a decode is a few ms, too short for the cores the work spreads
+    // to to clock up (measured on a Pixel 8a: twice as slow). One thread
+    // sums one strip; the sums are the same either way.
+    let pixels = (xr.len() / stride + 1) * (yr.len() / stride + 1);
+    let threads = if cfg!(target_os = "android") || pixels < 40_000 {
+        1
+    } else {
+        std::thread::available_parallelism().map_or(1, |n| n.get()).min(STRIPS)
+    };
+    let rows_per = ny.div_ceil(if threads == 1 { 1 } else { STRIPS });
     let strip = |s0: usize, z1: &mut [[f64; 2]], z2: &mut [[f64; 2]], n: &mut [u32], sx: &mut [f64], sy: &mut [f64]| {
         let (r0, r1) = (s0 * rows_per, ((s0 + 1) * rows_per).min(ny));
         // Chart y (px) of the strip: gy = 4(u1 − u2) = P/W, both linear in qx.
@@ -719,9 +729,6 @@ fn accumulate(img: &Image, pm: &PhaseMap, radius: f64, stride: usize) -> Option<
         .zip(b.sx.chunks_mut(chunk))
         .zip(b.sy.chunks_mut(chunk))
         .enumerate();
-    // Threads only pay for themselves on larger regions.
-    let pixels = (xr.len() / stride + 1) * (yr.len() / stride + 1);
-    let threads = if pixels < 40_000 { 1 } else { std::thread::available_parallelism().map_or(1, |n| n.get()).min(STRIPS) };
     if threads == 1 {
         for (s0, ((((z1, z2), n), sx), sy)) in parts {
             strip(s0, z1, z2, n, sx, sy);
