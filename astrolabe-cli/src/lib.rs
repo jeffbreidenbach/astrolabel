@@ -15,17 +15,13 @@ astrolabe — self-locating halftone charts
 
 USAGE
   astrolabe encode [<picture>] [--pdf <out.pdf>] [--png <out.png>] [--tiff <out.tif>] [options]
-      --size-mm <w>x<h>     output size, rounded down to whole cells; a
-                            picture keeps its shape, the chart shrinking
-                            to fit it (default 207x262 printed)
-      --size-px <w>x<h>     output size in device px (default 3840x2160 with
-                            --screen)
+      --size-mm <w>x<h>     output size (default 207x262)
+      --size-px <w>x<h>     output size (default 3840x2160 with --screen)
       --gray <f>            plain gray chart's black coverage (default 0.45)
       --dpi <n>             device resolution (default 600; 96 with --screen)
       --cell-mm <mm>        cell size (default 0.677)
       --cell-px <px>        cell size in device px
-      --origin <x>,<y>      address of the top-left cell (default 0,0;
-                            addresses repeat every 2048 cells)
+      --origin <x>,<y>      address of the top-left cell (default 0,0)
       --turn <deg>          how far the chart is turned on the paper (default 22.5)
       --mono                black toner only
       --deep-black          with --mono, the darkest tone uses cyan and
