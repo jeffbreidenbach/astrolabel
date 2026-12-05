@@ -896,21 +896,7 @@ fn tones(o: &Opts, cell_mm: f64) -> Result<Option<Tones>, String> {
         return Ok(None);
     }
     let Some(path) = o.get("tones") else { return Ok(Some(Tones::brother(cell_mm))) };
-    let profile = calib::read_tones(path)?;
-    // Printers render hatch lines differently at different angles and widths.
-    if let (Some(t), true) = (profile.turn, o.contains_key("turn")) {
-        let turn: f64 = opt(o, "turn", t)?;
-        if (t - turn).rem_euclid(90.0).min((turn - t).rem_euclid(90.0)) > 0.25 {
-            eprintln!("warning: {path} was measured at --turn {t}; this chart is turned {turn}");
-        }
-    }
-    if let (Some(c), Some(_)) = (profile.cell_mm, o.get("cell-mm")) {
-        let cell: f64 = opt(o, "cell-mm", c)?;
-        if (cell / c - 1.0).abs() > 0.02 {
-            eprintln!("warning: {path} was measured at --cell-mm {c}; this chart's cells are {cell} mm");
-        }
-    }
-    Ok(Some(profile.tones))
+    Ok(Some(calib::read_tones(path)?.tones(cell_mm)))
 }
 
 /// A printed chart's turn: --turn; else the turn its --tones were measured
@@ -938,10 +924,9 @@ fn chart_cell(o: &Opts, dpi: u32) -> Result<f64, String> {
         return cell_px(o, dpi, default);
     }
     if let Some(path) = o.get("tones") {
-        if let Some(c) = calib::read_tones(path)?.cell_mm {
-            println!("cells {c} mm (from {path})");
-            return Ok(c / 25.4 * dpi as f64);
-        }
+        let c = calib::read_tones(path)?.cell_mm();
+        println!("cells {c} mm (from {path})");
+        return Ok(c / 25.4 * dpi as f64);
     }
     Ok(default)
 }

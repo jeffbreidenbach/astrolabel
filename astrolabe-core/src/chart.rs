@@ -118,11 +118,45 @@ impl Tones {
     /// two measured sizes, interpolated by 1 / cell size (the share of each
     /// gap toner spreads into); beyond them, the nearer.
     pub fn brother(cell_mm: f64) -> Self {
-        let inv = |c: f64| 1.0 / c;
-        let t = ((inv(cell_mm) - inv(LOOKS_CELL_MM.0)) / (inv(LOOKS_CELL_MM.1) - inv(LOOKS_CELL_MM.0))).clamp(0.0, 1.0) as f32;
-        let looks: [[f32; 10]; 4] = std::array::from_fn(|k| std::array::from_fn(|i| HATCH_LOOKS[k][i] + t * (HATCH_LOOKS_BIG[k][i] - HATCH_LOOKS[k][i])));
-        let zip = |c: &[f32], l: &[f32]| c.iter().zip(l).map(|(&c, &l)| [c, l]).collect();
-        let nested = NESTED_LOOKS
+        let at = |looks: &[[f32; 10]; 4]| {
+            let zip = |c: &[f32], l: &[f32]| c.iter().zip(l).map(|(&c, &l)| [c, l]).collect();
+            Tones { curves: std::array::from_fn(|k| zip(&HATCH_COVERAGE[k], &looks[k])), nested: Self::brother_nested() }
+        };
+        Tones::for_cell(&[(LOOKS_CELL_MM.0, at(&HATCH_LOOKS)), (LOOKS_CELL_MM.1, at(&HATCH_LOOKS_BIG))], cell_mm)
+    }
+
+    /// Tones for cells of `cell_mm` from tones measured at several cell
+    /// sizes (`sizes`: cell mm, tones): between two, interpolated by 1 / cell
+    /// size (the share of each gap toner spreads into); beyond them, the
+    /// nearer. A nested pair measured at only one of the two is taken from it.
+    pub fn for_cell(sizes: &[(f64, Tones)], cell_mm: f64) -> Self {
+        let mut s: Vec<&(f64, Tones)> = sizes.iter().collect();
+        s.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let (Some(first), Some(last)) = (s.first(), s.last()) else { return Tones::default() };
+        if cell_mm <= first.0 {
+            return first.1.clone();
+        }
+        if cell_mm >= last.0 {
+            return last.1.clone();
+        }
+        let k = s.windows(2).position(|w| cell_mm <= w[1].0).unwrap();
+        let ((ca, a), (cb, b)) = (s[k], s[k + 1]);
+        let t = ((1.0 / cell_mm - 1.0 / ca) / (1.0 / cb - 1.0 / ca)) as f32;
+        let curves = std::array::from_fn(|i| blend(&a.curves[i], &b.curves[i], t));
+        let mut nested: Vec<(usize, usize, Vec<[f32; 2]>)> = a
+            .nested
+            .iter()
+            .map(|(i, o, c)| match b.nested.iter().find(|n| (n.0, n.1) == (*i, *o)) {
+                Some((_, _, d)) => (*i, *o, blend(c, d, t)),
+                None => (*i, *o, c.clone()),
+            })
+            .collect();
+        nested.extend(b.nested.iter().filter(|n| !a.nested.iter().any(|m| (m.0, m.1) == (n.0, n.1))).cloned());
+        Tones { curves, nested }
+    }
+
+    fn brother_nested() -> Vec<(usize, usize, Vec<[f32; 2]>)> {
+        NESTED_LOOKS
             .iter()
             .map(|&(i, o, looks)| {
                 let mut c = vec![[0.0, 0.0]];
@@ -130,9 +164,27 @@ impl Tones {
                 c.push([100.0, 100.0]);
                 (i, o, c)
             })
-            .collect();
-        Tones { curves: std::array::from_fn(|k| zip(&HATCH_COVERAGE[k], &looks[k])), nested }
+            .collect()
     }
+}
+
+/// How a rising curve's coverage `c` (%) looks (%), between its points.
+fn looks_at(curve: &[[f32; 2]], c: f32) -> f32 {
+    for w in curve.windows(2) {
+        let ([c0, l0], [c1, l1]) = (w[0], w[1]);
+        if c <= c1 {
+            return if c1 > c0 { l0 + (c - c0) / (c1 - c0) * (l1 - l0) } else { l1 };
+        }
+    }
+    curve.last().map_or(c, |p| p[1])
+}
+
+/// Curves `a` and `b` mixed `t` of the way to `b`, at both one's points.
+fn blend(a: &[[f32; 2]], b: &[[f32; 2]], t: f32) -> Vec<[f32; 2]> {
+    let mut cs: Vec<f32> = a.iter().chain(b).map(|p| p[0]).collect();
+    cs.sort_by(f32::total_cmp);
+    cs.dedup();
+    cs.into_iter().map(|c| [c, looks_at(a, c) + t * (looks_at(b, c) - looks_at(a, c))]).collect()
 }
 
 /// Inverse of a rising piecewise-linear curve: the coverage (0..=1) whose

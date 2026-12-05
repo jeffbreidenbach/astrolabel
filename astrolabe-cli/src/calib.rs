@@ -583,20 +583,57 @@ pub fn tones_json(t: &Tones, caption: Option<&str>, turn: f64, cell_mm: f64) -> 
     out + &fields.join(",\n") + "\n}\n"
 }
 
-/// A tone profile: the curves, and the turn and cell size (mm) they were
-/// measured at.
+/// A tone profile: the turn it was measured at, and its curves at one or
+/// more cell sizes (mm), the first the profile's own.
 pub struct Profile {
-    pub tones: Tones,
     pub turn: Option<f64>,
-    pub cell_mm: Option<f64>,
+    pub sizes: Vec<(f64, Tones)>,
 }
 
-/// Reads a tone profile written by [`tones_json`].
+impl Profile {
+    /// The cell size charts made with it default to.
+    pub fn cell_mm(&self) -> f64 {
+        self.sizes[0].0
+    }
+
+    /// Its tones for cells of `cell_mm` (see [`Tones::for_cell`]).
+    pub fn tones(&self, cell_mm: f64) -> Tones {
+        Tones::for_cell(&self.sizes, cell_mm)
+    }
+}
+
+/// Reads a tone profile written by [`tones_json`]: its curves at the top
+/// level, at its "cell mm" (default 0.677), or per cell size, a list of
+/// objects each with its "cell mm" and curves under "sizes".
 pub fn read_tones(path: &str) -> Result<Profile, String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
     let bad = |what: &str| format!("{path}: {what}");
     let mut j = Json { s: text.as_bytes(), i: 0 };
     let Value::Obj(fields) = j.value().ok_or_else(|| bad("not JSON"))? else { return Err(bad("not a JSON object")) };
+    let num = |fields: &[(String, Value)], name: &str| {
+        fields.iter().find_map(|(k, v)| match v {
+            Value::Num(t) if k == name => Some(*t),
+            _ => None,
+        })
+    };
+    let default_cell = cell_mm(astrolabe_core::chart::CELL as i64);
+    let sizes = match fields.iter().find(|(k, _)| k == "sizes") {
+        Some((_, Value::Arr(list))) if !list.is_empty() => list
+            .iter()
+            .map(|v| match v {
+                Value::Obj(f) => Ok((num(f, "cell mm").ok_or_else(|| bad("each of \"sizes\" wants a \"cell mm\""))?, parse_tones(f, &bad)?)),
+                _ => Err(bad("\"sizes\" is a list of objects")),
+            })
+            .collect::<Result<Vec<_>, String>>()?,
+        Some(_) => return Err(bad("\"sizes\" is a list of objects")),
+        None => vec![(num(&fields, "cell mm").unwrap_or(default_cell), parse_tones(&fields, &bad)?)],
+    };
+    Ok(Profile { turn: num(&fields, "turn"), sizes })
+}
+
+/// One cell size's curves: "c", "m", "y", "k", and any toner inside
+/// another's ("m in y" and the like).
+fn parse_tones(fields: &[(String, Value)], bad: &dyn Fn(&str) -> String) -> Result<Tones, String> {
     let curve = |name: &str| -> Result<Vec<[f32; 2]>, String> {
         let Some((_, Value::Arr(pts))) = fields.iter().find(|(k, _)| k == name) else { return Err(bad(&format!("no \"{name}\" curve"))) };
         let mut c = Vec::new();
@@ -615,17 +652,9 @@ pub fn read_tones(path: &str) -> Result<Profile, String> {
         }
         Ok(c)
     };
-    let num = |name: &str| {
-        fields.iter().find_map(|(k, v)| match v {
-            Value::Num(t) if k == name => Some(*t),
-            _ => None,
-        })
-    };
-    let (turn, cell_mm) = (num("turn"), num("cell mm"));
-    // Toner inside another's: "m in y" and the like, any that were measured.
     let mut nested = Vec::new();
     let toner = |c: u8| TONERS[..3].iter().position(|&t| t as u8 == c);
-    for (k, _) in &fields {
+    for (k, _) in fields {
         if let &[i, b' ', b'i', b'n', b' ', o] = k.as_bytes() {
             if let (Some(i), Some(o)) = (toner(i), toner(o)) {
                 if i != o {
@@ -634,7 +663,7 @@ pub fn read_tones(path: &str) -> Result<Profile, String> {
             }
         }
     }
-    Ok(Profile { tones: Tones { curves: [curve("c")?, curve("m")?, curve("y")?, curve("k")?], nested }, turn, cell_mm })
+    Ok(Tones { curves: [curve("c")?, curve("m")?, curve("y")?, curve("k")?], nested })
 }
 
 /// Just enough JSON for a tone profile.
