@@ -50,14 +50,14 @@ USAGE
       --min-confidence <z>  report a fix only if its margin over the next
                             best address is at least z (default 1.5)
 
-  astrolabe calibrate [options]
+  astrolabe calibrate --out <file> [options]
+      --out <file>          .pdf: the calibration sheets; .json: tone curves
+                            measured from --image
+      --image <file>        photo or scan of sheet 3
       --caption <text>      added to each page's title, e.g. printer and paper
-      --origin <x>,<y>      address of the top-left cell
-      --turn <deg>          rotation of cells
-      --tones <file>        apply these tone curves
-      --linear              do not apply any tone curves
-      --out <file.pdf>      create a calibration print
-      --run <image> <file>  analyze image an create tone curve file
+      --turn <deg>          rotation of cells (measure with the same --turn)
+      --tones <file>        sheet 2's colors with these tone curves
+      --linear              sheet 2's colors with no tone curves
 ";
 
 /// Runs the `astrolabe` command on `args` (without the program name);
@@ -99,7 +99,7 @@ fn parse(cmd: &str, args: &[String]) -> (Vec<String>, Opts) {
             &["size-mm", "size-px", "gray", "dpi", "cell-mm", "cell-px", "origin", "turn", "caption", "puzzle", "tones"],
         ),
         "decode" => (&["homography"], &["mask", "measure", "min-confidence"]),
-        "calibrate" => (&["linear"], &["caption", "origin", "turn", "photo", "tones"]),
+        "calibrate" => (&["linear"], &["caption", "turn", "image", "tones"]),
         _ => (&[], &[]),
     };
     let (mut pos, mut opts) = (Vec::new(), HashMap::new());
@@ -669,10 +669,10 @@ fn cmd_calibrate(pos: &[String], o: &Opts) -> Result<(), String> {
     if !pos.is_empty() {
         return Err(USAGE.into());
     }
-    // With --photo of sheet 3: measure it, write the profile.
-    let photo = o.get("photo");
+    // With --image of sheet 3: measure it, write the profile.
+    let photo = o.get("image");
     let out_path = match photo {
-        Some(_) => o.get("out.json").ok_or("calibrate --photo wants --out <file.json>")?,
+        Some(_) => o.get("out.json").ok_or("calibrate --image wants --out <file.json>")?,
         None => o.get("out.pdf").ok_or("calibrate wants --out <file.pdf>")?,
     };
     let tones = tones(o)?;
@@ -689,13 +689,8 @@ fn cmd_calibrate(pos: &[String], o: &Opts) -> Result<(), String> {
     let p = mm(11.0) / 2 * 2;
     let (step, row) = (mm(14.0), mm(14.0));
     let codes = CodeSet::chart();
-    let origin = match o.get("origin") {
-        None => (512i64, 0i64),
-        Some(s) => {
-            let (a, b) = s.split_once(',').ok_or("--origin wants x,y")?;
-            (a.trim().parse().map_err(|_| "bad origin")?, b.trim().parse().map_err(|_| "bad origin")?)
-        }
-    };
+    // Fixed, so every sheet has the same addresses (those of the release's).
+    let origin = (1580i64, 1500i64);
     let (gx0, gy0) = ((origin.0 * CELL as i64) as f64, (origin.1 * CELL as i64) as f64);
     let chart_turn: f64 = opt(o, "turn", TILT_DEG)?;
     // Same pair of directions: turns a quarter turn apart.
@@ -844,7 +839,7 @@ fn cmd_calibrate(pos: &[String], o: &Opts) -> Result<(), String> {
     // Page 3: tone calibration. Per toner a plain ramp the printer screens
     // itself (0-100 %) and chart hatch lines at 10-80 % coverage below it, then
     // magenta hatch lines inside 75 % yellow hatch lines (as in oranges); a photo of it,
-    // measured by `calibrate --photo` (calib.rs), gives the coverage that looks
+    // measured by `calibrate --image` (calib.rs), gives the coverage that looks
     // like each plain tone (chart::HATCH_COVERAGE / HATCH_LOOKS).
     let (cal, layout) = {
         let mut planes: [Vec<u8>; 4] = std::array::from_fn(|_| vec![0u8; w * h]);
@@ -865,7 +860,7 @@ fn cmd_calibrate(pos: &[String], o: &Opts) -> Result<(), String> {
         let x0 = (w - (10 * pitch + pw)) / 2;
         let top = mm(52.0);
         labels.push((mm(12.0), mm(30.0), 16.0, title.clone()));
-        labels.push((mm(12.0), mm(37.0), 7.0, "Tone calibration: photograph flat and evenly lit, then run astrolabe calibrate --photo <photo> --out <printer.json>.".into()));
+        labels.push((mm(12.0), mm(37.0), 7.0, "Tone calibration: photograph flat and evenly lit, then run astrolabe calibrate --image <photo> --out <printer.json>.".into()));
         for i in 0..=10 {
             labels.push((x0 + i * pitch, top - mm(3.0), 7.0, format!("{}%", i * 10)));
         }

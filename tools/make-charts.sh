@@ -22,7 +22,7 @@ ver=$(sed -n 's/^pub const SYMBOLOGY_VERSION: &str = "\(.*\)";$/\1/p' astrolabe-
 "$bin" encode examples/pillars-of-creation-square.jpg --puzzle 3x3 --out "$tmp/pillars-puzzle.pdf" --origin 540,300
 "$bin" encode examples/full-moon-square.jpg --puzzle 3x3 --out "$tmp/moon-puzzle.pdf" --mono-deep --origin 1100,300
 "$bin" encode --out "$tmp/gray.pdf" --gray 0.25 --origin 1100,900
-"$bin" calibrate --out "$tmp/calibrate.pdf" --origin 1580,1500
+"$bin" calibrate --out "$tmp/calibrate.pdf"
 
 dir="$out/astrolabe-$ver"
 rm -rf "$dir" "$dir.zip"
@@ -47,7 +47,7 @@ US Letter. Tones are tuned for a Brother HL-3170CDW; other printers print a litt
 | gray.pdf | flat 25 % gray, easiest to print and decode | 1100, 900 |
 | calibrate.pdf | printer checks, patches to decode, tone calibration | 1580, 1500 |
 
-To calibrate a printer, photograph the third sheet of calibrate.pdf flat and evenly lit, run \`astrolabe calibrate --photo photo.jpg --origin 1580,1500 --out my-printer.json\`, and make charts with \`encode --tones my-printer.json\`.
+To calibrate a printer, photograph the third sheet of calibrate.pdf flat and evenly lit, run \`astrolabe calibrate --image photo.jpg --out my-printer.json\`, and make charts with \`encode --tones my-printer.json\`.
 
 Pillars of Creation: NASA, ESA, CSA, STScI; J. DePasquale, A. Koekemoer, A. Pagan (STScI), CC BY 4.0. The Moon: NASA's Scientific Visualization Studio.
 EOF

@@ -120,12 +120,12 @@ the printed chart. Run `astrolabe` alone for every option.
      measure the printer's tone curves and print with them:
 
      ```bash
-     astrolabe calibrate --photo photo.jpg --out out/my-printer.json
+     astrolabe calibrate --image photo.jpg --out out/my-printer.json
      astrolabe encode picture.jpg --tones out/my-printer.json --out out/chart.pdf
      ```
 
-     Give `calibrate --photo` the `--origin` and `--turn` the sheet was
-     printed with. Without `--tones`, charts use the curves measured on a
+     If the sheet was printed with `--turn`, measure it with the same
+     `--turn`. Without `--tones`, charts use the curves measured on a
      Brother HL-3170CDW.
 4. **Commercial printing.** A print shop's offset or digital press normally
    re-screens images with its own halftone, which would erase the hatching.
