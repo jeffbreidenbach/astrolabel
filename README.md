@@ -125,9 +125,9 @@ the printed chart. Run `astrolabe` alone for every option.
      astrolabe encode picture.jpg --tones out/my-printer.json --out out/chart.pdf
      ```
 
-     The gray Astrolabe patches in its corners place the sheet in the
-     image, and the one at the bottom gives the `--turn` it was printed
-     with. Without `--tones`, charts use the curves measured on a Brother
+     The gray Astrolabe patches in three of its corners place the sheet
+     in the image, and the one labeled turn gives the `--turn` it was
+     printed with. Without `--tones`, charts use the curves measured on a Brother
      HL-3170CDW.
 4. **Commercial printing.** A print shop's offset or digital press normally
    re-screens images with its own halftone, which would erase the hatching.

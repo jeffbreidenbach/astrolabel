@@ -696,15 +696,15 @@ fn cmd_calibrate(pos: &[String], o: &Opts) -> Result<(), String> {
     if (chart_turn * 2.0).fract() != 0.0 {
         return Err("calibrate --turn must be a multiple of 0.5".into());
     }
-    // Sheet 3's Astrolabe patches: four references (fixed turn and
+    // Sheet 3's Astrolabe patches: three references (fixed turn and
     // addresses, far from the sheet's own) and one at the sheet's turn.
     let ref_g0 = ((REF_ORIGIN.0 * CELL as i64) as f64, (REF_ORIGIN.1 * CELL as i64) as f64);
     let marks = calib::Marks {
         h,
         size: mm(25.0) as f64,
-        refs: [(mm(10.0), mm(10.0)), (w - mm(35.0), mm(10.0)), (mm(10.0), mm(245.0)), (w - mm(35.0), mm(245.0))].map(|(x, y)| (x as f64, y as f64)),
+        refs: [(mm(10.0), mm(10.0)), (w - mm(35.0), mm(10.0)), (w - mm(35.0), mm(245.0))].map(|(x, y)| (x as f64, y as f64)).to_vec(),
         ref_frame: calib::Frame::new(w, h, TILT_DEG, ref_g0),
-        turn_patch: (((w - mm(25.0)) / 2) as f64, mm(245.0) as f64),
+        turn_patch: (mm(160.0) as f64, mm(186.0) as f64),
     };
     // Same pair of directions: turns a quarter turn apart.
     let same_pair = |a: f64, b: f64| {
@@ -714,7 +714,7 @@ fn cmd_calibrate(pos: &[String], o: &Opts) -> Result<(), String> {
     // Page 3: tone calibration. Per toner a plain ramp the printer screens
     // itself (0-100 %) and chart hatch lines at 10-80 % coverage below it, then
     // hatch lines inside 75 % hatch lines of another toner (magenta in yellow
-    // as in oranges, cyan in yellow, magenta in cyan, cyan in magenta), each
+    // as in oranges, and every other pair of colored toners), each
     // from 0 % (the outer lines alone, what the row is read against); a photo of it,
     // measured by `calibrate --image` (calib.rs), gives the coverage that looks
     // like each plain tone (chart::HATCH_COVERAGE / HATCH_LOOKS).
@@ -735,7 +735,7 @@ fn cmd_calibrate(pos: &[String], o: &Opts) -> Result<(), String> {
             h: pw as f64,
         };
         let x0 = (w - (10 * pitch + pw)) / 2;
-        let top = mm(52.0);
+        let top = mm(48.0);
         labels.push((mm(40.0), mm(25.0), 16.0, title.clone()));
         labels.push((mm(40.0), mm(32.0), 7.0, "Tone calibration: photograph or scan flat and evenly lit, then run".into()));
         labels.push((mm(40.0), mm(36.0), 7.0, "astrolabe calibrate --image <file> --tones <file>.".into()));
@@ -812,7 +812,7 @@ fn cmd_calibrate(pos: &[String], o: &Opts) -> Result<(), String> {
             }
             y += rpitch;
         }
-        for (inner, outer, kind) in [(1, 2, "in y"), (0, 2, "in y"), (1, 0, "in c"), (0, 1, "in m")] {
+        for (inner, outer, kind) in [(1, 2, "in y"), (0, 2, "in y"), (1, 0, "in c"), (0, 1, "in m"), (2, 1, "in m"), (2, 0, "in c")] {
             labels.push((mm(5.0), y + pw / 2 + 20, 7.0, format!("{} in {}", toners[inner].1, toners[outer].1)));
             for i in 0..=7 {
                 let x = x0 + i * pitch;
