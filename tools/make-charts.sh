@@ -49,8 +49,6 @@ US Letter. Tones are tuned for a Brother HL-3170CDW; other printers print a litt
 
 To measure the printer check's third sheet, photograph it flat and evenly lit and run \`astrolabe printer-check photo.jpg --origin 1580,1500\`.
 
-Every copy of a sheet has the same addresses. Charts of your own should use other origins.
-
 Pillars of Creation: NASA, ESA, CSA, STScI; J. DePasquale, A. Koekemoer, A. Pagan (STScI), CC BY 4.0. The Moon: NASA's Scientific Visualization Studio.
 EOF
 cp "$out/NOTES.md" "$dir/README.md"
