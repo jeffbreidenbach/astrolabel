@@ -812,7 +812,7 @@ fn cmd_calibrate(pos: &[String], o: &Opts) -> Result<(), String> {
             }
             y += rpitch;
         }
-        for (inner, outer, kind) in [(1, 2, "in y"), (0, 2, "in y"), (1, 0, "in c"), (0, 1, "in m"), (2, 1, "in m"), (2, 0, "in c")] {
+        for (inner, outer, kind) in [(1, 2, "in y"), (2, 1, "in m"), (0, 2, "in y"), (2, 0, "in c"), (0, 1, "in m"), (1, 0, "in c")] {
             labels.push((mm(5.0), y + pw / 2 + 20, 7.0, format!("{} in {}", toners[inner].1, toners[outer].1)));
             for i in 0..=7 {
                 let x = x0 + i * pitch;
