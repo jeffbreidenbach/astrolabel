@@ -54,7 +54,7 @@ USAGE
       --out <file>          write calibration PDF for printing
       --tones <file>        tone curves file
       --image <file>        calculate tone curves from a photo or scan of
-                            sheet 3, and write the tones file
+                            sheet 3, and write them to any --tones file
       --caption <text>      add caption to calibration sheets
       --turn <deg>          rotation of cells, in half degrees
 ";
@@ -667,17 +667,14 @@ fn cmd_calibrate(pos: &[String], o: &Opts) -> Result<(), String> {
     if !pos.is_empty() {
         return Err(USAGE.into());
     }
-    // --image measures a photo or scan of sheet 3 into the --tones
-    // file; --out prints the sheets (sheet 2 with those tones).
+    // --image measures a photo or scan of sheet 3 (into the --tones
+    // file, if given); --out prints the sheets (sheet 2 with those tones).
     let image = o.get("image");
     let out_path = o.get("out.pdf");
     if image.is_none() && out_path.is_none() {
         return Err("calibrate wants --out <file.pdf> or --image <file>".into());
     }
     let tones_path = o.get("tones");
-    if image.is_some() && tones_path.is_none() {
-        return Err("calibrate --image wants --tones <file> to write".into());
-    }
     // Each page's title: name, date and any --caption (the page is a full
     // Letter sheet, so no room for one under it).
     let caption = o.get("caption");
@@ -839,9 +836,13 @@ fn cmd_calibrate(pos: &[String], o: &Opts) -> Result<(), String> {
             print!("{report}");
             let (report, measured) = calib::measure(&photo, &place, &sheet3(turn).1)?;
             print!("{report}");
-            let path = tones_path.unwrap();
-            std::fs::write(path, calib::tones_json(&measured, caption.map(String::as_str), turn)).map_err(|e| format!("{path}: {e}"))?;
-            println!("wrote {path} (for encode --tones)");
+            match tones_path {
+                Some(path) => {
+                    std::fs::write(path, calib::tones_json(&measured, caption.map(String::as_str), turn)).map_err(|e| format!("{path}: {e}"))?;
+                    println!("wrote {path} (for encode --tones)");
+                }
+                None => println!("to write these tone curves, use --tones <file>"),
+            }
             measured
         }
         None => tones(o)?.unwrap_or_default(),
