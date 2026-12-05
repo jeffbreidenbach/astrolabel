@@ -134,7 +134,7 @@ An Astrolabe Chart optimized for displays is the picture in continuous tone with
 hatching darkening it.
 
 ```bash
-astrolabe encode examples/pillars-of-creation.jpg --screen --png screen/pillars.png --canvas 3840x2160 --origin 700,0
+astrolabe encode examples/pillars-of-creation.jpg --screen --png screen/pillars.png --size-px 1236x2160 --origin 700,0
 ```
 
 Display the image on the screen without rescaling; rescaling blurs the

@@ -33,6 +33,6 @@ astrolabe encode examples/full-moon.jpg --puzzle 3x3 --pdf out/moon-puzzle.pdf -
 astrolabe encode --pdf out/gray.pdf --gray 0.25 --origin 1100,900
 astrolabe printer-check --pdf out/printer-check.pdf --layout out/printer-check-layout.json --origin 1580,1500
 
-astrolabe encode examples/pillars-of-creation.jpg --screen --png screen/pillars.png --canvas 3840x2160 --origin 700,0
+astrolabe encode examples/pillars-of-creation.jpg --screen --png screen/pillars.png --size-px 1236x2160 --origin 700,0
 astrolabe encode examples/pillars-of-creation.jpg --screen --puzzle 3x3 --png screen/puzzle.png --origin 700,300
 ```

@@ -16,13 +16,15 @@ astrolabe — self-locating halftone charts
 USAGE
   astrolabe encode [<picture>] [--pdf <out.pdf>] [--png <out.png>] [--tiff <out.tif>] [options]
       Create a chart, for printing unless --screen.
-      --width-mm <mm>       chart width, rounded down to whole cells (default 207)
-      --height-mm <mm>      chart height (default 262)
+      --size-mm <w>x<h>     output size, rounded down to whole cells
+                            (default 207x262 printed)
+      --size-px <w>x<h>     output size in device px (default 3840x2160 with
+                            --screen)
       --anchor <0-1>        the picture is cropped to the chart's shape;
                             where the crop keeps it: 0 = top (left),
                             1 = bottom (right), default 0.5
       --gray <f>            plain gray chart's black coverage (default 0.45)
-      --dpi <n>             device resolution (default 600)
+      --dpi <n>             device resolution (default 600; 96 with --screen)
       --cell-mm <mm>        cell size on paper (default 0.677: 16 px at 600 dpi)
       --origin <x>,<y>      address of the top-left cell (default 0,0;
                             addresses repeat every 2048 cells)
@@ -46,17 +48,14 @@ USAGE
       --strength <a>        how much hatch lines darken (default 0.5)
       --hatch-width <f>     hatch line's share of its period (default 0.5)
       --black <f>           how far pure black is lifted (default 0.06)
-      --canvas <w>x<h>      center the chart on a canvas this size
-      --fit contain|cover   fit the picture inside the canvas, or fill it
-      --background <color>  canvas color: black (default), white, RRGGBB
 
     With --puzzle:
       --chart-cells <n>     n x n cells in the square chart (default 158
                             printed, 120 on screen)
       --seed <n>            seed for cutting and scattering (default 1)
-      --canvas <w>x<h>      area the pieces scatter over (default the sheet,
-                            or 3840x2160 with --screen)
-      --background <color>  with --screen, as above
+      --background <color>  with --screen, the color the pieces lie on:
+                            black (default), white, RRGGBB
+      The size options give the area the pieces scatter over.
 
   astrolabe decode <chart image> [options]
       --homography          print the homography from chart cells to
@@ -221,61 +220,58 @@ fn print_view_hint(out: &str) {
     println!("show 1:1 with screen/view.html?img={name} (served over http)");
 }
 
-/// A chart for a screen (see `screen_chart`), fitted to --canvas if given,
-/// else the picture trimmed to whole cells.
+/// A chart for a screen (see `screen_chart`), --size-px (default 3840x2160)
+/// in whole cells, the picture scaled to cover it and cropped at --anchor.
 fn cmd_screen(pos: &[String], o: &Opts) -> Result<(), String> {
     let [input] = pos else { return Err("--screen wants a picture".into()) };
     want_output(o)?;
     let codes = CodeSet::chart();
     let cell: usize = opt(o, "cell", 12)?;
     let origin = parse_origin(o)?;
-    let canvas = match o.get("canvas") {
-        None => None,
-        Some(sz) => {
-            let (a, b) = sz.split_once('x').ok_or("--canvas wants WxH")?;
-            let wh: (u32, u32) = (a.parse().map_err(|_| "bad canvas")?, b.parse().map_err(|_| "bad canvas")?);
-            Some(wh)
-        }
-    };
+    let dpi: u32 = opt(o, "dpi", SCREEN_DPI)?;
+    let (cw, ch) = size_px(o, dpi, (3840, 2160))?;
     let src = image::open(input).map_err(|e| format!("{input}: {e}"))?.to_rgb8();
-    // With a canvas, fit the picture to the largest whole-cell size that fits
-    // (Lanczos), sharpening gently when enlarging so detail survives on screen.
-    let src = match canvas {
-        None => src,
-        Some((cw, ch)) => match o.get("fit").map(String::as_str) {
-            None | Some("contain") => fit_picture(&src, cw, ch, cell),
-            Some("cover") => {
-                // Fill the whole canvas: scale to cover it, then crop at --anchor.
-                let anchor: f64 = opt(o, "anchor", 0.5)?;
-                let s = (cw as f64 / src.width() as f64).max(ch as f64 / src.height() as f64);
-                let (bw, bh) = ((src.width() as f64 * s).ceil() as u32, (src.height() as f64 * s).ceil() as u32);
-                let big = fit_picture(&src, bw.div_ceil(cell as u32) * cell as u32, bh.div_ceil(cell as u32) * cell as u32, cell);
-                let (tw, th) = (cw / cell as u32 * cell as u32, ch / cell as u32 * cell as u32);
-                let x0 = ((big.width() - tw) as f64 * anchor.clamp(0.0, 1.0)).round() as u32;
-                let y0 = ((big.height() - th) as f64 * anchor.clamp(0.0, 1.0)).round() as u32;
-                image::imageops::crop_imm(&big, x0, y0, tw, th).to_image()
-            }
-            Some(f) => return Err(format!("--fit wants contain or cover, not {f}")),
-        },
-    };
+    // Scale to cover the size (Lanczos, sharpening gently when enlarging so
+    // detail survives on screen), then crop at --anchor.
+    let anchor: f64 = opt(o, "anchor", 0.5)?;
+    let s = (cw as f64 / src.width() as f64).max(ch as f64 / src.height() as f64);
+    let (bw, bh) = ((src.width() as f64 * s).ceil() as u32, (src.height() as f64 * s).ceil() as u32);
+    let big = fit_picture(&src, bw.div_ceil(cell as u32) * cell as u32, bh.div_ceil(cell as u32) * cell as u32, cell);
+    let (tw, th) = (cw / cell as u32 * cell as u32, ch / cell as u32 * cell as u32);
+    if tw == 0 || th == 0 {
+        return Err("output would be empty".into());
+    }
+    let x0 = ((big.width() - tw) as f64 * anchor.clamp(0.0, 1.0)).round() as u32;
+    let y0 = ((big.height() - th) as f64 * anchor.clamp(0.0, 1.0)).round() as u32;
+    let src = image::imageops::crop_imm(&big, x0, y0, tw, th).to_image();
     let (cols, rows) = (src.width() as usize / cell, src.height() as usize / cell);
     let (w, h) = (cols * cell, rows * cell);
     let mut img = image::RgbImage::new(w as u32, h as u32);
     screen_chart(&src, &mut img, cell, origin, &codes, o)?;
-    let img = match canvas {
-        None => img,
-        Some((cw, ch)) => {
-            let mut canvas = image::RgbImage::from_pixel(cw, ch, image::Rgb(parse_background(o)?));
-            let (ox, oy) = ((cw.saturating_sub(w as u32)) / 2, (ch.saturating_sub(h as u32)) / 2);
-            image::imageops::overlay(&mut canvas, &img, ox as i64, oy as i64);
-            canvas
-        }
-    };
     let credit = credit_for(input, o)?;
     let about = format!("Astrolabe screen chart; {cols} x {rows} cells of {cell} px; origin {} {}", origin.0, origin.1);
-    let wrote = save_screen(&img, o, &about, credit.as_deref())?;
+    let wrote = save_screen(&img, o, dpi, &about, credit.as_deref())?;
     println!("wrote {}: {about}", wrote.join(", "));
     Ok(())
+}
+
+/// The output size in device px: --size-px <w>x<h>, else --size-mm <w>x<h>
+/// at `dpi`, else `default`.
+fn size_px(o: &Opts, dpi: u32, default: (u32, u32)) -> Result<(u32, u32), String> {
+    let pair = |k: &str| -> Result<Option<(f64, f64)>, String> {
+        let Some(v) = o.get(k) else { return Ok(None) };
+        let bad = || format!("--{k} wants <w>x<h>, not {v}");
+        let (a, b) = v.split_once('x').ok_or_else(bad)?;
+        Ok(Some((a.trim().parse().map_err(|_| bad())?, b.trim().parse().map_err(|_| bad())?)))
+    };
+    if let Some((w, h)) = pair("size-px")? {
+        return Ok((w as u32, h as u32));
+    }
+    if let Some((w, h)) = pair("size-mm")? {
+        let px = |mm: f64| (mm / 25.4 * dpi as f64).round() as u32;
+        return Ok((px(w), px(h)));
+    }
+    Ok(default)
 }
 
 /// Fail unless --pdf, --png or --tiff names an output.
@@ -299,16 +295,16 @@ fn parse_background(o: &Opts) -> Result<[u8; 3], String> {
     })
 }
 
-/// Screen px per inch in a screen chart's PDF and TIFF: CSS px, so a viewer
-/// at 100 % shows it about 1:1.
+/// --dpi of screen charts: CSS px, so a PDF viewer at 100 % shows them
+/// about 1:1, and --size-mm means about what it says.
 const SCREEN_DPI: u32 = 96;
 
 /// Write a screen image to each of --pdf, --png and --tiff given; returns
 /// the paths written.
-fn save_screen<'a>(img: &image::RgbImage, o: &'a Opts, about: &str, credit: Option<&str>) -> Result<Vec<&'a str>, String> {
+fn save_screen<'a>(img: &image::RgbImage, o: &'a Opts, dpi: u32, about: &str, credit: Option<&str>) -> Result<Vec<&'a str>, String> {
     let mut wrote = vec![];
     if let Some(path) = o.get("pdf") {
-        std::fs::write(path, pdf_rgb(img, SCREEN_DPI, about, credit)).map_err(|e| format!("{path}: {e}"))?;
+        std::fs::write(path, pdf_rgb(img, dpi, about, credit)).map_err(|e| format!("{path}: {e}"))?;
         wrote.push(path.as_str());
     }
     if let Some(path) = o.get("png") {
@@ -316,7 +312,7 @@ fn save_screen<'a>(img: &image::RgbImage, o: &'a Opts, about: &str, credit: Opti
         wrote.push(path.as_str());
     }
     if let Some(path) = o.get("tiff") {
-        write_rgb_tiff(img, SCREEN_DPI, about, credit, path)?;
+        write_rgb_tiff(img, dpi, about, credit, path)?;
         wrote.push(path.as_str());
     }
     if let Some(path) = o.get("png") {
@@ -449,14 +445,15 @@ fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
         None if o.contains_key("caption") => return Err("--caption needs a picture".into()),
         None => None,
     };
-    let fill = FILL_MM;
     // Cells keep their size on paper at any --dpi: CELL px at 600 dpi
     // (0.68 mm), or --cell-mm. `scale`: chart px per device px.
     let cell_mm: f64 = opt(o, "cell-mm", CELL as f64 / 600.0 * 25.4)?;
     let scale = CELL as f64 / (cell_mm / 25.4 * dpi as f64);
     let cell_dev = CELL as f64 / scale;
-    let mm_px = |mm: f64| ((mm / 25.4 * dpi as f64 / cell_dev).floor() * cell_dev).round() as usize;
-    let (w, h) = (mm_px(opt(o, "width-mm", fill.0)?), mm_px(opt(o, "height-mm", fill.1)?));
+    let mm = |v: f64| (v / 25.4 * dpi as f64).round() as u32;
+    let (sw, sh) = size_px(o, dpi, (mm(FILL_MM.0), mm(FILL_MM.1)))?;
+    let cells = |px: u32| ((px as f64 / cell_dev + 1e-9).floor() * cell_dev).round() as usize;
+    let (w, h) = (cells(sw), cells(sh));
     if w == 0 || h == 0 {
         return Err("output would be empty".into());
     }
@@ -1099,7 +1096,7 @@ fn write_cell_plot(name: &str, src: &image::RgbImage, codes: &CodeSet, out: &str
 
 /// A chart cut into jigsaw pieces and scattered, for testing the app's map:
 /// on a sheet (toner hatch lines, as `encode` prints them) or, with --screen, on
-/// a --canvas over a --background (soft hatch lines, as `encode --screen` draws
+/// a --size-px screen over a --background (soft hatch lines, as `encode --screen` draws
 /// them). The picture becomes a --chart-cells square chart, cut into --puzzle CxR
 /// pieces with tabs and blanks, each placed at a random spot (seed --seed)
 /// and turned --turn plus a random quarter turn. Every pixel is drawn from
@@ -1112,7 +1109,7 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
     let codes = CodeSet::chart();
     let print = !o.contains_key("screen");
     let (pdf, png, tiff) = (o.get("pdf"), o.get("png"), o.get("tiff"));
-    let dpi: u32 = opt(o, "dpi", 600)?;
+    let dpi: u32 = opt(o, "dpi", if print { 600 } else { SCREEN_DPI })?;
     let hatch_turn: f64 = opt(o, "turn", astrolabe_core::chart::TILT_DEG)?;
     let deep = o.contains_key("deep-black");
     let mono = o.contains_key("mono");
@@ -1142,7 +1139,7 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
             (mm(FILL_GRAY_MM.0 - 10.0), mm(FILL_GRAY_MM.1 - 10.0))
         }
     };
-    let (cw, ch) = wh("canvas", if print { print_canvas } else { (3840, 2160) })?;
+    let (cw, ch) = size_px(o, dpi, if print { print_canvas } else { (3840, 2160) })?;
     let (pc, pr) = wh("puzzle", (3, 3))?;
     let (pc, pr) = (pc.max(1) as usize, pr.max(1) as usize);
     let origin = parse_origin(o)?;
@@ -1411,7 +1408,7 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
         return Ok(());
     }
     print!("{listing}");
-    let wrote = save_screen(&img, o, &one_line(&listing), credit.as_deref())?;
+    let wrote = save_screen(&img, o, dpi, &one_line(&listing), credit.as_deref())?;
     println!("wrote {}", wrote.join(", "));
     Ok(())
 }
