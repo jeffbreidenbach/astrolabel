@@ -53,7 +53,7 @@ USAGE
   astrolabe calibrate [options]
       --pdf <file>          write calibration sheets for printing
       --tones <file>        tone curves file
-      --calculate <file>    recalculate tone curves from calibraion image
+      --calculate <image>   recalculate tone curves from calibration image
       --caption <text>      add caption to calibration sheets, e.g. printer and paper
       --turn <deg>          rotation of cells (measure with the same --turn)
 ";
