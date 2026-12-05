@@ -108,7 +108,7 @@ the printed chart. Run `astrolabe` alone for every option.
 3. **Check a new printer.**
 
    ```bash
-   astrolabe printer-check --out out/printer-check.pdf --layout out/printer-check-layout.json
+   astrolabe printer-check --out out/printer-check.pdf
    ```
 
    * **Sheet 1:** each patch's halves have the two hatch directions and
@@ -117,7 +117,7 @@ the printed chart. Run `astrolabe` alone for every option.
      angles; `--turn` prints charts at another.
    * **Sheet 2:** the same patches with codes; each should decode in the app.
    * **Sheet 3:** tone calibration. Photograph it and run
-     `tools/calib_measure.py out/printer-check-layout.json printer-check photo.jpg out/tone.json`
+     `astrolabe printer-check photo.jpg` (with the `--origin` and `--turn` it was printed with)
      for the curves in `chart.rs`.
 4. **Commercial printing.** A print shop's offset or digital press normally
    re-screens images with its own halftone, which would erase the hatching.
@@ -319,7 +319,7 @@ astrolabe-python/   Python package astrolabe-chart (PyO3, built with maturin fro
 android/            Kotlin + CameraX app
 examples/           example pictures and their captions
 screen/view.html    shows a screen chart one image pixel per screen pixel
-tools/              printing (ipp-print.sh), tone measurement, example preparation
+tools/              printing (ipp-print.sh), the release chart set (make-charts.sh)
 ```
 
 Install the `astrolabe` command with `cargo install --path astrolabe-cli`.

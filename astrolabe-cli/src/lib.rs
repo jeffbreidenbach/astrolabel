@@ -10,6 +10,8 @@ use astrolabe_core::decode::{DecodeError, DecodeParams, Image};
 use astrolabe_core::encode::{rgb_to_cmyk, CHANNELS};
 use std::collections::HashMap;
 
+mod calib;
+
 const USAGE: &str = "\
 astrolabe — self-locating halftone charts
 
@@ -47,7 +49,7 @@ USAGE
                             best address is at least z (default 1.5)
 
   astrolabe printer-check --out <file.pdf> [options]
-      --layout <file>       write color calibration metadata (JSON)
+  astrolabe printer-check <photo of sheet 3> [--origin, --turn as printed]
       --caption <text>      added to each page's title, e.g. printer and paper
       --origin <x>,<y>      address of the top-left cell
       --turn <deg>          rotation of cells
@@ -93,7 +95,7 @@ fn parse(cmd: &str, args: &[String]) -> (Vec<String>, Opts) {
             &["size-mm", "size-px", "gray", "dpi", "cell-mm", "cell-px", "origin", "turn", "caption", "puzzle"],
         ),
         "decode" => (&["homography"], &["mask", "measure", "min-confidence"]),
-        "printer-check" => (&["linear"], &["layout", "caption", "origin", "turn"]),
+        "printer-check" => (&["linear"], &["caption", "origin", "turn"]),
         _ => (&[], &[]),
     };
     let (mut pos, mut opts) = (Vec::new(), HashMap::new());
@@ -658,10 +660,16 @@ fn today() -> String {
 /// through the color hatch line encoder, as charts print them.
 fn cmd_printer_check(pos: &[String], o: &Opts) -> Result<(), String> {
     use astrolabe_core::chart::{hatch_at, CELL, PERIOD, TILT_DEG};
-    if !pos.is_empty() {
-        return Err(USAGE.into());
-    }
-    let pdf_path = o.get("out.pdf").ok_or("printer-check wants --out <file.pdf>")?;
+    // With a photo of sheet 3: measure it instead of printing.
+    let photo = match pos {
+        [] => None,
+        [p] => Some(p),
+        _ => return Err(USAGE.into()),
+    };
+    let pdf_path = match photo {
+        Some(_) => "",
+        None => o.get("out.pdf").ok_or("printer-check wants --out <file.pdf>")?,
+    };
     // Each page's title: name, date and any --caption (the page is a full
     // Letter sheet, so no room for one under it).
     let caption = o.get("caption");
@@ -693,7 +701,7 @@ fn cmd_printer_check(pos: &[String], o: &Opts) -> Result<(), String> {
     // Page 1: each patch's halves forced to the two directions; page 2: the
     // same patches with the code's own directions, to decode.
     let mut pages = Vec::new();
-    for coded in [false, true] {
+    for coded in if photo.is_some() { vec![] } else { vec![false, true] } {
         let mut planes: [Vec<u8>; 4] = std::array::from_fn(|_| vec![0u8; w * h]);
         let mut labels: Vec<Label> = Vec::new();
         let mut cache = std::collections::HashMap::new();
@@ -831,18 +839,28 @@ fn cmd_printer_check(pos: &[String], o: &Opts) -> Result<(), String> {
     // Page 3: tone calibration. Per toner a plain ramp the printer screens
     // itself (0-100 %) and chart hatch lines at 10-80 % coverage below it, then
     // magenta hatch lines inside 75 % yellow hatch lines (as in oranges); a photo of it,
-    // measured with tools/calib_measure.py, gives the coverage that looks
+    // measured by `printer-check <photo>` (calib.rs), gives the coverage that looks
     // like each plain tone (chart::HATCH_COVERAGE / HATCH_LOOKS).
     let (cal, layout) = {
         let mut planes: [Vec<u8>; 4] = std::array::from_fn(|_| vec![0u8; w * h]);
         let mut rects: Vec<Rect> = Vec::new();
         let mut labels: Vec<Label> = Vec::new();
-        let mut patches: Vec<String> = Vec::new();
         let (pw, pitch, rpitch) = (mm(13.0), mm(15.0), mm(18.0));
+        let mut patches: Vec<calib::Patch> = Vec::new();
+        let patch = |toner, kind, pct: usize, coverage: Option<f64>, x: usize, y: usize| calib::Patch {
+            toner,
+            kind,
+            pct: pct as u32,
+            coverage,
+            x: x as f64,
+            y: y as f64,
+            w: pw as f64,
+            h: pw as f64,
+        };
         let x0 = (w - (10 * pitch + pw)) / 2;
         let top = mm(52.0);
         labels.push((mm(12.0), mm(30.0), 16.0, title.clone()));
-        labels.push((mm(12.0), mm(37.0), 7.0, "Tone calibration: photograph flat and evenly lit, then measure with tools/calib_measure.py.".into()));
+        labels.push((mm(12.0), mm(37.0), 7.0, "Tone calibration: photograph flat and evenly lit, then run astrolabe printer-check <photo>.".into()));
         for i in 0..=10 {
             labels.push((x0 + i * pitch, top - mm(3.0), 7.0, format!("{}%", i * 10)));
         }
@@ -870,7 +888,7 @@ fn cmd_printer_check(pos: &[String], o: &Opts) -> Result<(), String> {
         };
         let toners = [("c", "cyan"), ("m", "magenta"), ("y", "yellow"), ("k", "black")];
         let mut y = top;
-        for (t, (code, name)) in toners.iter().enumerate() {
+        for (t, (_, name)) in toners.iter().enumerate() {
             labels.push((mm(5.0), y + pw / 2 + 20, 7.0, format!("{name} plain")));
             for i in 0..=10 {
                 let v = i as f32 / 10.0;
@@ -883,7 +901,7 @@ fn cmd_printer_check(pos: &[String], o: &Opts) -> Result<(), String> {
                 };
                 let x = x0 + i * pitch;
                 rects.push((x, y, pw, pw, rgb));
-                patches.push(format!("{{\"toner\": \"{code}\", \"kind\": \"plain\", \"pct\": {}, \"x\": {x}, \"y\": {y}, \"w\": {pw}, \"h\": {pw}}}", i * 10));
+                patches.push(patch(t, "plain", i * 10, None, x, y));
             }
             y += rpitch;
             labels.push((mm(5.0), y + pw / 2 + 20, 7.0, format!("{name} hatched")));
@@ -892,10 +910,7 @@ fn cmd_printer_check(pos: &[String], o: &Opts) -> Result<(), String> {
                 cov[t] = i as f32 / 10.0;
                 let x = x0 + i * pitch;
                 let got = lines(x, y, cov)[t];
-                patches.push(format!(
-                    "{{\"toner\": \"{code}\", \"kind\": \"chart\", \"pct\": {}, \"coverage\": {got:.4}, \"x\": {x}, \"y\": {y}, \"w\": {pw}, \"h\": {pw}}}",
-                    i * 10
-                ));
+                patches.push(patch(t, "chart", i * 10, Some(got), x, y));
             }
             y += rpitch;
         }
@@ -903,34 +918,30 @@ fn cmd_printer_check(pos: &[String], o: &Opts) -> Result<(), String> {
         for i in 1..=7 {
             let x = x0 + i * pitch;
             let got = lines(x, y, [0.0, i as f32 / 10.0, 0.75, 0.0])[1];
-            patches.push(format!(
-                "{{\"toner\": \"m\", \"kind\": \"chart in yellow\", \"pct\": {}, \"coverage\": {got:.4}, \"x\": {x}, \"y\": {y}, \"w\": {pw}, \"h\": {pw}}}",
-                i * 10
-            ));
+            patches.push(patch(1, "chart in yellow", i * 10, Some(got), x, y));
         }
         // Corner marks: solid black squares, their centers in the layout.
         let (fs, fy0, fy1) = (mm(5.0), top - mm(9.0), y + pw + mm(5.0));
         let (fx0, fx1) = (x0 - mm(2.0) - fs, x0 + 10 * pitch + pw + mm(2.0));
-        let mut fids = Vec::new();
-        for (fx, fy) in [(fx0, fy0), (fx1, fy0), (fx0, fy1), (fx1, fy1)] {
+        let mut fids = [(0.0, 0.0); 4];
+        for (n, (fx, fy)) in [(fx0, fy0), (fx1, fy0), (fx0, fy1), (fx1, fy1)].into_iter().enumerate() {
             for yy in fy..fy + fs {
                 for xx in fx..fx + fs {
                     planes[3][yy * w + xx] = 1;
                 }
             }
-            fids.push(format!("[{}, {}]", fx as f64 + fs as f64 / 2.0, fy as f64 + fs as f64 / 2.0));
+            fids[n] = (fx as f64 + fs as f64 / 2.0, fy as f64 + fs as f64 / 2.0);
         }
-        let layout = format!("{{\"printer-check\": {{\"fiducials\": [{}], \"patches\": [\n{}\n]}}}}\n", fids.join(", "), patches.join(",\n"));
-        ((astrolabe_core::encode::Separations { width: w, height: h, planes }, rects, labels), layout)
+        ((astrolabe_core::encode::Separations { width: w, height: h, planes }, rects, labels), (fids, patches))
     };
+    if let Some(photo) = photo {
+        print!("{}", calib::measure(photo, &layout.0, &layout.1)?);
+        return Ok(());
+    }
     pages.push(cal);
     let refs: Vec<Page> = pages.iter().map(|(s, r, l)| (s, r.as_slice(), l.as_slice())).collect();
     std::fs::write(pdf_path, pdf_pages(&refs, dpi, false, &caption.map_or("Astrolabe printer check".into(), |c| format!("Astrolabe printer check; {c}")), None)).map_err(|e| format!("{pdf_path}: {e}"))?;
     println!("wrote {pdf_path}");
-    if let Some(layout_path) = o.get("layout") {
-        std::fs::write(layout_path, layout).map_err(|e| format!("{layout_path}: {e}"))?;
-        println!("wrote {layout_path} (for tools/calib_measure.py, sheet printer-check)");
-    }
     Ok(())
 }
 

@@ -1,7 +1,6 @@
 #!/bin/sh
 # Makes the downloadable chart set: the example charts of examples/README.md
-# and the printer check, with the printer check's layout (for
-# tools/calib_measure.py) and a README, in a folder astrolabe-<symbology>/,
+# and the printer check, with a README, in a folder astrolabe-<symbology>/,
 # zipped as astrolabe-<symbology>.zip; and NOTES.md for the release. The
 # charts workflow (.github/workflows/charts.yml) runs it; it runs the same
 # anywhere.
@@ -23,7 +22,7 @@ ver=$(sed -n 's/^pub const SYMBOLOGY_VERSION: &str = "\(.*\)";$/\1/p' astrolabe-
 "$bin" encode examples/pillars-of-creation-square.jpg --puzzle 3x3 --out "$tmp/pillars-puzzle.pdf" --origin 540,300
 "$bin" encode examples/full-moon-square.jpg --puzzle 3x3 --out "$tmp/moon-puzzle.pdf" --mono-deep --origin 1100,300
 "$bin" encode --out "$tmp/gray.pdf" --gray 0.25 --origin 1100,900
-"$bin" printer-check --out "$tmp/printer-check.pdf" --layout "$tmp/printer-check-layout.json" --origin 1580,1500
+"$bin" printer-check --out "$tmp/printer-check.pdf" --origin 1580,1500
 
 dir="$out/astrolabe-$ver"
 rm -rf "$dir" "$dir.zip"
@@ -31,7 +30,6 @@ mkdir -p "$dir"
 for n in moon pillars pillars-puzzle moon-puzzle gray printer-check; do
     cp "$tmp/$n.pdf" "$dir/$n.pdf"
 done
-cp "$tmp/printer-check-layout.json" "$dir/printer-check-layout.json"
 
 cat > "$out/NOTES.md" <<EOF
 Ready-to-print Astrolabe charts, symbology $ver, in astrolabe-$ver.zip. **Not final:** charts printed now may not read with a later version.
@@ -49,7 +47,7 @@ US Letter. Tones are tuned for a Brother HL-3170CDW; other printers print a litt
 | gray.pdf | flat 25 % gray, easiest to print and decode | 1100, 900 |
 | printer-check.pdf | printer check: patches, patches to decode, tone calibration | 1580, 1500 |
 
-The printer check's third sheet is measured with the repository's \`tools/calib_measure.py\` and this folder's \`printer-check-layout.json\`.
+To measure the printer check's third sheet, photograph it flat and evenly lit and run \`astrolabe printer-check photo.jpg --origin 1580,1500\`.
 
 Every copy of a sheet has the same addresses. Charts of your own should use other origins.
 

@@ -56,7 +56,7 @@ impl CodeSet {
 
 /// Measured tone response of chart hatch lines on a Brother HL-3170CDW at 600
 /// dpi, turned 22.5 deg (page 3 of `astrolabe printer-check`, scanned at 600
-/// dpi and measured with tools/calib_measure.py, 2026-12-02): per toner, hatch line
+/// dpi and measured with `astrolabe printer-check <photo>`, 2026-12-02): per toner, hatch line
 /// coverage (%) and the plain tone (%) the printer's own screening needs to
 /// look the same, in the toner's camera channel. Hatch lines look lighter than
 /// their coverage, colored toners more than black (50 % magenta hatch lines look

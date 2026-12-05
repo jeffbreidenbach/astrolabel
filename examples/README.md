@@ -15,8 +15,8 @@ metadata and under the printed chart.
 **`full-moon.jpg`** (gray): the full Moon, from NASA's Scientific
 Visualization Studio, [Moon Phase and Libration](https://svs.gsfc.nasa.gov/5048/).
 Public domain; NASA asks for the credit "NASA's Scientific Visualization
-Studio". `tools/moon_prep.py` stretched its tones (the darkest maria a deep
-gray, not solid) and centered the disk on a US Letter-size white sheet, so
+Studio". Its tones were stretched (the darkest maria a deep
+gray, not solid) and the disk centered on a US Letter-size white sheet, so
 its chart fills the sheet without cropping the Moon.
 
 **`pillars-of-creation-square.jpg`** and **`full-moon-square.jpg`**: square
@@ -39,7 +39,7 @@ astrolabe encode examples/pillars-of-creation-sheet.jpg --out out/pillars.pdf --
 astrolabe encode examples/pillars-of-creation-square.jpg --puzzle 3x3 --out out/pillars-puzzle.pdf --origin 540,300
 astrolabe encode examples/full-moon-square.jpg --puzzle 3x3 --out out/moon-puzzle.pdf --mono-deep --origin 1100,300
 astrolabe encode --out out/gray.pdf --gray 0.25 --origin 1100,900
-astrolabe printer-check --out out/printer-check.pdf --layout out/printer-check-layout.json --origin 1580,1500
+astrolabe printer-check --out out/printer-check.pdf --origin 1580,1500
 
 astrolabe encode examples/pillars-of-creation.jpg --screen --out screen/pillars.png --size-px 1236x2160 --origin 700,0
 astrolabe encode examples/pillars-of-creation-square.jpg --screen --puzzle 3x3 --out screen/puzzle.png --origin 700,300
