@@ -1031,20 +1031,21 @@ fn measure(width: usize, height: usize, pixels: Pixels, codes: &CodeSet, cells: 
     // Per cell: its shift across its strokes (chart px, Dx ± Dy: + for
     // strokes whose phase is (x + y)/8) and that measurement's weight.
     let mut meas: Vec<Option<(f64, f64)>> = vec![None; cells.len()];
+    let threads = if cfg!(target_os = "android") { 1 } else { std::thread::available_parallelism().map_or(1, |n| n.get()) };
     for pass in 0..2 {
-        for (k, c) in cells.iter().enumerate() {
-            meas[k] = None;
+        let one = |k: usize, pos: &[(f64, f64)]| -> Option<(f64, f64)> {
+            let c = &cells[k];
             let [ax, ay, bx, by] = jac[k];
             let det = ax * by - ay * bx;
             if det.abs() < 1e-9 {
-                continue;
+                return None;
             }
             let (x0, y0) = pos[k];
             let half = 0.5 * (ax.abs() + bx.abs()).max(ay.abs() + by.abs()) + 1.0;
             let (xa, xb) = ((x0 - half).floor(), (x0 + half).ceil());
             let (ya, yb) = ((y0 - half).floor(), (y0 + half).ceil());
             if xa < 0.0 || ya < 0.0 || xb >= width as f64 || yb >= height as f64 {
-                continue;
+                return None;
             }
             let (xa, xb, ya, yb) = (xa as usize, xb as usize, ya as usize, yb as usize);
             // Pixel (x, y) is centered at (x, y), as everywhere here.
@@ -1088,15 +1089,27 @@ fn measure(width: usize, height: usize, pixels: Pixels, codes: &CodeSet, cells: 
                 }
             }
             if sw <= 0.0 {
-                continue;
+                return None;
             }
             // Take out the mean tone's share of the carrier sum.
             let m = sd / sw;
             let (zr, zi) = (zr - m * sc, zi - m * ss);
             // Strokes at whole phases; a shift D (chart px) moves the phase by
             // −(Dx ± Dy)/period.
-            meas[k] = Some((-zi.atan2(zr) / TAU * period, zr * zr + zi * zi));
-        }
+            Some((-zi.atan2(zr) / TAU * period, zr * zr + zi * zi))
+        };
+        // Cells are measured independently: in chunks, on all cores.
+        let chunk = cells.len().div_ceil(threads).max(1);
+        std::thread::scope(|sc| {
+            for (n, out) in meas.chunks_mut(chunk).enumerate() {
+                let (one, pos) = (&one, &pos);
+                sc.spawn(move || {
+                    for (d, m) in out.iter_mut().enumerate() {
+                        *m = one(n * chunk + d, pos);
+                    }
+                });
+            }
+        });
         // A cell whose own hatching is weak (table or another piece past a
         // cut edge, which the region check may keep) has nothing to measure.
         let mut amps: Vec<f64> = meas.iter().flatten().map(|m| m.1).collect();
