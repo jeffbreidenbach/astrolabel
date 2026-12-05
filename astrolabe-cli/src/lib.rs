@@ -31,7 +31,7 @@ USAGE
       --mono-deep           --mono, and printed, the darkest tone uses cyan
                             and magenta filling between the black hatch strokes
       --linear              printed: skip the printer's measured tone curves
-      -o, --out <file>      write the chart; .pdf, .png or .tif (printed: CMYK
+      --out <file>          write the chart; .pdf, .png or .tif (printed: CMYK
                             separations for a press); repeat for several
       --caption <text>      caption in metadata, and under printed charts
                             (default: <picture stem>.caption.txt)
@@ -85,13 +85,13 @@ pub fn run(args: &[String]) -> u8 {
 type Opts = HashMap<String, String>;
 
 /// Splits `args` into positional arguments and options. Each `--out <file>`
-/// (or `-o`) becomes option `out.pdf`, `out.png` or `out.tiff` by the
+/// becomes option `out.pdf`, `out.png` or `out.tiff` by the
 /// file's extension; an unknown one becomes `bad-out`, an error.
 fn parse(args: &[String]) -> (Vec<String>, Opts) {
     let (mut pos, mut opts) = (Vec::new(), HashMap::new());
     let mut i = 0;
     while i < args.len() {
-        if matches!(args[i].as_str(), "-o" | "--out") {
+        if args[i] == "--out" {
             let Some(f) = args.get(i + 1) else {
                 opts.insert("bad-out".into(), "--out wants a file".into());
                 break;

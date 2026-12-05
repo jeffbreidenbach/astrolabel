@@ -79,7 +79,7 @@ Encoding creates an Astrolabe chart.
 astrolabe encode examples/pillars-of-creation-sheet.jpg --out out/pillars.pdf --origin 0,512
 ```
 
-`--out` (or `-o`) writes the format its extension names, and may be
+`--out` writes the format its extension names, and may be
 repeated. A PDF carries metadata giving the chart's origin, turn and size,
 and holds every device pixel as a solid RGB color (or, with `--mono`, a
 black image mask) so the printer has nothing to re-screen. A `.png` is
