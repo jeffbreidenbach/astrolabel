@@ -713,8 +713,8 @@ fn cmd_calibrate(pos: &[String], o: &Opts) -> Result<(), String> {
     };
     // Page 3: tone calibration. Per toner a plain ramp the printer screens
     // itself (0-100 %) and chart hatch lines at 10-80 % coverage below it, then
-    // hatch lines inside 75 % hatch lines of another toner (magenta in yellow
-    // as in oranges, and every other pair of colored toners), each
+    // hatch lines inside 75 % hatch lines of another toner (every pair of
+    // colored toners; magenta in yellow as in oranges), each
     // from 0 % (the outer lines alone, what the row is read against); a photo of it,
     // measured by `calibrate --image` (calib.rs), gives the coverage that looks
     // like each plain tone (chart::HATCH_COVERAGE / HATCH_LOOKS).
@@ -812,7 +812,7 @@ fn cmd_calibrate(pos: &[String], o: &Opts) -> Result<(), String> {
             }
             y += rpitch;
         }
-        for (inner, outer, kind) in [(1, 2, "in y"), (2, 1, "in m"), (0, 2, "in y"), (2, 0, "in c"), (0, 1, "in m"), (1, 0, "in c")] {
+        for (inner, outer, kind) in [(1, 0, "in c"), (2, 0, "in c"), (0, 1, "in m"), (2, 1, "in m"), (0, 2, "in y"), (1, 2, "in y")] {
             labels.push((mm(5.0), y + pw / 2 + 20, 7.0, format!("{} in {}", toners[inner].1, toners[outer].1)));
             for i in 0..=7 {
                 let x = x0 + i * pitch;
