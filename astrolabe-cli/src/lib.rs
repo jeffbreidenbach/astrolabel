@@ -197,17 +197,47 @@ fn print_view_hint(out: &str) {
     println!("show 1:1 with screen/view.html?img={name} (served over http)");
 }
 
-/// A chart for a screen (see `screen_chart`): the picture scaled to the
-/// largest whole-cell size that fits --size-px (default 3840x2160).
+/// The picture `input`, or without one a flat gray of `w` x `h` (the
+/// screen tone of --gray's coverage).
+fn picture_or_gray(input: Option<&str>, o: &Opts, w: u32, h: u32) -> Result<image::RgbImage, String> {
+    match input {
+        Some(input) => Ok(image::open(input).map_err(|e| format!("{input}: {e}"))?.to_rgb8()),
+        None => {
+            let v = ((1.0 - opt::<f64>(o, "gray", GRAY_DEFAULT as f64)?.clamp(0.0, 1.0)) * 255.0).round() as u8;
+            Ok(image::RgbImage::from_pixel(w.max(1), h.max(1), image::Rgb([v; 3])))
+        }
+    }
+}
+
+/// The picture argument, if any.
+fn picture_arg(pos: &[String]) -> Result<Option<&str>, String> {
+    match pos {
+        [input] => Ok(Some(input.as_str())),
+        [] => Ok(None),
+        _ => Err(USAGE.into()),
+    }
+}
+
+/// [`credit_for`] a picture, if any.
+fn credit_opt(input: Option<&str>, o: &Opts) -> Result<Option<String>, String> {
+    match input {
+        Some(i) => credit_for(i, o),
+        None => Ok(o.get("caption").cloned()),
+    }
+}
+
+/// A chart for a screen (see `screen_chart`): the picture (or plain gray)
+/// scaled to the largest whole-cell size that fits --size-px (default
+/// 3840x2160).
 fn cmd_screen(pos: &[String], o: &Opts) -> Result<(), String> {
-    let [input] = pos else { return Err("--screen wants a picture".into()) };
+    let input = picture_arg(pos)?;
     want_output(o)?;
     let codes = CodeSet::chart();
     let origin = parse_origin(o)?;
     let dpi: u32 = opt(o, "dpi", SCREEN_DPI)?;
     let cell = screen_cell(o, dpi)?;
     let (cw, ch) = size_px(o, dpi, (3840, 2160))?;
-    let src = image::open(input).map_err(|e| format!("{input}: {e}"))?.to_rgb8();
+    let src = picture_or_gray(input, o, cw, ch)?;
     // The largest whole-cell size of the picture's shape that fits (Lanczos,
     // sharpening gently when enlarging so detail survives on screen).
     if cw < cell as u32 || ch < cell as u32 {
@@ -218,7 +248,7 @@ fn cmd_screen(pos: &[String], o: &Opts) -> Result<(), String> {
     let (w, h) = (cols * cell, rows * cell);
     let mut img = image::RgbImage::new(w as u32, h as u32);
     screen_chart(&src, &mut img, cell, origin, &codes, o)?;
-    let credit = credit_for(input, o)?;
+    let credit = credit_opt(input, o)?;
     let about = format!("Astrolabe screen chart; {cols} x {rows} cells of {cell} px; origin {} {}", origin.0, origin.1);
     let wrote = save_screen(&img, o, dpi, &about, credit.as_deref())?;
     println!("wrote {}: {about}", wrote.join(", "));
@@ -1087,7 +1117,7 @@ fn write_cell_plot(name: &str, src: &image::RgbImage, codes: &CodeSet, out: &str
 /// (PDF, PNG or TIFF), its metadata listing each piece's cells, center and
 /// angle.
 fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
-    let [input] = pos else { return Err("--puzzle wants a picture".into()) };
+    let input = picture_arg(pos)?;
     want_output(o)?;
     let codes = CodeSet::chart();
     let print = !o.contains_key("screen");
@@ -1095,7 +1125,7 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
     let dpi: u32 = opt(o, "dpi", if print { 600 } else { SCREEN_DPI })?;
     let hatch_turn: f64 = opt(o, "turn", astrolabe_core::chart::TILT_DEG)?;
     let deep = o.contains_key("deep-black");
-    let mono = o.contains_key("mono");
+    let mono = o.contains_key("mono") || input.is_none();
     // Printed: 16 px cells at 600 dpi. On screen: --cell-px or --cell-mm.
     let cell: usize = if print { astrolabe_core::chart::CELL } else { screen_cell(o, dpi)? };
     let (strength, width, black) = (SCREEN_STRENGTH, SCREEN_HATCH_WIDTH, SCREEN_BLACK);
@@ -1113,7 +1143,7 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
     // the area above its caption), as encode fills the sheet.
     let print_canvas = {
         let mm = |v: f64| (v / 25.4 * dpi as f64).round() as u32;
-        if credit_for(input, o)?.is_some() {
+        if credit_opt(input, o)?.is_some() {
             (mm(FILL_MM.0), mm(FILL_MM.1))
         } else {
             (mm(FILL_GRAY_MM.0 - 10.0), mm(FILL_GRAY_MM.1 - 10.0))
@@ -1126,7 +1156,8 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
     // The chart's longer side: a share of the output's shorter side (158
     // cells on the default sheet, 120 on a 3840x2160 screen); the other side
     // follows the picture's shape.
-    let src = image::open(input).map_err(|e| format!("{input}: {e}"))?.to_rgb8();
+    // Without a picture, a square of plain gray.
+    let src = picture_or_gray(input, o, 1000, 1000)?;
     let share = if print { 0.52 } else { 2.0 / 3.0 };
     let n = ((share * cw.min(ch) as f64 / cell as f64).floor() as usize).max(pc.max(pr));
     let aspect = src.width() as f64 / src.height() as f64;
@@ -1166,6 +1197,11 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
     // the picture pixel by pixel. The hatch lines themselves are drawn per sheet
     // pixel, at the piece's turn (see the scatter below).
     let hatch_cov: Option<Vec<[f32; 4]>> = print.then(|| {
+        if input.is_none() {
+            // As encode prints plain gray: black toner at --gray's coverage.
+            let g = astrolabe_core::chart::coverage_for(opt(o, "gray", GRAY_DEFAULT).unwrap_or(GRAY_DEFAULT));
+            return vec![[0.0, 0.0, 0.0, g]; pic.width() as usize * pic.height() as usize];
+        }
         let dark: Vec<f32> = pic.pixels().map(|p| 1.0 - (0.299 * p[0] as f32 + 0.587 * p[1] as f32 + 0.114 * p[2] as f32) / 255.0).collect();
         let gain = if deep { deep_gain(dark.iter().step_by(7).copied().collect()) } else { 1.0 };
         let linear = o.contains_key("linear");
@@ -1369,7 +1405,7 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
             ccy + origin.1 as f64
         );
     }
-    let credit = credit_for(input, o)?;
+    let credit = credit_opt(input, o)?;
     if let Some(sheet) = &sheet {
         let coverage: Vec<String> =
             sheet.planes.iter().zip(CHANNELS).map(|(p, n)| format!("{n} {:.1}%", 100.0 * p.iter().map(|&v| v as f64).sum::<f64>() / p.len() as f64)).collect();
