@@ -947,18 +947,21 @@ fn chart_turn(o: &Opts) -> Result<f64, String> {
 
 /// A printed chart's cell size in device px at `dpi`: --cell-px or
 /// --cell-mm; else the size its --tones were measured at; else the default
-/// (1.355 mm).
+/// (1.355 mm). Whole px, the nearest: then every cell's hatching sits on the
+/// printer's grid the same way (0.677 mm is 15.99 px at 600 dpi; 16 is
+/// 0.6773 mm).
 fn chart_cell(o: &Opts, dpi: u32) -> Result<f64, String> {
     let default = astrolabe_core::chart::PRINT_CELL as f64 / 600.0 * dpi as f64;
-    if o.contains_key("cell-px") || o.contains_key("cell-mm") || o.contains_key("screen") || o.contains_key("linear") {
-        return cell_px(o, dpi, default);
-    }
-    if let Some(path) = o.get("tones") {
+    let px = if o.contains_key("cell-px") || o.contains_key("cell-mm") || o.contains_key("screen") || o.contains_key("linear") {
+        cell_px(o, dpi, default)?
+    } else if let Some(path) = o.get("tones") {
         let c = calib::read_tones(path)?.cell_mm();
         println!("cells {c} mm (from {path})");
-        return Ok(c / 25.4 * dpi as f64);
-    }
-    Ok(default)
+        c / 25.4 * dpi as f64
+    } else {
+        default
+    };
+    Ok(px.round().max(1.0))
 }
 
 /// Addresses of calibrate's reference patches (top-left cell of their
