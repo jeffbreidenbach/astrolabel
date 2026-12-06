@@ -22,9 +22,10 @@ USAGE
                             (default 207x262)
       --size-px <w>x<h>     the same in device px (default 3840x2160 with
                             --screen)
-      --gray <f>            plain gray chart's black coverage (default 0.45)
+      --gray <f>            plain gray chart's black coverage (default 0.25)
       --dpi <n>             device resolution (default 600; 96 with --screen)
-      --cell-mm <mm>        cell size (default 0.677)
+      --cell-mm <mm>        cell size (default 1.355); 0.677 looks finer, but
+                            decodes best with a good phone held steady
       --cell-px <px>        cell size in device px (default 12 with --screen)
       --origin <x>,<y>      address of the top-left cell (default 0,0)
       --turn <deg>          how far the chart is turned (default 22.5)
@@ -58,7 +59,7 @@ USAGE
                             the sheet, and write them to any --tones file
       --caption <text>      add caption to calibration sheet
       --turn <deg>          rotation of cells, in half degrees
-      --cell-mm <mm>        cell size (default 0.677)
+      --cell-mm <mm>        cell size (default 1.355)
 ";
 
 /// Runs the `astrolabe` command on `args` (without the program name);
@@ -539,8 +540,8 @@ fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
         }
     };
     let caption = caption_opt(input, o)?;
-    // Cells keep their size on paper at any --dpi: CELL px at 600 dpi
-    // (0.68 mm), or --cell-px, --cell-mm or the --tones' (chart_cell). `scale`:
+    // Cells keep their size on paper at any --dpi: PRINT_CELL px at 600 dpi
+    // (1.355 mm), or --cell-px, --cell-mm or the --tones' (chart_cell). `scale`:
     // chart px per device px.
     let cell_dev = chart_cell(o, dpi)?;
     let scale = CELL as f64 / cell_dev;
@@ -731,7 +732,7 @@ fn cmd_calibrate(pos: &[String], o: &Opts) -> Result<(), String> {
     }
     // The patches' cell size: whole px at 600 dpi (the sheet says it).
     let chart_cell: i64 = match o.get("cell-mm") {
-        None => CELL as i64,
+        None => astrolabe_core::chart::PRINT_CELL as i64,
         Some(_) => {
             let c = (opt::<f64>(o, "cell-mm", 0.0)? / 25.4 * 600.0).round() as i64;
             if !calib::CELLS.contains(&c) {
@@ -865,7 +866,7 @@ fn cmd_calibrate(pos: &[String], o: &Opts) -> Result<(), String> {
             y += rpitch;
         }
         // The Astrolabe patches that place the sheet and give its turn.
-        let gray = [0.0, 0.0, 0.0, astrolabe_core::chart::coverage_for(GRAY_DEFAULT)];
+        let gray = [0.0, 0.0, 0.0, astrolabe_core::chart::coverage_for(MARK_GRAY)];
         let size = marks.size as usize;
         for &(x, y) in &marks.refs {
             lines(x as usize, y as usize, size, gray, 1);
@@ -946,9 +947,9 @@ fn chart_turn(o: &Opts) -> Result<f64, String> {
 
 /// A printed chart's cell size in device px at `dpi`: --cell-px or
 /// --cell-mm; else the size its --tones were measured at; else the default
-/// (0.677 mm).
+/// (1.355 mm).
 fn chart_cell(o: &Opts, dpi: u32) -> Result<f64, String> {
-    let default = astrolabe_core::chart::CELL as f64 / 600.0 * dpi as f64;
+    let default = astrolabe_core::chart::PRINT_CELL as f64 / 600.0 * dpi as f64;
     if o.contains_key("cell-px") || o.contains_key("cell-mm") || o.contains_key("screen") || o.contains_key("linear") {
         return cell_px(o, dpi, default);
     }
@@ -965,7 +966,10 @@ fn chart_cell(o: &Opts, dpi: u32) -> Result<f64, String> {
 const REF_ORIGIN: (i64, i64) = (556, 476);
 
 /// Black coverage of a chart made without a picture (--gray).
-const GRAY_DEFAULT: f32 = 0.45;
+const GRAY_DEFAULT: f32 = 0.25;
+
+/// Black coverage of calibrate's Astrolabe patches.
+const MARK_GRAY: f32 = 0.45;
 
 /// `image::imageops::resize` with `FilterType::Triangle`, the same to the
 /// bit, its rows spread over all cores: a vertical pass to f32, then a
@@ -1217,7 +1221,7 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
     let mono = is_mono(o) || input.is_none();
     // `cell`: picture px per cell, CELL printed (chart px, as hatch lines
     // are drawn). `cellf`: device px per cell on the output, --cell-px or
-    // --cell-mm (printed default 0.677 mm, as encode).
+    // --cell-mm (printed default 1.355 mm, as encode).
     let chart_cell = astrolabe_core::chart::CELL;
     let (cell, cellf) = if print {
         (chart_cell, self::chart_cell(o, dpi)?)

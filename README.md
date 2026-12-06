@@ -20,8 +20,9 @@ metadata, `astrolabe` alone shows the supported symbology version.
 
 ## Hatches
 
-* **Hatching.** Hatch strokes are printed 8 px apart in 16 × 16 px cells
-  (0.68 mm at 600 dpi). Each cell's strokes run one of two directions,
+* **Hatching.** Hatch strokes are drawn 8 px apart in 16 × 16 px cells,
+  printed 1.355 mm across by default (0.677 mm for a finer look; see
+  Printing). Each cell's strokes run one of two directions,
   at right angles to each other. The direction is the cell's bit, 0 or 1.
 * **Tone.** Hatch stroke width carries the tone, from 12.5 % (one pixel per
   row, the thinnest unbroken hatch stroke) to 75 % (two white pixels per row
@@ -47,7 +48,7 @@ One bit per cell, `h(i, j) = hx[i] ⊕ hy[j] ⊕ mask`, from 2-bit interleaved
 sequences of 2048 symbols and a 32 × 32 mask that breaks up visible plaid.
 Every window of 10 symbols and every window's complement differ in at least
 2 bits, so about 13 cells along each axis fix an address. Addresses repeat
-every 2048 cells (about 1.39 m at 600 dpi) each way, therefore multiple charts
+every 2048 cells (about 2.8 m with 1.355 mm cells) each way, therefore multiple charts
 can be spatially separated by using a different origin.
 
 Why 2048? A longer code gives more room, but more places for a misread to
@@ -84,9 +85,8 @@ repeated. A PDF carries metadata giving the chart's origin, turn and size,
 and holds every device pixel as a solid RGB color (or, with `--mono`, a
 black image mask) so the printer has nothing to re-screen. A `.png` is
 full resolution. A `.tif` holds CMYK separations for commercial printing. Without a picture, `encode --out out/gray.pdf`
-makes a flat gray chart in black toner. A light
-gray chart, every hatch stroke 2 px wide (25 %), is the easiest to print and
-decode: `encode --out out/gray.pdf --gray 0.25`. A caption
+makes a flat gray chart in black toner, every hatch stroke 2 px wide
+(25 %, or `--gray`), the easiest to print and decode. A caption
 (`<picture>.caption.txt` or `--caption`) goes in the metadata and under
 the printed chart. Run `astrolabe` alone for every option.
 
@@ -128,6 +128,19 @@ the printed chart. Run `astrolabe` alone for every option.
    only partly be compensated here (mixes of toners are sent as the colors
    they make on paper, so the printer runs them up to the black lines).
    
+4. **Finer cells.** Charts print with 1.355 mm cells by default, which an
+   ordinary phone decodes even in an unsteady hand. For a finer look, with
+   more of the picture's detail and less visible hatching, print 0.677 mm
+   cells:
+
+   ```bash
+   astrolabe encode picture.jpg --cell-mm 0.677 --out out/chart.pdf
+   ```
+
+   These decode best with a good phone held steady. The built-in Brother
+   tones cover both sizes; for another printer, calibrate at the size you
+   print (`astrolabe calibrate --cell-mm 0.677 --out out/calibrate.pdf`).
+
 5. **Commercial printing.** A print shop's offset or digital press normally
    re-screens images with its own halftone, which would erase the hatching.
    Make the chart at the press's resolution as a `.tif` (for example
@@ -243,8 +256,7 @@ Measuring finds the position of every cell of a chart in an image.
 astrolabe decode scan.png --measure measure.html
 ```
 
-measures every cell of a scanned flat gray chart (`encode --out out/gray.pdf
---gray 0.25`) and writes **Astrolabe Measure**, a plot of how far, and
+measures every cell of a scanned flat gray chart (`encode --out out/gray.pdf`) and writes **Astrolabe Measure**, a plot of how far, and
 which way, each cell sits from a perfect lattice fitted to them all: hue for
 direction, color strength for size, a cell's numbers on hover. Name the
 output `.csv` for a table instead: each cell's position `x,y` and deviation

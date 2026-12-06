@@ -603,7 +603,7 @@ impl Profile {
 }
 
 /// Reads a tone profile written by [`tones_json`]: its curves at the top
-/// level, at its "cell mm" (default 0.677), or per cell size, a list of
+/// level, at its "cell mm" (default 1.355), or per cell size, a list of
 /// objects each with its "cell mm" and curves under "sizes".
 pub fn read_tones(path: &str) -> Result<Profile, String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
@@ -616,7 +616,7 @@ pub fn read_tones(path: &str) -> Result<Profile, String> {
             _ => None,
         })
     };
-    let default_cell = cell_mm(astrolabe_core::chart::CELL as i64);
+    let default_cell = cell_mm(astrolabe_core::chart::PRINT_CELL as i64);
     let sizes = match fields.iter().find(|(k, _)| k == "sizes") {
         Some((_, Value::Arr(list))) if !list.is_empty() => list
             .iter()

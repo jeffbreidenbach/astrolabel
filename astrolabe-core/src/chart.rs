@@ -32,6 +32,10 @@ pub const SYMBOLOGY_VERSION: &str = "0.1";
 pub const PERIOD: usize = 8;
 /// Cell side, device px.
 pub const CELL: usize = 16;
+/// Printed cells' default side, px at 600 dpi (1.355 mm): twice CELL, which
+/// an ordinary phone held in an unsteady hand decodes. CELL's own size
+/// (0.677 mm) looks finer but wants a good phone held steady.
+pub const PRINT_CELL: usize = 2 * CELL;
 /// Least and most hatch coverage. At 1/8, a hatch line is exactly one device pixel
 /// per row: an unbroken 45° staircase of single pixels, the thinnest hatch line the
 /// grid can draw. Thinner, rows must drop pixels and the hatch line breaks into
@@ -84,7 +88,7 @@ const HATCH_LOOKS_BIG: [[f32; 10]; 4] = [
     [0.0, 10.0, 15.7, 20.2, 26.4, 33.0, 39.7, 48.9, 62.7, 100.0],
 ];
 /// The cell sizes (mm) of HATCH_LOOKS and HATCH_LOOKS_BIG.
-const LOOKS_CELL_MM: (f64, f64) = (CELL as f64 * 25.4 / 600.0, 1.355);
+const LOOKS_CELL_MM: (f64, f64) = (CELL as f64 * 25.4 / 600.0, PRINT_CELL as f64 * 25.4 / 600.0);
 /// The same for hatch lines (inner toner) inside 75 % hatch lines of another
 /// (outer), at 10-70 % coverage, read against the outer lines alone. Lines
 /// printed on another toner look lighter, most where it absorbs the same
@@ -122,7 +126,7 @@ pub struct Tones {
 impl Default for Tones {
     /// The measured Brother HL-3170CDW, at the default cell size.
     fn default() -> Self {
-        Tones::brother(LOOKS_CELL_MM.0)
+        Tones::brother(LOOKS_CELL_MM.1)
     }
 }
 
@@ -1415,7 +1419,7 @@ mod tests {
 
     #[test]
     fn printer_curves() {
-        let tones = Tones::default();
+        let tones = Tones::brother(LOOKS_CELL_MM.0);
         let printer_coverage = |t, p| tones.coverage(t, p);
         let printer_coverages = |t| tones.coverages(t);
         // Measured points come back, ends stay put, curves rise.
