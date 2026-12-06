@@ -65,11 +65,27 @@ USAGE
 /// Runs the `astrolabe` command on `args` (without the program name);
 /// returns the exit status.
 pub fn run(args: &[String]) -> u8 {
+    let version = format!(
+        "astrolabe {}, symbology {SYMBOLOGY_VERSION} (not final: charts may need reprinting for a later version)",
+        env!("CARGO_PKG_VERSION")
+    );
     let Some(cmd) = args.first() else {
         eprint!("{USAGE}");
-        eprintln!("\nSymbology {SYMBOLOGY_VERSION} (not final: charts may need reprinting for a later version)");
+        eprintln!("\n{version}");
         return 1;
     };
+    match cmd.as_str() {
+        "--help" | "-h" => {
+            print!("{USAGE}");
+            println!("\n{version}");
+            return 0;
+        }
+        "--version" | "-V" => {
+            println!("{version}");
+            return 0;
+        }
+        _ => {}
+    }
     let (pos, opts) = parse(cmd, &args[1..]);
     let res = match cmd.as_str() {
         _ if opts.contains_key("bad") => Err(opts["bad"].clone()),

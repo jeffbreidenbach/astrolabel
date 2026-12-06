@@ -45,7 +45,7 @@ jobs:
         run: |
           python -m pip install --find-links dist --only-binary :all: astrolabe-chart pytest
           python -m pytest -q astrolabe-python/tests
-          astrolabe 2>&1 | head -1
+          astrolabe --version
       - uses: actions/upload-artifact@v4
         with:
           name: wheel-${{ matrix.os }}-${{ matrix.target }}
