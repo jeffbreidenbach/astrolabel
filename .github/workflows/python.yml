@@ -1,6 +1,7 @@
 # Wheels and sdist for the astrolabe-chart Python package (pyproject.toml).
 # abi3: one wheel per platform serves Python 3.9 and later. A tag v* also
-# publishes to PyPI by trusted publishing (no tokens; see README).
+# publishes to PyPI by trusted publishing (no tokens; see README), once the
+# repository variable PYPI_PUBLISH is true; until then it only builds.
 
 name: python
 
@@ -64,7 +65,7 @@ jobs:
           path: dist
 
   publish:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') && vars.PYPI_PUBLISH == 'true'
     needs: [wheels, sdist]
     runs-on: ubuntu-latest
     environment:
