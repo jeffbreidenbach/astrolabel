@@ -124,8 +124,9 @@ the printed chart. Run `astrolabe` alone for every option.
    use, as this affects the tone curve. If no tone curve is provided,
    Astrolabe will default to settings appropriate for a Brother HL-3170CDW.
    If you see cell size splotches in an Astrolabe chart, this is likely
-   from poor color registration within the printer itself, which cannot
-   be compensated here.
+   from poor color registration within the printer itself, which can
+   only partly be compensated here (mixes of toners are sent as the colors
+   they make on paper, so the printer runs them up to the black lines).
    
 5. **Commercial printing.** A print shop's offset or digital press normally
    re-screens images with its own halftone, which would erase the hatching.

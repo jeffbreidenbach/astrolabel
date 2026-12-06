@@ -185,9 +185,40 @@ fn save_png(img: &image::RgbImage, out: &str, about: &str, caption: Option<&str>
     w.finish().map_err(|e| e.to_string())
 }
 
+/// The sRGB sent for each mix of toners, by [`toner_mix`]: a single toner as
+/// its pure primary, which a printer makes with that toner alone (as the
+/// tone curves were measured); a mix of colors as the color that mix makes on
+/// paper (Ghostscript's default CMYK profile, solid toners), not the pure
+/// RGB, whose c+m+y would be 0 0 0 like the black lines. A printer makes
+/// these from the same toners, but with each running on to the black line's
+/// edge, so when its toner planes land a little off each other, colored
+/// toner slides under the black instead of opening a sliver of paper; at big
+/// cells those slivers made blotches that follow the cells. Black: 0 0 0.
+const TONER_RGB: [[u8; 3]; 9] = [
+    [255, 255, 255], // paper
+    [0, 255, 255],   // c
+    [255, 0, 255],   // m
+    [46, 48, 146],   // c m
+    [255, 255, 0],   // y
+    [0, 166, 80],    // c y
+    [237, 28, 36],   // m y
+    [54, 54, 57],    // c m y
+    [0, 0, 0],       // k, over anything
+];
+
+/// Index in [`TONER_RGB`] of the toners at pixel `k`: c | m << 1 | y << 2,
+/// or 8 where black covers them.
+fn toner_mix(planes: &[Vec<u8>; 4], k: usize) -> u8 {
+    if planes[3][k] != 0 {
+        8
+    } else {
+        planes[0][k] | planes[1][k] << 1 | planes[2][k] << 2
+    }
+}
+
 /// A sheet as a PNG at full resolution, every printer pixel the solid color
-/// the PDF gives it (see [`pdf_pages`]): 1-bit gray for `mono`, else an
-/// 8-color palette. Its resolution is `dpi`; `about` and the caption go in
+/// the PDF gives it (see [`pdf_pages`]): 1-bit gray for `mono`, else the
+/// [`TONER_RGB`] palette. Its resolution is `dpi`; `about` and the caption go in
 /// its text fields, as in [`save_png`].
 fn save_sheet_png(sep: &astrolabe_core::encode::Separations, dpi: u32, mono: bool, out: &str, about: &str, caption: Option<&str>) -> Result<(), String> {
     let (w, h) = (sep.width, sep.height);
@@ -195,8 +226,7 @@ fn save_sheet_png(sep: &astrolabe_core::encode::Separations, dpi: u32, mono: boo
     let mut enc = png::Encoder::new(std::io::BufWriter::new(f), w as u32, h as u32);
     let ppm = (dpi as f64 / 0.0254).round() as u32;
     enc.set_pixel_dims(Some(png::PixelDimensions { xppu: ppm, yppu: ppm, unit: png::Unit::Meter }));
-    // Index (or gray bit) of each pixel: white bits r, g, b, black covering
-    // everything under it.
+    // Palette index (or gray bit) of each pixel.
     let (bits, index): (usize, Box<dyn Fn(usize) -> u8>) = if mono {
         enc.set_color(png::ColorType::Grayscale);
         enc.set_depth(png::BitDepth::One);
@@ -204,9 +234,8 @@ fn save_sheet_png(sep: &astrolabe_core::encode::Separations, dpi: u32, mono: boo
     } else {
         enc.set_color(png::ColorType::Indexed);
         enc.set_depth(png::BitDepth::Four);
-        enc.set_palette((0..8u8).flat_map(|i| [(i >> 2) & 1, (i >> 1) & 1, i & 1].map(|v| v * 255)).collect::<Vec<u8>>());
-        let p = &sep.planes;
-        (4, Box::new(move |k| ((1 - (p[0][k] | p[3][k])) << 2) | ((1 - (p[1][k] | p[3][k])) << 1) | (1 - (p[2][k] | p[3][k]))))
+        enc.set_palette(TONER_RGB.concat());
+        (4, Box::new(|k| toner_mix(&sep.planes, k)))
     };
     enc.add_itxt_chunk("Software".into(), format!("astrolabe, symbology {SYMBOLOGY_VERSION}")).map_err(|e| e.to_string())?;
     enc.add_itxt_chunk("Description".into(), about.into()).map_err(|e| e.to_string())?;
@@ -1643,19 +1672,18 @@ type Rect = (usize, usize, usize, usize, [f32; 3]);
 /// One PDF page: the image, its rectangles and its labels.
 type Page<'a> = (&'a astrolabe_core::encode::Separations, &'a [Rect], &'a [Label]);
 
-/// One-page PDF holding the separations as a 1-bit image at exactly `dpi`;
+/// One-page PDF holding the separations as an image at exactly `dpi`;
 /// see [`pdf_pages`].
 fn pdf_page(sep: &astrolabe_core::encode::Separations, dpi: u32, mono: bool, about: &str, caption: Option<&str>, labels: &[Label]) -> Vec<u8> {
     pdf_pages(&[(sep, &[], labels)], dpi, mono, about, caption)
 }
 
-/// PDF with one page per separations, each a 1-bit image at exactly `dpi`.
+/// PDF with one page per separations, each an image at exactly `dpi`.
 ///
-/// Color: a 1-bit DeviceRGB image, each pixel the overlap of the toners
-/// there as a solid color (black covering everything under it), no
-/// interpolation. Driverless printers take only sRGB or gray raster, and
-/// solid colors pass through to solid toner, where CMYK would be converted
-/// and screened. Mono: an /ImageMask filled with DeviceGray 0, which
+/// Color: a 4-bit indexed RGB image, each pixel the mix of toners there as
+/// a solid color from [`TONER_RGB`], no interpolation. Driverless printers
+/// take only sRGB or gray raster, and solid colors pass through to solid
+/// toner, where CMYK would be converted and screened. Mono: an /ImageMask filled with DeviceGray 0, which
 /// renderers treat like text, at device resolution with no halftoning at
 /// all. Gray 0, not CMYK (0, 0, 0, 1): color management turns CMYK black
 /// into gray 32, which the printer would screen.
@@ -1702,27 +1730,16 @@ fn pdf_pages(pages: &[Page], dpi: u32, mono: bool, about: &str, caption: Option<
     ];
     for (i, (sep, rects, labels)) in pages.iter().enumerate() {
         let (w, h) = (sep.width, sep.height);
-        let comps = if mono { 1 } else { 3 };
-        let row_bytes = (comps * w).div_ceil(8);
+        let bits = if mono { 1 } else { 4 };
+        let row_bytes = (bits * w).div_ceil(8);
         let mut raw = vec![0u8; row_bytes * h];
         for y in 0..h {
             for x in 0..w {
                 let k = y * w + x;
-                let p = |c: usize| sep.planes[c][k];
-                let samples: &[u8] = if mono {
-                    // ImageMask: sample 0 paints (Decode [0 1]).
-                    &[1 - p(3)]
-                } else {
-                    // The overlap of the toners present, as an RGB solid;
-                    // black covers everything under it.
-                    &[1 - (p(0) | p(3)), 1 - (p(1) | p(3)), 1 - (p(2) | p(3))]
-                };
-                for (c, &v) in samples.iter().enumerate() {
-                    if v != 0 {
-                        let bit = comps * x + c;
-                        raw[y * row_bytes + bit / 8] |= 0x80 >> (bit % 8);
-                    }
-                }
+                // ImageMask: sample 0 paints (Decode [0 1]).
+                let v = if mono { 1 - sep.planes[3][k] } else { toner_mix(&sep.planes, k) };
+                let bit = bits * x;
+                raw[y * row_bytes + bit / 8] |= v << (8 - bits - bit % 8);
             }
         }
         let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
@@ -1765,10 +1782,11 @@ fn pdf_pages(pages: &[Page], dpi: u32, mono: bool, about: &str, caption: Option<
             };
             content += &format!("BT /{font} {size} Tf 0 g {:.2} {:.2} Td ({}) Tj ET\n", ox + pt(*x as f64), oy + img_h - pt(*y as f64), lit(t));
         }
+        let palette: String = TONER_RGB.concat().iter().map(|v| format!("{v:02x}")).collect();
         let image_dict = if mono {
             format!("<< /Type /XObject /Subtype /Image /Width {w} /Height {h} /ImageMask true /BitsPerComponent 1 /Decode [0 1] /Interpolate false /Filter /FlateDecode /Length {} >>", data.len())
         } else {
-            format!("<< /Type /XObject /Subtype /Image /Width {w} /Height {h} /ColorSpace /DeviceRGB /BitsPerComponent 1 /Interpolate false /Filter /FlateDecode /Length {} >>", data.len())
+            format!("<< /Type /XObject /Subtype /Image /Width {w} /Height {h} /ColorSpace [/Indexed /DeviceRGB 8 <{palette}>] /BitsPerComponent 4 /Interpolate false /Filter /FlateDecode /Length {} >>", data.len())
         };
         let n = page_obj(i);
         objs.push(format!(
