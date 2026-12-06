@@ -1,6 +1,6 @@
 # Examples
 
-Two pictures, square crops of them, and the commands that make the example charts from them.
+Two pictures with their cops, and the commands to make them into Astrolabe charts.
 
 ## Pictures
 
@@ -16,22 +16,17 @@ metadata and under the printed chart.
 Visualization Studio, [Moon Phase and Libration](https://svs.gsfc.nasa.gov/5048/).
 Public domain; NASA asks for the credit "NASA's Scientific Visualization
 Studio". Its tones were stretched (the darkest maria a deep
-gray, not solid) and the disk centered on a US Letter-size white sheet, so
-its chart fills the sheet without cropping the Moon.
+gray, not solid) and the disk centered on a white background.
 
 **`pillars-of-creation-square.jpg`** and **`full-moon-square.jpg`**: square
 crops of the two, for puzzles. The Pillars keep the 1155 px square from 304 px
 down, the Moon the 3154 px square at its center.
 
-**`pillars-of-creation-sheet.jpg`** and **`full-moon-sheet.jpg`**: the two
-cropped at their centers to the default chart's shape (207 x 262 mm), so
-their charts fill the sheet.
+**`pillars-of-creation-sheet.jpg`** and **`full-moon-sheet.jpg`**: are
+cropped at their centers to the default chart's shape (207 x 262 mm), for
+printing on US Letter size paper.
 
 ## Charts
-
-Each sheet has its own place in the address space, so Chart View never
-paints two sheets over each other. `tools/make-charts.sh` makes the printed
-ones, for the charts release.
 
 ```bash
 astrolabe encode examples/full-moon-sheet.jpg --out out/moon.pdf --mono-deep --origin 0,0
