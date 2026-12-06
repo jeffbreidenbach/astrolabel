@@ -7,7 +7,7 @@ build-backend = "maturin"
 
 [project]
 name = "astrolabe-chart"
-version = "0.1.0a1"
+dynamic = ["version"]  # from the workspace Cargo.toml
 description = "Self-locating halftone charts: encode, decode, locate every cell. Symbology 0.1 is not final."
 readme = "astrolabe-python/README.md"
 license = "Apache-2.0"
