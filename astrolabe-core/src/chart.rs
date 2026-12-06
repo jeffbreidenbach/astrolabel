@@ -88,12 +88,25 @@ const LOOKS_CELL_MM: (f64, f64) = (CELL as f64 * 25.4 / 600.0, 1.355);
 /// The same for hatch lines (inner toner) inside 75 % hatch lines of another
 /// (outer), at 10-70 % coverage, read against the outer lines alone. Lines
 /// printed on another toner look lighter, most where it absorbs the same
-/// light: 70 % magenta inside cyan looks like 23 %.
-const NESTED_LOOKS: [(usize, usize, [f32; 7]); 4] = [
-    (1, 2, [5.5, 12.7, 19.8, 25.6, 29.1, 35.0, 41.6]),
-    (0, 2, [2.3, 7.0, 12.4, 18.7, 24.8, 29.0, 35.9]),
-    (1, 0, [1.7, 5.6, 9.7, 12.7, 17.5, 19.7, 22.9]),
-    (0, 1, [4.2, 9.5, 17.1, 21.7, 27.7, 34.3, 45.1]),
+/// light: 70 % magenta inside cyan looks like 20 %. Measured 2026-12-05
+/// with mixes of toners sent as the colors they make (the CLI's TONER_RGB),
+/// at cells of 0.677 mm.
+const NESTED_LOOKS: [(usize, usize, [f32; 7]); 6] = [
+    (1, 0, [2.4, 4.9, 8.0, 10.7, 15.8, 17.1, 19.5]),
+    (2, 0, [6.1, 11.9, 15.9, 22.5, 35.8, 42.0, 47.7]),
+    (0, 1, [4.6, 8.3, 13.6, 19.5, 25.9, 30.0, 41.3]),
+    (2, 1, [2.7, 2.9, 3.5, 7.9, 12.4, 13.9, 14.9]),
+    (0, 2, [3.7, 9.5, 17.5, 24.0, 29.9, 40.1, 48.6]),
+    (1, 2, [4.7, 11.0, 19.1, 25.2, 27.8, 30.5, 39.5]),
+];
+/// The same at cells of 1.355 mm.
+const NESTED_LOOKS_BIG: [(usize, usize, [f32; 7]); 6] = [
+    (1, 0, [1.8, 3.3, 4.9, 5.4, 8.2, 10.2, 12.4]),
+    (2, 0, [5.7, 10.4, 13.4, 16.9, 25.0, 32.9, 38.3]),
+    (0, 1, [5.4, 8.5, 11.1, 15.7, 19.8, 25.1, 29.5]),
+    (2, 1, [3.3, 3.3, 3.3, 5.8, 9.0, 11.1, 11.8]),
+    (0, 2, [5.5, 9.0, 12.7, 17.7, 24.2, 29.1, 38.2]),
+    (1, 2, [6.7, 11.6, 15.9, 20.3, 24.1, 27.5, 31.4]),
 ];
 
 /// A printer's tone response: per toner (C, M, Y, K), points (hatch line
@@ -118,11 +131,11 @@ impl Tones {
     /// two measured sizes, interpolated by 1 / cell size (the share of each
     /// gap toner spreads into); beyond them, the nearer.
     pub fn brother(cell_mm: f64) -> Self {
-        let at = |looks: &[[f32; 10]; 4]| {
+        let at = |looks: &[[f32; 10]; 4], nested: &[(usize, usize, [f32; 7])]| {
             let zip = |c: &[f32], l: &[f32]| c.iter().zip(l).map(|(&c, &l)| [c, l]).collect();
-            Tones { curves: std::array::from_fn(|k| zip(&HATCH_COVERAGE[k], &looks[k])), nested: Self::brother_nested() }
+            Tones { curves: std::array::from_fn(|k| zip(&HATCH_COVERAGE[k], &looks[k])), nested: Self::nested_curves(nested) }
         };
-        Tones::for_cell(&[(LOOKS_CELL_MM.0, at(&HATCH_LOOKS)), (LOOKS_CELL_MM.1, at(&HATCH_LOOKS_BIG))], cell_mm)
+        Tones::for_cell(&[(LOOKS_CELL_MM.0, at(&HATCH_LOOKS, &NESTED_LOOKS)), (LOOKS_CELL_MM.1, at(&HATCH_LOOKS_BIG, &NESTED_LOOKS_BIG))], cell_mm)
     }
 
     /// Tones for cells of `cell_mm` from tones measured at several cell
@@ -155,8 +168,9 @@ impl Tones {
         Tones { curves, nested }
     }
 
-    fn brother_nested() -> Vec<(usize, usize, Vec<[f32; 2]>)> {
-        NESTED_LOOKS
+    /// Nested curves from looks at 10-70 % coverage.
+    fn nested_curves(looks: &[(usize, usize, [f32; 7])]) -> Vec<(usize, usize, Vec<[f32; 2]>)> {
+        looks
             .iter()
             .map(|&(i, o, looks)| {
                 let mut c = vec![[0.0, 0.0]];
@@ -1417,9 +1431,9 @@ mod tests {
             }
         }
         // Magenta inside much wider yellow or cyan gets that pair's curve; alone, its own.
-        let orange = printer_coverages([0.0, 0.291, 0.95, 0.0]);
+        let orange = printer_coverages([0.0, 0.278, 0.95, 0.0]);
         assert!((orange[1] - 0.50).abs() < 1e-3, "{orange:?}");
-        let blue = printer_coverages([0.95, 0.175, 0.0, 0.0]);
+        let blue = printer_coverages([0.95, 0.158, 0.0, 0.0]);
         assert!((blue[1] - 0.50).abs() < 1e-3, "{blue:?}");
         assert!((printer_coverages([0.0, 0.293, 0.0, 0.0])[1] - printer_coverage(1, 0.293)).abs() < 1e-6);
     }
