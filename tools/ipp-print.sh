@@ -10,14 +10,25 @@
 # Also, through CUPS a driverless queue may send Apple raster (URF), which
 # the same printer took, reported printed, and did not print.
 #
-# Usage: tools/ipp-print.sh chart.pdf PRINTER-URI [gray|color]
+# Usage: tools/ipp-print.sh chart.pdf [PRINTER-URI] [gray|color]
 #   PRINTER-URI: the printer's own IPP address, for example
-#   ipp://NAME.local./ipp/print (list with: lpinfo --include-schemes dnssd -v,
-#   or ippfind).
+#   ipp://NAME.local:631/ipp/print. Without it, the one printer ippfind
+#   finds on the network; with several, it lists them to choose from.
 set -eu
 pdf=$1
-uri=$2
-mode=${3:-gray}
+shift
+case ${1:-} in
+"" | gray | color)
+    found=$(ippfind -T 5 2>/dev/null || true)
+    case $(printf '%s\n' "$found" | grep -c . || true) in
+    1) uri=$found; echo "printer $uri" ;;
+    0) echo "no IPP printer found; give its address (PRINTER-URI)" >&2; exit 2 ;;
+    *) printf 'several printers; give one as PRINTER-URI:\n%s\n' "$found" >&2; exit 2 ;;
+    esac
+    ;;
+*) uri=$1; shift ;;
+esac
+mode=${1:-gray}
 case $mode in
 gray) cs=18 ;;  # sGray, 8 bits
 color) cs=19 ;; # sRGB, 8 bits

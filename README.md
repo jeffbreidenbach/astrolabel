@@ -98,10 +98,12 @@ the printed chart. Run `astrolabe` alone for every option.
    printable area:
 
    ```bash
-   tools/ipp-print.sh out/pillars.pdf 'ipp://PRINTER.local./ipp/print' color
+   tools/ipp-print.sh out/pillars.pdf color
    ```
 
-   Use `gray` for `--mono` charts. Find the address with `ippfind`.
+   Use `gray` for `--mono` charts. It finds the printer with `ippfind`; with
+   more than one on the network, give its address after the PDF
+   (`ippfind` lists them).
 2. **Set up the printer.** Run its color registration and calibration
    routines, if it has them (usually in its menu or maintenance tool), and
    turn off color management in the driver.
