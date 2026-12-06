@@ -120,13 +120,14 @@ the printed chart. Run `astrolabe` alone for every option.
    astrolabe encode picture.jpg --tones out/my-printer.json --out out/chart.pdf
    ```
 
-   The gray Astrolabe patches in three of its corners place the sheet in
-   the image, and the one labeled turn gives the `--turn` and `--cell-mm`
-   it was printed with; charts made with those tones use them too. For
-   bigger cells, more robust to blur and distance, calibrate at that size,
-   for example `calibrate --cell-mm 1.355 --out ...`. Without `--tones`,
-   charts use the curves measured on a Brother HL-3170CDW.
-4. **Commercial printing.** A print shop's offset or digital press normally
+   Calibration prints should match the `turn` and `cell-mm` you plan to
+   use, as this affects the tone curve. If no tone curve is provided,
+   Astrolabe will default to settings appropriate for a Brother HL-3170CDW.
+   If you see cell size splotches in an Astrolabe chart, this is likely
+   from poor color registration within the printer itself, which cannot
+   be compensated here.
+   
+5. **Commercial printing.** A print shop's offset or digital press normally
    re-screens images with its own halftone, which would erase the hatching.
    Make the chart at the press's resolution as a `.tif` (for example
    `--dpi 2400 --out out/chart.tif`; cells keep their size on paper): CMYK separations,
