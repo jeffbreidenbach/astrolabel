@@ -38,13 +38,15 @@ w=$(echo "$1 $m" | awk '{ printf "%.4f", $1 - 2 * $2 }')
 h=$(echo "$2 $m" | awk '{ printf "%.4f", $1 - 2 * $2 }')
 echo "printable area ${w} x ${h} pt (margins $(echo "$margin" | awk '{ printf "%.2f", $1 / 100 }') mm)"
 
+# PageOffset moves the page left by the margin (-x) and down by it (+y),
+# so the margins are cut evenly on all sides.
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 gs -q -dSAFER -dNOPAUSE -dBATCH -sDEVICE=pwgraster -r600 \
     -dcupsColorSpace=$cs -dcupsBitsPerColor=8 \
     -dDEVICEWIDTHPOINTS="$w" -dDEVICEHEIGHTPOINTS="$h" -dFIXEDMEDIA \
     -sOutputFile="$tmp/page.pwg" \
-    -c "<</PageOffset [-$m -$m]>> setpagedevice" -f "$pdf" 2>&1 | grep -v '^INFO' || true
+    -c "<</PageOffset [-$m $m]>> setpagedevice" -f "$pdf" 2>&1 | grep -v '^INFO' || true
 # A printer still busy with the last job refuses new ones for a while:
 # try again every 15 s, up to 5 minutes.
 for try in $(seq 20); do
