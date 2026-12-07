@@ -378,6 +378,11 @@ Benchmarks in `astrolabe-core/examples/`, run with
   known jitter.
 * `scanbench`: `locate_cells` speed and lattice residuals on a real scan.
 
+## Acknowledgments
+
+Inspired by Xerox PARC's DataGlyph address carpets. Astrolabe is an
+independently developed symbology, unaffiliated with Xerox or PARC.
+
 ## License
 
 Apache 2.0 (see `LICENSE`). The example pictures have their own licenses; see
