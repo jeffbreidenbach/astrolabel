@@ -239,7 +239,7 @@ own hatching, block by block, growing outward from the fix while they agree
 with the code, and follows cut edges to the cell. Each pixel is blended into
 the chart, weighted by how well its block agreed.
 
-Debug builds (`dev.astrolabe.app.debug`, installable beside the release)
+Debug builds (`org.jab.astrolabe.debug`, installable beside the release)
 keep a telemetry log (`files/telemetry.log`) and save frames (long-press the
 status line) and the whole chart (long-press Chart View).
 

@@ -1,4 +1,4 @@
-package dev.astrolabe.app
+package org.jab.astrolabe
 
 import android.Manifest
 import android.annotation.SuppressLint
@@ -586,7 +586,7 @@ class MainActivity : ComponentActivity() {
     /**
      * Saves the frame as files/frames/frame-<time>.jpg while a capture is
      * running (one every 200 ms). Read them back with
-     * `adb shell run-as dev.astrolabe.app.debug tar c files/frames`.
+     * `adb shell run-as org.jab.astrolabe.debug tar c files/frames`.
      */
     @Suppress("UNUSED_PARAMETER")
     private fun maybeCapture(image: androidx.camera.core.ImageProxy, result0: Any?) {
@@ -807,7 +807,7 @@ class MainActivity : ComponentActivity() {
  * One line per frame to logcat (tag AstrolabeFrame) and to files/telemetry.log
  * (logcat's buffer is too small to hold a session), in debug builds only;
  * release builds write nothing. Read it with
- * `adb shell run-as dev.astrolabe.app.debug cat files/telemetry.log`.
+ * `adb shell run-as org.jab.astrolabe.debug cat files/telemetry.log`.
  */
 object Telemetry {
     private var out: java.io.Writer? = null

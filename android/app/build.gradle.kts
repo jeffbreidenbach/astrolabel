@@ -20,12 +20,12 @@ val keyPass: String? = keystoreProps.getProperty("keyPassword") ?: System.getenv
 val canSignRelease = keystoreProps.getProperty("storeFile") != null && storePass != null
 
 android {
-    namespace = "dev.astrolabe.app"
+    namespace = "org.jab.astrolabe"
     compileSdk = 37
     ndkVersion = "30.0.16248370"
 
     defaultConfig {
-        applicationId = "dev.astrolabe.app"
+        applicationId = "org.jab.astrolabe"
         minSdk = 26
         targetSdk = 37
         versionCode = 106

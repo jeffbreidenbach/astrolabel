@@ -1,4 +1,4 @@
-package dev.astrolabe.app
+package org.jab.astrolabe
 
 import android.content.Context
 import android.graphics.Color

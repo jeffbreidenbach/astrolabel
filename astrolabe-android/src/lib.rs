@@ -1,6 +1,6 @@
 //! JNI bridge: Android camera frames (YUV_420_888) → chart position.
 //!
-//! Kotlin side: `dev.astrolabe.app.AstrolabeDecoder.nativeDecode(...)`.
+//! Kotlin side: `org.jab.astrolabe.AstrolabeDecoder.nativeDecode(...)`.
 
 use astrolabe_core::chart::{decode_chart, decode_chart_tracked};
 use astrolabe_core::codes::CodeSet;
@@ -60,7 +60,7 @@ pub const OUT_LEN: usize = 21;
 /// within `radius` cells; if that fails the full decoder runs.
 #[no_mangle]
 #[allow(clippy::too_many_arguments)]
-pub extern "system" fn Java_dev_astrolabe_app_AstrolabeDecoder_nativeDecode<'l>(
+pub extern "system" fn Java_org_jab_astrolabe_AstrolabeDecoder_nativeDecode<'l>(
     env: JNIEnv<'l>,
     _class: JClass<'l>,
     width: jint,
@@ -184,7 +184,7 @@ fn the_map() -> &'static Mutex<map::Map> {
 /// written, or −1 on bad input.
 #[no_mangle]
 #[allow(clippy::too_many_arguments)]
-pub extern "system" fn Java_dev_astrolabe_app_ChartPainter_nativePaint<'l>(
+pub extern "system" fn Java_org_jab_astrolabe_ChartPainter_nativePaint<'l>(
     env: JNIEnv<'l>,
     _class: JClass<'l>,
     width: jint,
@@ -238,7 +238,7 @@ pub extern "system" fn Java_dev_astrolabe_app_ChartPainter_nativePaint<'l>(
 }
 
 #[no_mangle]
-pub extern "system" fn Java_dev_astrolabe_app_ChartPainter_nativeClear<'l>(_env: JNIEnv<'l>, _class: JClass<'l>) {
+pub extern "system" fn Java_org_jab_astrolabe_ChartPainter_nativeClear<'l>(_env: JNIEnv<'l>, _class: JClass<'l>) {
     let mut m = lock(the_map());
     // Keep the old map so the clear can be undone.
     let generation = m.generation.wrapping_add(1);
@@ -255,7 +255,7 @@ fn undo_slot() -> &'static Mutex<Option<map::Map>> {
 /// Restores the map from before the last clear (anything painted since is
 /// dropped). Returns false if there is nothing to restore.
 #[no_mangle]
-pub extern "system" fn Java_dev_astrolabe_app_ChartPainter_nativeUndoClear<'l>(_env: JNIEnv<'l>, _class: JClass<'l>) -> jni::sys::jboolean {
+pub extern "system" fn Java_org_jab_astrolabe_ChartPainter_nativeUndoClear<'l>(_env: JNIEnv<'l>, _class: JClass<'l>) -> jni::sys::jboolean {
     let Some(mut old) = lock(undo_slot()).take() else { return 0 };
     let mut m = lock(the_map());
     old.generation = m.generation.wrapping_add(1);
@@ -267,7 +267,7 @@ pub extern "system" fn Java_dev_astrolabe_app_ChartPainter_nativeUndoClear<'l>(_
 /// empty) and returns the tiles as [tx, ty, version, …]; null while a paint
 /// holds the map.
 #[no_mangle]
-pub extern "system" fn Java_dev_astrolabe_app_ChartPainter_nativeState<'l>(env: JNIEnv<'l>, _class: JClass<'l>, out: JDoubleArray<'l>) -> jni::sys::jintArray {
+pub extern "system" fn Java_org_jab_astrolabe_ChartPainter_nativeState<'l>(env: JNIEnv<'l>, _class: JClass<'l>, out: JDoubleArray<'l>) -> jni::sys::jintArray {
     let (info, list) = {
         // Never wait for a paint in progress: the caller keeps its last state.
         let Some(m) = try_lock(the_map()) else { return std::ptr::null_mut() };
@@ -288,7 +288,7 @@ pub extern "system" fn Java_dev_astrolabe_app_ChartPainter_nativeState<'l>(env: 
 /// Copies tile (tx, ty)'s ARGB pixels into `out` (TILE²); returns its
 /// version, or −1 if there is no such tile or a paint holds the map.
 #[no_mangle]
-pub extern "system" fn Java_dev_astrolabe_app_ChartPainter_nativeTile<'l>(env: JNIEnv<'l>, _class: JClass<'l>, tx: jint, ty: jint, out: JIntArray<'l>) -> jint {
+pub extern "system" fn Java_org_jab_astrolabe_ChartPainter_nativeTile<'l>(env: JNIEnv<'l>, _class: JClass<'l>, tx: jint, ty: jint, out: JIntArray<'l>) -> jint {
     let Some(m) = try_lock(the_map()) else { return -1 };
     let Some(px) = m.render(tx, ty) else { return -1 };
     let version = m.tiles[&(tx, ty)].version;
@@ -303,7 +303,7 @@ pub extern "system" fn Java_dev_astrolabe_app_ChartPainter_nativeTile<'l>(env: J
 
 /// Ring telemetry of the last paint (see map::Map::rings); null while busy.
 #[no_mangle]
-pub extern "system" fn Java_dev_astrolabe_app_ChartPainter_nativeRings<'l>(env: JNIEnv<'l>, _class: JClass<'l>) -> jni::sys::jintArray {
+pub extern "system" fn Java_org_jab_astrolabe_ChartPainter_nativeRings<'l>(env: JNIEnv<'l>, _class: JClass<'l>) -> jni::sys::jintArray {
     let rings = {
         let Some(m) = try_lock(the_map()) else { return std::ptr::null_mut() };
         m.rings

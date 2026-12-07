@@ -1,4 +1,4 @@
-package dev.astrolabe.app
+package org.jab.astrolabe
 
 import androidx.camera.core.ImageProxy
 
