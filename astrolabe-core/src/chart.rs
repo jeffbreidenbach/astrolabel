@@ -935,17 +935,21 @@ fn full_count(cells: &[CellSum]) -> f64 {
 /// Refits the phase map to the residual phases of whole cells (any grid
 /// offset will do here): each cell's stronger-carrier phase is a sample of
 /// that carrier's phase at the cell's pixel centroid, weighted by its power.
+///
+/// A residual phase is only known modulo one cycle. Far from the center
+/// the current map can be off by more than half a cycle (it was fitted
+/// over a smaller radius, and perspective bends the phases away from it),
+/// so residuals are unwrapped from the center outward, each against its
+/// already unwrapped neighbors: they change little from cell to cell
+/// whatever the distortion.
 fn refit(b: &Blocks, pm: &PhaseMap, projective: bool) -> Option<PhaseMap> {
-    let (_, _, _, _, cells) = cells_of(b, 0, 0);
+    let (_, _, cols, rows_n, cells) = cells_of(b, 0, 0);
     let full = full_count(&cells);
     let nu = if projective { 8 } else { 6 };
-    let mut ata = vec![vec![0.0; nu]; nu];
-    let mut atb = vec![0.0; nu];
-    let mut rows = 0;
     let pmax = cells.iter().map(|c| (c.z1[0].hypot(c.z1[1])).max(c.z2[0].hypot(c.z2[1]))).fold(0.0, f64::max).max(1e-12);
     // Each carrier's mean residual phase (cycles). The map's constant phase
-    // starts as a guess, so residuals may sit anywhere; unwrapping them about
-    // their mean keeps cells near ±½ cycle from splitting across the wrap.
+    // starts as a guess, so residuals may sit anywhere; measuring them from
+    // their mean keeps the center's cells away from the wrap.
     let stronger = |c: &CellSum| if c.z1[0].hypot(c.z1[1]) >= c.z2[0].hypot(c.z2[1]) { 0 } else { 1 };
     let mut zsum = [[0.0f64; 2]; 2];
     for c in cells.iter().filter(|c| c.n as f64 >= 0.6 * full) {
@@ -955,7 +959,18 @@ fn refit(b: &Blocks, pm: &PhaseMap, projective: bool) -> Option<PhaseMap> {
         zsum[k][1] += z[1];
     }
     let mean_phase = zsum.map(|z| z[1].atan2(z[0]) / std::f64::consts::TAU);
-    for c in &cells {
+    // Per usable cell: (grid index, carrier, wrapped residual, weight, q, u).
+    struct Sample {
+        idx: usize,
+        k: usize,
+        d: f64,
+        wgt: f64,
+        q: [f64; 2],
+        u: f64,
+        r2: f64,
+    }
+    let mut samples: Vec<Sample> = Vec::new();
+    for (idx, c) in cells.iter().enumerate() {
         if (c.n as f64) < 0.6 * full {
             continue;
         }
@@ -965,33 +980,68 @@ fn refit(b: &Blocks, pm: &PhaseMap, projective: bool) -> Option<PhaseMap> {
         // Only the cell's own hatching: the other carrier is absent there,
         // its phase noise.
         let (k, z, u) = if stronger(c) == 0 { (0usize, c.z1, u1) } else { (1, c.z2, u2) };
-        {
-            let amp = z[0].hypot(z[1]) / pmax;
-            let wgt = amp * amp;
-            if wgt < 1e-4 {
-                continue;
-            }
-            let d = z[1].atan2(z[0]) / std::f64::consts::TAU - mean_phase[k];
-            let t = u + mean_phase[k] + (d - d.round());
-            let mut a = vec![0.0; nu];
-            a[3 * k] = qx;
-            a[3 * k + 1] = qy;
-            a[3 * k + 2] = 1.0;
-            if projective {
-                a[6] = -t * qx;
-                a[7] = -t * qy;
-            }
-            for i in 0..nu {
-                atb[i] += wgt * a[i] * t;
-                for j in 0..nu {
-                    ata[i][j] += wgt * a[i] * a[j];
+        let amp = z[0].hypot(z[1]) / pmax;
+        let wgt = amp * amp;
+        if wgt < 1e-4 {
+            continue;
+        }
+        let d = z[1].atan2(z[0]) / std::f64::consts::TAU - mean_phase[k];
+        samples.push(Sample { idx, k, d: d - d.round(), wgt, q: [qx, qy], u, r2: qx * qx + qy * qy });
+    }
+    if samples.len() < nu * 2 {
+        return None;
+    }
+    // Center outward: each residual is unwrapped to the nearest whole-cycle
+    // shift of the weighted mean of its unwrapped neighbors (same carrier,
+    // within two cells); the first cells, with none, keep their own.
+    samples.sort_by(|a, b| a.r2.total_cmp(&b.r2));
+    let mut unwrapped = vec![f64::NAN; cells.len() * 2];
+    for sm in &samples {
+        let (col, row) = ((sm.idx % cols) as i64, (sm.idx / cols) as i64);
+        let (mut sw, mut sv) = (0.0, 0.0);
+        for dr in -2..=2i64 {
+            for dc in -2..=2i64 {
+                let (c2, r2) = (col + dc, row + dr);
+                if c2 < 0 || r2 < 0 || c2 >= cols as i64 || r2 >= rows_n as i64 {
+                    continue;
+                }
+                let v = unwrapped[(r2 as usize * cols + c2 as usize) * 2 + sm.k];
+                if v.is_finite() {
+                    let w = cells[r2 as usize * cols + c2 as usize];
+                    let z = if sm.k == 0 { w.z1 } else { w.z2 };
+                    let wt = z[0].hypot(z[1]);
+                    sw += wt;
+                    sv += wt * v;
                 }
             }
-            rows += 1;
         }
+        let d = if sw > 0.0 {
+            let r = sv / sw;
+            r + (sm.d - r - (sm.d - r).round())
+        } else {
+            sm.d
+        };
+        unwrapped[sm.idx * 2 + sm.k] = d;
     }
-    if rows < nu * 2 {
-        return None;
+    let mut ata = vec![vec![0.0; nu]; nu];
+    let mut atb = vec![0.0; nu];
+    for sm in &samples {
+        let (k, [qx, qy]) = (sm.k, sm.q);
+        let t = sm.u + mean_phase[k] + unwrapped[sm.idx * 2 + k];
+        let mut a = vec![0.0; nu];
+        a[3 * k] = qx;
+        a[3 * k + 1] = qy;
+        a[3 * k + 2] = 1.0;
+        if projective {
+            a[6] = -t * qx;
+            a[7] = -t * qy;
+        }
+        for i in 0..nu {
+            atb[i] += sm.wgt * a[i] * t;
+            for j in 0..nu {
+                ata[i][j] += sm.wgt * a[i] * a[j];
+            }
+        }
     }
     let s = solve(ata, atb)?;
     let (c6, c7) = if projective { (s[6], s[7]) } else { (0.0, 0.0) };
@@ -1079,7 +1129,6 @@ fn read_cells(b: &Blocks, pm: &PhaseMap, center: [f64; 2]) -> Option<HatchCells>
     Some(HatchCells { lat, m0, n0, cols, rows, s, cells: n_used })
 }
 
-/// Radii (in cells) of the phase-map fit, and whether it is projective yet.
 /// How far from the image center (cells) the last fits reach. The cells are
 /// read from a window of [`WINDOW`] cells around the center, so pixels
 /// farther out only cost time: a camera frame is smaller than this anyway,
@@ -1087,7 +1136,11 @@ fn read_cells(b: &Blocks, pm: &PhaseMap, center: [f64; 2]) -> Option<HatchCells>
 /// chart beyond it.
 const FIT_REACH: f64 = 40.0;
 
-const FIT_SCHEDULE: [(f64, bool, usize); 5] = [(4.0, false, 1), (7.0, false, 1), (12.0, false, 2), (20.0, true, 2), (FIT_REACH, true, 2)];
+/// Radii (in cells) of the phase-map fit, whether it is projective yet, and
+/// the pixel stride. Projective from the second fit: a camera tilted 30°
+/// bends the phases past an affine map's reach within about 8 cells, and an
+/// affine fit out to 12 cells left most cells of the read window wrong.
+const FIT_SCHEDULE: [(f64, bool, usize); 5] = [(4.0, false, 1), (7.0, true, 1), (12.0, true, 2), (20.0, true, 2), (FIT_REACH, true, 2)];
 
 /// A homography to the decoder's image px (pixel k centered at k + 0.5)
 /// as one to the convention of [`Fix::h`] (pixel k centered at k).
@@ -1598,6 +1651,38 @@ mod tests {
             }
         }
         assert!(ok >= n - 1, "{ok} of {n}");
+    }
+
+    /// A camera tilted 45° from the page (seen through a 12° field, so the
+    /// cell size changes across the frame): every frame decodes in place
+    /// (median confidence over 8). The phase fit once lost the cells a few
+    /// cells from the center here (median confidence 3; some frames failed).
+    #[test]
+    fn decodes_tilted_camera() {
+        let codes = CodeSet::chart();
+        let mut confs = Vec::new();
+        for seed in 0..8 {
+            let mut rng = Rng::new(seed + 2000);
+            let cam = CameraModel {
+                width: 256,
+                height: 256,
+                px_per_cell: 9.0,
+                angle: rng.f64() * std::f64::consts::TAU,
+                blur_px: 0.6,
+                tilt_deg: 45.0,
+                tilt_dir_deg: rng.f64() * 360.0,
+                fov_deg: 12.0,
+                ..Default::default()
+            };
+            let s = shot(seed, &cam, 0.45);
+            let img = Image::darkness_from_rgb8(s.width, s.height, &s.rgb);
+            match decode_chart(&img, &codes, &DecodeParams::default()) {
+                Ok(f) if err(f.x, s.x) < 0.5 && err(f.y, s.y) < 0.5 => confs.push(f.confidence),
+                r => panic!("seed {seed}: {:?} want ({:.2}, {:.2})", r.map(|f| (f.x, f.y, f.confidence)), s.x, s.y),
+            }
+        }
+        confs.sort_by(f64::total_cmp);
+        assert!(confs[confs.len() / 2] > 8.0, "confidences {confs:.1?}");
     }
 }
 
