@@ -1,9 +1,10 @@
-# Ready-to-print charts (tools/make-charts.sh) as a GitHub prerelease,
-# "Charts, symbology <version> (not final)", tag charts-<version>. Run by
-# hand from the Actions tab; nothing else starts it. A later run replaces the
-# release and moves its tag to the current commit; download links stay the
-# same. The tag matches neither the PyPI workflow (v*) nor cargo-dist
-# (x.y.z), so neither runs.
+# The sample charts (tools/make-charts.sh): one multi-page PDF, as the
+# GitHub release "Sample Astrolabe Charts", tag sample-charts. Run by hand
+# from the Actions tab; nothing else starts it. A later run replaces the
+# release and moves its tag to the current commit, so the download link
+# stays the same. It is never marked Latest, which belongs to the
+# `astrolabe` command's releases. The tag matches neither the PyPI
+# workflow (v*) nor cargo-dist (x.y.z), so neither runs.
 
 name: charts
 
@@ -28,10 +29,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          ver=$(sed -n 's/^pub const SYMBOLOGY_VERSION: &str = "\(.*\)";$/\1/p' astrolabe-core/src/chart.rs)
-          tag="charts-$ver"
-          gh release delete "$tag" --cleanup-tag --yes || true
-          gh release create "$tag" "charts/astrolabe-$ver.zip" \
-            --prerelease --target "$GITHUB_SHA" \
-            --title "Charts, symbology $ver (not final)" \
+          gh release delete sample-charts --cleanup-tag --yes || true
+          gh release create sample-charts charts/astrolabe-sample-charts.pdf \
+            --latest=false --target "$GITHUB_SHA" \
+            --title "Sample Astrolabe Charts" \
             --notes-file charts/NOTES.md

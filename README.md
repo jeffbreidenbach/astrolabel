@@ -11,6 +11,20 @@ print can tell exactly where on the image it is looking.
 hatched one way or the other. Picture: NASA, ESA, CSA, STScI; J. DePasquale,
 A. Koekemoer, A. Pagan (STScI), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).*
 
+## Sample charts
+
+**[Download the sample charts](https://github.com/jeffbreidenbach/astrolabe/releases/download/sample-charts/astrolabe-sample-charts.pdf)**: one PDF (8 MB), a chart on each
+US Letter page. Print the pages you want **at Actual size (100 %)**, not
+"Fit to page", on a laser printer.
+
+| 1 | 2 | 3 | 4 | 5 |
+|---|---|---|---|---|
+| <img src="docs/charts/page-1.jpg" alt="The Pillars of Creation chart" width="120"> | <img src="docs/charts/page-2.jpg" alt="The full Moon chart" width="120"> | <img src="docs/charts/page-3.jpg" alt="The Pillars as nine puzzle pieces" width="120"> | <img src="docs/charts/page-4.jpg" alt="The Moon as nine puzzle pieces" width="120"> | <img src="docs/charts/page-5.jpg" alt="A flat gray chart" width="120"> |
+| Pillars of Creation, color | full Moon, gray | Pillars puzzle | Moon puzzle | flat gray: easiest to print and decode |
+
+To make charts of your own pictures, see Printing below and
+`examples/README.md`.
+
 ## Version
 
 This is **Astrolabe symbology 0.1**: the cells, hatching and position code
@@ -347,7 +361,7 @@ astrolabe-python/   Python package astrolabe-chart (PyO3, built with maturin fro
 android/            Kotlin + CameraX app
 examples/           example pictures and their captions
 screen/view.html    shows a screen chart one image pixel per screen pixel
-tools/              printing (ipp-print.sh), the release chart set (make-charts.sh)
+tools/              printing (ipp-print.sh), the sample charts (make-charts.sh)
 ```
 
 Install the `astrolabe` command with `cargo install --path astrolabe-cli`.
@@ -362,10 +376,12 @@ and Windows on GitHub Releases, with install scripts and a Homebrew formula
 package, publishing it to PyPI once the repository variable `PYPI_PUBLISH`
 is `true`. A prerelease tag (`v0.1.0-alpha.1`) makes a prerelease and skips
 Homebrew. The version is set in one place, `[workspace.package]` in the root
-`Cargo.toml`, and the tag must match it. Ready-to-print charts don't wait for a version: the
-**charts** workflow, run by hand from GitHub's Actions tab, publishes the
-example charts as PDFs in one zip (`tools/make-charts.sh`) in a prerelease of their
-own.
+`Cargo.toml`, and the tag must match it. The sample charts don't wait for a version: the
+**charts** workflow, run by hand from GitHub's Actions tab, makes them
+(`tools/make-charts.sh`) and publishes the PDF as the release **Sample
+Astrolabe Charts**, replacing the last one at the same link. The previews
+in `docs/charts/` come from the same script; copy them in when the charts
+change.
 
 Test and lint:
 
