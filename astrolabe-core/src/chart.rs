@@ -810,10 +810,14 @@ fn accumulate(img: &Image, pm: &PhaseMap, radius: f64, stride: usize) -> Option<
             let (p0, w0) = (4.0 * ((m[1] - m[4]) * qy + m[2] - m[5]), m[7] * qy + m[8]);
             // Narrow to the strip: gy is monotone along the row, so its
             // pixels are an interval (padded; each pixel is checked below).
+            // Not when the row's horizon value pq/wq (gy at infinity, which
+            // projective rows approach) lies within the strip: then the
+            // strip's pixels are the two ends of the row, not an interval.
             let mut xs = xa;
             let at = |g: f64| ((g * w0 - p0) / (pq - g * wq)) * sc + pm.center[0] - 0.5;
             let (xl, xh) = (at(glo), at(ghi));
-            if xl.is_finite() && xh.is_finite() {
+            let pole_inside = (pq - glo * wq) * (pq - ghi * wq) <= 0.0;
+            if !pole_inside && xl.is_finite() && xh.is_finite() {
                 let (lo, hi) = (xl.min(xh) - 2.0, xl.max(xh) + 2.0);
                 if lo > xa as f64 {
                     xs = xa + ((lo - xa as f64) as usize).div_ceil(stride) * stride;
@@ -1480,6 +1484,22 @@ mod tests {
         let hy = crate::codes::search_interleaved(len, il, k, d, 202, 2_000_000).expect("hy");
         let cs = CodeSet { k, d, il, hx, hy, m: masks.m, mh: masks.mh.clone() };
         print!("{}", cs.to_text());
+    }
+
+    /// A projective map whose rows approach, at infinity, a chart y inside
+    /// the block range: every pixel in the circle is still summed (a row's
+    /// pixels in range are then not one interval; they once were taken to be,
+    /// and the frame summed nothing).
+    #[test]
+    fn accumulate_with_horizon_inside() {
+        let img = Image { width: 256, height: 256, data: (0..256 * 256).map(|k| (k % 7) as f32).collect() };
+        // From a frame tilted 30°: the rows' horizon is at chart y ≈ 106 px.
+        let pm = PhaseMap { m: [1.841, 2.082, 58.249, 1.894, -2.363, -6.815, -0.002, 0.004, 1.0], center: [128.0, 128.0], scale: 9.0 };
+        let radius = 99.0;
+        let b = accumulate(&img, &pm, radius, 1).expect("blocks");
+        let summed: u64 = b.n.iter().map(|&v| v as u64).sum();
+        let inside = (0..256 * 256).filter(|k| ((k % 256) as f64 + 0.5 - 128.0).hypot((k / 256) as f64 + 0.5 - 128.0) <= radius).count() as u64;
+        assert_eq!(summed, inside);
     }
 
     #[test]
