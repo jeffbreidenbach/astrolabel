@@ -33,11 +33,7 @@ for n in 1 2 3 4 5 6; do
 done
 
 cat > "$out/NOTES.md" <<EOF
-Ready-to-print Astrolabe charts in one PDF, one per page, and a sheet to calibrate your printer. Print the pages you want.
-
-**Print at Actual size (100 %)**, not "Fit to page", on a laser printer. Fitting resamples the hatching and can stop it from decoding. The printer leaves off a few millimeters at the edges; that does no harm.
-
-US Letter, cells 1.355 mm. Tones are tuned for a Brother HL-3170CDW; other printers print a little lighter or darker, which matters little for decoding.
+**Print at Actual size (100 %)**, not "Fit to page", on a laser printer.
 
 | Page | Chart | Origin |
 |---|---|---|
@@ -48,8 +44,5 @@ US Letter, cells 1.355 mm. Tones are tuned for a Brother HL-3170CDW; other print
 | 5 | flat 25 % gray, black toner only: easiest to print and decode | 1100, 900 |
 | 6 | printer calibration sheet | 1580, 1500 |
 
-To tune the tones to your printer, print page 6, scan it (or photograph it flat and evenly lit), run \`astrolabe calibrate --image scan.jpg --tones my-printer.json\`, and make charts with \`encode --tones my-printer.json\`. The README has the details, and shows how to make charts of your own pictures.
-
-Pillars of Creation: NASA, ESA, CSA, STScI; J. DePasquale, A. Koekemoer, A. Pagan (STScI), CC BY 4.0. The Moon: NASA's Scientific Visualization Studio. Symbology $ver.
 EOF
 ls -l "$pdf" "$out/previews"
