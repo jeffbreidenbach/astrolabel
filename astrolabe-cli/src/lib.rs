@@ -44,7 +44,8 @@ USAGE
 
   astrolabe decode <chart image> [options]
       --homography          print the homography from chart cells to
-                            image pixels (3 x 3, row-major, last entry 1)
+                            image pixels (3 x 3, row-major, last entry 1;
+                            pixel centers at integers)
       --mask <file>         write a PNG mask: white where the fix holds
       --measure <file>      write every cell's position and how far each
                             sits from a perfect lattice: .html, a plot;
@@ -165,6 +166,15 @@ fn opt<T: std::str::FromStr>(o: &Opts, k: &str, default: T) -> Result<T, String>
         None => Ok(default),
         Some(v) => v.parse().map_err(|_| format!("bad value for --{k}: {v}")),
     }
+}
+
+/// --dpi, or `default`: a positive resolution, at most 9600.
+fn dpi_opt(o: &Opts, default: u32) -> Result<u32, String> {
+    let dpi: u32 = opt(o, "dpi", default)?;
+    if !(1..=9600).contains(&dpi) {
+        return Err(format!("--dpi {dpi}: must be from 1 to 9600"));
+    }
+    Ok(dpi)
 }
 
 /// Caption for a chart made from `input`: --caption, or else the first
@@ -340,7 +350,7 @@ fn cmd_screen(pos: &[String], o: &Opts) -> Result<(), String> {
     want_output(o)?;
     let codes = CodeSet::chart();
     let origin = parse_origin(o)?;
-    let dpi: u32 = opt(o, "dpi", SCREEN_DPI)?;
+    let dpi = dpi_opt(o, SCREEN_DPI)?;
     let cell = screen_cell(o, dpi)?;
     let (cw, ch) = size_px(o, dpi, (3840, 2160))?;
     let src = mono_screen(picture_or_gray(input, o, cw, ch)?, o);
@@ -547,7 +557,7 @@ fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
     }
     let codes = CodeSet::chart();
     let deep = o.contains_key("mono-deep");
-    let dpi: u32 = opt(o, "dpi", 600)?;
+    let dpi = dpi_opt(o, 600)?;
     let origin = match o.get("origin") {
         None => (0i64, 0i64),
         Some(s) => {
@@ -1207,8 +1217,8 @@ fn write_cell_plot(name: &str, src: &image::RgbImage, codes: &CodeSet, out: &str
     }
     data.pop();
     let json = format!(
-        "{{\"name\":{:?},\"width\":{w},\"height\":{h},\"cell_px\":{:.3},\"fix_x\":{:.2},\"fix_y\":{:.2},\"rms\":{rms:.4},\"p95\":{p95:.4},\"full\":{:.4},\"cells\":[{data}]}}",
-        std::path::Path::new(name).file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default(),
+        "{{\"name\":{},\"width\":{w},\"height\":{h},\"cell_px\":{:.3},\"fix_x\":{:.2},\"fix_y\":{:.2},\"rms\":{rms:.4},\"p95\":{p95:.4},\"full\":{:.4},\"cells\":[{data}]}}",
+        js_string(&std::path::Path::new(name).file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default()),
         fix.cell_px,
         fix.x,
         fix.y,
@@ -1217,6 +1227,24 @@ fn write_cell_plot(name: &str, src: &image::RgbImage, codes: &CodeSet, out: &str
     std::fs::write(out, include_str!("cells.html").replacen("/*DATA*/", &json, 1)).map_err(|e| format!("{out}: {e}"))?;
     println!("{} cells in {secs:.1} s; off the lattice: RMS {rms:.3} px, 95% under {p95:.3} px\nwrote {out}", cells.len());
     Ok(())
+}
+
+/// `v` as a JSON string literal that is also safe inside an HTML
+/// `<script>`: no `</script>`, `<!--` or line separators get through raw.
+fn js_string(v: &str) -> String {
+    let mut out = String::with_capacity(v.len() + 2);
+    out.push('"');
+    for ch in v.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '<' | '>' | '&' | '\u{2028}' | '\u{2029}' => out.push_str(&format!("\\u{:04x}", ch as u32)),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
 }
 
 /// A chart cut into jigsaw pieces and scattered, for testing the app's map:
@@ -1234,7 +1262,7 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
     let codes = CodeSet::chart();
     let print = !o.contains_key("screen");
     let (pdf, png, tiff) = (o.get("out.pdf"), o.get("out.png"), o.get("out.tiff"));
-    let dpi: u32 = opt(o, "dpi", if print { 600 } else { SCREEN_DPI })?;
+    let dpi = dpi_opt(o, if print { 600 } else { SCREEN_DPI })?;
     let hatch_turn = chart_turn(o)?;
     let deep = o.contains_key("mono-deep");
     let mono = is_mono(o) || input.is_none();
@@ -1367,7 +1395,8 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
     }
     const LR: usize = 8;
     let (lw, lh) = (nx * LR, ny * LR);
-    let mut label = vec![u8::MAX; lw * lh];
+    // Piece ids, u32::MAX where no piece is: any number of pieces.
+    let mut label = vec![u32::MAX; lw * lh];
     for b in 0..pr {
         for a in 0..pc {
             // Clockwise: top, right, bottom (reversed), left (reversed); each list
@@ -1385,7 +1414,7 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
             push(&vedge[&(a + 1, b)], false);
             push(&hedge[&(a, b + 1)], true);
             push(&vedge[&(a, b)], true);
-            let id = (b * pc + a) as u8;
+            let id = (b * pc + a) as u32;
             let to_l = |c: f64| (c + 0.5) * LR as f64 - 0.5;
             let (ymin, ymax) = poly.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |m, p| (m.0.min(p.1), m.1.max(p.1)));
             let (r0, r1) = (to_l(ymin).floor().max(0.0) as usize, (to_l(ymax).ceil() as usize).min(lh - 1));
@@ -1421,7 +1450,7 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
             return None;
         }
         let id = label[r as usize * lw + c as usize];
-        (id != u8::MAX).then(|| (id as usize % pc, id as usize / pc))
+        (id != u32::MAX).then(|| (id as usize % pc, id as usize / pc))
     };
 
     // Scatter: random centers at least ~1.2 piece widths apart, random angles.

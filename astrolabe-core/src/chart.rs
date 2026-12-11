@@ -153,7 +153,7 @@ impl Tones {
         if cell_mm <= first.0 {
             return first.1.clone();
         }
-        if cell_mm >= last.0 {
+        if cell_mm >= last.0 || cell_mm.is_nan() {
             return last.1.clone();
         }
         let k = s.windows(2).position(|w| cell_mm <= w[1].0).unwrap();
@@ -563,7 +563,8 @@ const MIN_PEAK_POWER: f64 = 40.0;
 /// The two carriers (cycles per image px), labeled so that the image → chart
 /// map they define keeps handedness: g1 × g2 < 0, as (1, 1)/8 × (1, −1)/8.
 fn find_carriers(img: &Image, p: &DecodeParams) -> Option<([f64; 2], [f64; 2])> {
-    let mut n = p.fft_size.max(64);
+    // The FFT takes powers of two: round the requested size down to one.
+    let mut n = 1usize << p.fft_size.max(64).ilog2();
     while n > img.width.min(img.height) {
         n /= 2;
     }
@@ -1084,6 +1085,12 @@ const FIT_REACH: f64 = 40.0;
 
 const FIT_SCHEDULE: [(f64, bool, usize); 5] = [(4.0, false, 1), (7.0, false, 1), (12.0, false, 2), (20.0, true, 2), (FIT_REACH, true, 2)];
 
+/// A homography to the decoder's image px (pixel k centered at k + 0.5)
+/// as one to the convention of [`Fix::h`] (pixel k centered at k).
+fn centers_at_integers(h: &[f64; 9]) -> [f64; 9] {
+    mul3(&[1.0, 0.0, -0.5, 0.0, 1.0, -0.5, 0.0, 0.0, 1.0], h)
+}
+
 /// Decodes an image of a chart (see the module notes).
 pub fn decode_chart(img: &Image, codes: &CodeSet, p: &DecodeParams) -> Result<Fix, DecodeError> {
     if img.width < 32 || img.height < 32 {
@@ -1106,7 +1113,8 @@ pub fn decode_chart(img: &Image, codes: &CodeSet, p: &DecodeParams) -> Result<Fi
     }
     let b = accumulate(img, &pm, FIT_REACH * cell_px, 1).ok_or(DecodeError::NoLattice)?;
     let lc = read_cells(&b, &pm, center).ok_or(DecodeError::NoLattice)?;
-    let fix = align_cells(&lc, img, codes)?;
+    let mut fix = align_cells(&lc, img, codes)?;
+    fix.h = centers_at_integers(&fix.h);
     let fix = fix.wrapped(codes);
     if fix.confidence < p.min_confidence || fix.strength < p.min_strength {
         return Err(DecodeError::LowConfidence(fix));
@@ -1158,7 +1166,11 @@ pub fn decode_chart_tracked(img: &Image, codes: &CodeSet, p: &DecodeParams, prio
     if img.width < 32 || img.height < 32 {
         return Err(DecodeError::TooSmall);
     }
+    let radius = radius.max(1);
     let center = [img.width as f64 / 2.0, img.height as f64 / 2.0];
+    // The prior has pixel centers at integers (as [`Fix::h`]); inside the
+    // decoder they are at +0.5.
+    let prior = &mul3(&[1.0, 0.0, 0.5, 0.0, 1.0, 0.5, 0.0, 0.0, 1.0], prior);
     let to_chart = inv3(prior).ok_or(DecodeError::NoLattice)?;
     // Cell size at the center: √|det| of the prior's local Jacobian.
     let pc = |x: f64, y: f64| {
@@ -1271,7 +1283,7 @@ pub fn decode_chart_tracked(img: &Image, codes: &CodeSet, p: &DecodeParams, prio
         _ => [-a2[0], -a2[1]],
     };
     let fix = Fix {
-        h: chart_homography(&lc.lat, rot, ti as f64, tj as f64),
+        h: centers_at_integers(&chart_homography(&lc.lat, rot, ti as f64, tj as f64)),
         x: ri + ti as f64,
         y: rj + tj as f64,
         angle: ei[1].atan2(ei[0]),

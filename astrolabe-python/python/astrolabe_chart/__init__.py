@@ -6,6 +6,8 @@ final: charts may need reprinting for a later version.
 
 from __future__ import annotations
 
+from importlib import metadata as _metadata
+
 import numpy as np
 
 from ._astrolabe import (
@@ -31,7 +33,10 @@ __all__ = [
     "lattice_residuals",
 ]
 
-__version__ = "0.1.0"
+try:
+    __version__ = _metadata.version("astrolabe-chart")
+except _metadata.PackageNotFoundError:  # not installed, e.g. run from a source tree
+    __version__ = "unknown"
 
 #: Rows of `locate_cells`: chart cell (i, j) and the image position (x, y) of its center.
 CELL_DTYPE = np.dtype([("i", "<i8"), ("j", "<i8"), ("x", "<f8"), ("y", "<f8")])

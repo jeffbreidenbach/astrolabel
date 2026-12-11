@@ -355,6 +355,14 @@ impl Map {
         }
     }
 
+    /// A paint that wrote nothing: keeps the RGB buffer for the next frame
+    /// and leaves no bounds or solid fraction behind from an earlier paint.
+    fn painted_nothing(&mut self, rgb_buf: Vec<[f32; 3]>) {
+        self.rgb_buf = rgb_buf;
+        self.last_bounds = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
+        self.last_full = None;
+    }
+
     pub fn paint(&mut self, frame: &Frame, m: &[f64; 9], fx: f64, fy: f64, r_max: f64, codes: &CodeSet) -> usize {
         let now = std::time::Instant::now();
         if let Some((t, after)) = self.last_full {
@@ -404,7 +412,10 @@ impl Map {
                 self.rings[17] = 1;
             }
         }
-        let Some((rx0, ry0, rx1, ry1)) = region.cell_bounds() else { return 0 };
+        let Some((rx0, ry0, rx1, ry1)) = region.cell_bounds() else {
+            self.painted_nothing(rgb.px);
+            return 0;
+        };
         let edge = edge_cells(&region, EDGE_CELLS);
         // This view's id; id 0 means "no view".
         if self.parent.is_empty() {
@@ -449,6 +460,7 @@ impl Map {
         let g0y = ((y0 + 0.5) * PPC - 0.5).ceil() as i64;
         let g1y = ((y1 + 0.5) * PPC - 0.5).floor() as i64;
         if g1x < g0x || g1y < g0y {
+            self.painted_nothing(rgb.px);
             return 0;
         }
         let block_w = block_weights(&region);

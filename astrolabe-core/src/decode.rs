@@ -20,12 +20,15 @@ impl Image {
     /// Darkness from 8-bit interleaved RGB: the sum of per-channel absorption.
     /// All toners shift the same way, so every channel's evidence adds up.
     pub fn darkness_from_rgb8(width: usize, height: usize, rgb: &[u8]) -> Self {
+        assert_eq!(rgb.len(), width * height * 3, "darkness_from_rgb8: {width}×{height} RGB needs {} bytes", width * height * 3);
         let data = rgb.as_chunks::<3>().0.iter().map(|p| 765.0 - (p[0] as f32 + p[1] as f32 + p[2] as f32)).collect();
         Image { width, height, data }
     }
 
     /// Darkness from an 8-bit luminance plane (e.g. Android's Y plane).
     pub fn darkness_from_luma8(width: usize, height: usize, stride: usize, y: &[u8]) -> Self {
+        assert!(stride >= width, "darkness_from_luma8: stride {stride} < width {width}");
+        assert!(height == 0 || y.len() >= (height - 1) * stride + width, "darkness_from_luma8: plane too short for {width}×{height}, stride {stride}");
         let mut data = Vec::with_capacity(width * height);
         for r in 0..height {
             data.extend(y[r * stride..r * stride + width].iter().map(|&v| 255.0 - v as f32));
@@ -47,8 +50,11 @@ impl Image {
         u_pixel_stride: usize,
         blue_weight: f32,
     ) -> Self {
-        let mut data = Vec::with_capacity(width * height);
         let (cw, ch) = (width.div_ceil(2), height.div_ceil(2));
+        assert!(y_stride >= width, "darkness_from_yuv420: Y stride {y_stride} < width {width}");
+        assert!(height == 0 || y.len() >= (height - 1) * y_stride + width, "darkness_from_yuv420: Y plane too short");
+        assert!(width == 0 || height == 0 || u.len() > (ch - 1) * u_stride + (cw - 1) * u_pixel_stride, "darkness_from_yuv420: U plane too short");
+        let mut data = Vec::with_capacity(width * height);
         let cb = |cx: usize, cy: usize| u[cy.min(ch - 1) * u_stride + cx.min(cw - 1) * u_pixel_stride] as f32 - 128.0;
         for r in 0..height {
             for c in 0..width {
@@ -107,19 +113,9 @@ impl Image {
 
 #[derive(Clone, Debug)]
 pub struct DecodeParams {
-    /// Largest FFT used for lattice detection (power of two).
+    /// Largest FFT used for lattice detection (rounded down to a power of
+    /// two, at least 64).
     pub fft_size: usize,
-    /// Allowed cell size range in camera pixels.
-    pub min_cell_px: f64,
-    pub max_cell_px: f64,
-    /// Samples per cell axis when measuring moments.
-    pub samples: usize,
-    /// The strongest spectral peak must exceed the median local maximum by
-    /// this factor to count as a chart. Noise and plain images give
-    /// 2.2–3.1; charts give 6 (blurred, noisy, 3 px cells) to 100.
-    pub min_peak_ratio: f64,
-    /// Side of the window measured when tracking, in cells.
-    pub track_cells: usize,
     /// Minimum confidence (z-score of the decision margin) to report a fix.
     pub min_confidence: f64,
     /// Minimum strength: each channel's best score in noise units. A wrong
@@ -131,11 +127,6 @@ impl Default for DecodeParams {
     fn default() -> Self {
         DecodeParams {
             fft_size: 256,
-            min_cell_px: 2.5,
-            max_cell_px: 48.0,
-            samples: 6,
-            min_peak_ratio: 4.5,
-            track_cells: 16,
             min_confidence: 1.5,
             min_strength: 6.0,
         }
@@ -158,9 +149,13 @@ pub struct Fix {
     pub strength: f64,
     /// Number of cells that contributed.
     pub cells: usize,
-    /// Homography from global chart coordinates (cells) to image pixels,
-    /// row-major: [x y w]ᵀ = H [X Y 1]ᵀ. Carries rotation, scale and
+    /// Homography from global chart coordinates (cells, centers at integers)
+    /// to image pixels, row-major: [x y w]ᵀ = H [X Y 1]ᵀ. Pixel (x, y) is
+    /// centered at (x, y), as in [`crate::region`]; so the image center is
+    /// ((width − 1)/2, (height − 1)/2). Carries rotation, scale and
     /// perspective; see [`pose_from_homography`] for the 3-D camera pose.
+    /// A prior for [`crate::chart::decode_chart_tracked`] uses the same
+    /// convention.
     pub h: [f64; 9],
 }
 

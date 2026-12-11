@@ -195,13 +195,14 @@ astrolabe decode photo.jpg
 
 prints the chart cell at the photo's center, the chart's angle and scale,
 and the confidence. The chart must cover the center of the photo.
-`--homography` also prints the map from chart cells to photo pixels, and
+`--homography` also prints the map from chart cells to photo pixels (pixel
+centers at integers), and
 `--mask mask.png` writes a mask, white where the fix holds.
 
 ```
 homography
-    1.10845e1    -4.59171e0    -2.23504e3
-    4.59125e0     1.10835e1    -3.99337e3
+    1.10845e1    -4.59171e0    -2.23554e3
+    4.59125e0     1.10835e1    -3.99387e3
    4.61883e-8   -7.38479e-7     1.00000e0
 ```
 

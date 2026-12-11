@@ -1449,4 +1449,31 @@ mod tests {
         assert!(worst < 0.6, "position off by {worst:.2} px");
         assert!(stray <= 30, "{stray} neighbor cells claimed");
     }
+
+    /// The fix's homography and the located cells share one pixel convention
+    /// (pixel (x, y) centered at (x, y)): no half-pixel offset between them,
+    /// and the fix's position is at the image center, ((w − 1)/2, (h − 1)/2).
+    #[test]
+    fn fix_homography_has_integer_pixel_centers() {
+        use crate::codes::Rng;
+        use crate::sim::{CameraModel, PrintModel};
+        let codes = CodeSet::chart();
+        for seed in 0..3u64 {
+            let mut rng = Rng::new(seed + 7);
+            let cam = CameraModel { width: 600, height: 500, px_per_cell: 10.0, angle: 0.4 + seed as f64, noise: 1.0, blur_px: 0.6, shading: 0.0, ..Default::default() };
+            let s = crate::chart::shoot_chart(&codes, &|_, _| 0.45, (500.3 + seed as f64 * 13.1, 700.7), &PrintModel::default(), &cam, &mut rng);
+            let (fix, cells) = locate_cells(s.width, s.height, Pixels::Rgb(&s.rgb), &codes).expect("fix");
+            assert!(cells.len() > 1000, "{} cells", cells.len());
+            let (cx, cy) = apply(&fix.h, fix.x, fix.y).unwrap();
+            assert!((cx - (s.width as f64 - 1.0) / 2.0).hypot(cy - (s.height as f64 - 1.0) / 2.0) < 1e-6, "center ({cx:.3}, {cy:.3})");
+            let n = cells.len() as f64;
+            let (mut dx, mut dy) = (0.0, 0.0);
+            for c in &cells {
+                let (x, y) = apply(&fix.h, c.i as f64, c.j as f64).unwrap();
+                dx += (c.x - x) / n;
+                dy += (c.y - y) / n;
+            }
+            assert!(dx.hypot(dy) < 0.15, "seed {seed}: cells − fix.h = ({dx:.3}, {dy:.3}) px");
+        }
+    }
 }

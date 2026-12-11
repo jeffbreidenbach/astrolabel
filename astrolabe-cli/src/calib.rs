@@ -220,6 +220,9 @@ type Found = (f64, f64, f64, [f64; 9]);
 pub fn locate(p: &Photo, marks: &Marks) -> Result<([f64; 9], f64, i64, String), String> {
     use astrolabe_core::chart::decode_chart;
     use astrolabe_core::decode::{DecodeParams, Image};
+    if p.w.min(p.h) < 64 {
+        return Err(format!("the photo is {}×{} px: too small to find the sheet in", p.w, p.h));
+    }
     let img = Image::darkness_from_rgb8(p.w, p.h, &p.rgb);
     let codes = astrolabe_core::codes::CodeSet::chart();
     // Decodes a square of side `side` centered at (cx, cy) (moved inside
@@ -441,8 +444,34 @@ pub fn measure(p: &Photo, h: &[f64; 9], patches: &[Patch]) -> Result<(String, To
         lin[p.rgb[3 * (y * p.w + x) + ch] as usize]
     };
 
+    // Every patch and its paper strips (below) must be in the photo: pixels
+    // past its edge would be read as the nearest edge pixel.
+    let name = |q: &Patch| format!("{} {} {}%", TONERS[q.toner], q.kind, q.pct);
+    let (wmax, hmax) = ((p.w - 1) as f64, (p.h - 1) as f64);
+    let off: Vec<String> = patches
+        .iter()
+        .filter(|q| {
+            let (x0, x1) = (q.x + 0.15 * q.w, q.x + 0.85 * q.w);
+            let (y0, y1) = (q.y - 22.0, q.y + q.h + 22.0);
+            [(x0, y0), (x1, y0), (x0, y1), (x1, y1)].iter().any(|&(x, y)| {
+                let (u, v) = apply(h, x, y);
+                !((0.0..=wmax).contains(&u) && (0.0..=hmax).contains(&v))
+            })
+        })
+        .map(name)
+        .collect();
+    if !off.is_empty() {
+        return Err(format!(
+            "{} of {} patches are not wholly in the photo ({}{}): photograph the whole sheet",
+            off.len(),
+            patches.len(),
+            off[..off.len().min(5)].join(", "),
+            if off.len() > 5 { ", …" } else { "" }
+        ));
+    }
+
     // A patch's reflectance relative to the paper above and below it.
-    let read = |q: &Patch| -> f64 {
+    let read = |q: &Patch| -> Result<f64, String> {
         let ch = CHANNEL[q.toner];
         let xs: Vec<f64> = linspace(q.x + 0.15 * q.w, q.x + 0.85 * q.w, 40).collect();
         let ys: Vec<f64> = linspace(q.y + 0.15 * q.h, q.y + 0.85 * q.h, 40).collect();
@@ -462,9 +491,13 @@ pub fn measure(p: &Photo, h: &[f64; 9], patches: &[Patch]) -> Result<(String, To
                     px(u, v, ch)
                 })
                 .collect();
-            sum += col / median(&mut paper);
+            let paper = median(&mut paper);
+            if paper <= 0.0 || paper.is_nan() {
+                return Err(format!("the paper next to patch {} reads black: is the sheet lit evenly?", name(q)));
+            }
+            sum += col / paper;
         }
-        sum / xs.len() as f64
+        Ok(sum / xs.len() as f64)
     };
 
     // Reflectance per toner, kind and coverage (tenths of a percent: the
@@ -482,7 +515,7 @@ pub fn measure(p: &Photo, h: &[f64; 9], patches: &[Patch]) -> Result<(String, To
                 kinds.len() - 1
             }
         };
-        kinds[k].1.entry(c).or_default().push(read(q));
+        kinds[k].1.entry(c).or_default().push(read(q)?);
     }
     let mean = |v: &Vec<f64>| v.iter().sum::<f64>() / v.len() as f64;
     let mut tones = Tones::default();
@@ -499,13 +532,17 @@ pub fn measure(p: &Photo, h: &[f64; 9], patches: &[Patch]) -> Result<(String, To
             if r <= pr[n - 1] {
                 return pp[n - 1];
             }
-            let i = (0..n - 1).find(|&i| r >= pr[i + 1]).unwrap();
+            // (r is finite here, so this finds one; n − 2 only guards it.)
+            let i = (0..n - 1).find(|&i| r >= pr[i + 1]).unwrap_or(n - 2);
             pp[i] + (pp[i + 1] - pp[i]) * (pr[i] - r) / (pr[i] - pr[i + 1])
         };
         for (kind, chart) in kinds.iter().filter(|(k, _)| *k != "plain") {
             // Lines inside another toner's are read against its 0 % patch (the
             // outer lines alone), so the outer toner's own darkening drops out.
             let r0 = chart.get(&0).map_or(1.0, mean);
+            if r0 <= 0.0 || !r0.is_finite() {
+                return Err(format!("{} {kind}: its 0 % patch reads black", TONERS[t]));
+            }
             let pts: Vec<(f64, f64)> = chart.iter().map(|(&c, v)| (c as f64 / 10.0, looks_like(mean(v) / r0))).collect();
             let curve = rising(&pts);
             match *kind {

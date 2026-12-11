@@ -35,9 +35,9 @@ import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
 import java.util.Locale
 import java.util.concurrent.Executors
-import kotlin.math.abs
 import kotlin.math.roundToInt
 
 class MainActivity : ComponentActivity() {
@@ -98,8 +98,9 @@ class MainActivity : ComponentActivity() {
 
 
     // Tracking (analysis thread): the last accepted fix and the chart
-    // velocity (cells/frame) of the point under the frame center.
-    private var track: Fix? = null
+    // velocity (cells/frame) of the point under the frame center. The UI
+    // thread resets track when the camera is unbound; read it once per frame.
+    @Volatile private var track: Fix? = null
     private var trackVel = 0.0 to 0.0
     private var trackMisses = 0
 
@@ -127,13 +128,6 @@ class MainActivity : ComponentActivity() {
     @Volatile private var lastPaintMs = 0.0
     @Volatile private var lastPaintPx = 0
     @Volatile private var lastRings = "-"
-    /** Center (chart cells) of the piece last painted, to keep the crop on it. */
-    @Volatile private var pieceCenter: Pair<Double, Double>? = null
-    /** Search spots for the crop (fractions of frame width/height from the center). */
-    private val searchSpots = arrayOf(0.0 to 0.0, -0.3 to 0.0, 0.3 to 0.0, 0.0 to 0.0, -0.28 to -0.25, 0.28 to -0.25, -0.28 to 0.25, 0.28 to 0.25)
-    private var spotIdx = 0
-    /** Frame pixel the last accepted fix's crop was centered on. */
-    private var lastFixCenter: Pair<Double, Double>? = null
     /**
      * Farthest the map is painted from a fix (cells): beyond, the homography
      * drifts, and a paint's weight there is a quarter of the center's. It
@@ -148,6 +142,7 @@ class MainActivity : ComponentActivity() {
     /** Region last painted (frame-pixel quads) and when, for the Sight view. */
     private var camera: Camera? = null
     private val analysisExecutor = Executors.newSingleThreadExecutor()
+    private var analysis: ImageAnalysis? = null
 
     private val permission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) startCamera() else hud.message("No camera", "Camera permission is required.")
@@ -422,6 +417,8 @@ class MainActivity : ComponentActivity() {
     private fun startCamera() {
         val future = ProcessCameraProvider.getInstance(this)
         future.addListener({
+            // The activity may be gone (rotated, finished) before the provider is ready.
+            if (lifecycle.currentState == Lifecycle.State.DESTROYED) return@addListener
             val provider = future.get()
             val preview = Preview.Builder().build().also { it.surfaceProvider = previewView.surfaceProvider }
             // Full-HD analysis frames; the decoder reads an adaptive center square.
@@ -435,6 +432,7 @@ class MainActivity : ComponentActivity() {
                 .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_YUV_420_888)
             watchExposure(analysisBuilder)
             val analysis = analysisBuilder.build()
+            this.analysis = analysis
             analysis.setAnalyzer(analysisExecutor) { image ->
                 val t0 = SystemClock.elapsedRealtimeNanos()
                 val rotation = image.imageInfo.rotationDegrees
@@ -455,23 +453,11 @@ class MainActivity : ComponentActivity() {
                 val zoom = camera?.cameraInfo?.zoomState?.value?.zoomRatio ?: 1f
                 // Digital zoom crops the sensor, which lengthens the effective focal length.
                 val fPx = focalPerSensorWidth * sw * zoom
-                val prior = predictPrior()
+                val prior = track?.let { predictPrior(it) }
                 val hadPrior = prior != null
-                // Where to decode: on the tracked piece (its painted center, as
-                // the prior now sees it); while searching, cycle over spots so a
-                // piece off the middle of the view is found too.
-                val c0 = (sw - 1) / 2.0 to (sh - 1) / 2.0
-                val center = when {
-                    // Sight: what's under the crosshair is what gets charted.
-                    !mapMode -> c0
-                    prior != null -> {
-                        val t = track!!
-                        val pc = pieceCenter?.takeIf { abs(it.first - t.x) + abs(it.second - t.y) < 150.0 } ?: (t.x to t.y)
-                        project(prior, pc.first, pc.second) ?: c0
-                    }
-                    fromCycle -> searchSpots[spotIdx++ % searchSpots.size].let { (dx, dy) -> c0.first + dx * sw to c0.second + dy * sh }
-                    else -> lastFixCenter ?: c0
-                }
+                // Decode at the frame center: what's under the crosshair is
+                // what gets charted (the camera runs only in Sight).
+                val center = (sw - 1) / 2.0 to (sh - 1) / 2.0
                 var paintMs = 0.0
                 val (code, fix) = try {
                     // pitchMm = 1: the pose's distances come out in cells (only tilt is shown).
@@ -486,20 +472,25 @@ class MainActivity : ComponentActivity() {
                         // copy of the frame; skip this fix if it is still busy.
                         if (paintBusy.compareAndSet(false, true)) {
                             val planes = ChartPainter.snapshot(image, spare.getAndSet(null))
-                            paintExecutor.execute {
-                                val q0 = SystemClock.elapsedRealtimeNanos()
-                                val po = DoubleArray(7)
-                                lastPaintPx = ChartPainter.paint(planes, f.h, f.x, f.y, fullPaintCells, po)
-                                Telemetry.line(filesDir, String.format(Locale.US,
-                                    "paint fix %.1f,%.1f cellpx %.2f conf %.2f blocks %.0f seed %.2f,%.2f wrote %.1f,%.1f..%.1f,%.1f px %d",
-                                    f.x, f.y, f.cellPx, f.confidence, po[0], po[1], po[2], po[3], po[4], po[5], po[6], lastPaintPx))
-                                ChartPainter.rings()?.let { r ->
-                                    lastRings = r.take(15).joinToString(",")
-                                    if (r[17] == 1) pieceCenter = r[15] / 10.0 to r[16] / 10.0
+                            try {
+                                paintExecutor.execute {
+                                    val q0 = SystemClock.elapsedRealtimeNanos()
+                                    val po = DoubleArray(7)
+                                    lastPaintPx = ChartPainter.paint(planes, f.h, f.x, f.y, fullPaintCells, po)
+                                    if (Telemetry.enabled) {
+                                        Telemetry.line(filesDir, String.format(Locale.US,
+                                            "paint fix %.1f,%.1f cellpx %.2f conf %.2f blocks %.0f seed %.2f,%.2f wrote %.1f,%.1f..%.1f,%.1f px %d",
+                                            f.x, f.y, f.cellPx, f.confidence, po[0], po[1], po[2], po[3], po[4], po[5], po[6], lastPaintPx))
+                                        ChartPainter.rings()?.let { r -> lastRings = r.take(15).joinToString(",") }
+                                    }
+                                    lastPaintMs = (SystemClock.elapsedRealtimeNanos() - q0) / 1e6
+                                    // Rebuild changed tiles here, not on the UI thread.
+                                    TileCache.refresh()
+                                    spare.set(planes)
+                                    paintBusy.set(false)
                                 }
-                                lastPaintMs = (SystemClock.elapsedRealtimeNanos() - q0) / 1e6
-                                // Rebuild changed tiles here, not on the UI thread.
-                                TileCache.refresh()
+                            } catch (e: java.util.concurrent.RejectedExecutionException) {
+                                // The activity is being destroyed: drop this paint.
                                 spare.set(planes)
                                 paintBusy.set(false)
                             }
@@ -512,7 +503,6 @@ class MainActivity : ComponentActivity() {
                     image.close()
                 }
                 updateTrack(fix)
-                if (fix != null && fix.accepted) lastFixCenter = center
                 if (fix != null && fix.accepted && fix.cellPx in 2.0..200.0) {
                     val recent = good != null && sinceGood < holdSizeNs
                     goodCellPx = if (recent) 0.5 * good + 0.5 * fix.cellPx else fix.cellPx
@@ -524,7 +514,7 @@ class MainActivity : ComponentActivity() {
                 }
                 val ms = (SystemClock.elapsedRealtimeNanos() - t0) / 1e6
                 // One line per frame for offline analysis (adb logcat -s AstrolabeFrame).
-                Telemetry.line(filesDir, String.format(Locale.US,
+                if (Telemetry.enabled) Telemetry.line(filesDir, String.format(Locale.US,
                     "code %d crop %d prior %d cellpx %.2f conf %.2f acc %d trk %d tilt %.0f x %.1f y %.1f ms %.1f paint %.1f bgpaint %.1f px %d rings %s at %.0f,%.0f exp %d iso %d zoom %.2f",
                     code, crop, if (hadPrior) 1 else 0, fix?.cellPx ?: 0.0, fix?.confidence ?: 0.0,
                     if (fix?.accepted == true) 1 else 0, if (fix?.tracked == true) 1 else 0,
@@ -544,6 +534,7 @@ class MainActivity : ComponentActivity() {
     private fun bindCamera() {
         val provider = cameraProvider ?: return
         val cases = useCases ?: return
+        if (lifecycle.currentState == Lifecycle.State.DESTROYED) return
         provider.unbindAll()
         if (mapMode) {
             camera = null
@@ -557,16 +548,8 @@ class MainActivity : ComponentActivity() {
         previewView.post { focusAt(previewView.width / 2f, previewView.height / 2f) }
     }
 
-    /** Frame pixel of chart point (x, y) under homography [h], if in front. */
-    private fun project(h: DoubleArray, x: Double, y: Double): Pair<Double, Double>? {
-        val w = h[6] * x + h[7] * y + h[8]
-        if (w <= 0.0) return null
-        return (h[0] * x + h[1] * y + h[2]) / w to (h[3] * x + h[4] * y + h[5]) / w
-    }
-
-    /** Homography the next frame should show: the last fix moved by the velocity. */
-    private fun predictPrior(): DoubleArray? {
-        val t = track ?: return null
+    /** Homography the next frame should show: the last fix [t] moved by the velocity. */
+    private fun predictPrior(t: Fix): DoubleArray {
         // After missed frames the piece has kept moving: extrapolate.
         val k = trackMisses + 1
         val (vx, vy) = trackVel.first * k to trackVel.second * k
@@ -668,6 +651,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        // No new frames; one already in analyze() finds the paint executor
+        // shut down and drops its paint.
+        analysis?.clearAnalyzer()
         analysisExecutor.shutdown()
         paintExecutor.shutdown()
     }

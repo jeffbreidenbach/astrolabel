@@ -39,7 +39,7 @@ esac
 # (the smallest it supports on each side); 4.32 mm if it does not say.
 attrs=$(ipptool -tv "$uri" get-printer-attributes.test 2>/dev/null || true)
 margin=$(printf '%s\n' "$attrs" |
-    sed -n 's/.*media-\(left\|right\|top\|bottom\)-margin-supported (.*) = //p' |
+    sed -nE 's/.*media-(left|right|top|bottom)-margin-supported \(.*\) = //p' |
     awk -F, '{ m = $1; for (i = 2; i <= NF; i++) if ($i < m) m = $i; if (m > max) max = m } END { print (NR ? max : 432) }')
 
 # Page size (points) from the PDF, less the margins.
@@ -57,7 +57,13 @@ gs -q -dSAFER -dNOPAUSE -dBATCH -sDEVICE=pwgraster -r600 \
     -dcupsColorSpace=$cs -dcupsBitsPerColor=8 \
     -dDEVICEWIDTHPOINTS="$w" -dDEVICEHEIGHTPOINTS="$h" -dFIXEDMEDIA \
     -sOutputFile="$tmp/page.pwg" \
-    -c "<</PageOffset [-$m $m]>> setpagedevice" -f "$pdf" 2>&1 | grep -v '^INFO' || true
+    -c "<</PageOffset [-$m $m]>> setpagedevice" -f "$pdf" >"$tmp/gs.log" 2>&1 || {
+    grep -v '^INFO' "$tmp/gs.log" >&2
+    echo "gs failed to render $pdf" >&2
+    exit 1
+}
+grep -v '^INFO' "$tmp/gs.log" || true
+[ -s "$tmp/page.pwg" ] || { echo "gs wrote no page for $pdf" >&2; exit 1; }
 # A printer still busy with the last job refuses new ones for a while:
 # try again every 15 s, up to 5 minutes.
 for try in $(seq 20); do
