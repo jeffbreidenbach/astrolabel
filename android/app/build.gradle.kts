@@ -106,4 +106,10 @@ dependencies {
     implementation("androidx.camera:camera-view:$camerax")
     implementation("androidx.activity:activity-ktx:1.13.0")
     implementation("androidx.core:core-ktx:1.19.1")
+    constraints {
+        // camera-view asks only for appcompat 1.1.0 (and through it fragment
+        // 1.1.0), which Play flags as outdated. Ship current versions instead.
+        implementation("androidx.appcompat:appcompat:1.8.0")
+        implementation("androidx.fragment:fragment:1.9.1")
+    }
 }
