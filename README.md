@@ -18,6 +18,11 @@ together. It is not final: until 1.0, a new version may not read charts
 printed under an older one. While each chart records its version in electronic
 metadata, `astrolabe --version` shows the software and symbology versions.
 
+If the symbology ever changes, the new version gets its own position code
+(new sequences or mask). The code then identifies the version from the
+print itself: a decoder rejects charts of a version it doesn't know rather
+than misreading them, and one that knows several can tell which it sees.
+
 ## Hatches
 
 * **Hatching.** Hatch strokes are drawn 8 px apart in 16 × 16 px cells,
