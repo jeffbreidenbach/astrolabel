@@ -13,14 +13,14 @@ A. Koekemoer, A. Pagan (STScI), [CC BY 4.0](https://creativecommons.org/licenses
 
 ## Sample charts
 
-**[Download the sample charts](https://github.com/jeffbreidenbach/astrolabe/releases/download/sample-charts/astrolabe-sample-charts.pdf)**: one PDF (8 MB), a chart on each
-US Letter page. Print the pages you want **at Actual size (100 %)**, not
+**[Download the sample charts](https://github.com/jeffbreidenbach/astrolabe/releases/download/sample-charts/astrolabe-sample-charts.pdf)**: one PDF (9 MB), a chart on each
+US Letter page, and a sheet to calibrate your printer. Print the pages you want **at Actual size (100 %)**, not
 "Fit to page", on a laser printer.
 
-| 1 | 2 | 3 | 4 | 5 |
-|---|---|---|---|---|
-| <img src="docs/charts/page-1.jpg" alt="The Pillars of Creation chart" width="120"> | <img src="docs/charts/page-2.jpg" alt="The full Moon chart" width="120"> | <img src="docs/charts/page-3.jpg" alt="The Pillars as nine puzzle pieces" width="120"> | <img src="docs/charts/page-4.jpg" alt="The Moon as nine puzzle pieces" width="120"> | <img src="docs/charts/page-5.jpg" alt="A flat gray chart" width="120"> |
-| Pillars of Creation, color | full Moon, gray | Pillars puzzle | Moon puzzle | flat gray: easiest to print and decode |
+| 1 | 2 | 3 | 4 | 5 | 6 |
+|---|---|---|---|---|---|
+| <img src="docs/charts/page-1.jpg" alt="The Pillars of Creation chart" width="120"> | <img src="docs/charts/page-2.jpg" alt="The full Moon chart" width="120"> | <img src="docs/charts/page-3.jpg" alt="The Pillars as nine puzzle pieces" width="120"> | <img src="docs/charts/page-4.jpg" alt="The Moon as nine puzzle pieces" width="120"> | <img src="docs/charts/page-5.jpg" alt="A flat gray chart" width="120"> | <img src="docs/charts/page-6.jpg" alt="The printer calibration sheet" width="120"> |
+| Pillars of Creation, color | full Moon, gray | Pillars puzzle | Moon puzzle | flat gray: easiest to print and decode | printer calibration (see Printing) |
 
 To make charts of your own pictures, see Printing below and
 `examples/README.md`.
@@ -121,7 +121,8 @@ the printed chart. Run `astrolabe` alone for every option.
 2. **Set up the printer.** Run its color registration and calibration
    routines, if it has them (usually in its menu or maintenance tool), and
    turn off color management in the driver.
-3. **Calibrate a new printer.** Print the calibration sheet:
+3. **Calibrate a new printer.** Print the calibration sheet (page 6 of the
+   sample charts, or make it):
 
    ```bash
    astrolabe calibrate --out out/calibrate.pdf
