@@ -265,7 +265,7 @@ pub fn verified_region<const C: usize>(
         let a = std::f64::consts::TAU * 2.0 * k as f64 / 8.0;
         [a.cos(), a.sin()]
     });
-    let measure = |i: i64, j: i64, du: f64, dv: f64| -> Option<(f64, f64, f64)> {
+    let measure = |i: i64, j: i64, du: f64, dv: f64| -> Option<(f64, f64)> {
         let (fi, fj) = (i as f64 + du, j as f64 + dv);
         let (cc, ex, ey) = (apply(h, fi, fj)?, apply(h, fi + 0.5, fj)?, apply(h, fi, fj + 0.5)?);
         let (ax, ay) = (2.0 * (ex.0 - cc.0), 2.0 * (ex.1 - cc.1));
@@ -308,30 +308,30 @@ pub fn verified_region<const C: usize>(
         if (e1 + e2).sqrt() / lvl / n < MIN_HATCH_ENERGY {
             return None;
         }
-        Some(((e1 - e2) / (e1 + e2 + 1e-9), 0.0, var.sqrt() / lvl))
+        Some(((e1 - e2) / (e1 + e2 + 1e-9), var.sqrt() / lvl))
     };
-    // The code's nudge direction per cell, computed on first use.
-    let signs: Vec<std::cell::Cell<(f32, f32)>> = vec![std::cell::Cell::new((f32::NAN, 0.0)); ncell];
-    let sign = |i: i64, j: i64| -> (f64, f64) {
+    // The code's sign per cell (+1 where its h-bit is 1), computed on first use.
+    let signs: Vec<std::cell::Cell<f32>> = vec![std::cell::Cell::new(f32::NAN); ncell];
+    let sign = |i: i64, j: i64| -> f64 {
         let k = (j - cj0) as usize * cw + (i - ci0) as usize;
         let v = signs[k].get();
-        if !v.0.is_nan() {
-            return (v.0 as f64, v.1 as f64);
+        if !v.is_nan() {
+            return v as f64;
         }
-        let d = (if codes.cell_bit(i, j) == 1 { 1.0 } else { -1.0 }, 0.0);
-        signs[k].set((d.0 as f32, d.1 as f32));
+        let d = if codes.cell_bit(i, j) == 1 { 1.0 } else { -1.0 };
+        signs[k].set(d as f32);
         d
     };
     // A block's correlation at shift (du, dv), after removing its mean nudge.
     let block_score = |c: usize, r: usize, du: f64, dv: f64| -> Option<(f64, f64)> {
-        let mut v = [(0.0, 0.0, (0.0, 0.0)); 64];
+        let mut v = [(0.0, 0.0); 64];
         let mut len = 0;
         for dj in 0..bs {
             for di in 0..bs {
                 let (i, j) = ((bx0 + c as i64) * bs + di, (by0 + r as i64) * bs + dj);
-                if let Some((a, b, _)) = measure(i, j, du, dv) {
+                if let Some((a, _)) = measure(i, j, du, dv) {
                     if len < v.len() {
-                        v[len] = (a, b, sign(i, j));
+                        v[len] = (a, sign(i, j));
                         len += 1;
                     }
                 }
@@ -342,12 +342,12 @@ pub fn verified_region<const C: usize>(
         }
         let v = &v[..len];
         let n = len as f64;
-        let (ma, mb) = (v.iter().map(|t| t.0).sum::<f64>() / n, v.iter().map(|t| t.1).sum::<f64>() / n);
+        let ma = v.iter().map(|t| t.0).sum::<f64>() / n;
         let (mut num, mut den) = (0.0, 0.0);
-        for &(a, b, s) in v {
-            let (a, b) = (a - ma, b - mb);
-            num += a * s.0 + b * s.1;
-            den += a.abs() + b.abs();
+        for &(a, s) in v {
+            let a = a - ma;
+            num += a * s;
+            den += a.abs();
         }
         // The score (normalized: 1 when every cell agrees) decides whether
         // the block is chart. It saturates within about a third of a cell of
@@ -571,8 +571,7 @@ pub fn verified_region<const C: usize>(
     // Per-cell moments through the corrected homography, for the region and
     // the blocks around it (the cell mask below needs no others).
     let mut mx = vec![f64::NAN; ncell];
-    let mut my = vec![0.0; ncell];
-    let mut sg = vec![(0.0, 0.0); ncell];
+    let mut sg = vec![0.0; ncell];
     let mut ct = vec![0.0; ncell];
     {
         let b = bs as usize;
@@ -591,10 +590,9 @@ pub fn verified_region<const C: usize>(
                     for dc in 0..b {
                         let (i, j) = (ci0 + (c * b + dc) as i64, cj0 + (r * b + dr) as i64);
                         let (du, dv) = region.offset_at(i as f64, j as f64);
-                        if let Some((a, bb, con)) = measure(i, j, du, dv) {
+                        if let Some((a, con)) = measure(i, j, du, dv) {
                             let k = (r * b + dr) * cw + c * b + dc;
                             mx[k] = a;
-                            my[k] = bb;
                             ct[k] = con;
                             sg[k] = sign(i, j);
                         }
@@ -603,15 +601,15 @@ pub fn verified_region<const C: usize>(
             }
         }
     }
-    let corr = |ks: &mut dyn Iterator<Item = usize>, ma: f64, mb: f64| -> (f64, usize) {
+    let corr = |ks: &mut dyn Iterator<Item = usize>, ma: f64| -> (f64, usize) {
         let (mut num, mut den, mut n) = (0.0, 0.0, 0);
         for k in ks {
             if mx[k].is_nan() {
                 continue;
             }
-            let (a, b) = (mx[k] - ma, my[k] - mb);
-            num += a * sg[k].0 + b * sg[k].1;
-            den += a.abs() + b.abs();
+            let a = mx[k] - ma;
+            num += a * sg[k];
+            den += a.abs();
             n += 1;
         }
         (if den > 0.0 { num / den } else { 0.0 }, n)
@@ -635,13 +633,12 @@ pub fn verified_region<const C: usize>(
         }
     }
     // Mean nudge over the region (blur and perspective bias), for the cells.
-    let (mut sa, mut sb, mut n) = (0.0, 0.0, 0usize);
+    let (mut sa, mut n) = (0.0, 0usize);
     for r in 0..crow {
         for c in 0..ccol {
             let k = r * ccol + c;
             if region.inside[block_of(r, c)] && !mx[k].is_nan() {
                 sa += mx[k];
-                sb += my[k];
                 n += 1;
             }
         }
@@ -649,9 +646,9 @@ pub fn verified_region<const C: usize>(
     if n == 0 {
         return region;
     }
-    let (ma, mb) = (sa / n as f64, sb / n as f64);
+    let ma = sa / n as f64;
     // Typical hatch line contrast on the piece: the median measure in the region.
-    let amp = |k: usize| (mx[k] - ma).abs() + (my[k] - mb).abs();
+    let amp = |k: usize| (mx[k] - ma).abs();
     let mut amps: Vec<f64> = (0..crow * ccol).filter(|&k| region.inside[block_of(k / ccol, k % ccol)] && !mx[k].is_nan()).map(amp).collect();
     let mid = amps.len() / 2;
     let typical = *amps.select_nth_unstable_by(mid, |a, b| a.total_cmp(b)).1;
@@ -756,7 +753,7 @@ pub fn verified_region<const C: usize>(
             }
             let mut ks = (r.saturating_sub(1)..(r + 2).min(crow)).flat_map(|rr| (c.saturating_sub(1)..(c + 2).min(ccol)).map(move |cc| rr * ccol + cc));
             let ks: Vec<usize> = ks.by_ref().filter(|&k| !mx[k].is_nan()).collect();
-            let (s, m) = corr(&mut ks.iter().copied(), ma, mb);
+            let (s, m) = corr(&mut ks.iter().copied(), ma);
             // Felt or table next to the piece has little contrast: it would
             // borrow agreement from the chart cells beside it.
             let a = ks.iter().map(|&k| amp(k)).sum::<f64>() / ks.len().max(1) as f64;
@@ -765,8 +762,7 @@ pub fn verified_region<const C: usize>(
             // borrowed agreement cannot carry it (the smoothing below fills
             // the odd chart cell this drops).
             let kc = r * ccol + c;
-            let own =
-                !mx[kc].is_nan() && amp(kc) >= 0.3 * typ(kc) && contrast(kc) >= FLAT * typc(kc) && (mx[kc] - ma) * sg[kc].0 + (my[kc] - mb) * sg[kc].1 > 0.0;
+            let own = !mx[kc].is_nan() && amp(kc) >= 0.3 * typ(kc) && contrast(kc) >= FLAT * typc(kc) && (mx[kc] - ma) * sg[kc] > 0.0;
             on[r * ccol + c] = m >= 5 && s >= p.cell_threshold && a >= 0.5 * typ(kc) && own;
         }
     }
@@ -866,7 +862,7 @@ pub fn verified_region<const C: usize>(
         // A gap of a few cells is chart however it looks (a bright speck of
         // picture): table enclosed by a closed socket is far larger.
         let flat = flat && comp.len() >= GAP_MIN_CELLS && {
-            let (s, m) = corr(&mut comp.iter().copied(), ma, mb);
+            let (s, m) = corr(&mut comp.iter().copied(), ma);
             !(m >= GAP_MIN_CELLS && s >= GAP_AGREE.max(GAP_SIGMAS / (m as f64).sqrt()))
         };
         if flat {
