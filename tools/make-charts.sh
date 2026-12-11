@@ -33,16 +33,16 @@ for n in 1 2 3 4 5 6; do
 done
 
 cat > "$out/NOTES.md" <<EOF
-**Print at Actual size (100 %)**, not "Fit to page", on a laser printer.
+**Print at Actual size (100 %)**, not "Fit to page".
 
-| Page | Chart | Origin |
-|---|---|---|
-| 1 | the Pillars of Creation, color | 0, 512 |
-| 2 | the full Moon, gray with deep blacks | 0, 0 |
-| 3 | the Pillars, cut into nine puzzle pieces | 540, 300 |
-| 4 | the Moon, cut into nine puzzle pieces | 1100, 300 |
-| 5 | flat 25 % gray, black toner only: easiest to print and decode | 1100, 900 |
-| 6 | printer calibration sheet | 1580, 1500 |
+| Page | Chart |
+|---|---|
+| 1 | the Pillars of Creation, color |
+| 2 | the full Moon, gray with deep blacks |
+| 3 | the Pillars, cut into nine puzzle pieces |
+| 4 | the Moon, cut into nine puzzle pieces |
+| 5 | flat 25 % gray, black toner only: easiest to print and decode |
+| 6 | printer calibration sheet |
 
 EOF
 ls -l "$pdf" "$out/previews"
