@@ -52,7 +52,7 @@ const START: [u8; 16] = [0, 8, 4, 12, 2, 10, 6, 14, 1, 9, 5, 13, 3, 11, 7, 15];
 impl CodeSet {
     /// The code set for charts: one bit per cell (h), sequences of 2048
     /// symbols, so addresses repeat every 2048 cells (32768 device px, about
-    /// 1.39 m at 600 dpi) each way. The v sequences are unused placeholders.
+    /// 1.39 m at 600 dpi) each way.
     pub fn chart() -> Self {
         Self::from_text(include_str!("codes.txt")).expect("built-in code set is valid")
     }
@@ -447,7 +447,7 @@ pub fn encode_chart_cmyk_scaled(
     let mut bits = vec![0u8; bw * bh];
     for j in 0..bh {
         for i in 0..bw {
-            bits[j * bw + i] = codes.cell_bits(bi0 + i as i64, bj0 + j as i64).0;
+            bits[j * bw + i] = codes.cell_bit(bi0 + i as i64, bj0 + j as i64);
         }
     }
     let bit_at = |ci: i64, cj: i64| {
@@ -455,7 +455,7 @@ pub fn encode_chart_cmyk_scaled(
         if (0..bw as i64).contains(&i) && (0..bh as i64).contains(&j) {
             bits[j as usize * bw + i as usize]
         } else {
-            codes.cell_bits(ci, cj).0
+            codes.cell_bit(ci, cj)
         }
     };
     let mut out: [Vec<u8>; 4] = std::array::from_fn(|_| vec![0u8; width * height]);
@@ -506,7 +506,7 @@ pub fn encode_chart_cmyk(width: usize, height: usize, origin: (i64, i64), codes:
     for y in 0..height {
         if y % CELL == 0 {
             for (i, b) in bits.iter_mut().enumerate() {
-                *b = codes.cell_bits(origin.0 + i as i64, origin.1 + (y / CELL) as i64).0;
+                *b = codes.cell_bit(origin.0 + i as i64, origin.1 + (y / CELL) as i64);
             }
         }
         let gy = gy0 + y as i64;
@@ -1254,7 +1254,7 @@ pub fn decode_chart_tracked(img: &Image, codes: &CodeSet, p: &DecodeParams, prio
     let mut tab = vec![0.0f64; gw * gh];
     for y in 0..gh {
         for x in 0..gw {
-            tab[y * gw + x] = if codes.cell_bits(gx0 + x as i64, gy0 + y as i64).0 == 1 { 1.0 } else { -1.0 };
+            tab[y * gw + x] = if codes.cell_bit(gx0 + x as i64, gy0 + y as i64) == 1 { 1.0 } else { -1.0 };
         }
     }
     // Cells as (table index at the smallest shift, soft bit).
@@ -1478,7 +1478,7 @@ mod tests {
         let (k, d, il, len) = (10, 2, 2, 2048);
         let hx = crate::codes::search_interleaved(len, il, k, d, 101, 2_000_000).expect("hx");
         let hy = crate::codes::search_interleaved(len, il, k, d, 202, 2_000_000).expect("hy");
-        let cs = CodeSet { k, d, il, hx, hy, vx: vec![0; il], vy: vec![0; il], m: masks.m, mh: masks.mh.clone(), mv: masks.mv.clone() };
+        let cs = CodeSet { k, d, il, hx, hy, m: masks.m, mh: masks.mh.clone() };
         print!("{}", cs.to_text());
     }
 
@@ -1501,7 +1501,7 @@ mod tests {
             // Within a cell, toner along x + y (bit 1) repeats down the anti-diagonal.
             for j in 0..32 {
                 for i in 0..32 {
-                    let bit = codes.cell_bits(40 + i as i64, 70 + j as i64).0;
+                    let bit = codes.cell_bit(40 + i as i64, 70 + j as i64);
                     let (mut same1, mut same0) = (0, 0);
                     for y in 0..15 {
                         for x in 1..16 {

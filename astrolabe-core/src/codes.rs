@@ -1,12 +1,10 @@
 //! Position sequences.
 //!
-//! The chart uses four cyclic binary sequences:
+//! The chart uses two cyclic binary sequences, `hx` and `hy`, which drive
+//! each cell's one bit, the h-bit (which way its hatch lines run):
+//! `h(i,j) = hx[i] ^ hy[j] ^ mask`.
 //!
-//! * `hx`, `hy` drive the h-bit (which way a cell's hatch lines run): `h(i,j) = hx[i] ^ hy[j]`
-//! * `vx`, `vy` drive a v-bit: `v(i,j) = vx[i] ^ vy[j]`; charts don't use it
-//!   (their code set has one-symbol placeholders).
-//!
-//! Every sequence satisfies, for its cyclic windows of `k` bits:
+//! Both sequences satisfy, for its cyclic windows of `k` bits:
 //! all windows *and their complements* are pairwise at Hamming distance >= `d`.
 //! The complement rule is needed because the decoder recovers each factor only
 //! up to a shared sign flip.
@@ -205,17 +203,14 @@ pub struct CodeSet {
     pub il: usize,
     pub hx: Vec<u8>,
     pub hy: Vec<u8>,
-    pub vx: Vec<u8>,
-    pub vy: Vec<u8>,
-    /// Side of the whitening masks (cells).
+    /// Side of the whitening mask (cells).
     pub m: usize,
-    /// m×m whitening masks for the h and v bits, row-major, indexed by
+    /// m×m whitening mask for the h-bit, row-major, indexed by
     /// absolute (i mod m, j mod m). They break the row/column coherence of
     /// the separable code (which would otherwise print as a visible plaid)
     /// and give the decoder a consistency check: the decoded address mod m
     /// must equal the mask phase it found.
     pub mh: Vec<u8>,
-    pub mv: Vec<u8>,
 }
 
 /// Mask side for new code sets. 32 hides the mask's own repeat better than 8
@@ -335,14 +330,6 @@ pub fn rank1_fraction_il(a: &[f64], cols: usize, rows: usize, il: usize, iters: 
 /// Largest supported interleave factor.
 pub const MAX_IL: usize = 4;
 
-pub(crate) fn gcd(a: usize, b: usize) -> usize {
-    if b == 0 {
-        a
-    } else {
-        gcd(b, a % b)
-    }
-}
-
 impl CodeSet {
     /// Length of a sequence in symbols.
     #[inline]
@@ -352,10 +339,10 @@ impl CodeSet {
 
     /// Number of distinct columns before the x address repeats.
     pub fn period_x(&self) -> usize {
-        self.len_of(&self.hx) * self.len_of(&self.vx)
+        self.len_of(&self.hx)
     }
     pub fn period_y(&self) -> usize {
-        self.len_of(&self.hy) * self.len_of(&self.vy)
+        self.len_of(&self.hy)
     }
 
     /// Bit `r` of symbol `t` of sequence `s` (t taken cyclically).
@@ -364,13 +351,13 @@ impl CodeSet {
         s[t.rem_euclid(self.len_of(s) as i64) as usize * self.il + r]
     }
 
-    /// The 2-bit symbol of cell (i, j): (h, v), each 0 or 1.
+    /// The h-bit of cell (i, j), 0 or 1: which way its hatch lines run.
     #[inline]
-    pub fn cell_bits(&self, i: i64, j: i64) -> (u8, u8) {
+    pub fn cell_bit(&self, i: i64, j: i64) -> u8 {
         let mk = self.mask_index(i, j);
         let ri = (i.rem_euclid(self.period_x() as i64) % self.il as i64) as usize;
         let rj = (j.rem_euclid(self.period_y() as i64) % self.il as i64) as usize;
-        (self.bit(&self.hx, i, rj) ^ self.bit(&self.hy, j, ri) ^ self.mh[mk], self.bit(&self.vx, i, rj) ^ self.bit(&self.vy, j, ri) ^ self.mv[mk])
+        self.bit(&self.hx, i, rj) ^ self.bit(&self.hy, j, ri) ^ self.mh[mk]
     }
 
     /// Mask index of cell (i, j): absolute address modulo m on each axis.
@@ -381,14 +368,11 @@ impl CodeSet {
         b * self.m + a
     }
 
-    /// Search for a full code set. `lx`/`ly` are (h-length, v-length) pairs
-    /// that must be coprime.
-    pub fn search(k: usize, d: usize, lx: (usize, usize), ly: (usize, usize), seed: u64) -> Option<Self> {
-        assert_eq!(gcd(lx.0, lx.1), 1, "x lengths must be coprime");
-        assert_eq!(gcd(ly.0, ly.1), 1, "y lengths must be coprime");
+    /// Search for a full code set with sequences of `lx` and `ly` bits.
+    pub fn search(k: usize, d: usize, lx: usize, ly: usize, seed: u64) -> Option<Self> {
         let mut s = seed;
         let mut found: Vec<Vec<u8>> = Vec::new();
-        for len in [lx.0, ly.0, lx.1, ly.1] {
+        for len in [lx, ly] {
             let mut got = None;
             for _ in 0..20_000 {
                 s += 1;
@@ -402,35 +386,23 @@ impl CodeSet {
             found.push(got?);
         }
         let mut it = found.into_iter();
-        Some(CodeSet {
-            k,
-            d,
-            il: 1,
-            hx: it.next()?,
-            hy: it.next()?,
-            vx: it.next()?,
-            vy: it.next()?,
-            m: DEFAULT_MASK,
-            mh: search_mask(seed ^ 0x6d68, DEFAULT_MASK),
-            mv: search_mask(seed ^ 0x6d76, DEFAULT_MASK),
-        })
+        Some(CodeSet { k, d, il: 1, hx: it.next()?, hy: it.next()?, m: DEFAULT_MASK, mh: search_mask(seed ^ 0x6d68, DEFAULT_MASK) })
     }
 
     pub fn to_text(&self) -> String {
         let mut s = String::new();
         let bits = |v: &Vec<u8>| v.iter().map(|b| char::from(b'0' + b)).collect::<String>();
-        writeln!(s, "# astrolabe code set v1").unwrap();
+        writeln!(s, "# astrolabe code set v2").unwrap();
         writeln!(s, "k {}", self.k).unwrap();
         writeln!(s, "d {}", self.d).unwrap();
         if self.il > 1 {
             writeln!(s, "il {}", self.il).unwrap();
         }
-        for (n, v) in [("hx", &self.hx), ("hy", &self.hy), ("vx", &self.vx), ("vy", &self.vy)] {
+        for (n, v) in [("hx", &self.hx), ("hy", &self.hy)] {
             writeln!(s, "{} {}", n, bits(v)).unwrap();
         }
         writeln!(s, "m {}", self.m).unwrap();
         writeln!(s, "mh {}", bits(&self.mh.to_vec())).unwrap();
-        writeln!(s, "mv {}", bits(&self.mv.to_vec())).unwrap();
         s
     }
 
@@ -439,7 +411,7 @@ impl CodeSet {
         let mut d = None;
         let mut m: Option<usize> = None;
         let mut il = 1usize;
-        let mut seqs: [Option<Vec<u8>>; 6] = Default::default();
+        let mut seqs: [Option<Vec<u8>>; 3] = Default::default();
         for line in t.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
             let (key, val) = line.split_once(' ').ok_or("bad line")?;
             let parse_bits = || -> Result<Vec<u8>, String> {
@@ -464,14 +436,13 @@ impl CodeSet {
                 }
                 "hx" => seqs[0] = Some(parse_bits()?),
                 "hy" => seqs[1] = Some(parse_bits()?),
-                "vx" => seqs[2] = Some(parse_bits()?),
-                "vy" => seqs[3] = Some(parse_bits()?),
-                "mh" => seqs[4] = Some(parse_bits()?),
-                "mv" => seqs[5] = Some(parse_bits()?),
+                "mh" => seqs[2] = Some(parse_bits()?),
+                // v1 files: the unused v-bit's sequences and mask.
+                "vx" | "vy" | "mv" => {}
                 _ => return Err(format!("unknown key {key}")),
             }
         }
-        let [hx, hy, vx, vy, mh, mv] = seqs;
+        let [hx, hy, mh] = seqs;
         // Files from before the mask size was configurable have 8×8 masks.
         let side = m.unwrap_or(8);
         let mask = |v: Option<Vec<u8>>, n: &str| -> Result<Vec<u8>, String> {
@@ -487,21 +458,14 @@ impl CodeSet {
             il,
             hx: hx.ok_or("missing hx")?,
             hy: hy.ok_or("missing hy")?,
-            vx: vx.ok_or("missing vx")?,
-            vy: vy.ok_or("missing vy")?,
             m: side,
             mh: mask(mh, "mh")?,
-            mv: mask(mv, "mv")?,
         };
         if il == 0 || !side.is_multiple_of(il) {
             return Err("il must divide the mask side".into());
         }
-        if [&cs.hx, &cs.hy, &cs.vx, &cs.vy].iter().any(|v| v.len() % il != 0) {
+        if [&cs.hx, &cs.hy].iter().any(|v| v.is_empty() || v.len() % il != 0) {
             return Err("sequence lengths must be whole symbols".into());
-        }
-        let l = |v: &Vec<u8>| v.len() / il;
-        if gcd(l(&cs.hx), l(&cs.vx)) != 1 || gcd(l(&cs.hy), l(&cs.vy)) != 1 {
-            return Err("sequence lengths are not coprime".into());
         }
         Ok(cs)
     }
@@ -583,14 +547,11 @@ pub fn search_interleaved(len: usize, il: usize, k: usize, d: usize, seed: u64, 
 }
 
 impl CodeSet {
-    /// An interleaved code set (see [`CodeSet::il`]) with sequence lengths
-    /// (h, v) per axis, coprime, and the masks of `masks`.
-    pub fn search_interleaved(il: usize, k: usize, d: usize, lx: (usize, usize), ly: (usize, usize), seed: u64, masks: &CodeSet) -> Option<Self> {
-        assert_eq!(gcd(lx.0, lx.1), 1, "x lengths must be coprime");
-        assert_eq!(gcd(ly.0, ly.1), 1, "y lengths must be coprime");
-        let mut it =
-            [lx.0, ly.0, lx.1, ly.1].into_iter().enumerate().map(|(n, len)| search_interleaved(len, il, k, d, seed.wrapping_add(n as u64 * 7919), 2_000_000));
-        Some(CodeSet { k, d, il, hx: it.next()??, hy: it.next()??, vx: it.next()??, vy: it.next()??, m: masks.m, mh: masks.mh.clone(), mv: masks.mv.clone() })
+    /// An interleaved code set (see [`CodeSet::il`]) with sequences of `lx`
+    /// and `ly` symbols and the mask of `masks`.
+    pub fn search_interleaved(il: usize, k: usize, d: usize, lx: usize, ly: usize, seed: u64, masks: &CodeSet) -> Option<Self> {
+        let mut it = [lx, ly].into_iter().enumerate().map(|(n, len)| search_interleaved(len, il, k, d, seed.wrapping_add(n as u64 * 7919), 2_000_000));
+        Some(CodeSet { k, d, il, hx: it.next()??, hy: it.next()??, m: masks.m, mh: masks.mh.clone() })
     }
 }
 
@@ -622,7 +583,6 @@ mod tests {
 
     #[test]
     fn builtin_codes_valid() {
-        // Charts use the h bit only; v is a placeholder (see CodeSet::chart).
         for c in [CodeSet::chart()] {
             for s in [&c.hx, &c.hy] {
                 if c.il == 1 {
@@ -631,9 +591,7 @@ mod tests {
                     assert!(symbol_window_distance(s, c.il, c.k) >= c.d);
                 }
             }
-            for m in [&c.mh, &c.mv] {
-                assert!(mask_worst_rank1(m, c.m) < 0.5, "mask phases must be distinguishable");
-            }
+            assert!(mask_worst_rank1(&c.mh, c.m) < 0.5, "mask phases must be distinguishable");
             assert_eq!(CodeSet::from_text(&c.to_text()).unwrap(), c);
         }
     }

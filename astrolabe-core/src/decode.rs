@@ -125,11 +125,7 @@ pub struct DecodeParams {
 
 impl Default for DecodeParams {
     fn default() -> Self {
-        DecodeParams {
-            fft_size: 256,
-            min_confidence: 1.5,
-            min_strength: 6.0,
-        }
+        DecodeParams { fft_size: 256, min_confidence: 1.5, min_strength: 6.0 }
     }
 }
 

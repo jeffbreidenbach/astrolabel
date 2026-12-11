@@ -489,7 +489,7 @@ fn screen_chart(src: &image::RgbImage, img: &mut image::RgbImage, cell: usize, o
                     let (mx, my) = map(px, py);
                     let (cx, cy) = (gx0 + mx, gy0 + my);
                     let c = ((cx / CELL as f64).floor() as i64, (cy / CELL as f64).floor() as i64);
-                    let bit = *cache.entry(c).or_insert_with(|| codes.cell_bits(c.0, c.1).0);
+                    let bit = *cache.entry(c).or_insert_with(|| codes.cell_bit(c.0, c.1));
                     on += hatch_at(cx, cy, bit, width * PERIOD as f32) as usize;
                 }
             }
@@ -841,7 +841,7 @@ fn cmd_calibrate(pos: &[String], o: &Opts) -> Result<(), String> {
                 for x in x0..x0 + size {
                     let (cx, cy) = frames[f](x as f64 + 0.5, y as f64 + 0.5);
                     let cell = ((cx / CELL as f64).floor() as i64, (cy / CELL as f64).floor() as i64);
-                    let bit = *cache.entry(cell).or_insert_with(|| codes.cell_bits(cell.0, cell.1).0);
+                    let bit = *cache.entry(cell).or_insert_with(|| codes.cell_bit(cell.0, cell.1));
                     for t in 0..4 {
                         if hatch_at(cx, cy, bit, cov[t] * PERIOD as f32) {
                             planes[t][y * w + x] = 1;
@@ -1331,7 +1331,7 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
     let chart_at = |x: f64, y: f64| -> [f64; 3] {
         let cf = astrolabe_core::chart::CELL as f64;
         let (cx, cy) = ((x + 0.5 + origin.0 as f64) * cf, (y + 0.5 + origin.1 as f64) * cf);
-        let bit = codes.cell_bits((cx / cf).floor() as i64, (cy / cf).floor() as i64).0;
+        let bit = codes.cell_bit((cx / cf).floor() as i64, (cy / cf).floor() as i64);
         let dark = strength * astrolabe_core::chart::hatch_at(cx, cy, bit, width * astrolabe_core::chart::PERIOD as f32) as u8 as f64;
         let c = pic_at((x + 0.5) * cell as f64 - 0.5, (y + 0.5) * cell as f64 - 0.5);
         c.map(|c| (black + (1.0 - black) * c) * (1.0 - dark))
@@ -1506,7 +1506,7 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
                     let (lx, ly) = ((u + 0.5) * ccf, (v + 0.5) * ccf);
                     let (sx, sy) = ((lx.floor().max(0.0) as usize).min(sw as usize - 1), (ly.floor().max(0.0) as usize).min(sh as usize - 1));
                     let (cx, cy) = (lx + origin.0 as f64 * ccf, ly + origin.1 as f64 * ccf);
-                    let bit = codes.cell_bits((cx / ccf).floor() as i64, (cy / ccf).floor() as i64).0;
+                    let bit = codes.cell_bit((cx / ccf).floor() as i64, (cy / ccf).floor() as i64);
                     let di = y as usize * cw as usize + x as usize;
                     for (q, &c) in lc[sy * sw as usize + sx].iter().enumerate() {
                         if astrolabe_core::chart::hatch_at(cx, cy, bit, c * astrolabe_core::chart::PERIOD as f32) {

@@ -136,7 +136,11 @@ fn encode<'py>(
 fn image(shape: &[usize], px: &[u8]) -> PyResult<Image> {
     let need = shape.iter().try_fold(1usize, |a, &d| a.checked_mul(d));
     if need != Some(px.len()) {
-        return Err(PyValueError::new_err(format!("image has {} bytes, but shape {shape:?} needs {}", px.len(), need.map_or("more".to_string(), |n| n.to_string()))));
+        return Err(PyValueError::new_err(format!(
+            "image has {} bytes, but shape {shape:?} needs {}",
+            px.len(),
+            need.map_or("more".to_string(), |n| n.to_string())
+        )));
     }
     match *shape {
         [h, w, 3] => Ok(Image::darkness_from_rgb8(w, h, px)),

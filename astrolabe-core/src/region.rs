@@ -318,7 +318,7 @@ pub fn verified_region<const C: usize>(
         if !v.0.is_nan() {
             return (v.0 as f64, v.1 as f64);
         }
-        let d = (if codes.cell_bits(i, j).0 == 1 { 1.0 } else { -1.0 }, 0.0);
+        let d = (if codes.cell_bit(i, j) == 1 { 1.0 } else { -1.0 }, 0.0);
         signs[k].set((d.0 as f32, d.1 as f32));
         d
     };
@@ -1026,7 +1026,7 @@ fn measure(width: usize, height: usize, pixels: Pixels, codes: &CodeSet, cells: 
             [p.0 - m.0, p.1 - m.1, q.0 - n.0, q.1 - n.1]
         })
         .collect();
-    let plus: Vec<bool> = cells.iter().map(|c| codes.cell_bits(c.i, c.j).0 == 1).collect();
+    let plus: Vec<bool> = cells.iter().map(|c| codes.cell_bit(c.i, c.j) == 1).collect();
     let mut pos: Vec<(f64, f64)> = cells.iter().map(|c| (c.x, c.y)).collect();
     // Per cell: its shift across its strokes (chart px, Dx ± Dy: + for
     // strokes whose phase is (x + y)/8) and that measurement's weight.
@@ -1308,7 +1308,7 @@ mod tests {
         let chart = |u: f64, v: f64, du: i64, dv: i64| {
             let cf = CELL as f64;
             let (cx, cy) = ((u + 0.5 + du as f64) * cf, (v + 0.5 + dv as f64) * cf);
-            let bit = codes.cell_bits((cx / cf).floor() as i64, (cy / cf).floor() as i64).0;
+            let bit = codes.cell_bit((cx / cf).floor() as i64, (cy / cf).floor() as i64);
             let dark = if hatch_at(cx, cy, bit, 0.5 * PERIOD as f32) { 0.35 } else { 0.0 };
             picture(u, v).map(|p| (p * (1.0 - dark)) as f32)
         };
@@ -1460,7 +1460,16 @@ mod tests {
         let codes = CodeSet::chart();
         for seed in 0..3u64 {
             let mut rng = Rng::new(seed + 7);
-            let cam = CameraModel { width: 600, height: 500, px_per_cell: 10.0, angle: 0.4 + seed as f64, noise: 1.0, blur_px: 0.6, shading: 0.0, ..Default::default() };
+            let cam = CameraModel {
+                width: 600,
+                height: 500,
+                px_per_cell: 10.0,
+                angle: 0.4 + seed as f64,
+                noise: 1.0,
+                blur_px: 0.6,
+                shading: 0.0,
+                ..Default::default()
+            };
             let s = crate::chart::shoot_chart(&codes, &|_, _| 0.45, (500.3 + seed as f64 * 13.1, 700.7), &PrintModel::default(), &cam, &mut rng);
             let (fix, cells) = locate_cells(s.width, s.height, Pixels::Rgb(&s.rgb), &codes).expect("fix");
             assert!(cells.len() > 1000, "{} cells", cells.len());

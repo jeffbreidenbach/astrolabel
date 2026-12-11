@@ -175,7 +175,7 @@ fn jitter_main(specs: &str) {
                 let across: Vec<(f64, f64)> = cells
                     .iter()
                     .map(|c| {
-                        let s = if codes.cell_bits(c.i, c.j).0 == 1 { 1.0 } else { -1.0 };
+                        let s = if codes.cell_bit(c.i, c.j) == 1 { 1.0 } else { -1.0 };
                         let (mx, my) = (std::f64::consts::FRAC_1_SQRT_2, s * std::f64::consts::FRAC_1_SQRT_2);
                         (cs * mx - sn * my, sn * mx + cs * my)
                     })
