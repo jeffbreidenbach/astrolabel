@@ -16,7 +16,8 @@ metadata and under the printed chart.
 Visualization Studio, [Moon Phase and Libration](https://svs.gsfc.nasa.gov/5048/).
 Public domain; NASA asks for the credit "NASA's Scientific Visualization
 Studio". Its tones were stretched (the darkest maria a deep
-gray, not solid) and the disk centered on a white background.
+gray, not solid) and the disk centered on a white background. The caption
+is in `full-moon.caption.txt`.
 
 **`pillars-of-creation-square.jpg`** and **`full-moon-square.jpg`**: square
 crops of the two, for puzzles. The Pillars keep the 1155 px square from 304 px
