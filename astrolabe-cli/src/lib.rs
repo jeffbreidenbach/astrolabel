@@ -43,6 +43,8 @@ USAGE
       --puzzle <c>x<r>      cut into c x r jigsaw pieces
       --url <url>           experimental: print a URL into the chart as a
                             data payload, readable from any part of it
+      --data <file>         experimental: print the file's bytes into the
+                            chart as a data payload (instead of --url)
       --payload-view <n>    side of the square view (cells) that must
                             read the payload; the larger, the sparser it
                             is printed (default: the decoder's window, 28)
@@ -57,6 +59,7 @@ USAGE
                             .csv, a table (x,y,dx,dy,i,j)
       --min-confidence <z>  accept a fix only if its margin over the next
                             best address is at least z (default 1.5)
+      --payload-out <file>  write the data payload's bytes, if any
 
   astrolabe calibrate [options]
       --out <file>          write calibration PDF for printing
@@ -120,9 +123,9 @@ fn parse(cmd: &str, args: &[String]) -> (Vec<String>, Opts) {
     let (switches, valued): (&[&str], &[&str]) = match cmd {
         "encode" => (
             &["mono", "mono-deep", "linear", "screen"],
-            &["size-mm", "size-px", "gray", "dpi", "cell-mm", "cell-px", "origin", "turn", "caption", "puzzle", "tones", "url", "payload-view"],
+            &["size-mm", "size-px", "gray", "dpi", "cell-mm", "cell-px", "origin", "turn", "caption", "puzzle", "tones", "url", "data", "payload-view"],
         ),
-        "decode" => (&["homography"], &["mask", "measure", "min-confidence"]),
+        "decode" => (&["homography"], &["mask", "measure", "min-confidence", "payload-out"]),
         "calibrate" => (&[], &["caption", "turn", "cell-mm", "image", "tones"]),
         _ => (&[], &[]),
     };
@@ -1100,17 +1103,41 @@ fn par_rows<T: Send>(out: &mut [T], row_len: usize, f: impl Fn(usize, &mut [T]) 
 /// at the bottom for a caption.
 const FILL_MM: (f64, f64) = (207.0, 262.0);
 
-/// The chart code, carrying --url's payload if given.
+/// The chart code, carrying the --url or --data payload if given.
 fn chart_codes(o: &Opts) -> Result<CodeSet, String> {
+    use astrolabe_core::payload::Payload;
     let codes = CodeSet::chart();
-    let Some(url) = o.get("url") else { return Ok(codes) };
     let view = match o.get("payload-view") {
         Some(v) => v.parse().map_err(|_| format!("bad --payload-view: {v}"))?,
         None => astrolabe_core::chart::WINDOW as usize,
     };
-    let p = astrolabe_core::payload::Payload::url(url, view)?;
-    println!("payload: {url} ({} bits, one flip per {} cells)", p.len_bits(), p.cells_per_flip());
+    let (p, what) = match (o.get("url"), o.get("data")) {
+        (None, None) => return Ok(codes),
+        (Some(_), Some(_)) => return Err("give --url or --data, not both".into()),
+        (Some(url), None) => (Payload::url(url, view)?, url.clone()),
+        (None, Some(file)) => {
+            let data = std::fs::read(file).map_err(|e| format!("{file}: {e}"))?;
+            (Payload::bytes(&data, view)?, format!("{file}, {} bytes", data.len()))
+        }
+    };
+    println!("payload: {what} ({} bits, one flip per {} cells)", p.len_bits(), p.cells_per_flip());
     Ok(codes.with_payload(p))
+}
+
+/// A payload for a terminal: a URL as is, bytes as text if they are
+/// printable UTF-8, else in hex (the first 64 bytes).
+fn payload_text(c: &astrolabe_core::payload::Content) -> String {
+    use astrolabe_core::payload::Content;
+    match c {
+        Content::Url(u) => u.clone(),
+        Content::Bytes(b) => match std::str::from_utf8(b) {
+            Ok(t) if !t.chars().any(|c| c.is_control() && c != '\n' && c != '\t') => format!("{t:?}"),
+            _ => {
+                let hex: String = b.iter().take(64).map(|x| format!("{x:02x}")).collect();
+                format!("{} bytes: {hex}{}", b.len(), if b.len() > 64 { "..." } else { "" })
+            }
+        },
+    }
 }
 
 fn cmd_decode(pos: &[String], o: &Opts) -> Result<(), String> {
@@ -1139,8 +1166,12 @@ fn cmd_decode(pos: &[String], o: &Opts) -> Result<(), String> {
             let t = std::time::Instant::now();
             match reader.decode() {
                 Some(d) => {
-                    let astrolabe_core::payload::Content::Url(u) = &d.content;
-                    println!("payload: {u}  ({} bits, one flip per {} cells, p wrong {:.0e}, {:.1} ms)", d.bits, d.cells_per_flip, d.p_wrong, t.elapsed().as_secs_f64() * 1e3);
+                    let ms = t.elapsed().as_secs_f64() * 1e3;
+                    println!("payload: {}  ({} bits, one flip per {} cells, p wrong {:.0e}, {ms:.1} ms)", payload_text(&d.content), d.bits, d.cells_per_flip, d.p_wrong);
+                    if let (Some(out), astrolabe_core::payload::Content::Bytes(b)) = (o.get("payload-out"), &d.content) {
+                        std::fs::write(out, b).map_err(|e| format!("{out}: {e}"))?;
+                        println!("wrote {out}");
+                    }
                 }
                 None => println!("payload: none found in {} cells", reader.cells()),
             }

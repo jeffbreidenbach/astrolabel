@@ -195,7 +195,23 @@ fn payload_state() -> &'static Mutex<PayloadState> {
     P.get_or_init(Default::default)
 }
 
-/// The chart's payload (a URL) from the frames seen so far, or null. Decodes
+/// A payload for Kotlin: its kind ('U' URL, 'T' text, 'B' other bytes),
+/// then the URL, the text, or "n bytes: " and the first 32 in hex.
+fn payload_string(c: astrolabe_core::payload::Content) -> String {
+    use astrolabe_core::payload::Content;
+    match c {
+        Content::Url(u) => format!("U{u}"),
+        Content::Bytes(b) => match std::str::from_utf8(&b) {
+            Ok(t) if !t.chars().any(|c| c.is_control() && c != '\n' && c != '\t') => format!("T{t}"),
+            _ => {
+                let hex: String = b.iter().take(32).map(|x| format!("{x:02x}")).collect();
+                format!("B{} bytes: {hex}{}", b.len(), if b.len() > 32 { "…" } else { "" })
+            }
+        },
+    }
+}
+
+/// The chart's payload ([`payload_string`]) from the frames seen so far, or null. Decodes
 /// only when new frames arrived since the last call; a found payload is kept
 /// until the reader starts over (the camera moved to another chart). Takes
 /// tens of milliseconds: call it off the camera thread.
@@ -211,9 +227,7 @@ pub extern "system" fn Java_org_jab_astrolabe_AstrolabeDecoder_nativePayload<'l>
         }
         if p.reader.frames > p.tried && p.found.is_none() {
             p.tried = p.reader.frames;
-            p.found = p.reader.decode().map(|d| match d.content {
-                astrolabe_core::payload::Content::Url(u) => u,
-            });
+            p.found = p.reader.decode().map(|d| payload_string(d.content));
         }
         p.found.clone()
     }))

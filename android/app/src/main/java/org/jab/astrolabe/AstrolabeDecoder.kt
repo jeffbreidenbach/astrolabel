@@ -38,6 +38,14 @@ data class Pose(
     val rollDeg: Double,
 )
 
+/** A chart's data payload. */
+sealed class Payload {
+    data class Url(val url: String) : Payload()
+    data class Text(val text: String) : Payload()
+    /** Bytes that are not text: their count and leading bytes in hex. */
+    data class Bytes(val summary: String) : Payload()
+}
+
 object AstrolabeDecoder {
     const val OK = 0
     const val LOW_CONFIDENCE = 1
@@ -67,11 +75,18 @@ object AstrolabeDecoder {
     private external fun nativePayload(): String?
 
     /**
-     * Experimental: the chart's data payload (a URL) from the accepted frames
-     * seen so far, or null. Takes tens of milliseconds when there is new
-     * evidence: call it off the camera and UI threads.
+     * Experimental: the chart's data payload from the accepted frames seen
+     * so far, or null. Takes milliseconds to seconds (with the payload's
+     * size) when there is new evidence: call it off the camera and UI threads.
      */
-    fun payload(): String? = nativePayload()
+    fun payload(): Payload? = nativePayload()?.let { s ->
+        val body = s.substring(1)
+        when (s.first()) {
+            'U' -> Payload.Url(body)
+            'T' -> Payload.Text(body)
+            else -> Payload.Bytes(body)
+        }
+    }
 
     /**
      * Decodes [crop]×[crop] frame pixels centered on ([cx], [cy]) (frame

@@ -19,9 +19,13 @@
 //! length is found by search: equations are consistent for any length at
 //! least the message's, and not below it.
 //!
-//! Message bits, in order: mode (2 bits; 0 = URL), scheme prefix (4 bits,
-//! see [`PREFIXES`]), length n (8 bits), n symbols of 6 bits (see
-//! [`ALPHABET`]), CRC-16 of all of the above.
+//! Message bits, in order: mode (2 bits), then by mode
+//! - URL (0): scheme prefix (4 bits, see [`PREFIXES`]), length n, n
+//!   symbols of 6 bits (see [`ALPHABET`]);
+//! - bytes (1): length n, n bytes;
+//!
+//! then CRC-16 of all of the above. Lengths are Elias gamma codes of n + 1
+//! (2⌊log2(n + 1)⌋ + 1 bits), so no size is out of range.
 
 use crate::codes::CodeSet;
 use crate::decode::Fix;
@@ -48,13 +52,10 @@ pub const ALPHABET: &str = "abcdefghijklmnopqrstuvwxyz0123456789-._~/?=&#%:@+!$,
 const SHIFT: u8 = 62;
 const ESC: u8 = 63;
 const MODE_URL: u64 = 0;
-const HEADER: usize = 2 + 4 + 8;
+const MODE_BYTES: u64 = 1;
 const CRC: usize = 16;
-
-/// Message bits for a URL of `n` symbols.
-fn url_bits(n: usize) -> usize {
-    HEADER + 6 * n + CRC
-}
+/// The shortest message: mode, prefix, empty length, CRC.
+const MIN_BITS: usize = 2 + 4 + 1 + CRC;
 
 fn cells_in(level: usize) -> usize {
     let (w, h) = DENSITIES[level];
@@ -119,6 +120,34 @@ fn read(bits: &[u64], t: &mut usize, n: usize) -> u64 {
     v
 }
 
+/// Writes length `n` as the Elias gamma code of n + 1: as many zeros as
+/// n + 1 has bits after its leading one, then n + 1, most significant first.
+fn put_len(bits: &mut Vec<u64>, t: &mut usize, n: usize) {
+    let x = n as u64 + 1;
+    let top = 63 - x.leading_zeros() as usize;
+    put(bits, t, 0, top);
+    for b in (0..=top).rev() {
+        put(bits, t, (x >> b) & 1, 1);
+    }
+}
+
+fn read_len(bits: &[u64], t: &mut usize) -> Option<usize> {
+    let mut top = 0;
+    while get(bits, *t) == 0 {
+        top += 1;
+        *t += 1;
+        if top > 40 {
+            return None;
+        }
+    }
+    let x = (0..=top).fold(0u64, |a, _| {
+        let b = get(bits, *t);
+        *t += 1;
+        a << 1 | b
+    });
+    Some(x as usize - 1)
+}
+
 /// CRC-16/CCITT of the first `n` bits.
 fn crc16(bits: &[u64], n: usize) -> u64 {
     let mut c: u16 = 0xFFFF;
@@ -134,8 +163,8 @@ fn crc16(bits: &[u64], n: usize) -> u64 {
 
 impl Payload {
     /// A URL payload, printed as sparsely as lets a `view` × `view` cell
-    /// square read it ([`SPARE`] equations per bit). Fails if the URL needs
-    /// more than 255 symbols, or does not fit the view at any density.
+    /// square read it ([`SPARE`] equations per bit). Fails if it does not
+    /// fit the view at any density.
     pub fn url(url: &str, view: usize) -> Result<Self, String> {
         let lower = url.to_ascii_lowercase();
         let (code, rest) = PREFIXES.iter().enumerate().skip(1).filter(|(_, p)| lower.starts_with(*p)).max_by_key(|(_, p)| p.len()).map_or((0, url), |(c, p)| (c, &url[p.len()..]));
@@ -147,17 +176,31 @@ impl Payload {
                 None => syms.extend([ESC, byte >> 6, byte & 63]),
             }
         }
-        if syms.len() > 255 {
-            return Err(format!("URL too long: {} symbols, at most 255", syms.len()));
-        }
         let mut bits = Vec::new();
         let mut t = 0;
         put(&mut bits, &mut t, MODE_URL, 2);
         put(&mut bits, &mut t, code as u64, 4);
-        put(&mut bits, &mut t, syms.len() as u64, 8);
+        put_len(&mut bits, &mut t, syms.len());
         for &s in &syms {
             put(&mut bits, &mut t, s as u64, 6);
         }
+        Self::finish(bits, t, view)
+    }
+
+    /// A payload of arbitrary bytes, printed as [`Payload::url`] prints.
+    pub fn bytes(data: &[u8], view: usize) -> Result<Self, String> {
+        let mut bits = Vec::new();
+        let mut t = 0;
+        put(&mut bits, &mut t, MODE_BYTES, 2);
+        put_len(&mut bits, &mut t, data.len());
+        for &b in data {
+            put(&mut bits, &mut t, b as u64, 8);
+        }
+        Self::finish(bits, t, view)
+    }
+
+    /// Appends the CRC to the `t` message bits and picks the density.
+    fn finish(mut bits: Vec<u64>, mut t: usize, view: usize) -> Result<Self, String> {
         let c = crc16(&bits, t);
         put(&mut bits, &mut t, c, CRC);
         let cells = (view * view) as f64;
@@ -201,6 +244,7 @@ impl Payload {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Content {
     Url(String),
+    Bytes(Vec<u8>),
 }
 
 #[derive(Clone, Debug)]
@@ -349,43 +393,41 @@ impl Reader {
         let level = self.density()?;
         let mut eqs = self.equations(level);
         eqs.sort_by(|a, b| b.3.abs().total_cmp(&a.3.abs()));
-        eqs.truncate(4000);
-        // Every length tried keeps a quarter of the equations spare.
+        // Every length tried keeps a fifth of its equations spare.
         let max_k = (eqs.len() as f64 / 1.25) as usize;
-        let n_max = (0..=255usize).take_while(|&n| url_bits(n) <= max_k).last()?;
-        let words = url_bits(n_max).div_ceil(64);
-        let rows: Vec<Vec<u64>> = eqs.iter().map(|&(bi, bj, b, _)| (0..words).map(|w| gword(level, bi, bj, b, w)).collect()).collect();
-        let llr: Vec<f64> = eqs.iter().map(|e| e.3).collect();
-        // The shortest length whose equations are consistent: below the
-        // message's they are not (the message's last bits are missing),
-        // at or above it they are (the extra bits solve to zero).
-        let consistent = |n: usize| osd(&rows, &llr, url_bits(n), 0).is_some_and(|o| o.cost < 0.25 * o.free);
-        if !consistent(n_max) {
+        if max_k < MIN_BITS {
             return None;
         }
-        let (mut lo, mut hi) = (0, n_max);
-        while lo < hi {
-            let mid = (lo + hi) / 2;
-            if consistent(mid) {
-                hi = mid
-            } else {
-                lo = mid + 1
+        let words = max_k.div_ceil(64);
+        let rows: Vec<Vec<u64>> = eqs.iter().map(|&(bi, bj, b, _)| (0..words).map(|w| gword(level, bi, bj, b, w)).collect()).collect();
+        let llr: Vec<f64> = eqs.iter().map(|e| e.3).collect();
+        // A k-bit solve uses the most reliable equations, enough for the
+        // spare share and no more: its cost follows the message's size,
+        // not the evidence's.
+        let solve = |k: usize, window: usize| {
+            let e = eqs.len().min(2 * k + 64);
+            osd(&rows[..e], &llr[..e], k, window)
+        };
+        // Solving for k bits: below the message's length the equations are
+        // inconsistent (its last one bit is missing); at or above it they
+        // are, the bits past its end solve to zero, and its header says
+        // where it ends. Lengths grow by a quarter (the last one is the
+        // most the equations allow), so the solves together cost about two
+        // at the message's length.
+        let mut k = MIN_BITS;
+        loop {
+            if let Some(o) = solve(k, 40).filter(|o| o.cost < 0.25 * o.free && o.p_other < MAX_P_WRONG) {
+                if let Some((content, bits)) = parse(&o.m, max_k) {
+                    if (bits..k).all(|t| get(&o.m, t) == 0) {
+                        return Some(Decoded { content, p_wrong: o.p_other, bits, cells_per_flip: cells_in(level) });
+                    }
+                }
             }
+            if k == max_k {
+                return None;
+            }
+            k = (k + k / 4).min(max_k);
         }
-        // The length field must agree; allow for a misjudged boundary.
-        for n in [lo, lo + 1, lo.saturating_sub(1), lo + 2] {
-            if n > n_max {
-                continue;
-            }
-            let Some(o) = osd(&rows, &llr, url_bits(n), 40) else { continue };
-            if o.p_other > MAX_P_WRONG {
-                continue;
-            }
-            if let Some(content) = parse(&o.m, n) {
-                return Some(Decoded { content, p_wrong: o.p_other, bits: url_bits(n), cells_per_flip: cells_in(level) });
-            }
-        }
-        None
     }
 }
 
@@ -397,21 +439,38 @@ fn log_sum_exp(v: &[f64]) -> f64 {
     m + v.iter().map(|x| (x - m).exp()).sum::<f64>().ln()
 }
 
-/// The message in `m` if it is a well-formed URL of `n` symbols with a good CRC.
-fn parse(m: &[u64], n: usize) -> Option<Content> {
+/// The message in `m` (zeros past its end), and its length in bits, if it
+/// is well formed, at most `max_bits` long, and its CRC is good.
+fn parse(m: &[u64], max_bits: usize) -> Option<(Content, usize)> {
     let mut t = 0;
-    if read(m, &mut t, 2) != MODE_URL {
+    let mode = read(m, &mut t, 2);
+    let (content, len) = match mode {
+        MODE_URL => {
+            let prefix = *PREFIXES.get(read(m, &mut t, 4) as usize)?;
+            let n = read_len(m, &mut t)?;
+            if t + 6 * n + CRC > max_bits {
+                return None;
+            }
+            let syms: Vec<u8> = (0..n).map(|_| read(m, &mut t, 6) as u8).collect();
+            (url_text(prefix, syms)?, t)
+        }
+        MODE_BYTES => {
+            let n = read_len(m, &mut t)?;
+            if t + 8 * n + CRC > max_bits {
+                return None;
+            }
+            (Content::Bytes((0..n).map(|_| read(m, &mut t, 8) as u8).collect()), t)
+        }
+        _ => return None,
+    };
+    if read(m, &mut t, CRC) != crc16(m, len) {
         return None;
     }
-    let prefix = *PREFIXES.get(read(m, &mut t, 4) as usize)?;
-    if read(m, &mut t, 8) as usize != n {
-        return None;
-    }
-    let syms: Vec<u8> = (0..n).map(|_| read(m, &mut t, 6) as u8).collect();
-    let body_end = t;
-    if read(m, &mut t, CRC) != crc16(m, body_end) {
-        return None;
-    }
+    Some((content, t))
+}
+
+/// A URL from its prefix and symbols.
+fn url_text(prefix: &str, syms: Vec<u8>) -> Option<Content> {
     let mut bytes = prefix.as_bytes().to_vec();
     let mut it = syms.into_iter();
     while let Some(s) = it.next() {
@@ -580,8 +639,27 @@ mod tests {
     fn url_round_trip() {
         for url in ["https://example.com/moon", "http://www.Example.org/a?b=1&c=%20", "ftp://x.y/Ünï"] {
             let p = Payload::url(url, 60).unwrap();
-            let n = (p.k - HEADER - CRC) / 6;
-            assert_eq!(parse(&p.bits, n), Some(Content::Url(url.into())), "{url}");
+            assert_eq!(parse(&p.bits, p.k), Some((Content::Url(url.into()), p.k)), "{url}");
+        }
+    }
+
+    #[test]
+    fn bytes_round_trip() {
+        for n in [0, 1, 2, 7, 100, 1000] {
+            let data: Vec<u8> = (0..n).map(|i| (i * 37 % 256) as u8).collect();
+            let p = Payload::bytes(&data, 400).unwrap();
+            assert_eq!(parse(&p.bits, p.k), Some((Content::Bytes(data), p.k)), "{n} bytes");
+            assert_eq!(parse(&p.bits, p.k - 1), None, "{n} bytes, too long");
+        }
+    }
+
+    #[test]
+    fn lengths_are_unbounded() {
+        for n in [0, 1, 2, 3, 254, 255, 256, 65535, 1 << 30] {
+            let (mut bits, mut t) = (Vec::new(), 0);
+            put_len(&mut bits, &mut t, n);
+            let mut r = 0;
+            assert_eq!((read_len(&bits, &mut r), r), (Some(n), t));
         }
     }
 
@@ -608,21 +686,25 @@ mod tests {
         }
     }
 
-    /// What a reader decodes from `frames` simulated frames (stepping across
-    /// the chart, as a hand sweeps it) of a chart carrying `url` printed for
-    /// a `view`-cell view, or no payload.
-    fn read_frames(url: Option<&str>, view: usize, frames: usize, seed: u64) -> (Option<Decoded>, usize) {
+    /// What a reader decodes from `frames` simulated frames of a chart
+    /// carrying `payload` (or none), the cells it saw, and the time the
+    /// decode took. The frames sweep the chart back and forth in rows, 22
+    /// cells apart, as a hand might.
+    fn read_frames(payload: Option<Payload>, frames: usize, seed: u64) -> (Option<Decoded>, usize, std::time::Duration) {
         let plain = CodeSet::chart();
-        let codes = match url {
-            Some(u) => CodeSet::chart().with_payload(Payload::url(u, view).unwrap()),
+        let codes = match payload {
+            Some(p) => CodeSet::chart().with_payload(p),
             None => CodeSet::chart(),
         };
         let mut rng = Rng::new(seed);
         let c = (rng.f64() * 2048.0, rng.f64() * 2048.0);
+        let cols = (frames as f64).sqrt().ceil() as usize;
         let mut r = Reader::default();
         for f in 0..frames {
             let cam = CameraModel { width: 288, height: 288, px_per_cell: 10.0, angle: rng.f64() * std::f64::consts::TAU, ..Default::default() };
-            let at = (c.0 + 20.0 * f as f64, c.1 + 7.0 * f as f64);
+            let (row, col) = (f / cols, f % cols);
+            let col = if row % 2 == 0 { col } else { cols - 1 - col };
+            let at = (c.0 + 22.0 * col as f64, c.1 + 22.0 * row as f64);
             let tone = |i: i64, j: i64| 0.45 + 0.25 * ((i as f32 * 0.11).sin() * (j as f32 * 0.07).cos());
             let s = shoot_chart(&codes, &tone, at, &PrintModel::default(), &cam, &mut rng);
             let img = Image::darkness_from_rgb8(s.width, s.height, &s.rgb);
@@ -630,7 +712,8 @@ mod tests {
                 r.add(&fix, &plain);
             }
         }
-        (r.decode(), r.cells())
+        let t = std::time::Instant::now();
+        (r.decode(), r.cells(), t.elapsed())
     }
 
     /// A URL read back from single simulated frames of a chart printed for
@@ -641,9 +724,8 @@ mod tests {
         let n = 8;
         let mut ok = 0;
         for seed in 0..n {
-            let t = std::time::Instant::now();
-            let (d, cells) = read_frames(Some(url), WINDOW as usize, 1, seed + 300);
-            eprintln!("seed {seed}: {cells} cells, {:?}, {:?}", t.elapsed(), d.as_ref().map(|d| (d.p_wrong, d.cells_per_flip)));
+            let (d, cells, t) = read_frames(Some(Payload::url(url, WINDOW as usize).unwrap()), 1, seed + 300);
+            eprintln!("seed {seed}: {cells} cells, decode {t:?}, {:?}", d.as_ref().map(|d| (d.p_wrong, d.cells_per_flip)));
             if let Some(d) = d {
                 assert_eq!(d.content, Content::Url(url.into()), "seed {seed}");
                 ok += 1;
@@ -659,7 +741,7 @@ mod tests {
         let url = "https://example.com/moon";
         let mut ok = 0;
         for seed in 0..3 {
-            let (d, cells) = read_frames(Some(url), 80, 6, seed + 900);
+            let (d, cells, _) = read_frames(Some(Payload::url(url, 80).unwrap()), 6, seed + 900);
             eprintln!("seed {seed}: {cells} cells, {:?}", d.as_ref().map(|d| (d.p_wrong, d.cells_per_flip)));
             if let Some(d) = d {
                 assert_eq!((d.content, d.cells_per_flip), (Content::Url(url.into()), 64), "seed {seed}");
@@ -673,8 +755,44 @@ mod tests {
     #[test]
     fn no_payload_reads_none() {
         for seed in 0..6 {
-            let (d, _) = read_frames(None, 28, 2, seed + 700);
+            let (d, _, _) = read_frames(None, 2, seed + 700);
             assert!(d.is_none(), "seed {seed}");
+        }
+    }
+
+    /// Bytes read from frames sweeping a chart printed for a view to fit them.
+    #[test]
+    fn reads_bytes_from_frames() {
+        let data: Vec<u8> = (0..64u32).map(|i| (i * 89 % 251) as u8).collect();
+        let mut ok = 0;
+        for seed in 0..3 {
+            let (d, cells, _) = read_frames(Some(Payload::bytes(&data, 60).unwrap()), 9, seed + 1100);
+            eprintln!("seed {seed}: {cells} cells, {:?}", d.as_ref().map(|d| (d.p_wrong, d.bits, d.cells_per_flip)));
+            if let Some(d) = d {
+                assert_eq!(d.content, Content::Bytes(data.clone()), "seed {seed}");
+                ok += 1;
+            }
+        }
+        assert!(ok >= 2, "{ok} of 3");
+    }
+
+    /// Decode time against payload size: frames needed and the time of the
+    /// final decode. Run with --ignored --nocapture.
+    #[test]
+    #[ignore]
+    fn bytes_scaling() {
+        for n in [16usize, 64, 128, 256, 512] {
+            let data: Vec<u8> = (0..n).map(|i| (i * 89 % 251) as u8).collect();
+            // The densest level, and frames enough for 1.5 times the cells
+            // the encoder plans for (484 new cells a frame).
+            let k = Payload::bytes(&data, 10_000).unwrap().k;
+            let need = SPARE * k as f64 / symbol_bits(0) as f64 * cells_in(0) as f64;
+            let p = Payload::bytes(&data, need.sqrt().ceil() as usize).unwrap();
+            assert_eq!(p.cells_per_flip(), cells_in(0));
+            let frames = (need * 1.5 / 484.0).ceil() as usize;
+            let (d, cells, t) = read_frames(Some(p), frames, 1300 + n as u64);
+            let ok = d.is_some_and(|d| d.content == Content::Bytes(data));
+            eprintln!("{n} bytes ({k} bits): {frames} frames, {cells} cells, read {ok}, decode {t:?}");
         }
     }
 }

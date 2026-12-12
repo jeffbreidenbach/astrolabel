@@ -188,7 +188,7 @@ class MainActivity : ComponentActivity() {
         // helps put a puzzle together but distracts on an intact chart: a
         // labeled switch in Sight's free corner, off until turned on.
         overlayButton = pill("Overlay: off") { setOverlay(!chartOverlay.wanted) }
-        linkChip = pill("") { openLink() }.apply {
+        linkChip = pill("") { openPayload() }.apply {
             // As the camera app shows a QR code's link: one line, tap to open.
             textSize = 15f
             isSingleLine = true
@@ -673,16 +673,17 @@ class MainActivity : ComponentActivity() {
     /*
      * Experimental data payload. While locked, the payload thread asks the
      * decoder for the chart's payload every payloadPeriodMs (the decoder
-     * gathers evidence from every accepted frame). A found URL shows as a
-     * chip above the HUD, like a QR code's link in the camera app, for as
-     * long as the chart stays in view (plus linkHoldMs).
+     * gathers evidence from every accepted frame). A found payload shows as
+     * a chip above the HUD, like a QR code's link in the camera app, for as
+     * long as the chart stays in view (plus linkHoldMs): a link opens on a
+     * tap, text and other bytes copy.
      */
     private val payloadPeriodMs = 700L
     private val linkHoldMs = 2500L
     private val payloadExecutor = Executors.newSingleThreadExecutor()
     private val payloadBusy = java.util.concurrent.atomic.AtomicBoolean(false)
     private var lastPayloadAskAt = 0L
-    private var linkUrl: String? = null
+    private var payload: Payload? = null
     private lateinit var linkChip: android.widget.TextView
 
     private fun askPayload(now: Long, locked: Boolean) {
@@ -691,12 +692,12 @@ class MainActivity : ComponentActivity() {
             try {
                 payloadExecutor.execute {
                     val t0 = SystemClock.elapsedRealtimeNanos()
-                    val url = AstrolabeDecoder.payload()
+                    val found = AstrolabeDecoder.payload()
                     val ms = (SystemClock.elapsedRealtimeNanos() - t0) / 1e6
-                    if (Telemetry.enabled) Telemetry.line(filesDir, String.format(Locale.US, "payload %s ms %.1f", url ?: "-", ms))
+                    if (Telemetry.enabled) Telemetry.line(filesDir, String.format(Locale.US, "payload %s ms %.1f", found ?: "-", ms))
                     runOnUiThread {
                         payloadBusy.set(false)
-                        linkUrl = url
+                        payload = found
                         showLink(SystemClock.elapsedRealtime())
                     }
                 }
@@ -708,19 +709,28 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun showLink(now: Long) {
-        val url = linkUrl
-        val show = url != null && !mapMode && now - lastLockAt <= linkHoldMs
+        val p = payload
+        val show = p != null && !mapMode && now - lastLockAt <= linkHoldMs
         if (show) {
-            // As the camera app does: the address without its scheme.
-            val label = "🔗  " + url!!.replaceFirst(Regex("^https?://", RegexOption.IGNORE_CASE), "")
+            val label = when (val q = p!!) {
+                // As the camera app does: the address without its scheme.
+                is Payload.Url -> "🔗  " + q.url.replaceFirst(Regex("^https?://", RegexOption.IGNORE_CASE), "")
+                is Payload.Text -> "📋  " + q.text.replace(Regex("\\s+"), " ")
+                is Payload.Bytes -> "📋  " + q.summary
+            }
             if (linkChip.text != label) linkChip.text = label
         }
         linkChip.visibility = if (show) View.VISIBLE else View.GONE
     }
 
-    /** Opens the chip's link in the browser; only web links are opened. */
-    private fun openLink() {
-        val url = linkUrl ?: return
+    /** Opens the chip's link in the browser (web links only), or copies its text. */
+    private fun openPayload() {
+        val url = when (val p = payload) {
+            is Payload.Url -> p.url
+            is Payload.Text -> return copyPayload(p.text)
+            is Payload.Bytes -> return copyPayload(p.summary)
+            null -> return
+        }
         val uri = android.net.Uri.parse(url)
         if (uri.scheme?.lowercase(Locale.US) !in setOf("http", "https")) {
             android.widget.Toast.makeText(this, url, android.widget.Toast.LENGTH_LONG).show()
@@ -730,6 +740,15 @@ class MainActivity : ComponentActivity() {
             startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, uri))
         } catch (e: android.content.ActivityNotFoundException) {
             android.widget.Toast.makeText(this, "No app opens $url", android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun copyPayload(text: String) {
+        val clip = getSystemService(android.content.ClipboardManager::class.java)
+        clip.setPrimaryClip(android.content.ClipData.newPlainText("Astrolabe payload", text))
+        // Android 13 and later confirm a copy themselves.
+        if (android.os.Build.VERSION.SDK_INT < 33) {
+            android.widget.Toast.makeText(this, "Copied", android.widget.Toast.LENGTH_SHORT).show()
         }
     }
 
