@@ -153,7 +153,14 @@ pub extern "system" fn Java_org_jab_astrolabe_AstrolabeDecoder_nativeDecode<'l>(
             o
         };
         match result {
-            Ok(f) => Ok((OK, pack(&f))),
+            Ok(f) => {
+                // Payload evidence from every accepted frame; skipped while a
+                // payload decode holds the reader.
+                if let Some(mut p) = try_lock(payload_state()) {
+                    p.reader.add(&img, &f, codes());
+                }
+                Ok((OK, pack(&f)))
+            }
             Err(DecodeError::LowConfidence(f)) => Ok((LOW_CONFIDENCE, pack(&f))),
             Err(DecodeError::TooFewCells { .. }) => Err(TOO_FEW_CELLS),
             Err(DecodeError::TooSmall) => Err(BAD_INPUT),
@@ -169,6 +176,52 @@ pub extern "system" fn Java_org_jab_astrolabe_AstrolabeDecoder_nativeDecode<'l>(
         }
         Ok(Err(code)) => code,
         Err(_) => BAD_INPUT,
+    }
+}
+
+/// Experimental data payload: cell evidence from accepted frames, and what
+/// it last decoded to.
+#[derive(Default)]
+struct PayloadState {
+    reader: astrolabe_core::payload::Reader,
+    /// Reader epoch and frames at the last decode attempt.
+    epoch: u64,
+    tried: usize,
+    found: Option<String>,
+}
+
+fn payload_state() -> &'static Mutex<PayloadState> {
+    static P: OnceLock<Mutex<PayloadState>> = OnceLock::new();
+    P.get_or_init(Default::default)
+}
+
+/// The chart's payload (a URL) from the frames seen so far, or null. Decodes
+/// only when new frames arrived since the last call; a found payload is kept
+/// until the reader starts over (the camera moved to another chart). Takes
+/// tens of milliseconds: call it off the camera thread.
+#[no_mangle]
+pub extern "system" fn Java_org_jab_astrolabe_AstrolabeDecoder_nativePayload<'l>(env: JNIEnv<'l>, _class: JClass<'l>) -> jni::sys::jstring {
+    let found = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let mut p = lock(payload_state());
+        // The reader started over (another chart): forget what it found.
+        if p.reader.epoch != p.epoch {
+            p.epoch = p.reader.epoch;
+            p.tried = 0;
+            p.found = None;
+        }
+        if p.reader.frames > p.tried && p.found.is_none() {
+            p.tried = p.reader.frames;
+            p.found = p.reader.decode().map(|d| match d.content {
+                astrolabe_core::payload::Content::Url(u) => u,
+            });
+        }
+        p.found.clone()
+    }))
+    .ok()
+    .flatten();
+    match found.and_then(|s| env.new_string(s).ok()) {
+        Some(s) => s.into_raw(),
+        None => std::ptr::null_mut(),
     }
 }
 

@@ -63,6 +63,16 @@ object AstrolabeDecoder {
         fPx: Double, pitchMm: Double, prior: DoubleArray, radius: Int, out: DoubleArray,
     ): Int
 
+    @JvmStatic
+    private external fun nativePayload(): String?
+
+    /**
+     * Experimental: the chart's data payload (a URL) from the accepted frames
+     * seen so far, or null. Takes tens of milliseconds when there is new
+     * evidence: call it off the camera and UI threads.
+     */
+    fun payload(): String? = nativePayload()
+
     /**
      * Decodes [crop]×[crop] frame pixels centered on ([cx], [cy]) (frame
      * center if negative), shrunk to at most

@@ -188,6 +188,20 @@ class MainActivity : ComponentActivity() {
         // helps put a puzzle together but distracts on an intact chart: a
         // labeled switch in Sight's free corner, off until turned on.
         overlayButton = pill("Overlay: off") { setOverlay(!chartOverlay.wanted) }
+        linkChip = pill("") { openLink() }.apply {
+            // As the camera app shows a QR code's link: one line, tap to open.
+            textSize = 15f
+            isSingleLine = true
+            ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
+            maxWidth = (300 * dp).toInt()
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = 22 * dp
+                setColor(Color.argb(235, 250, 250, 252))
+            }
+            setTextColor(Color.rgb(26, 80, 200))
+            setPadding((16 * dp).toInt(), (10 * dp).toInt(), (16 * dp).toInt(), (10 * dp).toInt())
+            visibility = View.GONE
+        }
         clearButton = pill("Clear") { onClearTapped() }.apply {
             // Near-white text on a deep red fill: red text on dark is hard to
             // read, but a red button still reads as the destructive one.
@@ -214,6 +228,8 @@ class MainActivity : ComponentActivity() {
             addView(buttons)
             addView(clearButton)
             addView(overlayButton)
+            addView(linkChip, FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
         }
         setContentView(root)
         // The app draws edge to edge: keep controls clear of the system bars
@@ -276,6 +292,14 @@ class MainActivity : ComponentActivity() {
         chartView.rightInset = right
         hudBottomWatch = {
             chartView.bottomInset = if (hud.visibility == View.VISIBLE) (hud.parent as View).height - hud.top else bottom
+            // The link chip sits just above the HUD pill.
+            (linkChip.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
+                val above = (hud.parent as View).height - hud.top + (8 * dp).toInt()
+                if (lp.bottomMargin != above) {
+                    lp.bottomMargin = above
+                    linkChip.layoutParams = lp
+                }
+            }
         }
         hudBottomWatch?.invoke()
         chartView.invalidate()
@@ -345,6 +369,7 @@ class MainActivity : ComponentActivity() {
         sightButton.visibility = if (map) View.VISIBLE else View.GONE
         clearButton.visibility = if (map) View.VISIBLE else View.GONE
         overlayButton.visibility = if (map) View.GONE else View.VISIBLE
+        if (map) linkChip.visibility = View.GONE
         if (!map) endUndo()
         backToSight.isEnabled = map
         // The readout is about what the camera sees: Sight only.
@@ -626,6 +651,7 @@ class MainActivity : ComponentActivity() {
         if (mapMode) chartView.update(held ?: lastLock, held != null, lastLockCrop, frame.w, frame.h, now - lastLockAt - holdMs)
         // Camera settings, tracking mode, px/cell and tilt go to the telemetry log only.
         val diagnostics = String.format(Locale.US, "%.0f ms · %s", msAvg, versionLine)
+        askPayload(now, held != null)
         if (held != null) {
             hud.locked(String.format(Locale.US, "(%.1f, %.1f)", held.x, held.y), held.confidence, diagnostics)
             hintVotes.clear()
@@ -644,6 +670,69 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /*
+     * Experimental data payload. While locked, the payload thread asks the
+     * decoder for the chart's payload every payloadPeriodMs (the decoder
+     * gathers evidence from every accepted frame). A found URL shows as a
+     * chip above the HUD, like a QR code's link in the camera app, for as
+     * long as the chart stays in view (plus linkHoldMs).
+     */
+    private val payloadPeriodMs = 700L
+    private val linkHoldMs = 2500L
+    private val payloadExecutor = Executors.newSingleThreadExecutor()
+    private val payloadBusy = java.util.concurrent.atomic.AtomicBoolean(false)
+    private var lastPayloadAskAt = 0L
+    private var linkUrl: String? = null
+    private lateinit var linkChip: android.widget.TextView
+
+    private fun askPayload(now: Long, locked: Boolean) {
+        if (locked && now - lastPayloadAskAt >= payloadPeriodMs && payloadBusy.compareAndSet(false, true)) {
+            lastPayloadAskAt = now
+            try {
+                payloadExecutor.execute {
+                    val t0 = SystemClock.elapsedRealtimeNanos()
+                    val url = AstrolabeDecoder.payload()
+                    val ms = (SystemClock.elapsedRealtimeNanos() - t0) / 1e6
+                    if (Telemetry.enabled) Telemetry.line(filesDir, String.format(Locale.US, "payload %s ms %.1f", url ?: "-", ms))
+                    runOnUiThread {
+                        payloadBusy.set(false)
+                        linkUrl = url
+                        showLink(SystemClock.elapsedRealtime())
+                    }
+                }
+            } catch (e: java.util.concurrent.RejectedExecutionException) {
+                payloadBusy.set(false)
+            }
+        }
+        showLink(now)
+    }
+
+    private fun showLink(now: Long) {
+        val url = linkUrl
+        val show = url != null && !mapMode && now - lastLockAt <= linkHoldMs
+        if (show) {
+            // As the camera app does: the address without its scheme.
+            val label = "🔗  " + url!!.replaceFirst(Regex("^https?://", RegexOption.IGNORE_CASE), "")
+            if (linkChip.text != label) linkChip.text = label
+        }
+        linkChip.visibility = if (show) View.VISIBLE else View.GONE
+    }
+
+    /** Opens the chip's link in the browser; only web links are opened. */
+    private fun openLink() {
+        val url = linkUrl ?: return
+        val uri = android.net.Uri.parse(url)
+        if (uri.scheme?.lowercase(Locale.US) !in setOf("http", "https")) {
+            android.widget.Toast.makeText(this, url, android.widget.Toast.LENGTH_LONG).show()
+            return
+        }
+        try {
+            startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, uri))
+        } catch (e: android.content.ActivityNotFoundException) {
+            android.widget.Toast.makeText(this, "No app opens $url", android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
+
     // Guesses about why nothing locked ("move back", "move closer") fired on
     // scenes with no chart at all, so the app claims only what it knows.
     @Suppress("UNUSED_PARAMETER")
@@ -656,6 +745,7 @@ class MainActivity : ComponentActivity() {
         analysis?.clearAnalyzer()
         analysisExecutor.shutdown()
         paintExecutor.shutdown()
+        payloadExecutor.shutdown()
     }
 
     /** Analysis-frame geometry: sensor-oriented size and the rotation that makes it upright. */

@@ -318,7 +318,7 @@ pub fn verified_region<const C: usize>(
         if !v.is_nan() {
             return v as f64;
         }
-        let d = if codes.cell_bit(i, j) == 1 { 1.0 } else { -1.0 };
+        let d = if codes.position_bit(i, j) == 1 { 1.0 } else { -1.0 };
         signs[k].set(d as f32);
         d
     };
@@ -1022,7 +1022,7 @@ fn measure(width: usize, height: usize, pixels: Pixels, codes: &CodeSet, cells: 
             [p.0 - m.0, p.1 - m.1, q.0 - n.0, q.1 - n.1]
         })
         .collect();
-    let plus: Vec<bool> = cells.iter().map(|c| codes.cell_bit(c.i, c.j) == 1).collect();
+    let plus: Vec<bool> = cells.iter().map(|c| codes.position_bit(c.i, c.j) == 1).collect();
     let mut pos: Vec<(f64, f64)> = cells.iter().map(|c| (c.x, c.y)).collect();
     // Per cell: its shift across its strokes (chart px, Dx ± Dy: + for
     // strokes whose phase is (x + y)/8) and that measurement's weight.

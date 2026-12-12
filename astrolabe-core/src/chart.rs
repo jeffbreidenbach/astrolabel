@@ -1311,7 +1311,7 @@ pub fn decode_chart_tracked(img: &Image, codes: &CodeSet, p: &DecodeParams, prio
     let mut tab = vec![0.0f64; gw * gh];
     for y in 0..gh {
         for x in 0..gw {
-            tab[y * gw + x] = if codes.cell_bit(gx0 + x as i64, gy0 + y as i64) == 1 { 1.0 } else { -1.0 };
+            tab[y * gw + x] = if codes.position_bit(gx0 + x as i64, gy0 + y as i64) == 1 { 1.0 } else { -1.0 };
         }
     }
     // Cells as (table index at the smallest shift, soft bit).
@@ -1535,7 +1535,7 @@ mod tests {
         let (k, d, il, len) = (10, 2, 2, 2048);
         let hx = crate::codes::search_interleaved(len, il, k, d, 101, 2_000_000).expect("hx");
         let hy = crate::codes::search_interleaved(len, il, k, d, 202, 2_000_000).expect("hy");
-        let cs = CodeSet { k, d, il, hx, hy, m: masks.m, mh: masks.mh.clone() };
+        let cs = CodeSet { k, d, il, hx, hy, m: masks.m, mh: masks.mh.clone(), payload: None };
         print!("{}", cs.to_text());
     }
 

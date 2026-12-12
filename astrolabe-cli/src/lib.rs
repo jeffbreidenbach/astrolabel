@@ -41,6 +41,8 @@ USAGE
                             (default: <picture stem>.caption.txt)
       --screen              optimize for computer display instead of printer
       --puzzle <c>x<r>      cut into c x r jigsaw pieces
+      --url <url>           experimental: print a URL into the chart as a
+                            data payload, readable from any part of it
 
   astrolabe decode <chart image> [options]
       --homography          print the homography from chart cells to
@@ -115,7 +117,7 @@ fn parse(cmd: &str, args: &[String]) -> (Vec<String>, Opts) {
     let (switches, valued): (&[&str], &[&str]) = match cmd {
         "encode" => (
             &["mono", "mono-deep", "linear", "screen"],
-            &["size-mm", "size-px", "gray", "dpi", "cell-mm", "cell-px", "origin", "turn", "caption", "puzzle", "tones"],
+            &["size-mm", "size-px", "gray", "dpi", "cell-mm", "cell-px", "origin", "turn", "caption", "puzzle", "tones", "url"],
         ),
         "decode" => (&["homography"], &["mask", "measure", "min-confidence"]),
         "calibrate" => (&[], &["caption", "turn", "cell-mm", "image", "tones"]),
@@ -348,7 +350,7 @@ fn caption_opt(input: Option<&str>, o: &Opts) -> Result<Option<String>, String> 
 fn cmd_screen(pos: &[String], o: &Opts) -> Result<(), String> {
     let input = picture_arg(pos)?;
     want_output(o)?;
-    let codes = CodeSet::chart();
+    let codes = chart_codes(o)?;
     let origin = parse_origin(o)?;
     let dpi = dpi_opt(o, SCREEN_DPI)?;
     let cell = screen_cell(o, dpi)?;
@@ -555,7 +557,7 @@ fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
     if pdf.is_none() && png.is_none() && tiff.is_none() {
         return Err("encode wants --out <file> (.pdf, .png or .tif)".into());
     }
-    let codes = CodeSet::chart();
+    let codes = chart_codes(o)?;
     let deep = o.contains_key("mono-deep");
     let dpi = dpi_opt(o, 600)?;
     let origin = match o.get("origin") {
@@ -1095,6 +1097,15 @@ fn par_rows<T: Send>(out: &mut [T], row_len: usize, f: impl Fn(usize, &mut [T]) 
 /// at the bottom for a caption.
 const FILL_MM: (f64, f64) = (207.0, 262.0);
 
+/// The chart code, carrying --url's payload if given.
+fn chart_codes(o: &Opts) -> Result<CodeSet, String> {
+    let codes = CodeSet::chart();
+    let Some(url) = o.get("url") else { return Ok(codes) };
+    let p = astrolabe_core::payload::Payload::url(url)?;
+    println!("payload: {url} ({} bits)", p.len_bits());
+    Ok(codes.with_payload(p))
+}
+
 fn cmd_decode(pos: &[String], o: &Opts) -> Result<(), String> {
     let [input] = pos else { return Err(USAGE.into()) };
     let codes = CodeSet::chart();
@@ -1116,6 +1127,16 @@ fn cmd_decode(pos: &[String], o: &Opts) -> Result<(), String> {
                 f.strength,
                 f.cells
             );
+            let mut reader = astrolabe_core::payload::Reader::default();
+            reader.add(&img, &f, &codes);
+            let t = std::time::Instant::now();
+            match reader.decode() {
+                Some(d) => {
+                    let astrolabe_core::payload::Content::Url(u) = &d.content;
+                    println!("payload: {u}  ({} bits, margin {:.0}, {:.1} ms)", d.bits, d.margin, t.elapsed().as_secs_f64() * 1e3);
+                }
+                None => println!("payload: none found in {} cells", reader.cells()),
+            }
             if o.contains_key("homography") {
                 let m = f.h.map(|v| v / f.h[8]);
                 println!("homography");
@@ -1259,7 +1280,7 @@ fn js_string(v: &str) -> String {
 fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
     let input = picture_arg(pos)?;
     want_output(o)?;
-    let codes = CodeSet::chart();
+    let codes = chart_codes(o)?;
     let print = !o.contains_key("screen");
     let (pdf, png, tiff) = (o.get("out.pdf"), o.get("out.png"), o.get("out.tiff"));
     let dpi = dpi_opt(o, if print { 600 } else { SCREEN_DPI })?;
