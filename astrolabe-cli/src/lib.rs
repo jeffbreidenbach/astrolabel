@@ -43,6 +43,9 @@ USAGE
       --puzzle <c>x<r>      cut into c x r jigsaw pieces
       --url <url>           experimental: print a URL into the chart as a
                             data payload, readable from any part of it
+      --payload-view <n>    side of the square view (cells) that must
+                            read the payload; the larger, the sparser it
+                            is printed (default: the decoder's window, 28)
 
   astrolabe decode <chart image> [options]
       --homography          print the homography from chart cells to
@@ -117,7 +120,7 @@ fn parse(cmd: &str, args: &[String]) -> (Vec<String>, Opts) {
     let (switches, valued): (&[&str], &[&str]) = match cmd {
         "encode" => (
             &["mono", "mono-deep", "linear", "screen"],
-            &["size-mm", "size-px", "gray", "dpi", "cell-mm", "cell-px", "origin", "turn", "caption", "puzzle", "tones", "url"],
+            &["size-mm", "size-px", "gray", "dpi", "cell-mm", "cell-px", "origin", "turn", "caption", "puzzle", "tones", "url", "payload-view"],
         ),
         "decode" => (&["homography"], &["mask", "measure", "min-confidence"]),
         "calibrate" => (&[], &["caption", "turn", "cell-mm", "image", "tones"]),
@@ -1101,8 +1104,12 @@ const FILL_MM: (f64, f64) = (207.0, 262.0);
 fn chart_codes(o: &Opts) -> Result<CodeSet, String> {
     let codes = CodeSet::chart();
     let Some(url) = o.get("url") else { return Ok(codes) };
-    let p = astrolabe_core::payload::Payload::url(url)?;
-    println!("payload: {url} ({} bits)", p.len_bits());
+    let view = match o.get("payload-view") {
+        Some(v) => v.parse().map_err(|_| format!("bad --payload-view: {v}"))?,
+        None => astrolabe_core::chart::WINDOW as usize,
+    };
+    let p = astrolabe_core::payload::Payload::url(url, view)?;
+    println!("payload: {url} ({} bits, one flip per {} cells)", p.len_bits(), p.cells_per_flip());
     Ok(codes.with_payload(p))
 }
 
@@ -1128,12 +1135,12 @@ fn cmd_decode(pos: &[String], o: &Opts) -> Result<(), String> {
                 f.cells
             );
             let mut reader = astrolabe_core::payload::Reader::default();
-            reader.add(&img, &f, &codes);
+            reader.add(&f, &codes);
             let t = std::time::Instant::now();
             match reader.decode() {
                 Some(d) => {
                     let astrolabe_core::payload::Content::Url(u) = &d.content;
-                    println!("payload: {u}  ({} bits, margin {:.0}, {:.1} ms)", d.bits, d.margin, t.elapsed().as_secs_f64() * 1e3);
+                    println!("payload: {u}  ({} bits, one flip per {} cells, p wrong {:.0e}, {:.1} ms)", d.bits, d.cells_per_flip, d.p_wrong, t.elapsed().as_secs_f64() * 1e3);
                 }
                 None => println!("payload: none found in {} cells", reader.cells()),
             }

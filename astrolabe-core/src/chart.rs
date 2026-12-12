@@ -1067,7 +1067,7 @@ struct HatchCells {
 
 /// Side of the window of cells read around the image center: plenty for
 /// the alignment (k = 10), whose cost grows with the rows read.
-const WINDOW: i64 = 28;
+pub const WINDOW: i64 = 28;
 
 fn read_cells(b: &Blocks, pm: &PhaseMap, center: [f64; 2]) -> Option<HatchCells> {
     // With the phase map fitted, a carrier present in a cell adds up in
@@ -1348,6 +1348,7 @@ pub fn decode_chart_tracked(img: &Image, codes: &CodeSet, p: &DecodeParams, prio
         confidence: (best - second) / noise,
         strength: best / noise,
         cells: lc.cells,
+        soft: cells.iter().map(|&(i, j, v)| (i + ti, j + tj, v as f32)).collect(),
     };
     let fix = fix.wrapped(codes);
     if fix.confidence < p.min_confidence || fix.strength < p.min_strength {
@@ -1455,6 +1456,17 @@ fn align_cells(lc: &HatchCells, img: &Image, codes: &CodeSet) -> Result<Fix, Dec
     let conf = (hb - second) / noise;
     let (gi, gj) = (hi as f64, hj as f64);
     let (ci, cj) = rotate(rot, qc[0], qc[1]);
+    let sign = if rot % 2 == 0 { 1.0 } else { -1.0 };
+    let mut soft = Vec::with_capacity(lc.cells);
+    for row in 0..lc.rows {
+        for col in 0..lc.cols {
+            let v = lc.s[row * lc.cols + col];
+            if v != 0.0 {
+                let (i, j) = rotate(rot, (lc.m0 + col as i64) as f64, (lc.n0 + row as i64) as f64);
+                soft.push((hi as i64 + i as i64 - imin, hj as i64 + j as i64 - jmin, (sign * v) as f32));
+            }
+        }
+    }
     let (a1, a2) = lc.lat.axes_at(qc[0], qc[1]);
     let ei = match rot {
         0 => a1,
@@ -1471,6 +1483,7 @@ fn align_cells(lc: &HatchCells, img: &Image, codes: &CodeSet) -> Result<Fix, Dec
         confidence: conf,
         strength,
         cells: lc.cells,
+        soft,
     })
 }
 

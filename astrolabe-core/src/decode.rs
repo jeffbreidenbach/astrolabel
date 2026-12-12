@@ -153,6 +153,11 @@ pub struct Fix {
     /// A prior for [`crate::chart::decode_chart_tracked`] uses the same
     /// convention.
     pub h: [f64; 9],
+    /// Every cell the alignment read: global address (in the same period as
+    /// `x`, `y`) and soft h value, positive for hatch lines along x + y
+    /// (h-bit 1). Cells that disagree with the position code carry a
+    /// payload, if the chart has one (see [`crate::payload`]).
+    pub soft: Vec<(i64, i64, f32)>,
 }
 
 impl Fix {
@@ -168,6 +173,11 @@ impl Fix {
             self.y -= dy;
             // Chart point X now is X + d before: H' = H · T(d).
             self.h = mat3_mul(&self.h, &[1.0, 0.0, dx, 0.0, 1.0, dy, 0.0, 0.0, 1.0]);
+            let (di, dj) = (dx as i64, dy as i64);
+            self.soft.iter_mut().for_each(|c| {
+                c.0 -= di;
+                c.1 -= dj;
+            });
         }
         self
     }

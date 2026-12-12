@@ -361,13 +361,15 @@ impl CodeSet {
     pub fn cell_bit(&self, i: i64, j: i64) -> u8 {
         let b = self.position_bit(i, j);
         match &self.payload {
-            Some(p) => b ^ p.flip(i, j),
+            Some(p) => b ^ p.flip(i.rem_euclid(self.period_x() as i64), j.rem_euclid(self.period_y() as i64)),
             None => b,
         }
     }
 
-    /// This code set carrying `payload`.
+    /// This code set carrying `payload`. Payload blocks tile the code's
+    /// period, so it must be a multiple of every block side.
     pub fn with_payload(mut self, payload: crate::payload::Payload) -> Self {
+        assert!(self.period_x().is_multiple_of(crate::payload::MAX_BLOCK_SIDE) && self.period_y().is_multiple_of(crate::payload::MAX_BLOCK_SIDE));
         self.payload = Some(std::sync::Arc::new(payload));
         self
     }

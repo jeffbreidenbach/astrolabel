@@ -157,7 +157,7 @@ pub extern "system" fn Java_org_jab_astrolabe_AstrolabeDecoder_nativeDecode<'l>(
                 // Payload evidence from every accepted frame; skipped while a
                 // payload decode holds the reader.
                 if let Some(mut p) = try_lock(payload_state()) {
-                    p.reader.add(&img, &f, codes());
+                    p.reader.add(&f, codes());
                 }
                 Ok((OK, pack(&f)))
             }
