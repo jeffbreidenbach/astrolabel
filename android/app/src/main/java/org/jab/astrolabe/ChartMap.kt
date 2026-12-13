@@ -507,7 +507,7 @@ object TileCache {
 class ChartOverlay(ctx: Context) : View(ctx) {
     /** Opacity while the phone is steady. */
     var opacity = 0.7f
-    /** Off: nothing drawn (the user's choice; see MainActivity's Overlay pill). */
+    /** Off: nothing drawn (the user's choice; Overlay in MainActivity's menu). */
     var wanted = false
     private var fix: Fix? = null
     private var vel = 0.0 to 0.0
@@ -578,7 +578,7 @@ class ChartOverlay(ctx: Context) : View(ctx) {
 }
 
 /**
- * A small live picture of the chart, shown over Sight: it fills in as pieces
+ * A small live picture of the chart, shown over Fix View: it fills in as pieces
  * are charted, and a tap opens the full chart. Empty chart: draws nothing
  * and takes no taps (there is nothing to open yet).
  */
@@ -593,6 +593,8 @@ class ChartThumb(ctx: Context) : View(ctx) {
     private val clip = Path()
     var empty = true
         private set
+    /** Called when the chart becomes empty or stops being empty. */
+    var onEmptyChanged: (() -> Unit)? = null
 
     /*
      * Where the crosshair is on the chart: a green dot while locked, and
@@ -622,7 +624,9 @@ class ChartThumb(ctx: Context) : View(ctx) {
     override fun onDraw(canvas: Canvas) {
         val list = TileCache.sync()
         val info = TileCache.info
+        val wasEmpty = empty
         empty = info[1].isNaN() || list.isEmpty()
+        if (empty != wasEmpty) onEmptyChanged?.invoke()
         isClickable = !empty
         contentDescription = if (empty) null else "Open chart"
         if (empty) return

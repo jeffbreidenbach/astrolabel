@@ -55,6 +55,7 @@ class Hud(ctx: Context) : LinearLayout(ctx) {
     }
 
     private fun state(label: String, color: Int) {
+        stateText.visibility = VISIBLE
         stateText.setTextColor(color)
         stateText.text = "● $label"
     }
@@ -74,6 +75,16 @@ class Hud(ctx: Context) : LinearLayout(ctx) {
         main.setTextColor(SOFT)
         main.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
         main.text = hint
+        bars.visibility = GONE
+        diag.text = diagnostics
+    }
+
+    /** A plain line, no state (Measure's cell count and RMS). */
+    fun plain(body: String, diagnostics: String) {
+        stateText.visibility = GONE
+        main.setTextColor(Color.WHITE)
+        main.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+        main.text = body
         bars.visibility = GONE
         diag.text = diagnostics
     }

@@ -121,6 +121,9 @@ class MainActivity : ComponentActivity() {
     private lateinit var sightButton: SightTile
     private lateinit var chartOverlay: ChartOverlay
     private lateinit var clearButton: android.widget.TextView
+    private lateinit var menuButton: android.widget.TextView
+    private lateinit var measureView: MeasureView
+    private lateinit var colorKey: ColorKey
     private val paintExecutor = Executors.newSingleThreadExecutor()
     private val paintBusy = java.util.concurrent.atomic.AtomicBoolean(false)
     /** Frame copy the paint thread has finished with, reused for the next. */
@@ -135,8 +138,14 @@ class MainActivity : ComponentActivity() {
      * across, millions of map pixels).
      */
     private val fullPaintCells = 100.0
-    /** Map view (the chart rebuilt from what the camera saw) or the full camera view. */
-    @Volatile private var mapMode = true
+    /**
+     * Fix View (the camera; fixes paint the chart), Chart View (the chart
+     * rebuilt from what the camera saw; camera off) or Measure (the camera;
+     * each frame's cells and their deviations from the lattice, no paint).
+     */
+    private enum class Screen { FIX, CHART, MEASURE }
+    @Volatile private var screen = Screen.FIX
+    private val mapMode get() = screen == Screen.CHART
     /** The chart cell last under the crosshair while locked (for the chart view's marker). */
     private var lastMark: Pair<Double, Double>? = null
     /** Region last painted (frame-pixel quads) and when, for the Sight view. */
@@ -169,8 +178,10 @@ class MainActivity : ComponentActivity() {
         }
         chartView = ChartView(this)
         chartOverlay = ChartOverlay(this)
+        measureView = MeasureView(this)
         cameraBox = FrameLayout(this).apply {
             addView(previewView)
+            addView(measureView)
             addView(chartOverlay)
             addView(reticle)
         }
@@ -179,18 +190,20 @@ class MainActivity : ComponentActivity() {
         // chart is what you look at afterwards. So Sight carries a small live
         // picture of the chart (progress at a glance), and a tap on it opens
         // the chart; the chart has a plain way back (button or Back).
-        chartThumb = ChartThumb(this).apply { setOnClickListener { setMapMode(true) } }
-        sightButton = SightTile(this).apply { setOnClickListener { setMapMode(false) } }
+        chartThumb = ChartThumb(this).apply {
+            setOnClickListener { show(Screen.CHART) }
+            onEmptyChanged = { showClear() }
+        }
+        sightButton = SightTile(this).apply { setOnClickListener { show(Screen.FIX) } }
         chartView.onTurn = { sightButton.turn = it }
-        // Clear is the one destructive control. It lives in the chart, where
-        // what it erases is in view (Sight is for aiming, and aiming at a
-        // different chart starts a new one anyway), in the corner opposite
-        // the way back, looks different (red, bold), and turns
-        // into Undo until you go back to Sight.
-        // The chart drawn over the camera (pieces in place, gaps where they are)
-        // helps put a puzzle together but distracts on an intact chart: a
-        // labeled switch in Sight's free corner, off until turned on.
-        overlayButton = pill("Overlay: off") { setOverlay(!chartOverlay.wanted) }
+        // The rest is rarely needed: a small menu in Fix View's free corner.
+        menuButton = pill("⋮") { openMenu() }.apply {
+            textSize = 20f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            contentDescription = "Menu"
+            setPadding((12 * dp).toInt(), (2 * dp).toInt(), (12 * dp).toInt(), (4 * dp).toInt())
+        }
+        colorKey = ColorKey(this) { measureFull = it; measureView.full = it }
         linkChip = pill("") { openPayload() }.apply {
             // As the camera app shows a QR code's link: one line, tap to open.
             textSize = 15f
@@ -205,6 +218,10 @@ class MainActivity : ComponentActivity() {
             setPadding((16 * dp).toInt(), (10 * dp).toInt(), (16 * dp).toInt(), (10 * dp).toInt())
             visibility = View.GONE
         }
+        // Clear is the one destructive control: beside the chart thumbnail,
+        // which shows what it erases, and red and bold. It is in Fix View, as
+        // moving to another chart needs it there, and turns into Undo until
+        // the next paint lands in the chart.
         clearButton = pill("Clear") { onClearTapped() }.apply {
             // Near-white text on a deep red fill: red text on dark is hard to
             // read, but a red button still reads as the destructive one.
@@ -227,10 +244,14 @@ class MainActivity : ComponentActivity() {
                 orientation = android.widget.LinearLayout.HORIZONTAL
                 addView(chartThumb, android.widget.LinearLayout.LayoutParams((104 * dp).toInt(), (104 * dp).toInt()))
                 addView(sightButton, android.widget.LinearLayout.LayoutParams((104 * dp).toInt(), (104 * dp).toInt()))
+                addView(clearButton, android.widget.LinearLayout.LayoutParams(
+                    android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    leftMargin = m; gravity = Gravity.TOP
+                })
             }
             addView(buttons)
-            addView(clearButton)
-            addView(overlayButton)
+            addView(menuButton)
+            addView(colorKey)
             addView(linkChip, FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
         }
@@ -246,7 +267,7 @@ class MainActivity : ComponentActivity() {
         onBackPressedDispatcher.addCallback(this, backToSight)
         // Every launch starts with the overlay off; it is not remembered.
         setOverlay(false)
-        setMapMode(savedInstanceState?.getBoolean("mapMode") ?: false)
+        show(savedInstanceState?.getString("screen")?.let { n -> Screen.values().find { it.name == n } } ?: Screen.FIX)
         hud.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> hudBottomWatch?.invoke() }
         installGestures()
 
@@ -257,13 +278,14 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** Back: from a held Measure frame to live Measure, else to Fix View. */
     private val backToSight = object : androidx.activity.OnBackPressedCallback(false) {
-        override fun handleOnBackPressed() = setMapMode(false)
+        override fun handleOnBackPressed() = if (held != null) hold(false) else show(Screen.FIX)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        outState.putBoolean("mapMode", mapMode)
+        outState.putString("screen", screen.name)
     }
 
     /**
@@ -282,25 +304,25 @@ class MainActivity : ComponentActivity() {
             FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START).apply {
             setMargins(m + left, m + top, m, m)
         }
-        clearButton.layoutParams = FrameLayout.LayoutParams(
+        menuButton.layoutParams = FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END).apply {
             setMargins(m, m + top, m + right, m)
         }
-        overlayButton.layoutParams = FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END).apply {
-            setMargins(m, m + top, m + right, m)
+        colorKey.layoutParams = FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.START).apply {
+            setMargins(m + left, m, m, m + bottom)
         }
         chartView.topInset = top + (54 * dp).toInt()
         chartView.leftInset = left
         chartView.rightInset = right
         hudBottomWatch = {
             chartView.bottomInset = if (hud.visibility == View.VISIBLE) (hud.parent as View).height - hud.top else bottom
-            // The link chip sits just above the HUD pill.
-            (linkChip.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
-                val above = (hud.parent as View).height - hud.top + (8 * dp).toInt()
+            // The link chip and Measure's color key sit just above the HUD pill.
+            val above = (hud.parent as View).height - hud.top + (8 * dp).toInt()
+            for (v in arrayOf<View>(linkChip, colorKey)) (v.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
                 if (lp.bottomMargin != above) {
                     lp.bottomMargin = above
-                    linkChip.layoutParams = lp
+                    v.layoutParams = lp
                 }
             }
         }
@@ -309,25 +331,51 @@ class MainActivity : ComponentActivity() {
     }
 
     private var hudBottomWatch: (() -> Unit)? = null
+    /** UI thread: the button offers Undo. */
     private var undoPending = false
+    /**
+     * Paint thread: a clear can still be undone, until the next paint lands
+     * (undoing then would discard that paint too).
+     */
+    private val undoArmed = java.util.concurrent.atomic.AtomicBoolean(false)
+    /** Counts clears and undos, so a payload asked for before one is dropped. */
+    @Volatile private var clears = 0
 
-    /** Undo is offered until the chart is left (nothing changes it meanwhile). */
     private fun endUndo() {
         undoPending = false
         clearButton.text = "Clear"
+        showClear()
     }
 
-    /** Clears the chart; the button then offers Undo until Sight is chosen. */
+    /** Clear shows in Fix View once there is a chart to clear (or an Undo to offer). */
+    private fun showClear() {
+        val on = screen == Screen.FIX && (undoPending || !chartThumb.empty)
+        clearButton.visibility = if (on) View.VISIBLE else View.GONE
+    }
+
+    /** Clears the chart and the payload; the button then offers Undo until the next paint. */
     private fun onClearTapped() {
+        clears++
         if (undoPending) {
-            paintExecutor.execute { ChartPainter.undoClear(); TileCache.refresh(); runOnUiThread(::redrawChart) }
+            // Paints run on the paint thread, so this undo is exactly the
+            // clear's, unless a paint landed first (then Undo is already gone).
+            paintExecutor.execute {
+                if (undoArmed.getAndSet(false)) ChartPainter.undoClear()
+                TileCache.refresh()
+                runOnUiThread(::redrawChart)
+            }
             endUndo()
         } else {
-            // The chart view redraws on camera frames, and the camera is off in
-            // Chart: redraw once the clear has happened.
-            paintExecutor.execute { ChartPainter.clear(); runOnUiThread(::redrawChart) }
+            paintExecutor.execute {
+                ChartPainter.clear()
+                undoArmed.set(true)
+                runOnUiThread(::redrawChart)
+            }
+            payload = null
+            linkChip.visibility = View.GONE
             clearButton.text = "Undo"
             undoPending = true
+            showClear()
         }
     }
     private fun redrawChart() {
@@ -335,12 +383,33 @@ class MainActivity : ComponentActivity() {
         chartThumb.invalidate()
     }
 
-    private lateinit var overlayButton: android.widget.TextView
-
-    /** Shows or hides the chart drawn over the camera, and remembers it. */
+    /**
+     * The chart drawn over the camera (pieces in place, gaps where they are)
+     * helps put a puzzle together but distracts on an intact chart: off
+     * until turned on in the menu.
+     */
     private fun setOverlay(on: Boolean) {
         chartOverlay.wanted = on
-        overlayButton.text = if (on) "Overlay: on" else "Overlay: off"
+    }
+
+    private fun openMenu() {
+        val menu = android.widget.PopupMenu(this, menuButton)
+        menu.menu.add(0, 1, 0, "Overlay").apply { isCheckable = true; isChecked = chartOverlay.wanted }
+        menu.menu.add(0, 2, 1, "Measure")
+        menu.menu.add(0, 3, 2, "About")
+        menu.setOnMenuItemClickListener { item ->
+            when (item.itemId) {
+                1 -> setOverlay(!chartOverlay.wanted)
+                2 -> show(Screen.MEASURE)
+                3 -> android.app.AlertDialog.Builder(this)
+                    .setTitle("Astrolabe")
+                    .setMessage(versionLine)
+                    .setPositiveButton("OK", null)
+                    .show()
+            }
+            true
+        }
+        menu.show()
     }
 
     private lateinit var buttons: android.widget.LinearLayout
@@ -362,19 +431,40 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * Map mode: the rebuilt chart covers the screen, and the camera is off
-     * (see [bindCamera]). Camera mode: the camera view, as before.
+     * Chart View: the rebuilt chart covers the screen, and the camera is off
+     * (see [bindCamera]). Fix View and Measure: the camera view. Chart View
+     * and Measure go back to Fix View by the astrolabe tile or Back.
      */
-    private fun setMapMode(map: Boolean) {
-        mapMode = map
+    private fun show(to: Screen) {
+        val from = screen
+        screen = to
+        val map = to == Screen.CHART
+        val fix = to == Screen.FIX
+        val measure = to == Screen.MEASURE
         chartView.visibility = if (map) View.VISIBLE else View.GONE
-        chartThumb.visibility = if (map) View.GONE else View.VISIBLE
-        sightButton.visibility = if (map) View.VISIBLE else View.GONE
-        clearButton.visibility = if (map) View.VISIBLE else View.GONE
-        overlayButton.visibility = if (map) View.GONE else View.VISIBLE
-        if (map) linkChip.visibility = View.GONE
-        if (!map) endUndo()
-        backToSight.isEnabled = map
+        chartThumb.visibility = if (fix) View.VISIBLE else View.GONE
+        sightButton.visibility = if (fix) View.GONE else View.VISIBLE
+        menuButton.visibility = if (fix) View.VISIBLE else View.GONE
+        showClear()
+        if (!fix) linkChip.visibility = View.GONE
+        // Measure: the plot, its color key and the status line; nothing of Fix View's.
+        reticle.visibility = if (measure) View.GONE else View.VISIBLE
+        chartOverlay.visibility = if (measure) View.GONE else View.VISIBLE
+        measureView.visibility = if (measure) View.VISIBLE else View.GONE
+        if (measure && from != Screen.MEASURE) {
+            held = null
+            lastMeasured = null
+            measureFull = Double.NaN
+            measureView.show(null, false)
+            hud.searching("Point at a chart", versionLine)
+        }
+        if (!measure) held = null
+        colorKey.visibility = if (measure && !measureFull.isNaN()) View.VISIBLE else View.GONE
+        if (fix && from == Screen.MEASURE) {
+            lastLock = null
+            hud.searching("Point at a chart", versionLine)
+        }
+        backToSight.isEnabled = !fix
         // The readout is about what the camera sees: Sight only.
         hud.visibility = if (map) View.GONE else View.VISIBLE
         if (map) {
@@ -383,7 +473,72 @@ class MainActivity : ComponentActivity() {
             chartView.update(null, false, 0, 0, 0, Long.MAX_VALUE / 2)
         }
         hudBottomWatch?.invoke()
-        bindCamera()
+        if (map || from == Screen.CHART) bindCamera()
+        else track = null
+    }
+
+    /*
+     * Measure. Each analyzed frame is measured by itself: its cells, and each
+     * one's deviation from the projective lattice that best fits them all
+     * (no averaging across frames). A tap holds the last measured frame,
+     * with its own image; a tap or Back resumes.
+     */
+    /** UI thread: the frame on screen while held, else null. */
+    @Volatile private var held: MeasuredFrame? = null
+    private var lastMeasured: MeasuredFrame? = null
+    /** Deviation (px) at full color: 2 × RMS of the first measured frame, then the slider's. */
+    private var measureFull = Double.NaN
+
+    private fun hold(on: Boolean) {
+        val m = if (on) lastMeasured else null
+        held = m
+        measureView.show(m ?: lastMeasured, m != null)
+    }
+
+    /** Analysis thread: measures [image] by itself, from a copy of its luma. */
+    private fun measureFrame(image: androidx.camera.core.ImageProxy) {
+        val t0 = SystemClock.elapsedRealtimeNanos()
+        val fr = Frame(image.width, image.height, image.imageInfo.rotationDegrees)
+        // Copied before the frame is closed: a hold shows this image.
+        val luma = ByteArray(fr.w * fr.h)
+        try {
+            val p = image.planes[0]
+            val b = p.buffer.duplicate()
+            if (p.pixelStride != 1) return
+            for (r in 0 until fr.h) {
+                b.position(r * p.rowStride)
+                b.get(luma, r * fr.w, fr.w)
+            }
+        } finally {
+            image.close()
+        }
+        val result = AstrolabeDecoder.measure(luma, fr.w, fr.h)
+        val ms = (SystemClock.elapsedRealtimeNanos() - t0) / 1e6
+        if (Telemetry.enabled) Telemetry.line(filesDir, String.format(Locale.US,
+            "measure %dx%d cells %d cellpx %.2f rms %.4f ms %.1f",
+            fr.w, fr.h, result?.count ?: 0, result?.cellPx ?: 0.0, result?.rms ?: 0.0, ms))
+        runOnUiThread { onMeasured(MeasuredFrame(fr, luma, result, ms)) }
+    }
+
+    private fun onMeasured(m: MeasuredFrame) {
+        if (screen != Screen.MEASURE || held != null) return
+        lastMeasured = m
+        val diagnostics = String.format(Locale.US, "%.0f ms · %s", m.ms, versionLine)
+        val r = m.result
+        if (r == null) {
+            // No fix: nothing plotted, nothing stale.
+            measureView.show(null, false)
+            hud.searching("Cannot see chart", diagnostics)
+            return
+        }
+        val rms = r.rms
+        if (measureFull.isNaN()) {
+            measureFull = colorKey.set(2 * rms)
+            colorKey.visibility = View.VISIBLE
+        }
+        measureView.full = measureFull
+        measureView.show(m, false)
+        hud.plain(String.format(Locale.US, "%,d cells · RMS %.3f px · %.3f cell", r.count, rms, rms / r.cellPx), diagnostics)
     }
 
     /** Pinch zooms the camera (so the decoder sees the zoomed frames too); a tap refocuses there. */
@@ -400,7 +555,8 @@ class MainActivity : ComponentActivity() {
         })
         val tap = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
             override fun onSingleTapUp(e: MotionEvent): Boolean {
-                focusAt(e.x, e.y)
+                // Measure: a tap holds the last measured frame, or resumes.
+                if (screen == Screen.MEASURE) hold(held == null) else focusAt(e.x, e.y)
                 return true
             }
         })
@@ -462,6 +618,11 @@ class MainActivity : ComponentActivity() {
             val analysis = analysisBuilder.build()
             this.analysis = analysis
             analysis.setAnalyzer(analysisExecutor) { image ->
+                if (screen == Screen.MEASURE) {
+                    // Held: nothing to measure until resumed.
+                    if (held != null) image.close() else measureFrame(image)
+                    return@setAnalyzer
+                }
                 val t0 = SystemClock.elapsedRealtimeNanos()
                 val rotation = image.imageInfo.rotationDegrees
                 val (sw, sh) = image.width to image.height // sensor orientation
@@ -505,6 +666,8 @@ class MainActivity : ComponentActivity() {
                                     val q0 = SystemClock.elapsedRealtimeNanos()
                                     val po = DoubleArray(7)
                                     lastPaintPx = ChartPainter.paint(planes, f.h, f.x, f.y, fullPaintCells, po)
+                                    // A paint landed: a clear can no longer be undone.
+                                    if (lastPaintPx > 0 && undoArmed.getAndSet(false)) runOnUiThread { if (undoPending) endUndo() }
                                     if (Telemetry.enabled) {
                                         Telemetry.line(filesDir, String.format(Locale.US,
                                             "paint fix %.1f,%.1f cellpx %.2f conf %.2f blocks %.0f seed %.2f,%.2f wrote %.1f,%.1f..%.1f,%.1f px %d",
@@ -637,6 +800,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun onFrame(code: Int, fix: Fix?, ms: Double, crop: Int, frame: Frame, zoom: Float) {
+        if (screen == Screen.MEASURE) return
         val now = SystemClock.elapsedRealtime()
         msAvg = if (msAvg == 0.0) ms else 0.9 * msAvg + 0.1 * ms
         if (fix != null && fix.accepted) {
@@ -692,6 +856,7 @@ class MainActivity : ComponentActivity() {
     private fun askPayload(now: Long, locked: Boolean) {
         if (locked && now - lastPayloadAskAt >= payloadPeriodMs && payloadBusy.compareAndSet(false, true)) {
             lastPayloadAskAt = now
+            val asked = clears
             try {
                 payloadExecutor.execute {
                     val t0 = SystemClock.elapsedRealtimeNanos()
@@ -700,7 +865,8 @@ class MainActivity : ComponentActivity() {
                     if (Telemetry.enabled) Telemetry.line(filesDir, String.format(Locale.US, "payload %s ms %.1f", found ?: "-", ms))
                     runOnUiThread {
                         payloadBusy.set(false)
-                        payload = found
+                        // A clear or undo since: this answer is about the chart before it.
+                        if (asked == clears) payload = found
                         showLink(SystemClock.elapsedRealtime())
                     }
                 }
@@ -713,7 +879,7 @@ class MainActivity : ComponentActivity() {
 
     private fun showLink(now: Long) {
         val p = payload
-        val show = p != null && !mapMode && now - lastLockAt <= linkHoldMs
+        val show = p != null && screen == Screen.FIX && now - lastLockAt <= linkHoldMs
         if (show) {
             val label = when (val q = p!!) {
                 // As the camera app does: the address without its scheme.

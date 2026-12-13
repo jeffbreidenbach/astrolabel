@@ -46,6 +46,17 @@ sealed class Payload {
     data class Bytes(val summary: String) : Payload()
 }
 
+/** One image measured: cell pitch (px) and per cell x, y, dx, dy (px). */
+class Measured(val cellPx: Double, val cells: DoubleArray) {
+    val count get() = cells.size / 4
+    /** RMS deviation from the lattice, px. */
+    val rms: Double get() {
+        var s = 0.0
+        for (k in 0 until count) s += cells[4 * k + 2] * cells[4 * k + 2] + cells[4 * k + 3] * cells[4 * k + 3]
+        return kotlin.math.sqrt(s / count)
+    }
+}
+
 object AstrolabeDecoder {
     const val OK = 0
     const val LOW_CONFIDENCE = 1
@@ -73,6 +84,19 @@ object AstrolabeDecoder {
 
     @JvmStatic
     private external fun nativePayload(): String?
+
+    @JvmStatic
+    private external fun nativeMeasure(width: Int, height: Int, rowStride: Int, luma: ByteArray): DoubleArray?
+
+    /**
+     * Measures one luma image ([width]×[height], [rowStride] bytes a row, 0
+     * black), any image, not only a camera frame: the fix's cell pitch (px)
+     * and per cell x, y, dx, dy (image px), its position and its deviation
+     * from the lattice that best fits them all. Null without an accepted fix.
+     * Takes as long as a full search or longer: call it off the UI thread.
+     */
+    fun measure(luma: ByteArray, width: Int, height: Int, rowStride: Int = width): Measured? =
+        nativeMeasure(width, height, rowStride, luma)?.let { Measured(it[0], it.copyOfRange(1, it.size)) }
 
     @JvmStatic
     private external fun nativeRecordCells(path: String?)

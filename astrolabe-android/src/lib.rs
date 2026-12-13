@@ -399,6 +399,7 @@ pub extern "system" fn Java_org_jab_astrolabe_AstrolabeDecoder_nativePayload<'l>
 }
 
 pub mod map;
+pub mod measure;
 
 fn the_map() -> &'static Mutex<map::Map> {
     static MAP: OnceLock<Mutex<map::Map>> = OnceLock::new();

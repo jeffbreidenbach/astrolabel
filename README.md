@@ -296,10 +296,21 @@ zoomed in where the pieces meet.*
   once a fix is accepted the status line says *Locked* with the cell under
   the crosshair, and the view is painted into Chart View, whose thumbnail
   sits in the corner; tap it to open it. Too close, and the view holds too
-  few cells to fix.
+  few cells to fix. **Clear**, beside the thumbnail, empties the chart and
+  drops the payload, as when moving to another chart; it turns into
+  **Undo** until the next paint lands. The **⋮** menu holds **Overlay**
+  (the chart drawn over the camera), **Measure** and **About**.
 * **Chart View** pans, zooms and turns (two fingers); double-tap to fit. The
-  astrolabe tile, or Back, returns to Fix View. **Clear** empties the chart
-  and turns into **Undo** until you go back.
+  astrolabe tile, or Back, returns to Fix View.
+* **Measure** plots, over the camera, each cell's deviation from the
+  projective lattice that best fits all the cells of one frame: hue is the
+  direction, color strength the size, as in the plot of
+  `astrolabe decode --measure`. Each frame is measured by itself. The color wheel shows the deviation at
+  full color, set with the slider under it. The status line gives the cell
+  count and the RMS deviation, in px and as a fraction of a cell. A tap
+  holds the frame, with its own image; a tap or Back resumes. The astrolabe
+  tile, or Back, returns to Fix View. Lens distortion shows as a smooth
+  radial pattern: the lattice absorbs tilt, not distortion.
 
 To paint the chart, the app checks the fix's homography against the frame's
 own hatching, block by block, growing outward from the fix while they agree
