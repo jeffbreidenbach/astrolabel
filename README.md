@@ -186,17 +186,13 @@ type.
 6. **Finer cells.** Charts print with 1.355 mm cells by default, which an
    ordinary phone decodes even in an unsteady hand. For a finer look, with
    more of the picture's detail and less visible hatching, print 0.677 mm
-   cells:
+   cells. For best results, calibrate with the same cell size you print with.
 
    ```bash
    astrolabe encode picture.jpg --cell-mm 0.677 --out out/chart.pdf
    ```
 
-   These decode best with a good phone held steady. The built-in Brother
-   tones cover both sizes; for another printer, calibrate at the size you
-   print (`astrolabe calibrate --cell-mm 0.677 --out out/calibrate.pdf`).
-
-7. **Commercial printing.** A print shop's offset or digital press normally
+8. **Commercial printing.** A print shop's offset or digital press normally
    re-screens images with its own halftone, which would erase the hatching.
    Make the chart at the press's resolution as a `.tif` (for example
    `--dpi 2400 --out out/chart.tif`; cells keep their size on paper): CMYK separations,
