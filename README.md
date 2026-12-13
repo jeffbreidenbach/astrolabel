@@ -66,8 +66,8 @@ every 2048 cells (about 2.8 m with 1.355 mm cells) each way, therefore multiple 
 can be spatially separated by using a different origin.
 
 Why 2048? A longer code gives more room, but more places for a misread to
-match by chance. Size 2048 covers about 18 sheets of US Letter paper. In
-simulation, size 4096 decoded 25 % slower, with lower confidence, and made about
+match by chance. With 1.355 mm cells, size 2048 covers about 140 sheets of
+US Letter paper. In simulation, size 4096 decoded 25 % slower, with lower confidence, and made about
 20 times as many false fixes on frames of a chart made with another code,
 Size 1024 gained nothing over 2048.
 
@@ -137,12 +137,16 @@ of an astronomy photograph. If no input picture is supplied, the chart
 will print as a smooth gray pattern. Origin refers to the starting position
 in the position code, and is optional.
 
-The output format is typically PDF for printing. The encoder also supports
-TIFF, containing CMYK color separations for commercial printing. There are
-also options for optimizing for RGB computer screens and monochrome printers. 
-The encoder includes a mechanism to label the Astrolabe chart with a caption.
-Optional data payloads may be provided, as either URL, UTF-8 text, or binary
-data supplied from a file.
+`--out` writes the format its extension names, and may be
+repeated. A PDF carries metadata giving the chart's origin, turn and size,
+and holds every device pixel as a solid RGB color (or, with `--mono`, a
+black image mask) so the printer has nothing to re-screen. A `.png` is
+full resolution. A `.tif` holds CMYK separations for commercial printing. Without a picture, `encode --out out/gray.pdf`
+makes a flat gray chart in black toner, every hatch stroke 2 px wide
+(25 %, or `--gray`), the easiest to print and decode. A caption
+(`<picture>.caption.txt` or `--caption`) goes in the metadata and under
+the printed chart. Optional data payloads may be provided, as either URL,
+UTF-8 text, or binary data supplied from a file.
 
 ## Printing
 
@@ -214,9 +218,8 @@ astrolabe encode examples/pillars-of-creation.jpg --screen --out screen/pillars.
 ```
 
 Display the image on the screen without rescaling; rescaling blurs the
-hatching and may stop it from decoding. `screen/view.html` does this: serve `screen/`
-over http (`python3 -m http.server`) and open `view.html?img=pillars.png`.
-Click for fullscreen.
+hatching and may stop it from decoding. `screen/view.html` does this: open
+`screen/view.html?img=pillars.png` in a browser and click for fullscreen.
 
 ## Puzzles
 
@@ -337,7 +340,7 @@ output `.csv` for a table instead: each cell's position `x,y` and deviation
 at 600 dpi (0.6 µm, 1/1000 cell) and 0.02 px at 300 dpi (1.5 µm), as per
 `jitterbench` simulation. Remember that measurement is only as good as the
 weakest link, e.g. measuring print requires high quality imaging, and 
-measuring imaging reqires high quality print.
+measuring imaging requires high quality print.
 
 <img src="docs/cells-plot.jpg" alt="Astrolabe Measure: bands of cells shifted up and down" width="400">
 

@@ -1,6 +1,6 @@
 # Examples
 
-Two pictures with their cops, and the commands to make them into Astrolabe charts.
+Two pictures with their crops, and the commands to make them into Astrolabe charts.
 
 ## Pictures
 

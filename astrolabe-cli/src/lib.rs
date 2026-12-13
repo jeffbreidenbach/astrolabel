@@ -293,11 +293,10 @@ fn one_line(text: &str) -> String {
     text.lines().map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join("; ")
 }
 
-/// Tell the user how to show a screen chart (view.html shows the caption
-/// stored in the PNG beside it).
+/// Tell the user how to show a screen chart.
 fn print_view_hint(out: &str) {
     let name = std::path::Path::new(out).file_name().map_or(out.into(), |n| n.to_string_lossy());
-    println!("show 1:1 with screen/view.html?img={name} (served over http)");
+    println!("show 1:1 with screen/view.html?img={name}");
 }
 
 /// The picture `input`, or without one a flat gray of `w` x `h` (the
