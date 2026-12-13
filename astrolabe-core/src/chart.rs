@@ -1179,6 +1179,85 @@ pub fn decode_chart(img: &Image, codes: &CodeSet, p: &DecodeParams) -> Result<Fi
     Ok(fix)
 }
 
+/// Screened cells per rotation and placement: (rotation, cells, cols, rows,
+/// imin, jmin, phases with their screen values).
+type Screened = Vec<(usize, Vec<f64>, usize, usize, i64, i64, Vec<(f64, usize, usize)>)>;
+
+/// EXPERIMENT (split). The full search over address cells alone: one in 4
+/// cells is too few for the pair screens. For every placement, mask phase
+/// and column address i0, the cells' sums along each row against the x code
+/// (as [`scores`] forms them, z) add up coherently only at the true i0 and
+/// phase; their energy Σz² ranks the candidates, and the SPLIT_KEEP best
+/// are scored at every row address. Updates the best and runner-up as
+/// [`align_cells`] keeps them, and `noise` to the best one's.
+fn split_search(screened: &Screened, codes: &CodeSet, best: &mut Option<(f64, usize, usize, usize, i64, i64)>, second: &mut f64, noise: &mut f64) {
+    const SPLIT_KEEP: usize = 4096;
+    let (il, m, lh) = (codes.il, codes.m, codes.len_of(&codes.hx));
+    let need = screened.iter().map(|e| e.2.max(e.3)).max().unwrap_or(0);
+    let unroll = |v: &[u8], bit: usize| -> Vec<f64> { (0..lh + need).map(|t| 1.0 - 2.0 * v[(t % lh) * il + bit] as f64).collect() };
+    let alpha: Vec<Vec<f64>> = (0..il).map(|bit| unroll(&codes.hx, bit)).collect();
+    let beta: Vec<Vec<f64>> = (0..il).map(|bit| unroll(&codes.hy, bit)).collect();
+    // Each entry's read cells: (row, col, value).
+    let nz: Vec<Vec<(usize, usize, f64)>> = screened
+        .iter()
+        .map(|e| (0..e.3).flat_map(|r| (0..e.2).map(move |c| (r, c))).filter_map(|(r, c)| Some((r, c, e.1[r * e.2 + c])).filter(|t| t.2 != 0.0)).collect())
+        .collect();
+    // The phase's cells, unmasked.
+    let unmasked = |k: usize, a: usize, b: usize| -> Vec<(usize, usize, f64)> { nz[k].iter().map(|&(r, c, v)| (r, c, if codes.mh[((b + r) % m) * m + (a + c) % m] == 1 { -v } else { v })).collect() };
+    let fill = |z: &mut Vec<f64>, u: &[(usize, usize, f64)], rows: usize, a: usize, b: usize, i0: usize| {
+        let (rx, ry) = (a % il, b % il);
+        z.clear();
+        z.resize(il * rows, 0.0);
+        for &(r, c, v) in u {
+            z[((rx + c) % il) * rows + r] += v * alpha[(ry + r) % il][i0 + c];
+        }
+    };
+    let mut z = Vec::new();
+    // (energy, entry, a, b, i0)
+    let mut cands: Vec<(f64, usize, usize, usize, usize)> = Vec::new();
+    for (k, e) in screened.iter().enumerate() {
+        for &(_, a, b) in &e.6 {
+            let u = unmasked(k, a, b);
+            for i0 in (a..lh).step_by(m) {
+                fill(&mut z, &u, e.3, a, b, i0);
+                cands.push((z.iter().map(|x| x * x).sum(), k, a, b, i0));
+            }
+        }
+    }
+    let keep = SPLIT_KEEP.min(cands.len());
+    if keep == 0 {
+        return;
+    }
+    cands.select_nth_unstable_by(keep - 1, |x, y| y.0.total_cmp(&x.0));
+    let mut best_noise = *noise;
+    for &(_, k, a, b, i0) in &cands[..keep] {
+        let e = &screened[k];
+        let (rot, rows, imin, jmin) = (e.0, e.3, e.4, e.5);
+        let u = unmasked(k, a, b);
+        fill(&mut z, &u, rows, a, b, i0);
+        for j0 in (b..lh).step_by(m) {
+            let mut sc = 0.0;
+            for (rho, be) in beta.iter().enumerate() {
+                for (zv, &bv) in z[rho * rows..(rho + 1) * rows].iter().zip(&be[j0..j0 + rows]) {
+                    sc -= zv * bv;
+                }
+            }
+            if best.is_none_or(|bb| sc > bb.0) {
+                if let Some(bb) = *best {
+                    if (bb.1, bb.2, bb.3) != (rot, i0, j0) {
+                        *second = second.max(bb.0);
+                    }
+                }
+                *best = Some((sc, rot, i0, j0, imin, jmin));
+                best_noise = e.1.iter().map(|x| x * x).sum::<f64>().sqrt().max(1e-12);
+            } else if sc > *second {
+                *second = sc;
+            }
+        }
+    }
+    *noise = best_noise;
+}
+
 /// Alignment scores of the window corners (i0, j0) = (a + m·t, b + m·u),
 /// as [`crate::decode`]'s `align` defines them:
 /// −Σ s[row][col]·α(i0 + col, (ry + row) mod il)·β(j0 + row, (rx + col) mod il),
@@ -1301,7 +1380,9 @@ pub fn decode_chart_tracked(img: &Image, codes: &CodeSet, p: &DecodeParams, prio
     if cells.len() < codes.k * codes.k {
         return Err(DecodeError::TooFewCells { cols: lc.cols, rows: lc.rows, need: codes.k });
     }
-    let noise = cells.iter().map(|c| c.2 * c.2).sum::<f64>().sqrt().max(1e-12);
+    // (On a split chart whose payload is unknown, only the address cells score.)
+    let share = if codes.has_unknown() { 1.0 - crate::payload::SPLIT_DATA } else { 1.0 };
+    let noise = (share * cells.iter().map(|c| c.2 * c.2).sum::<f64>()).sqrt().max(1e-12);
     // The code's ±1 over every global cell any candidate shift reaches.
     let (imin, imax) = cells.iter().fold((i64::MAX, i64::MIN), |a, c| (a.0.min(c.0), a.1.max(c.0)));
     let (jmin, jmax) = cells.iter().fold((i64::MAX, i64::MIN), |a, c| (a.0.min(c.1), a.1.max(c.1)));
@@ -1311,7 +1392,15 @@ pub fn decode_chart_tracked(img: &Image, codes: &CodeSet, p: &DecodeParams, prio
     let mut tab = vec![0.0f64; gw * gh];
     for y in 0..gh {
         for x in 0..gw {
-            tab[y * gw + x] = if codes.position_bit(gx0 + x as i64, gy0 + y as i64) == 1 { 1.0 } else { -1.0 };
+            // As printed: a payload's flips, if the code set carries one, are expected.
+            let (i, j) = (gx0 + x as i64, gy0 + y as i64);
+            tab[y * gw + x] = if !codes.known(i, j) {
+                0.0
+            } else if codes.cell_bit(i, j) == 1 {
+                1.0
+            } else {
+                -1.0
+            };
         }
     }
     // Cells as (table index at the smallest shift, soft bit).
@@ -1361,6 +1450,10 @@ pub fn decode_chart_tracked(img: &Image, codes: &CodeSet, p: &DecodeParams, prio
 /// phase, then the alignment of h against the code. The code's length is a
 /// multiple of the mask side, so a mask phase fixes the address modulo the
 /// mask side, and only those addresses are scored.
+/// Candidate addresses the full search scores again against a payload as
+/// printed (see [`align_cells`]).
+const RESCORE: usize = 16;
+
 fn align_cells(lc: &HatchCells, img: &Image, codes: &CodeSet) -> Result<Fix, DecodeError> {
     let lh = codes.len_of(&codes.hx);
     assert!(lh.is_multiple_of(codes.m) && codes.len_of(&codes.hy) == lh);
@@ -1371,6 +1464,13 @@ fn align_cells(lc: &HatchCells, img: &Image, codes: &CodeSet) -> Result<Fix, Dec
     let mut second = f64::NEG_INFINITY;
     let mut noise = 1e-12f64;
     let mut screened = Vec::new();
+    // With a payload expected, the RESCORE best addresses (rotation, corner)
+    // are scored again against the code as printed, and the best score left
+    // out bounds the rest.
+    let printed = codes.payload.is_some();
+    let mut cands: Vec<(f64, usize, usize, usize, i64, i64)> = Vec::new();
+    let mut left_out = f64::NEG_INFINITY;
+    let mut grids: Vec<(usize, Vec<f64>, usize, usize)> = Vec::new();
     for rot in 0..4 {
         // A quarter turn swaps the two hatch line directions: the bit flips.
         let sign = if rot % 2 == 0 { 1.0 } else { -1.0 };
@@ -1405,7 +1505,32 @@ fn align_cells(lc: &HatchCells, img: &Image, codes: &CodeSet) -> Result<Fix, Dec
             hm[(j - jmin) as usize * cols + (i - imin) as usize] = v;
         }
         noise = hm.iter().map(|x| x * x).sum::<f64>().sqrt().max(1e-12);
+        if printed {
+            grids.push((rot, hm.clone(), cols, rows));
+        }
         let m = codes.m;
+        if codes.has_unknown() {
+            // A split chart whose payload is not known: only its address cells
+            // follow the code. A mask phase fixes where they lie in the window
+            // (one of SPLIT_PERIOD placements); per placement, the other cells
+            // are left out ([`split_search`] goes on from there).
+            use crate::payload::{is_address_at, split_placement, SPLIT_PERIOD};
+            for place in 0..SPLIT_PERIOD {
+                let mut hs = hm.clone();
+                for r in 0..rows {
+                    for c in 0..cols {
+                        if !is_address_at(place, c as i64, r as i64) {
+                            hs[r * cols + c] = 0.0;
+                        }
+                    }
+                }
+                // (Every phase of the placement: split_search ranks them.)
+                let order: Vec<(f64, usize, usize)> = (0..m * m).map(|k| (0.0, k % m, k / m)).filter(|&(_, a, b)| split_placement(a as i64, b as i64) == place).collect();
+                noise = hs.iter().map(|x| x * x).sum::<f64>().sqrt().max(1e-12);
+                screened.push((rot, hs, cols, rows, imin, jmin, order));
+            }
+            continue;
+        }
         let mut screen = vec![0.0f64; m * m];
         pair_agreement(&hm, cols, rows, &codes.mh, m, codes.il, &mut screen);
         let mut order: Vec<(f64, usize, usize)> = (0..m * m).map(|k| (screen[k], k % m, k / m)).collect();
@@ -1415,6 +1540,10 @@ fn align_cells(lc: &HatchCells, img: &Image, codes: &CodeSet) -> Result<Fix, Dec
     // A wrong rotation leaves no mask phase that lines the cell pairs up, so
     // its screen peak sits near the noise floor: skip rotations under half
     // the best peak.
+    if codes.has_unknown() {
+        split_search(&screened, codes, &mut best, &mut second, &mut noise);
+        screened.clear();
+    }
     let top = screened.iter().map(|c| c.6[0].0).fold(0.0, f64::max);
     for (rot, hm, cols, rows, imin, jmin, order) in screened {
         if order[0].0 < 0.5 * top {
@@ -1435,6 +1564,21 @@ fn align_cells(lc: &HatchCells, img: &Image, codes: &CodeSet) -> Result<Fix, Dec
         for &(_, a, b) in phases.iter().take(4) {
             unmask_into(&mut bh, &hm, cols, rows, &codes.mh, m, a, b);
             scores(&bh, cols, rows, codes, a, b, |sc, i0, j0| {
+                if printed && (cands.len() < RESCORE || sc > cands[cands.len() - 1].0) {
+                    match cands.iter().position(|t| (t.1, t.2, t.3) == (rot, i0, j0)) {
+                        Some(q) => cands[q].0 = cands[q].0.max(sc),
+                        None => {
+                            cands.push((sc, rot, i0, j0, imin, jmin));
+                            if cands.len() > RESCORE {
+                                cands.sort_by(|x, y| y.0.total_cmp(&x.0));
+                                left_out = left_out.max(cands.pop().unwrap().0);
+                            }
+                        }
+                    }
+                    cands.sort_by(|x, y| y.0.total_cmp(&x.0));
+                } else if printed {
+                    left_out = left_out.max(sc);
+                }
                 if best.is_none_or(|bb| sc > bb.0) {
                     if let Some(bb) = best {
                         // A different address, not the same one under another phase.
@@ -1449,9 +1593,32 @@ fn align_cells(lc: &HatchCells, img: &Image, codes: &CodeSet) -> Result<Fix, Dec
             });
         }
     }
-    let Some((hb, rot, hi, hj, imin, jmin)) = best else {
+    let Some((mut hb, mut rot, mut hi, mut hj, mut imin, mut jmin)) = best else {
         return Err(extent_err.unwrap_or(DecodeError::NoLattice));
     };
+    if printed {
+        // Each candidate's score as printed: Σ read · (±1 of the cell's bit).
+        let exact = |t: &(f64, usize, usize, usize, i64, i64)| -> f64 {
+            let Some((_, hm, cols, rows)) = grids.iter().find(|g| g.0 == t.1) else { return f64::NEG_INFINITY };
+            let mut s = 0.0;
+            for r in 0..*rows {
+                for c in 0..*cols {
+                    let v = hm[r * cols + c];
+                    if v != 0.0 {
+                        let bit = codes.cell_bit(t.2 as i64 + c as i64, t.3 as i64 + r as i64);
+                        s += if bit == 1 { v } else { -v };
+                    }
+                }
+            }
+            s
+        };
+        let mut rescored: Vec<(f64, usize, usize, usize, i64, i64)> = cands.iter().map(|t| (exact(t), t.1, t.2, t.3, t.4, t.5)).collect();
+        rescored.sort_by(|x, y| y.0.total_cmp(&x.0));
+        if let Some(&(s, r, i0, j0, a, b)) = rescored.first() {
+            (hb, rot, hi, hj, imin, jmin) = (s, r, i0, j0, a, b);
+            second = rescored.get(1).map_or(f64::NEG_INFINITY, |t| t.0).max(left_out);
+        }
+    }
     let strength = hb / noise;
     let conf = (hb - second) / noise;
     let (gi, gj) = (hi as f64, hj as f64);
@@ -1548,7 +1715,7 @@ mod tests {
         let (k, d, il, len) = (10, 2, 2, 2048);
         let hx = crate::codes::search_interleaved(len, il, k, d, 101, 2_000_000).expect("hx");
         let hy = crate::codes::search_interleaved(len, il, k, d, 202, 2_000_000).expect("hy");
-        let cs = CodeSet { k, d, il, hx, hy, m: masks.m, mh: masks.mh.clone(), payload: None };
+        let cs = CodeSet { k, d, il, hx, hy, m: masks.m, mh: masks.mh.clone(), payload: None, split: false };
         print!("{}", cs.to_text());
     }
 

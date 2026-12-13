@@ -238,6 +238,9 @@ pub struct Map {
     /// Last paint: region blocks, and the correction (cells) at the fix.
     pub last_blocks: usize,
     pub last_seed: (f64, f64),
+    /// Last paint: every cell where the fix holds, read at the frame's
+    /// resolution (`Region::cell_reads`); empty when the paint was skipped.
+    pub last_reads: Vec<(i64, i64, f32)>,
 }
 
 /// A view joins the piece of an earlier view when at least this fraction of
@@ -368,6 +371,7 @@ impl Map {
         if let Some((t, after)) = self.last_full {
             if after >= SOLID_MIN && now.duration_since(t).as_secs_f64() < RESOLID_SECS && self.solid_fraction(frame, m, fx, fy, r_max) >= SOLID_KEEP * after {
                 self.last_blocks = 0;
+                self.last_reads.clear();
                 self.last_bounds = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
                 return 0;
             }
@@ -377,6 +381,7 @@ impl Map {
         let params = RegionParams { max_cells: r_max, seed_search: 0.25, ..Default::default() };
         let region = verified_region(frame.w, frame.h, sample, m, codes, fx, fy, &params);
         self.last_blocks = region.count();
+        self.last_reads = region.cell_reads();
         self.last_seed = region.offset_at(fx, fy);
         self.rings = [0; 18];
         for r in 0..region.rows {

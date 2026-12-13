@@ -215,6 +215,9 @@ pub struct CodeSet {
     /// (see [`crate::payload`]), or none. Decoders leave it empty: they read
     /// the position code, and the payload from cells that disagree with it.
     pub payload: Option<std::sync::Arc<crate::payload::Payload>>,
+    /// The chart's data cells ([`crate::payload::SPLIT`]) carry a payload:
+    /// without it known, only the address cells can be read against the code.
+    pub split: bool,
 }
 
 /// Mask side for new code sets. 32 hides the mask's own repeat better than 8
@@ -370,8 +373,28 @@ impl CodeSet {
     /// period, so it must be a multiple of every block side.
     pub fn with_payload(mut self, payload: crate::payload::Payload) -> Self {
         assert!(self.period_x().is_multiple_of(crate::payload::MAX_BLOCK_SIDE) && self.period_y().is_multiple_of(crate::payload::MAX_BLOCK_SIDE));
+        self.split = payload.is_split();
         self.payload = Some(std::sync::Arc::new(payload));
         self
+    }
+
+    /// This code set for a chart whose data cells carry a payload not yet
+    /// known: decoders read its address cells alone.
+    pub fn splitting(mut self) -> Self {
+        self.split = true;
+        self
+    }
+
+    /// Whether cell (i, j)'s bit is known: everywhere unless the chart has
+    /// data cells and its payload is not known, then on address cells.
+    #[inline]
+    pub fn known(&self, i: i64, j: i64) -> bool {
+        !self.split || self.payload.is_some() || crate::payload::is_address(i, j)
+    }
+
+    /// Whether the code set leaves some cells unknown (see [`CodeSet::known`]).
+    pub fn has_unknown(&self) -> bool {
+        self.split && self.payload.is_none()
     }
 
     /// The h-bit of cell (i, j) from the position code alone.
@@ -409,7 +432,7 @@ impl CodeSet {
             found.push(got?);
         }
         let mut it = found.into_iter();
-        Some(CodeSet { k, d, il: 1, hx: it.next()?, hy: it.next()?, m: DEFAULT_MASK, mh: search_mask(seed ^ 0x6d68, DEFAULT_MASK), payload: None })
+        Some(CodeSet { k, d, il: 1, hx: it.next()?, hy: it.next()?, m: DEFAULT_MASK, mh: search_mask(seed ^ 0x6d68, DEFAULT_MASK), payload: None, split: false })
     }
 
     pub fn to_text(&self) -> String {
@@ -484,6 +507,7 @@ impl CodeSet {
             m: side,
             mh: mask(mh, "mh")?,
             payload: None,
+            split: false,
         };
         if il == 0 || !side.is_multiple_of(il) {
             return Err("il must divide the mask side".into());
@@ -575,7 +599,7 @@ impl CodeSet {
     /// and `ly` symbols and the mask of `masks`.
     pub fn search_interleaved(il: usize, k: usize, d: usize, lx: usize, ly: usize, seed: u64, masks: &CodeSet) -> Option<Self> {
         let mut it = [lx, ly].into_iter().enumerate().map(|(n, len)| search_interleaved(len, il, k, d, seed.wrapping_add(n as u64 * 7919), 2_000_000));
-        Some(CodeSet { k, d, il, hx: it.next()??, hy: it.next()??, m: masks.m, mh: masks.mh.clone(), payload: None })
+        Some(CodeSet { k, d, il, hx: it.next()??, hy: it.next()??, m: masks.m, mh: masks.mh.clone(), payload: None, split: false })
     }
 }
 

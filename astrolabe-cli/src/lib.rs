@@ -522,8 +522,10 @@ fn screen_chart(src: &image::RgbImage, img: &mut image::RgbImage, cell: usize, o
 fn fit_picture(src: &image::RgbImage, cw: u32, ch: u32, cell: usize) -> image::RgbImage {
     let c = cell as u32;
     let s = (cw as f64 / src.width() as f64).min(ch as f64 / src.height() as f64);
-    let w = ((src.width() as f64 * s) as u32 / c).max(1) * c;
-    let h = ((src.height() as f64 * s) as u32 / c).max(1) * c;
+    // (The small allowance keeps a side that should fit exactly, such as cw,
+    // from losing a cell to rounding.)
+    let w = ((src.width() as f64 * s + 1e-6) as u32 / c).max(1) * c;
+    let h = ((src.height() as f64 * s + 1e-6) as u32 / c).max(1) * c;
     if (w, h) == src.dimensions() {
         return src.clone();
     }
@@ -1104,6 +1106,12 @@ fn par_rows<T: Send>(out: &mut [T], row_len: usize, f: impl Fn(usize, &mut [T]) 
 /// at the bottom for a caption.
 const FILL_MM: (f64, f64) = (207.0, 262.0);
 
+/// A printed puzzle's chart: its longer side as a share of the sheet's
+/// shorter side. One piece of a 3x3 puzzle is about 27 cells square, enough
+/// for a short link in data cells, and the nine pieces scatter over one
+/// sheet with room between them.
+const SHEET_SHARE: f64 = 0.52;
+
 /// The chart code, carrying the payload of --url, --text or --data if given.
 fn chart_codes(o: &Opts) -> Result<CodeSet, String> {
     use astrolabe_core::payload::{Content, Payload};
@@ -1126,7 +1134,7 @@ fn chart_codes(o: &Opts) -> Result<CodeSet, String> {
         None => astrolabe_core::chart::WINDOW as usize,
     };
     let p = Payload::new(&content, view)?;
-    println!("payload: {} ({} bits, one flip per {} cells)", payload_text(&content), p.len_bits(), p.cells_per_flip());
+    println!("payload: {} ({} bits, {})", payload_text(&content), p.len_bits(), p.describe());
     Ok(codes.with_payload(p))
 }
 
@@ -1148,12 +1156,21 @@ fn payload_text(c: &astrolabe_core::payload::Content) -> String {
 
 fn cmd_decode(pos: &[String], o: &Opts) -> Result<(), String> {
     let [input] = pos else { return Err(USAGE.into()) };
-    let codes = CodeSet::chart();
+    let mut codes = CodeSet::chart();
     let src = image::open(input).map_err(|e| format!("{input}: {e}"))?.to_rgb8();
     let img = Image::darkness_from_rgb8(src.width() as usize, src.height() as usize, src.as_raw());
     let p = DecodeParams { min_confidence: opt(o, "min-confidence", DecodeParams::default().min_confidence)?, ..Default::default() };
     let t = std::time::Instant::now();
-    let r = decode_chart(&img, &codes, &p);
+    let mut r = decode_chart(&img, &codes, &p);
+    // No fix from the whole code: perhaps a chart with data cells, whose
+    // address cells alone carry it.
+    if r.is_err() {
+        let split = codes.clone().splitting();
+        if let Ok(f) = decode_chart(&img, &split, &p) {
+            (r, codes) = (Ok(f), split);
+            println!("data cells: fix from the address cells");
+        }
+    }
     let ms = t.elapsed().as_secs_f64() * 1e3;
     match r {
         Ok(f) => {
@@ -1167,13 +1184,16 @@ fn cmd_decode(pos: &[String], o: &Opts) -> Result<(), String> {
                 f.strength,
                 f.cells
             );
+            // The payload is read from every cell where the fix holds, not
+            // only the decode window.
+            let region = fix_region(&src, &codes, &f);
             let mut reader = astrolabe_core::payload::Reader::default();
-            reader.add(&f, &codes);
+            reader.add_region((f.x, f.y), &region.cell_reads(), &codes);
             let t = std::time::Instant::now();
             match reader.decode() {
                 Some(d) => {
                     let ms = t.elapsed().as_secs_f64() * 1e3;
-                    println!("payload: {}  ({} bits, one flip per {} cells, p wrong {:.0e}, {ms:.1} ms)", payload_text(&d.content), d.bits, d.cells_per_flip, d.p_wrong);
+                    println!("payload: {}  ({} bits, {}, p wrong {:.0e}, {ms:.1} ms)", payload_text(&d.content), d.bits, d.printed.describe(), d.p_wrong);
                     if let Some(out) = o.get("payload-out") {
                         use astrolabe_core::payload::Content;
                         let b = match &d.content {
@@ -1194,7 +1214,7 @@ fn cmd_decode(pos: &[String], o: &Opts) -> Result<(), String> {
                 }
             }
             if let Some(out) = o.get("mask") {
-                write_mask(&src, &codes, &f, out)?;
+                write_mask(&src, &region, &f, out)?;
             }
             if let Some(out) = o.get("measure") {
                 write_cell_plot(input, &src, &codes, out)?;
@@ -1208,11 +1228,10 @@ fn cmd_decode(pos: &[String], o: &Opts) -> Result<(), String> {
     }
 }
 
-/// Writes `out`, a 1-bit PNG the size of `src`: white where the fix holds
-/// (the chart surface the fix is on, checked against the code block by block
-/// outward from it), black elsewhere.
-fn write_mask(src: &image::RgbImage, codes: &CodeSet, f: &astrolabe_core::decode::Fix, out: &str) -> Result<(), String> {
-    use astrolabe_core::region::{invert, verified_region, RegionParams};
+/// Where fix `f` holds in `src`: the chart surface the fix is on, checked
+/// against the code block by block outward from it.
+fn fix_region(src: &image::RgbImage, codes: &CodeSet, f: &astrolabe_core::decode::Fix) -> astrolabe_core::region::Region {
+    use astrolabe_core::region::{verified_region, RegionParams};
     let (w, h) = (src.width(), src.height());
     let sample = |x: f64, y: f64| -> [f64; 3] {
         let (x0, y0) = (x.floor().max(0.0) as u32, y.floor().max(0.0) as u32);
@@ -1221,7 +1240,14 @@ fn write_mask(src: &image::RgbImage, codes: &CodeSet, f: &astrolabe_core::decode
         let (a, b, c, d) = (g(x0, y0), g(x0 + 1, y0), g(x0, y0 + 1), g(x0 + 1, y0 + 1));
         std::array::from_fn(|k| (a[k] as f64 * (1.0 - tx) + b[k] as f64 * tx) * (1.0 - ty) + (c[k] as f64 * (1.0 - tx) + d[k] as f64 * tx) * ty)
     };
-    let reg = verified_region(w as usize, h as usize, sample, &f.h, codes, f.x, f.y, &RegionParams::default());
+    verified_region(w as usize, h as usize, sample, &f.h, codes, f.x, f.y, &RegionParams::default())
+}
+
+/// Writes `out`, a 1-bit PNG the size of `src`: white where the fix holds
+/// ([`fix_region`]), black elsewhere.
+fn write_mask(src: &image::RgbImage, reg: &astrolabe_core::region::Region, f: &astrolabe_core::decode::Fix, out: &str) -> Result<(), String> {
+    use astrolabe_core::region::invert;
+    let (w, h) = (src.width(), src.height());
     let inv = invert(&f.h).ok_or("singular homography")?;
     let mask = image::GrayImage::from_fn(w, h, |px, py| {
         let (x, y) = (px as f64, py as f64);
@@ -1366,13 +1392,13 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
     let (pc, pr) = wh("puzzle", (3, 3))?;
     let (pc, pr) = (pc.max(1) as usize, pr.max(1) as usize);
     let origin = parse_origin(o)?;
-    // The chart's longer side: a share of the output's shorter side (158
+    // The chart's longer side: a share of the output's shorter side (79
     // cells on the default sheet, 120 on a 3840x2160 screen); the other side
     // follows the picture's shape.
     // Without a picture, a square of plain gray.
     let src = picture_or_gray(input, o, 1000, 1000)?;
     let src = if print { src } else { mono_screen(src, o) };
-    let share = if print { 0.52 } else { 2.0 / 3.0 };
+    let share = if print { SHEET_SHARE } else { 2.0 / 3.0 };
     let n = ((share * cw.min(ch) as f64 / cellf).floor() as usize).max(pc.max(pr));
     let aspect = src.width() as f64 / src.height() as f64;
     let (nx, ny) = if aspect >= 1.0 { (n, ((n as f64 / aspect).round() as usize).max(pr)) } else { (((n as f64 * aspect).round() as usize).max(pc), n) };
@@ -1523,7 +1549,9 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
         (id != u32::MAX).then(|| (id as usize % pc, id as usize / pc))
     };
 
-    // Scatter: random centers at least ~1.2 piece widths apart, random angles.
+    // Scatter: random spots and turns, each piece (tabs included) inside the
+    // sheet and clear of those placed, as far from them as can be. Shapes are
+    // kept on a grid of 1 mm samples, a placed piece grown by two.
     let reach = pw.max(ph) * cellf * 1.05; // half-diagonal plus a tab, px
     let mut places: Vec<(f64, f64, f64)> = Vec::new();
     let order: Vec<(usize, usize)> = {
@@ -1533,20 +1561,69 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
         }
         v
     };
-    for _ in &order {
-        let mut best = (0.0, 0.0, -1.0);
-        for _ in 0..400 {
-            let x = reach * 0.8 + rng.f64() * (cw as f64 - 1.6 * reach);
-            let y = reach * 0.8 + rng.f64() * (ch as f64 - 1.6 * reach);
-            let d = places.iter().map(|p| ((p.0 - x).powi(2) + (p.1 - y).powi(2)).sqrt()).fold(f64::INFINITY, f64::min);
-            if d > best.2 {
-                best = (x, y, d);
+    let gap = dpi as f64 / 25.4;
+    let (gw, gh) = ((cw as f64 / gap) as i64, (ch as f64 / gap) as i64);
+    // Tries again from a new start when a piece finds no room.
+    for _ in 0..100 {
+        let mut taken = vec![false; (gw * gh) as usize];
+        for &(a, b) in &order {
+            let (ccx, ccy) = ((a as f64 + 0.5) * pw - 0.5, (b as f64 + 0.5) * ph - 0.5);
+            // The samples piece (a, b) covers, centered at (x, y) px and turned by
+            // ang; None if it leaves the sheet or meets a placed piece.
+            let cover = |x: f64, y: f64, ang: f64| -> Option<Vec<i64>> {
+                let (cs, sn) = (ang.cos(), ang.sin());
+                let r = (reach / gap).ceil() as i64;
+                let (gx, gy) = ((x / gap) as i64, (y / gap) as i64);
+                let mut v = Vec::new();
+                for qy in gy - r..=gy + r {
+                    for qx in gx - r..=gx + r {
+                        let (dx, dy) = ((qx as f64 + 0.5) * gap - x, (qy as f64 + 0.5) * gap - y);
+                        if owner(ccx + (cs * dx + sn * dy) / cellf, ccy + (-sn * dx + cs * dy) / cellf) != Some((a, b)) {
+                            continue;
+                        }
+                        if qx < 0 || qy < 0 || qx >= gw || qy >= gh || taken[(qy * gw + qx) as usize] {
+                            return None;
+                        }
+                        v.push(qy * gw + qx);
+                    }
+                }
+                Some(v)
+            };
+            let mut best: Option<(f64, f64, f64, Vec<i64>)> = None;
+            let mut far = -1.0;
+            for _ in 0..600 {
+                let (x, y) = (rng.f64() * cw as f64, rng.f64() * ch as f64);
+                // Pieces turn by --turn plus quarter turns, so their hatch lines print
+                // at the chart's angles (see chart::TILT_DEG).
+                let ang = (hatch_turn + 90.0 * (rng.next_u64() % 4) as f64).to_radians();
+                let d = places.iter().map(|p| ((p.0 - x).powi(2) + (p.1 - y).powi(2)).sqrt()).fold(f64::INFINITY, f64::min);
+                if d <= far {
+                    continue;
+                }
+                if let Some(v) = cover(x, y, ang) {
+                    (far, best) = (d, Some((x, y, ang, v)));
+                }
             }
+            let Some((x, y, ang, v)) = best else {
+                places.clear();
+                break;
+            };
+            for k in v {
+                let (qx, qy) = (k % gw, k / gw);
+                for sy in (qy - 2).max(0)..=(qy + 2).min(gh - 1) {
+                    for sx in (qx - 2).max(0)..=(qx + 2).min(gw - 1) {
+                        taken[(sy * gw + sx) as usize] = true;
+                    }
+                }
+            }
+            places.push((x, y, ang));
         }
-        // Pieces turn by --turn plus quarter turns, so their hatch lines print at
-        // the chart's angles (see chart::TILT_DEG).
-        let ang = hatch_turn + 90.0 * (rng.next_u64() % 4) as f64;
-        places.push((best.0, best.1, ang.to_radians()));
+        if places.len() == order.len() {
+            break;
+        }
+    }
+    if places.len() < order.len() {
+        return Err("the pieces don't fit on the sheet".into());
     }
 
     let mut img = if print { image::RgbImage::new(1, 1) } else { image::RgbImage::new(cw, ch) };

@@ -247,14 +247,14 @@ astrolabe encode examples/pillars-of-creation-square.jpg --screen --puzzle 3x3 -
 astrolabe encode examples/pillars-of-creation-square.jpg --puzzle 3x3 --out out/pillars-puzzle.pdf --origin 540,300
 ```
 
-Two puzzles carry payloads. A printed piece is about 38 cells across plus
-its tabs, some 1,500 cells. The link (248 bits) needs a 34-cell view, about
-1,150 cells, so any one piece carries it. The text, the opening of Chaucer's
-*Treatise on the Astrolabe* (1016 bits), needs a 68-cell view: three or four
-of the nine pieces.
+Two puzzles carry payloads. A printed piece is about 27 cells across plus
+its tabs, some 700 cells. The short link (132 bits) in data cells needs an
+18-cell view, so any one piece carries it. The text, the opening of
+Chaucer's *Treatise on the Astrolabe* (1016 bits), needs a 68-cell view:
+most of the nine pieces.
 
 ```bash
-astrolabe encode examples/full-moon-square.jpg --puzzle 3x3 --mono-deep --origin 1100,300 --url https://github.com/jeffbreidenbach/astrolabe --payload-view 34 --out out/moon-puzzle-url.pdf
+astrolabe encode examples/full-moon-square.jpg --puzzle 3x3 --mono-deep --origin 1100,300 --url https://bit.ly/4AhJ2S1 --payload-view 20 --out out/moon-puzzle-url.pdf
 astrolabe encode examples/pillars-of-creation-square.jpg --puzzle 3x3 --origin 540,300 --payload-view 68 --out out/pillars-puzzle-text.pdf --text "Lyte Lowys my sone, I aperceyve wel by certeyne evidences thyn abilite to lerne sciences touching nombres and proporciouns."
 ```
 

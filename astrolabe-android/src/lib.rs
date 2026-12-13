@@ -8,7 +8,7 @@ use astrolabe_core::decode::{mat3_mul, pose_from_homography, DecodeError, Decode
 use jni::objects::{JByteBuffer, JClass, JDoubleArray, JIntArray};
 use jni::sys::{jdouble, jint};
 use jni::JNIEnv;
-use std::sync::{Mutex, MutexGuard, OnceLock, TryLockError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, TryLockError};
 
 // A panic while painting (caught at the JNI boundary) poisons the lock; the
 // map is still usable pixels, so take it anyway rather than fail forever.
@@ -28,6 +28,37 @@ fn try_lock<T>(m: &Mutex<T>) -> Option<MutexGuard<'_, T>> {
 fn codes() -> &'static CodeSet {
     static CODES: OnceLock<CodeSet> = OnceLock::new();
     CODES.get_or_init(CodeSet::chart)
+}
+
+/// EXPERIMENT (split). The position code read on address cells alone, for
+/// a chart whose data cells carry a payload not yet read.
+fn split_codes() -> &'static Arc<CodeSet> {
+    static S: OnceLock<Arc<CodeSet>> = OnceLock::new();
+    S.get_or_init(|| Arc::new(codes().clone().splitting()))
+}
+
+fn plain_codes() -> &'static Arc<CodeSet> {
+    static S: OnceLock<Arc<CodeSet>> = OnceLock::new();
+    S.get_or_init(|| Arc::new(codes().clone()))
+}
+
+/// Whether the latest full search found a chart with data cells (until
+/// Clear): decoding, painting and the payload reader then use its address
+/// cells alone, until its payload is read.
+static SPLIT_SEEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The code to decode, paint and read against: as printed once a payload
+/// is known; else the address cells of a chart with data cells, if the last
+/// full search found one; else the position code.
+fn active_codes() -> Arc<CodeSet> {
+    if let Some(p) = printed_codes() {
+        return p;
+    }
+    if SPLIT_SEEN.load(std::sync::atomic::Ordering::Relaxed) {
+        split_codes().clone()
+    } else {
+        plain_codes().clone()
+    }
 }
 
 /// Status codes returned to Kotlin.
@@ -96,6 +127,11 @@ pub extern "system" fn Java_org_jab_astrolabe_AstrolabeDecoder_nativeDecode<'l>(
         let u = buf(&env, &u_buf)?;
         let (w, h) = (width as usize, height as usize);
         let side = (crop as usize).min(w).min(h) & !1;
+        // The printed code once a payload is known; the position code before
+        // (on address cells alone for a chart with data cells).
+        let printed = printed_codes().is_some();
+        let active = active_codes();
+        let cs = &*active;
         if side < 32 || y_row_stride <= 0 || u_row_stride <= 0 || u_pixel_stride <= 0 {
             return Err(BAD_INPUT);
         }
@@ -128,12 +164,28 @@ pub extern "system" fn Java_org_jab_astrolabe_AstrolabeDecoder_nativeDecode<'l>(
         if have_prior {
             let from_frame = [1.0 / scale, 0.0, -(x0 as f64 + off) / scale, 0.0, 1.0 / scale, -(y0 as f64 + off) / scale, 0.0, 0.0, 1.0];
             let prior_img = mat3_mul(&from_frame, &prior_frame);
-            tracked = decode_chart_tracked(&img, codes(), &params, &prior_img, radius.max(1) as i64).ok();
+            tracked = decode_chart_tracked(&img, cs, &params, &prior_img, radius.max(1) as i64).ok();
         }
         let is_tracked = tracked.is_some();
         let result = match tracked {
             Some(f) => Ok(f),
-            None => decode_chart(&img, codes(), &params),
+            None => {
+                let r = decode_chart(&img, cs, &params);
+                // No fix: perhaps the other kind of chart (with data cells, or
+                // without). The one that fixes stays the active one.
+                if r.is_err() && !printed {
+                    let other = if cs.split { plain_codes() } else { split_codes() };
+                    match decode_chart(&img, other, &params) {
+                        Ok(f) => {
+                            SPLIT_SEEN.store(other.split, std::sync::atomic::Ordering::Relaxed);
+                            Ok(f)
+                        }
+                        Err(_) => r,
+                    }
+                } else {
+                    r
+                }
+            }
         };
         let to_frame = [scale, 0.0, x0 as f64 + off, 0.0, scale, y0 as f64 + off, 0.0, 0.0, 1.0];
         let pack = |f: &astrolabe_core::decode::Fix| {
@@ -154,13 +206,9 @@ pub extern "system" fn Java_org_jab_astrolabe_AstrolabeDecoder_nativeDecode<'l>(
         };
         match result {
             Ok(f) => {
-                // Payload evidence from every accepted frame; skipped in the
-                // rare moment another thread holds the reader.
-                if let Some(mut p) = try_lock(payload_state()) {
-                    p.reader.add(&f, codes());
-                }
                 let o = pack(&f);
-                record_cells(&o, &f);
+                let vals: Vec<f64> = o.iter().copied().chain([f.strength]).collect();
+                record_cells(1, &vals, (f.x.round() as i64, f.y.round() as i64), &f.soft);
                 Ok((OK, o))
             }
             Err(DecodeError::LowConfidence(f)) => Ok((LOW_CONFIDENCE, pack(&f))),
@@ -181,8 +229,8 @@ pub extern "system" fn Java_org_jab_astrolabe_AstrolabeDecoder_nativeDecode<'l>(
     }
 }
 
-/// Diagnostics: every accepted fix's cell reads, appended to a file (see
-/// [`record_cells`]).
+/// Diagnostics: every accepted fix's cell reads and every paint's, appended
+/// to a file (see [`record_cells`]).
 struct CellLog {
     path: std::path::PathBuf,
     w: std::io::BufWriter<std::fs::File>,
@@ -207,26 +255,28 @@ fn open_cell_log(path: std::path::PathBuf) -> Option<CellLog> {
     Some(CellLog { path, w: std::io::BufWriter::new(f), bytes })
 }
 
-/// Appends one record, little-endian: "ACEL", version (u16, 1), the count of
-/// values (u16), the values (f64: nativeDecode's output, then the fix's
-/// strength), the time (u64, Unix ms), the base cell (i64 x2: the cell
-/// nearest the fix), the count of cells (u32), and per cell its offset from
-/// the base (i16 x2) and soft h value (f32, positive for h-bit 1).
-fn record_cells(out: &[f64; OUT_LEN], f: &astrolabe_core::decode::Fix) {
+/// Appends one record, little-endian: "ACEL", the version (u16), the count
+/// of values (u16), the values (f64), the time (u64, Unix ms), the base cell
+/// (i64 x2: the cell nearest the fix), the count of cells (u32), and per
+/// cell its offset from the base (i16 x2) and soft h value (f32, positive
+/// for h-bit 1). Version 1 is a decode: the values are nativeDecode's
+/// output, then the fix's strength, and the cells the decode window's.
+/// Version 2 is a paint: the values are the fix (x, y) and the region's
+/// blocks, and the cells every one where the fix holds.
+fn record_cells(version: u16, vals: &[f64], (bi, bj): (i64, i64), cells: &[(i64, i64, f32)]) {
     let Some(mut g) = try_lock(cell_log()) else { return };
     let Some(log) = g.as_mut() else { return };
-    let (bi, bj) = (f.x.round() as i64, f.y.round() as i64);
     let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
-    let mut b: Vec<u8> = Vec::with_capacity(8 * OUT_LEN + 40 + 8 * f.soft.len());
+    let mut b: Vec<u8> = Vec::with_capacity(8 * vals.len() + 40 + 8 * cells.len());
     b.extend_from_slice(b"ACEL");
-    b.extend_from_slice(&1u16.to_le_bytes());
-    b.extend_from_slice(&((OUT_LEN + 1) as u16).to_le_bytes());
-    out.iter().chain([f.strength].iter()).for_each(|v| b.extend_from_slice(&v.to_le_bytes()));
+    b.extend_from_slice(&version.to_le_bytes());
+    b.extend_from_slice(&(vals.len() as u16).to_le_bytes());
+    vals.iter().for_each(|v| b.extend_from_slice(&v.to_le_bytes()));
     b.extend_from_slice(&ms.to_le_bytes());
     b.extend_from_slice(&bi.to_le_bytes());
     b.extend_from_slice(&bj.to_le_bytes());
-    b.extend_from_slice(&(f.soft.len() as u32).to_le_bytes());
-    for &(i, j, v) in &f.soft {
+    b.extend_from_slice(&(cells.len() as u32).to_le_bytes());
+    for &(i, j, v) in cells {
         b.extend_from_slice(&((i - bi) as i16).to_le_bytes());
         b.extend_from_slice(&((j - bj) as i16).to_le_bytes());
         b.extend_from_slice(&v.to_le_bytes());
@@ -268,6 +318,29 @@ fn payload_state() -> &'static Mutex<PayloadState> {
     P.get_or_init(Default::default)
 }
 
+/// The code as printed on the chart whose payload was found last, flips
+/// and all, until Clear. Decoding and painting against it give the position
+/// code its full strength back: once the payload is known, its flips are
+/// expected rather than noise.
+type Printed = Option<(astrolabe_core::payload::Payload, Arc<CodeSet>)>;
+
+fn printed_slot() -> &'static Mutex<Printed> {
+    static S: OnceLock<Mutex<Printed>> = OnceLock::new();
+    S.get_or_init(Default::default)
+}
+
+fn printed_codes() -> Option<Arc<CodeSet>> {
+    lock(printed_slot()).as_ref().map(|(_, c)| c.clone())
+}
+
+fn set_printed(p: Option<&astrolabe_core::payload::Payload>) {
+    let mut s = lock(printed_slot());
+    if s.as_ref().map(|(q, _)| q) == p {
+        return;
+    }
+    *s = p.map(|p| (p.clone(), Arc::new(codes().clone().with_payload(p.clone()))));
+}
+
 /// A payload for Kotlin: its kind ('U' link, 'T' text, 'B' bytes), then
 /// the link, the text, or the bytes' type ("binary" if none), count and
 /// first 32 in hex.
@@ -296,6 +369,7 @@ pub extern "system" fn Java_org_jab_astrolabe_AstrolabeDecoder_nativePayload<'l>
         let copy = {
             let mut p = lock(payload_state());
             if let Some(d) = p.reader.found() {
+                set_printed(Some(&d.printed));
                 return Some(payload_string(d.content.clone()));
             }
             if p.reader.frames <= p.tried {
@@ -306,6 +380,7 @@ pub extern "system" fn Java_org_jab_astrolabe_AstrolabeDecoder_nativePayload<'l>
         };
         let d = copy.decode()?;
         let s = payload_string(d.content.clone());
+        set_printed(Some(&d.printed));
         lock(payload_state()).reader.keep(d);
         Some(s)
     }))
@@ -372,11 +447,21 @@ pub extern "system" fn Java_org_jab_astrolabe_ChartPainter_nativePaint<'l>(
             v_pix: v_pix as usize,
         };
         let mut map = lock(the_map());
-        let n = map.paint(&frame, &m, fx, fy, r_max, codes()) as jint;
+        let active = active_codes();
+        let n = map.paint(&frame, &m, fx, fy, r_max, &active) as jint;
         // out: region blocks, the correction (cells) at (fx, fy), and the
         // extent this paint wrote (minX, minY, maxX, maxY; ±inf if none).
         let b = map.last_bounds;
         let _ = env.set_double_array_region(&out, 0, &[map.last_blocks as f64, map.last_seed.0, map.last_seed.1, b[0], b[1], b[2], b[3]]);
+        // Payload evidence: every cell this paint found the fix holding on,
+        // as Chart View shows it.
+        let reads = std::mem::take(&mut map.last_reads);
+        let blocks = map.last_blocks as f64;
+        drop(map);
+        if !reads.is_empty() {
+            lock(payload_state()).reader.add_region((fx, fy), &reads, &active);
+            record_cells(2, &[fx, fy, blocks], (fx.round() as i64, fy.round() as i64), &reads);
+        }
         Some(n)
     }));
     res.ok().flatten().unwrap_or(-1)
@@ -395,6 +480,9 @@ pub extern "system" fn Java_org_jab_astrolabe_ChartPainter_nativeClear<'l>(_env:
     let mut p = lock(payload_state());
     p.undo = Some(std::mem::take(&mut p.reader));
     p.tried = 0;
+    // Back to the position code alone; Undo's reader finds its payload again.
+    set_printed(None);
+    SPLIT_SEEN.store(false, std::sync::atomic::Ordering::Relaxed);
 }
 
 fn undo_slot() -> &'static Mutex<Option<map::Map>> {
@@ -491,9 +579,9 @@ mod tests {
         let path = std::env::var("ASTROLABE_CELL_LOG").map_or_else(|_| std::env::temp_dir().join(format!("cells-test-{}.bin", std::process::id())), Into::into);
         let _ = std::fs::remove_file(&path);
         *lock(cell_log()) = open_cell_log(path.clone());
-        let out = [1.5; OUT_LEN];
-        record_cells(&out, &f);
-        record_cells(&out, &f);
+        let vals = [1.5; OUT_LEN + 1];
+        record_cells(1, &vals, (f.x.round() as i64, f.y.round() as i64), &f.soft);
+        record_cells(1, &vals, (f.x.round() as i64, f.y.round() as i64), &f.soft);
         *lock(cell_log()) = None;
         let b = std::fs::read(&path).unwrap();
         let rec = 8 + 8 * (OUT_LEN + 1) + 8 + 16 + 4 + 8 * f.soft.len();

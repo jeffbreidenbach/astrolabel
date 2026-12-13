@@ -78,6 +78,10 @@ pub struct Region {
     /// Per block: correction (chart cells) applied before the homography.
     /// Blocks outside the region take their nearest region block's.
     pub offset: Vec<(f32, f32)>,
+    /// Per cell, laid out as `cells`: its hatch line direction measured
+    /// through the corrected homography, +1 along x + y (h-bit 1), −1 along
+    /// x − y; NaN where not measured (only cells in or near the region are).
+    pub reads: Vec<f32>,
 }
 
 impl Region {
@@ -179,6 +183,19 @@ impl Region {
         apply(h, x + du, y + dv)
     }
 
+    /// Every cell of the region that was measured: chart address and its
+    /// read (see [`Region::reads`]).
+    pub fn cell_reads(&self) -> Vec<(i64, i64, f32)> {
+        let cw = self.cols * self.block as usize;
+        let (ci0, cj0) = (self.bx0 * self.block, self.by0 * self.block);
+        self.reads
+            .iter()
+            .enumerate()
+            .filter(|&(k, v)| self.cells[k] && v.is_finite())
+            .map(|(k, &v)| (ci0 + (k % cw) as i64, cj0 + (k / cw) as i64, v))
+            .collect()
+    }
+
     pub fn count(&self) -> usize {
         self.inside.iter().filter(|&&v| v).count()
     }
@@ -238,7 +255,13 @@ pub fn verified_region<const C: usize>(
             y1 = y1.min(c.iter().map(|v| v.1).fold(f64::NEG_INFINITY, f64::max));
         }
     }
-    let bs = p.block;
+    // A split chart whose payload is unknown shows the code in one cell of 8
+    // (see crate::payload::SPLIT): blocks twice as wide hold as many address
+    // cells as a quarter of them would cells, and its cells are judged over
+    // 5 × 5 neighborhoods instead of 3 × 3.
+    let split = codes.has_unknown();
+    let bs = if split { 2 * p.block } else { p.block };
+    let min_cells = if split { (p.min_cells / 2).max(4) } else { p.min_cells };
     let bx0 = (x0.floor() as i64).div_euclid(bs);
     let by0 = (y0.floor() as i64).div_euclid(bs);
     let bx1 = (x1.ceil() as i64).div_euclid(bs);
@@ -318,7 +341,13 @@ pub fn verified_region<const C: usize>(
         if !v.is_nan() {
             return v as f64;
         }
-        let d = if codes.position_bit(i, j) == 1 { 1.0 } else { -1.0 };
+        let d = if !codes.known(i, j) {
+            0.0
+        } else if codes.cell_bit(i, j) == 1 {
+            1.0
+        } else {
+            -1.0
+        };
         signs[k].set(d as f32);
         d
     };
@@ -330,14 +359,15 @@ pub fn verified_region<const C: usize>(
             for di in 0..bs {
                 let (i, j) = ((bx0 + c as i64) * bs + di, (by0 + r as i64) * bs + dj);
                 if let Some((a, _)) = measure(i, j, du, dv) {
-                    if len < v.len() {
-                        v[len] = (a, sign(i, j));
+                    let sg = sign(i, j);
+                    if len < v.len() && sg != 0.0 {
+                        v[len] = (a, sg);
                         len += 1;
                     }
                 }
             }
         }
-        if len < p.min_cells {
+        if len < min_cells {
             return None;
         }
         let v = &v[..len];
@@ -387,6 +417,7 @@ pub fn verified_region<const C: usize>(
         score: vec![],
         cells: vec![false; ncell],
         offset: vec![(0.0, 0.0); cols * rows],
+        reads: vec![],
     };
     let start = (fx.round() as i64).div_euclid(bs);
     let start_y = (fy.round() as i64).div_euclid(bs);
@@ -604,7 +635,8 @@ pub fn verified_region<const C: usize>(
     let corr = |ks: &mut dyn Iterator<Item = usize>, ma: f64| -> (f64, usize) {
         let (mut num, mut den, mut n) = (0.0, 0.0, 0);
         for k in ks {
-            if mx[k].is_nan() {
+            // (Unknown cells, sign 0, say nothing.)
+            if mx[k].is_nan() || sg[k] == 0.0 {
                 continue;
             }
             let a = mx[k] - ma;
@@ -643,6 +675,7 @@ pub fn verified_region<const C: usize>(
             }
         }
     }
+    region.reads = mx.iter().map(|&v| v as f32).collect();
     if n == 0 {
         return region;
     }
@@ -751,7 +784,8 @@ pub fn verified_region<const C: usize>(
             if !near[bk] {
                 continue;
             }
-            let mut ks = (r.saturating_sub(1)..(r + 2).min(crow)).flat_map(|rr| (c.saturating_sub(1)..(c + 2).min(ccol)).map(move |cc| rr * ccol + cc));
+            let reach = if split { 2 } else { 1 };
+            let mut ks = (r.saturating_sub(reach)..(r + reach + 1).min(crow)).flat_map(|rr| (c.saturating_sub(reach)..(c + reach + 1).min(ccol)).map(move |cc| rr * ccol + cc));
             let ks: Vec<usize> = ks.by_ref().filter(|&k| !mx[k].is_nan()).collect();
             let (s, m) = corr(&mut ks.iter().copied(), ma);
             // Felt or table next to the piece has little contrast: it would
@@ -762,8 +796,10 @@ pub fn verified_region<const C: usize>(
             // borrowed agreement cannot carry it (the smoothing below fills
             // the odd chart cell this drops).
             let kc = r * ccol + c;
-            let own = !mx[kc].is_nan() && amp(kc) >= 0.3 * typ(kc) && contrast(kc) >= FLAT * typc(kc) && (mx[kc] - ma) * sg[kc] > 0.0;
-            on[r * ccol + c] = m >= 5 && s >= p.cell_threshold && a >= 0.5 * typ(kc) && own;
+            // (A data cell of a split chart cannot lean either way: its
+            // contrast must do.)
+            let own = !mx[kc].is_nan() && amp(kc) >= 0.3 * typ(kc) && contrast(kc) >= FLAT * typc(kc) && (sg[kc] == 0.0 || (mx[kc] - ma) * sg[kc] > 0.0);
+            on[r * ccol + c] = m >= if split { 2 } else { 5 } && s >= p.cell_threshold && a >= 0.5 * typ(kc) && own;
         }
     }
     // Smooth: majority of the 3 × 3 neighborhood, twice.
