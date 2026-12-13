@@ -177,9 +177,8 @@ astrolabe encode examples/pillars-of-creation.jpg --screen --out screen/pillars.
 ```
 
 Display the image on the screen without rescaling; rescaling blurs the
-hatching and may stop it from decoding. `screen/view.html` does this: serve `screen/`
-over http (`python3 -m http.server`) and open `view.html?img=pillars.png`.
-Click for fullscreen.
+hatching and may stop it from decoding. `screen/view.html` does this: open
+`screen/view.html?img=pillars.png` in a browser and click for fullscreen.
 
 ## Puzzles
 
