@@ -66,7 +66,7 @@ every 2048 cells (about 2.8 m with 1.355 mm cells) each way, therefore multiple 
 can be spatially separated by using a different origin.
 
 Why 2048? A longer code gives more room, but more places for a misread to
-match by chance. Size 2048 covers about 18 sheets of US Letter paper. In
+match by chance. With 1.355 mm cells, size 2048 covers about 140 sheets of US Letter paper. In
 simulation, size 4096 decoded 25 % slower, with lower confidence, and made about
 20 times as many false fixes on frames of a chart made with another code,
 Size 1024 gained nothing over 2048.
