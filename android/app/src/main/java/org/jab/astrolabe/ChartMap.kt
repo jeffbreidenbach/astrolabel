@@ -537,8 +537,8 @@ class ChartOverlay(ctx: Context) : View(ctx) {
         val fr = frame ?: return
         if (shown < 0.02f) return
         val list = TileCache.sync()
-        // Upright frame → view (FILL_CENTER, as the preview), sensor frame → upright.
-        val s = max(width.toDouble() / fr.displayW, height.toDouble() / fr.displayH)
+        // Upright frame → view (FIT_CENTER, as the preview), sensor frame → upright.
+        val s = min(width.toDouble() / fr.displayW, height.toDouble() / fr.displayH)
         val v = doubleArrayOf(s, 0.0, width / 2.0 - s * fr.displayW / 2.0, 0.0, s, height / 2.0 - s * fr.displayH / 2.0, 0.0, 0.0, 1.0)
         val (w1, h1) = (fr.w - 1.0) to (fr.h - 1.0)
         val r = when (fr.rotation) {
@@ -690,7 +690,7 @@ class SightTile(ctx: Context) : View(ctx) {
 
     init {
         isClickable = true
-        contentDescription = "Back to Sight"
+        contentDescription = "Back to the camera"
     }
 
     override fun onDraw(canvas: Canvas) {

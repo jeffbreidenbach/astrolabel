@@ -79,7 +79,7 @@ class Hud(ctx: Context) : LinearLayout(ctx) {
         diag.text = diagnostics
     }
 
-    /** A plain line, no state (Measure's cell count and RMS). */
+    /** A plain line, no state (a measured photo's cell count and RMS). */
     fun plain(body: String, diagnostics: String) {
         stateText.visibility = GONE
         main.setTextColor(Color.WHITE)

@@ -140,11 +140,12 @@ class MainActivity : ComponentActivity() {
      */
     private val fullPaintCells = 100.0
     /**
-     * Fix View (the camera; fixes paint the chart), Chart View (the chart
-     * rebuilt from what the camera saw; camera off) or Measure (the camera;
-     * each frame's cells and their deviations from the lattice, no paint).
+     * Fix View, the one camera screen (fixes paint the chart; the shutter
+     * measures a photo), or a viewer of what it made, opened from it and left
+     * by Back or the astrolabe tile: Chart View (the chart rebuilt from what
+     * the camera saw) or Photo (a measured photo). The camera is off in both.
      */
-    private enum class Screen { FIX, CHART, MEASURE }
+    private enum class Screen { FIX, CHART, PHOTO }
     @Volatile private var screen = Screen.FIX
     private val mapMode get() = screen == Screen.CHART
     /** The chart cell last under the crosshair while locked (for the chart view's marker). */
@@ -166,7 +167,9 @@ class MainActivity : ComponentActivity() {
         // Every accepted fix's cell reads, for measuring the payload channel:
         // `adb exec-out run-as org.jab.astrolabe.debug cat files/cells.bin`.
         if (Telemetry.enabled) AstrolabeDecoder.recordCells(java.io.File(filesDir, "cells.bin").path)
-        previewView = PreviewView(this).apply { scaleType = PreviewView.ScaleType.FILL_CENTER }
+        // The whole 4:3 frame, as a photo takes it (the decoder and the overlays map
+        // frames to the view the same way).
+        previewView = PreviewView(this).apply { scaleType = PreviewView.ScaleType.FIT_CENTER }
         reticle = Reticle(this)
         hud = Hud(this).apply {
             searching("Point at a chart", versionLine)
@@ -270,7 +273,8 @@ class MainActivity : ComponentActivity() {
         onBackPressedDispatcher.addCallback(this, backToSight)
         // Every launch starts with the overlay off; it is not remembered.
         setOverlay(false)
-        show(savedInstanceState?.getString("screen")?.let { n -> Screen.values().find { it.name == n } } ?: Screen.FIX)
+        // A measured photo is not kept: back to the camera.
+        show(savedInstanceState?.getString("screen")?.let { n -> Screen.values().find { it.name == n } }?.takeIf { it != Screen.PHOTO } ?: Screen.FIX)
         hud.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> hudBottomWatch?.invoke() }
         installGestures()
 
@@ -281,9 +285,9 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** Back: from a measured photo to Measure's camera, else to Fix View. */
+    /** Back: from a viewer to the camera. */
     private val backToSight = object : androidx.activity.OnBackPressedCallback(false) {
-        override fun handleOnBackPressed() = if (measured != null) showMeasured(null) else show(Screen.FIX)
+        override fun handleOnBackPressed() = show(Screen.FIX)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -320,7 +324,7 @@ class MainActivity : ComponentActivity() {
         chartView.rightInset = right
         hudBottomWatch = {
             chartView.bottomInset = if (hud.visibility == View.VISIBLE) (hud.parent as View).height - hud.top else bottom
-            // The link chip and Measure's color key sit just above the HUD pill.
+            // The link chip, the shutter and the color key sit just above the HUD pill.
             val above = (hud.parent as View).height - hud.top + (8 * dp).toInt()
             for (v in arrayOf<View>(linkChip, colorKey, shutter)) (v.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
                 if (lp.bottomMargin != above) {
@@ -418,12 +422,10 @@ class MainActivity : ComponentActivity() {
     private fun openMenu() {
         val menu = android.widget.PopupMenu(this, menuButton)
         menu.menu.add(0, 1, 0, "Overlay").apply { isCheckable = true; isChecked = chartOverlay.wanted }
-        menu.menu.add(0, 2, 1, "Measure")
         menu.menu.add(0, 3, 2, "About")
         menu.setOnMenuItemClickListener { item ->
             when (item.itemId) {
                 1 -> setOverlay(!chartOverlay.wanted)
-                2 -> show(Screen.MEASURE)
                 3 -> showAbout()
             }
             true
@@ -450,37 +452,38 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * Chart View: the rebuilt chart covers the screen, and the camera is off
-     * (see [bindCamera]). Fix View and Measure: the camera view. Chart View
-     * and Measure go back to Fix View by the astrolabe tile or Back.
+     * Fix View: the camera. Chart View and Photo: the chart or the measured
+     * photo covers the screen, and the camera is off (see [bindCamera]); the
+     * astrolabe tile or Back returns to Fix View.
      */
     private fun show(to: Screen) {
         val from = screen
         screen = to
         val map = to == Screen.CHART
         val fix = to == Screen.FIX
-        val measure = to == Screen.MEASURE
+        val photo = to == Screen.PHOTO
+        if (!fix && measuring) {
+            // Left while a photo was being taken: drop it.
+            measureSeq++
+            measuring = false
+        }
+        if (!photo) measured = null
         chartView.visibility = if (map) View.VISIBLE else View.GONE
         chartThumb.visibility = if (fix) View.VISIBLE else View.GONE
         sightButton.visibility = if (fix) View.GONE else View.VISIBLE
         menuButton.visibility = if (fix) View.VISIBLE else View.GONE
+        shutter.visibility = if (fix && !measuring) View.VISIBLE else View.GONE
         showClear()
         if (!fix) linkChip.visibility = View.GONE
-        // Measure: the camera, crosshair and status line to aim, and the
-        // shutter; then the photo's plot. No overlay, no paint.
-        chartOverlay.visibility = if (measure) View.GONE else View.VISIBLE
-        // Measure frames the preview as the photo, which shows whole.
-        previewView.scaleType = if (measure) PreviewView.ScaleType.FIT_CENTER else PreviewView.ScaleType.FILL_CENTER
-        if (measure != (from == Screen.MEASURE)) {
-            measureSeq++
-            measuring = false
-            measureFull = Double.NaN
+        measureView.show(measured)
+        measureView.visibility = if (photo) View.VISIBLE else View.GONE
+        colorKey.visibility = if (photo && measured?.result != null) View.VISIBLE else View.GONE
+        if (fix && from != Screen.FIX) {
             lastLock = null
             hud.searching("Point at a chart", versionLine)
-            showMeasured(null)
-        } else showMeasured(measured)
+        }
         backToSight.isEnabled = !fix
-        // The readout is about what the camera sees: Sight only.
+        // The readout: what the camera sees, or the photo's measurement.
         hud.visibility = if (map) View.GONE else View.VISIBLE
         if (map) {
             chartView.last = lastMark
@@ -488,47 +491,31 @@ class MainActivity : ComponentActivity() {
             chartView.update(null, false, 0, 0, 0, Long.MAX_VALUE / 2)
         }
         hudBottomWatch?.invoke()
-        // The camera is off in Chart View; Measure adds the still camera.
-        if (map || from == Screen.CHART || measure != (from == Screen.MEASURE)) bindCamera()
+        // The camera runs in Fix View only.
+        if (fix != (from == Screen.FIX)) bindCamera()
         else track = null
     }
 
     /*
-     * Measure. The shutter takes a full-resolution photo, which is measured
+     * Measuring. The shutter takes a full-resolution photo, which is measured
      * by itself: its cells, and each one's deviation from the projective
-     * lattice that best fits them all. The result shows the photo itself
+     * lattice that best fits them all. It opens as Photo: the photo itself
      * under the plot, to pan, zoom and turn; Back returns to the camera.
      */
-    /** UI thread: the photo measured and on screen, or null (the camera). */
-    @Volatile private var measured: MeasuredFrame? = null
-    /** UI thread: a photo is being taken or measured. */
+    /** UI thread: the photo on screen in Photo. */
+    private var measured: MeasuredFrame? = null
+    /** UI thread: a photo is being taken or measured (the camera pauses fixing). */
     @Volatile private var measuring = false
-    /** Counts entries to and exits from Measure, so a late photo is dropped. */
+    /** Counts photos dropped, so a late one is not shown. */
     private var measureSeq = 0
     /** Deviation (px) at full color: 2 × RMS of the first photo measured, then the slider's. */
     private var measureFull = Double.NaN
     private val measureExecutor = Executors.newSingleThreadExecutor()
     private var imageCapture: androidx.camera.core.ImageCapture? = null
 
-    /** Shows the measured photo [m], or (null) Measure's camera; also Measure's controls. */
-    private fun showMeasured(m: MeasuredFrame?) {
-        val measure = screen == Screen.MEASURE
-        measured = if (measure) m else null
-        val result = measure && m != null
-        measureView.show(if (result) m else null)
-        measureView.visibility = if (result) View.VISIBLE else View.GONE
-        colorKey.visibility = if (result && m.result != null) View.VISIBLE else View.GONE
-        shutter.visibility = if (measure && !result && !measuring) View.VISIBLE else View.GONE
-        reticle.visibility = if (result) View.GONE else View.VISIBLE
-        if (measure && !result && !measuring) {
-            lastLock = null
-            hud.searching("Point at a chart", versionLine)
-        }
-    }
-
     private fun takeMeasurePhoto() {
         val capture = imageCapture ?: return
-        if (measuring || screen != Screen.MEASURE) return
+        if (measuring || screen != Screen.FIX) return
         measuring = true
         shutter.visibility = View.GONE
         hud.plain("Measuring…", versionLine)
@@ -578,17 +565,18 @@ class MainActivity : ComponentActivity() {
     private fun photoFailed(seq: Int, why: String) {
         if (seq != measureSeq) return
         measuring = false
-        showMeasured(null)
+        show(Screen.FIX)
         hud.message(why, "")
     }
 
     private fun onMeasured(seq: Int, m: MeasuredFrame) {
-        if (seq != measureSeq || screen != Screen.MEASURE) return
+        if (seq != measureSeq || screen != Screen.FIX) return
         measuring = false
         val r = m.result
         if (r != null && measureFull.isNaN()) measureFull = colorKey.set(2 * r.rms)
         if (!measureFull.isNaN()) measureView.full = measureFull
-        showMeasured(m)
+        measured = m
+        show(Screen.PHOTO)
         val diagnostics = String.format(Locale.US, "%d×%d · %.1f s · %s", m.frame.w, m.frame.h, m.ms / 1000, versionLine)
         if (r == null) hud.plain("No fix in this photo", diagnostics)
         else hud.plain(String.format(Locale.US, "%,d cells · RMS %.3f px · %.3f cell", r.count, r.rms, r.rms / r.cellPx), diagnostics)
@@ -656,18 +644,20 @@ class MainActivity : ComponentActivity() {
             // The activity may be gone (rotated, finished) before the provider is ready.
             if (lifecycle.currentState == Lifecycle.State.DESTROYED) return@addListener
             val provider = future.get()
-            // 4:3, the whole sensor, as Measure's photos: in Measure the
-            // preview shows the whole of it, framed as the photo will be.
+            // 4:3, the whole sensor, as a photo: the preview shows the whole
+            // of it, framed as a photo will be.
             val preview = Preview.Builder()
                 .setResolutionSelector(ResolutionSelector.Builder()
                     .setAspectRatioStrategy(androidx.camera.core.resolutionselector.AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
                     .build())
                 .build().also { it.surfaceProvider = previewView.surfaceProvider }
-            // Full-HD analysis frames; the decoder reads an adaptive center square.
+            // 4:3 analysis frames, 1920 px wide: the field the preview and a
+            // photo show. The decoder reads an adaptive center square.
             val analysisBuilder = ImageAnalysis.Builder()
                 .setResolutionSelector(
                     ResolutionSelector.Builder()
-                        .setResolutionStrategy(ResolutionStrategy(Size(1920, 1080),
+                        .setAspectRatioStrategy(androidx.camera.core.resolutionselector.AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
+                        .setResolutionStrategy(ResolutionStrategy(Size(1920, 1440),
                             ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER))
                         .build())
                 .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
@@ -676,8 +666,8 @@ class MainActivity : ComponentActivity() {
             val analysis = analysisBuilder.build()
             this.analysis = analysis
             analysis.setAnalyzer(analysisExecutor) { image ->
-                // Measure, once the shutter is pressed: nothing to aim.
-                if (screen == Screen.MEASURE && (measuring || measured != null)) {
+                // While a photo is taken and measured, the camera waits.
+                if (measuring) {
                     image.close()
                     return@setAnalyzer
                 }
@@ -717,7 +707,6 @@ class MainActivity : ComponentActivity() {
                         val p0 = SystemClock.elapsedRealtimeNanos()
                         // Paint the whole camera view on the paint thread, from a
                         // copy of the frame; skip this fix if it is still busy.
-                        // Measure aims only: it paints nothing.
                         if (screen == Screen.FIX && paintBusy.compareAndSet(false, true)) {
                             val planes = ChartPainter.snapshot(image, spare.getAndSet(null))
                             try {
@@ -771,7 +760,7 @@ class MainActivity : ComponentActivity() {
                     fix?.pose?.tiltDeg ?: -1.0, fix?.x ?: 0.0, fix?.y ?: 0.0, ms, paintMs, lastPaintMs, lastPaintPx, lastRings, center.first, center.second, frameExposureNs, frameIso, zoom))
                 runOnUiThread { onFrame(code, fix, ms, crop, Frame(sw, sh, rotation), zoom) }
             }
-            // Measure's photos: the largest 4:3 frame, at the best JPEG quality.
+            // Photos to measure: the largest 4:3 frame, at the best JPEG quality.
             imageCapture = androidx.camera.core.ImageCapture.Builder()
                 .setCaptureMode(androidx.camera.core.ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
                 .setJpegQuality(100)
@@ -796,13 +785,12 @@ class MainActivity : ComponentActivity() {
         val cases = useCases ?: return
         if (lifecycle.currentState == Lifecycle.State.DESTROYED) return
         provider.unbindAll()
-        if (mapMode) {
+        if (screen != Screen.FIX) {
             camera = null
             track = null
             return
         }
-        val all = if (screen == Screen.MEASURE) cases + listOfNotNull(imageCapture) else cases
-        val cam = provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, *all)
+        val cam = provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, *cases, *listOfNotNull(imageCapture).toTypedArray())
         camera = cam
         readCameraFacts(cam)
         // Keep focus on the center of the frame, where the decoder looks.
@@ -870,7 +858,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun onFrame(code: Int, fix: Fix?, ms: Double, crop: Int, frame: Frame, zoom: Float) {
-        if (screen == Screen.MEASURE && (measuring || measured != null)) return
+        if (measuring || screen != Screen.FIX) return
         val now = SystemClock.elapsedRealtime()
         msAvg = if (msAvg == 0.0) ms else 0.9 * msAvg + 0.1 * ms
         if (fix != null && fix.accepted) {
@@ -1086,8 +1074,8 @@ class MainActivity : ComponentActivity() {
                 }
             }
             val fr = frame ?: return
-            // FILL_CENTER: the upright frame is scaled to cover the view and centered.
-            val s = maxOf(width.toDouble() / fr.displayW, height.toDouble() / fr.displayH)
+            // FIT_CENTER, as the preview: the upright frame is scaled to fit the view and centered.
+            val s = minOf(width.toDouble() / fr.displayW, height.toDouble() / fr.displayH)
             // What is being charted: the region the hatching confirmed, tinted green.
             quads?.let { q ->
                 val path = android.graphics.Path()

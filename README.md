@@ -292,29 +292,27 @@ always read the same symbology.
 *Left: Fix View locked on one piece of the screen puzzle. Right: Chart View,
 zoomed in where the pieces meet.*
 
-* **Fix View** shows the camera with a small crosshair. Aim at a chart:
-  once a fix is accepted the status line says *Locked* with the cell under
-  the crosshair, and the view is painted into Chart View, whose thumbnail
-  sits in the corner; tap it to open it. Too close, and the view holds too
-  few cells to fix. **Clear**, beside the thumbnail, empties the chart and
-  drops the payload, as when moving to another chart; it turns into
-  **Undo** until the next paint lands. The **⋮** menu holds **Overlay**
-  (the chart drawn over the camera), **Measure** and **About** (the
-  version, and a link to the sample charts).
-* **Chart View** pans, zooms and turns (two fingers); double-tap to fit. The
-  astrolabe tile, or Back, returns to Fix View.
-* **Measure** takes a full-resolution photo of a chart and plots each
+* **Fix View** shows the camera with a small crosshair, framed as a
+  photo is (4:3, all of it). Aim at a chart: once a fix is accepted the
+  status line says *Locked* with the cell under the crosshair, and the
+  view is painted into Chart View, whose thumbnail sits in the corner;
+  tap it to open it. Too close, and the view holds too few cells to fix.
+  **Clear**, beside the thumbnail, empties the chart and drops the
+  payload, as when moving to another chart; it turns into **Undo** until
+  the next paint lands. The **⋮** menu holds **Overlay** (the chart drawn
+  over the camera) and **About** (the version, and a link to the sample
+  charts).
+* The **shutter** takes a full-resolution photo and measures it: each
   cell's deviation from the projective lattice that best fits all the
-  cells in it: hue is the direction, color strength the size, as in the
-  plot of `astrolabe decode --measure`. Aim with the crosshair and the
-  status line, as in Fix View; the preview shows exactly what
-  the photo will. Then press the shutter. The photo shows
-  darkened under the plot, to pan, zoom and turn as in Chart View. The
-  color wheel shows the deviation at full color, set with the slider
-  under it. The status line gives the cell count and the RMS deviation,
-  in px and as a fraction of a cell. Back returns to the camera; the
-  astrolabe tile returns to Fix View. Lens distortion shows as a smooth
-  radial pattern: the lattice absorbs tilt, not distortion.
+  cells in it, plotted over the photo (darkened) with hue as the
+  direction and color strength as the size, as in the plot of
+  `astrolabe decode --measure`. The color wheel shows the deviation at
+  full color, set with the slider under it. The status line gives the
+  cell count and the RMS deviation, in px and as a fraction of a cell.
+  Lens distortion shows as a smooth radial pattern: the lattice absorbs
+  tilt, not distortion.
+* **Chart View** and the measured photo pan, zoom and turn (two fingers);
+  double-tap to fit. The astrolabe tile, or Back, returns to the camera.
 
 To paint the chart, the app checks the fix's homography against the frame's
 own hatching, block by block, growing outward from the fix while they agree

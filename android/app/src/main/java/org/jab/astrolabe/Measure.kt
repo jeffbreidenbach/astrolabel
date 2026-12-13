@@ -48,7 +48,7 @@ object DeviationColor {
 class MeasuredFrame(val frame: MainActivity.Frame, val image: Bitmap, val result: Measured?, val ms: Double)
 
 /**
- * Measure's result: the photo, darkened, and over it each cell a small
+ * A measured photo: the photo, darkened, and over it each cell a small
  * square at its place, colored by its deviation ([DeviationColor]). It
  * pans, zooms and turns as Chart View does (drag, pinch, two-finger twist;
  * double-tap fits). Hue stays by direction on screen, so the color wheel
@@ -201,7 +201,7 @@ class MeasureView(ctx: Context) : View(ctx) {
 }
 
 /**
- * Measure's color key, as the HTML plot's: a color wheel (direction and
+ * The measured photo's color key, as the HTML plot's: a color wheel (direction and
  * size), the deviation in px at full color, and a slider for it, log
  * scale from 2^-3 to 2^1.5 px.
  */
@@ -274,7 +274,7 @@ class ColorKey(ctx: Context, private val onFull: (Double) -> Unit) : LinearLayou
     }
 }
 
-/** Measure's shutter: a white ring around a white disc, as camera apps draw it. */
+/** The camera's shutter, which takes a photo to measure: a white ring around a white disc, as camera apps draw it. */
 class Shutter(ctx: Context) : View(ctx) {
     private val dp = ctx.resources.displayMetrics.density
     private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 4 * dp; color = Color.WHITE }
