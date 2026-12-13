@@ -132,14 +132,6 @@ from pure position to payload bearing.
   needs a 25-cell view at one flip in 8, or an 18-cell view of data cells;
   a 248-bit link 34 or 24. A US Letter sheet of data cells, some 29,000
   cells, holds about 1.6 kB.
-* **Reading.** The payload is read from every cell where the fix holds,
-  checked against the position code as for the app's Chart View, not only
-  from the decode window. Each frame's reads are calibrated on their own
-  (on address cells, for data cells), since motion blur can fade one hatch
-  direction. Until the payload is read, a chart with data cells fixes from
-  its address cells alone. From then on the decoder expects the code as
-  printed, every cell serves the fix, and the fix is stronger than on a
-  chart with no payload.
 
 ## Encoding
 
