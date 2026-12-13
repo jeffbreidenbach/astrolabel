@@ -42,7 +42,7 @@ data class Pose(
 sealed class Payload {
     data class Url(val url: String) : Payload()
     data class Text(val text: String) : Payload()
-    /** Bytes: their MIME type (or "binary"), count and leading bytes in hex. */
+    /** Bytes: "binary", their count and leading bytes in hex. */
     data class Bytes(val summary: String) : Payload()
 }
 

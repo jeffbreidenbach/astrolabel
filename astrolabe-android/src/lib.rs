@@ -342,8 +342,7 @@ fn set_printed(p: Option<&astrolabe_core::payload::Payload>) {
 }
 
 /// A payload for Kotlin: its kind ('U' link, 'T' text, 'B' bytes), then
-/// the link, the text, or the bytes' type ("binary" if none), count and
-/// first 32 in hex.
+/// the link, the text, or "binary", the bytes' count and first 32 in hex.
 fn payload_string(c: astrolabe_core::payload::Content) -> String {
     use astrolabe_core::payload::Content;
     let bytes = |what: &str, b: &[u8]| {
@@ -353,7 +352,6 @@ fn payload_string(c: astrolabe_core::payload::Content) -> String {
     match c {
         Content::Url(u) => format!("U{u}"),
         Content::Text(t) => format!("T{t}"),
-        Content::Mime { mime, data } => bytes(&mime, &data),
         Content::Binary(data) => bytes("binary", &data),
     }
 }

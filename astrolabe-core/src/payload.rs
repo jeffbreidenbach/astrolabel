@@ -22,13 +22,14 @@
 //! - 0, URL: 1 if it starts with [`HTTPS`] (then left out), symbols;
 //! - 1, binary: bytes with no stated meaning;
 //! - 2, text: UTF-8 bytes;
-//! - 3, MIME: the type (such as text/vcard) as symbols, then bytes;
 //!
-//! then CRC-16 of all of the above. Numbers (the type, and every count)
+//! then CRC-16 of all of the above. Bytes state no type: common formats
+//! (PNG, JPEG, PDF, ...) say what they are in their first bytes, and text
+//! formats (vCard, iCalendar) are text. Numbers (the type, and every count)
 //! are Elias gamma codes of n + 1, 2⌊log2(n + 1)⌋ + 1 bits: a URL's type
-//! takes 1 bit, binary's and text's 3, MIME's 5 (its type string costs far
-//! more anyway), any later ones 5 or more, and no count is out of range. Symbols are a count, then 6 bits each (see [`ALPHABET`]);
-//! bytes a count, then 8 bits each.
+//! takes 1 bit, binary's and text's 3, any later ones 5 or more, and no
+//! count is out of range. Symbols are a count, then 6 bits each (see
+//! [`ALPHABET`]); bytes a count, then 8 bits each.
 
 use crate::codes::CodeSet;
 use crate::decode::Fix;
@@ -90,7 +91,6 @@ const ESC: u8 = 63;
 const TYPE_URL: usize = 0;
 const TYPE_BINARY: usize = 1;
 const TYPE_TEXT: usize = 2;
-const TYPE_MIME: usize = 3;
 const CRC: usize = 16;
 /// The shortest message: empty bytes or text (type, count, CRC).
 const MIN_BITS: usize = 3 + 1 + CRC;
@@ -259,9 +259,8 @@ fn crc16(bits: &[u64], n: usize) -> u64 {
 }
 
 impl Payload {
-    /// A payload that a `view` × `view` cell square reads ([`SPARE`]
-    /// equations per bit). Fails if it does not fit the view.
-    pub fn new(content: &Content, view: usize) -> Result<Self, String> {
+    /// The payload of `content`.
+    pub fn new(content: &Content) -> Self {
         let mut w = Writer::default();
         match content {
             Content::Url(url) => {
@@ -274,11 +273,6 @@ impl Payload {
                 w.num(TYPE_TEXT);
                 w.bytes(text.as_bytes());
             }
-            Content::Mime { mime, data } => {
-                w.num(TYPE_MIME);
-                w.symbols(mime);
-                w.bytes(data);
-            }
             Content::Binary(data) => {
                 w.num(TYPE_BINARY);
                 w.bytes(data);
@@ -287,15 +281,22 @@ impl Payload {
         let c = crc16(&w.bits, w.n);
         w.put(c, CRC);
         let (bits, k) = (w.bits, w.n);
-        if ((view * view) as f64) * SPLIT_DATA < SPARE * k as f64 {
-            return Err(format!("{k} bits do not fit a {view} x {view} cell view: use a larger view"));
-        }
-        Ok(Payload { bits, k })
+        Payload { bits, k }
     }
 
     /// Message length, bits.
     pub fn len_bits(&self) -> usize {
         self.k
+    }
+
+    /// Cells a reader must see ([`SPARE`] equations per bit).
+    pub fn cells(&self) -> usize {
+        (SPARE * self.k as f64 / SPLIT_DATA).ceil() as usize
+    }
+
+    /// Side (cells) of the smallest square view that reads the payload.
+    pub fn view(&self) -> usize {
+        (self.cells() as f64).sqrt().ceil() as usize
     }
 
     /// How the payload is printed, in words.
@@ -325,8 +326,6 @@ pub enum Content {
     Url(String),
     /// Text.
     Text(String),
-    /// Bytes of a MIME type, such as text/vcard or image/png.
-    Mime { mime: String, data: Vec<u8> },
     /// Bytes with no stated meaning.
     Binary(Vec<u8>),
 }
@@ -684,7 +683,6 @@ fn parse(m: &[u64], max_bits: usize) -> Option<(Content, usize)> {
             Content::Url(format!("{prefix}{}", c.symbols()?))
         }
         TYPE_TEXT => Content::Text(String::from_utf8(c.bytes()?).ok()?),
-        TYPE_MIME => Content::Mime { mime: c.symbols()?, data: c.bytes()? },
         TYPE_BINARY => Content::Binary(c.bytes()?),
         _ => return None,
     };
@@ -836,13 +834,13 @@ fn osd(rows: &[Vec<u64>], llr: &[f64], k: usize, window: usize) -> Option<Osd> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::chart::{decode_chart, shoot_chart, WINDOW};
+    use crate::chart::{decode_chart, shoot_chart};
     use crate::codes::Rng;
     use crate::decode::{DecodeParams, Image};
     use crate::sim::{CameraModel, PrintModel};
 
-    fn link(u: &str, view: usize) -> Result<Payload, String> {
-        Payload::new(&Content::Url(u.into()), view)
+    fn link(u: &str) -> Payload {
+        Payload::new(&Content::Url(u.into()))
     }
 
     fn data(n: usize) -> Vec<u8> {
@@ -859,13 +857,13 @@ mod tests {
             Content::Url("".into()),
             Content::Text("Ad Astra Per Astrolabe ✶".into()),
             Content::Text("".into()),
-            Content::Mime { mime: "text/vcard".into(), data: b"BEGIN:VCARD".to_vec() },
+            Content::Text("BEGIN:VCARD".into()),
             Content::Binary(vec![]),
             Content::Binary(data(1)),
             Content::Binary(data(1000)),
         ];
         for c in contents {
-            let p = Payload::new(&c, 400).unwrap();
+            let p = Payload::new(&c);
             assert_eq!(parse(&p.bits, p.k), Some((c.clone(), p.k)), "{c:?}");
             assert_eq!(parse(&p.bits, p.k - 1), None, "{c:?}, cut short");
         }
@@ -884,24 +882,23 @@ mod tests {
     #[test]
     fn https_takes_one_bit() {
         // "https://x.y" costs no more than "x.y", spelled out.
-        let (https, bare) = (link("https://x.y", 28).unwrap(), link("x.y", 28).unwrap());
+        let (https, bare) = (link("https://x.y"), link("x.y"));
         assert_eq!(https.k, bare.k);
         assert_eq!(parse(&bare.bits, bare.k).map(|r| r.0), Some(Content::Url("x.y".into())));
         // The scheme in any case reads back as https://.
-        let p = link("HTTPS://example.com/Moon", 28).unwrap();
+        let p = link("HTTPS://example.com/Moon");
         assert_eq!(parse(&p.bits, p.k).map(|r| r.0), Some(Content::Url("https://example.com/Moon".into())));
     }
 
     #[test]
-    fn fits_view() {
+    fn view_follows_message() {
         // 123 bits: 210 equations, 279 cells, a 17-cell view.
-        assert!(link("https://example.com/moon", 17).is_ok());
-        assert!(link("https://example.com/moon", 16).is_err());
+        assert_eq!((link("https://example.com/moon").cells(), link("https://example.com/moon").view()), (279, 17));
     }
 
     #[test]
     fn address_cells_keep_the_code() {
-        let p = link("https://example.com/moon", 28).unwrap();
+        let p = link("https://example.com/moon");
         let (mut data, mut flipped) = (0, 0);
         for j in 0..64 {
             for i in 0..64 {
@@ -972,7 +969,7 @@ mod tests {
         let url = "https://example.com/moon";
         let plain = CodeSet::chart();
         let split = CodeSet::chart().splitting();
-        let linked = CodeSet::chart().with_payload(link(url, 80).unwrap());
+        let linked = CodeSet::chart().with_payload(link(url));
         let mut rng = Rng::new(901);
         let mut r = Reader::default();
         let mut last_linked = None;
@@ -1005,7 +1002,7 @@ mod tests {
         use crate::region::{verified_region, RegionParams};
         let url = "https://example.com/jeffbreidenbach/astrolabe/data/cells/read/from/every/cell/where/the/fix/holds/not/the/window";
         let plain = CodeSet::chart().splitting();
-        let codes = CodeSet::chart().with_payload(link(url, 40).unwrap());
+        let codes = CodeSet::chart().with_payload(link(url));
         let (mut ok, n) = (0, 4);
         for seed in 0..n {
             let mut rng = Rng::new(700 + seed);
@@ -1046,7 +1043,7 @@ mod tests {
         let n = 8;
         let mut ok = 0;
         for seed in 0..n {
-            let (d, cells, t) = read_frames(Some(link(url, WINDOW as usize).unwrap()), 1, seed + 300);
+            let (d, cells, t) = read_frames(Some(link(url)), 1, seed + 300);
             eprintln!("seed {seed}: {cells} cells, decode {t:?}, {:?}", d.as_ref().map(|d| d.p_wrong));
             if let Some(d) = d {
                 assert_eq!(d.content, Content::Url(url.into()), "seed {seed}");
@@ -1071,7 +1068,7 @@ mod tests {
         let data = data(64);
         let mut ok = 0;
         for seed in 0..3 {
-            let (d, cells, _) = read_frames(Some(Payload::new(&Content::Binary(data.clone()), 60).unwrap()), 9, seed + 1100);
+            let (d, cells, _) = read_frames(Some(Payload::new(&Content::Binary(data.clone()))), 9, seed + 1100);
             eprintln!("seed {seed}: {cells} cells, {:?}", d.as_ref().map(|d| (d.p_wrong, d.bits)));
             if let Some(d) = d {
                 assert_eq!(d.content, Content::Binary(data.clone()), "seed {seed}");
@@ -1091,9 +1088,8 @@ mod tests {
             // Frames enough for 1.5 times the cells the encoder plans for
             // (484 new cells a frame).
             let content = Content::Binary(data);
-            let k = Payload::new(&content, 10_000).unwrap().k;
-            let need = SPARE * k as f64 / SPLIT_DATA;
-            let p = Payload::new(&content, need.sqrt().ceil() as usize).unwrap();
+            let p = Payload::new(&content);
+            let (k, need) = (p.k, p.cells() as f64);
             let frames = (need * 1.5 / 484.0).ceil() as usize;
             let (d, cells, t) = read_frames(Some(p), frames, 1300 + n as u64);
             let ok = d.is_some_and(|d| d.content == content);

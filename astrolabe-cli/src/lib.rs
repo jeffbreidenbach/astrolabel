@@ -44,11 +44,7 @@ USAGE
       --url <url>           experimental: print a data payload into the
                             chart, readable from any part of it: a link,
       --text <text>         text,
-      --data <file>         or a file's bytes, of a MIME type if
-      --mime <type>         given (such as text/vcard)
-      --payload-view <n>    side of the square view (cells) that must
-                            read the payload; encode fails if it does
-                            not fit (default: the decoder's window, 28)
+      --data <file>         or a file's bytes
 
   astrolabe decode <chart image> [options]
       --homography          print the homography from chart cells to
@@ -124,7 +120,7 @@ fn parse(cmd: &str, args: &[String]) -> (Vec<String>, Opts) {
     let (switches, valued): (&[&str], &[&str]) = match cmd {
         "encode" => (
             &["mono", "mono-deep", "linear", "screen"],
-            &["size-mm", "size-px", "gray", "dpi", "cell-mm", "cell-px", "origin", "turn", "caption", "puzzle", "tones", "url", "text", "data", "mime", "payload-view"],
+            &["size-mm", "size-px", "gray", "dpi", "cell-mm", "cell-px", "origin", "turn", "caption", "puzzle", "tones", "url", "text", "data"],
         ),
         "decode" => (&["homography"], &["mask", "measure", "min-confidence", "payload-out"]),
         "calibrate" => (&[], &["caption", "turn", "cell-mm", "image", "tones"]),
@@ -370,6 +366,7 @@ fn cmd_screen(pos: &[String], o: &Opts) -> Result<(), String> {
     }
     let src = fit_picture(&src, cw, ch, cell);
     let (cols, rows) = (src.width() as usize / cell, src.height() as usize / cell);
+    payload_fits(&codes, cols * rows)?;
     let (w, h) = (cols * cell, rows * cell);
     let mut img = image::RgbImage::new(w as u32, h as u32);
     screen_chart(&src, &mut img, cell, origin, &codes, o)?;
@@ -642,6 +639,7 @@ fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
             fill_planes(&|_, _| [0.0, 0.0, 0.0, g])
         }
     };
+    payload_fits(&codes, ((w as f64 * scale / CELL as f64) * (h as f64 * scale / CELL as f64)) as usize)?;
     // Turned, the sheet covers more chart than its size: warn if it runs
     // past the end of the code's period, where addresses wrap to its start.
     let (ex, ey) = astrolabe_core::chart::tilted_extent((w as f64 * scale).round() as usize, (h as f64 * scale).round() as usize, turn);
@@ -1112,6 +1110,14 @@ const FILL_MM: (f64, f64) = (207.0, 262.0);
 /// sheet with room between them.
 const SHEET_SHARE: f64 = 0.52;
 
+/// Fails if the chart, `cells` in all, is too small to read its payload.
+fn payload_fits(codes: &CodeSet, cells: usize) -> Result<(), String> {
+    match &codes.payload {
+        Some(p) if p.cells() > cells => Err(format!("the payload ({} bits) needs {} cells, the chart has {cells}", p.len_bits(), p.cells())),
+        _ => Ok(()),
+    }
+}
+
 /// The chart code, carrying the payload of --url, --text or --data if given.
 fn chart_codes(o: &Opts) -> Result<CodeSet, String> {
     use astrolabe_core::payload::{Content, Payload};
@@ -1121,20 +1127,12 @@ fn chart_codes(o: &Opts) -> Result<CodeSet, String> {
         (Some(url), None, None) => Content::Url(url.clone()),
         (None, Some(text), None) => Content::Text(text.clone()),
         (None, None, Some(file)) => {
-            let data = std::fs::read(file).map_err(|e| format!("{file}: {e}"))?;
-            match o.get("mime") {
-                Some(mime) => Content::Mime { mime: mime.clone(), data },
-                None => Content::Binary(data),
-            }
+            Content::Binary(std::fs::read(file).map_err(|e| format!("{file}: {e}"))?)
         }
         _ => return Err("give one of --url, --text and --data".into()),
     };
-    let view = match o.get("payload-view") {
-        Some(v) => v.parse().map_err(|_| format!("bad --payload-view: {v}"))?,
-        None => astrolabe_core::chart::WINDOW as usize,
-    };
-    let p = Payload::new(&content, view)?;
-    println!("payload: {} ({} bits, {})", payload_text(&content), p.len_bits(), p.describe());
+    let p = Payload::new(&content);
+    println!("payload: {} ({} bits, {}, read from a view {} cells across)", payload_text(&content), p.len_bits(), p.describe(), p.view());
     Ok(codes.with_payload(p))
 }
 
@@ -1149,7 +1147,6 @@ fn payload_text(c: &astrolabe_core::payload::Content) -> String {
     match c {
         Content::Url(u) => u.clone(),
         Content::Text(t) => format!("{t:?}"),
-        Content::Mime { mime, data } => bytes(mime, data),
         Content::Binary(data) => bytes("binary", data),
     }
 }
@@ -1198,7 +1195,7 @@ fn cmd_decode(pos: &[String], o: &Opts) -> Result<(), String> {
                         use astrolabe_core::payload::Content;
                         let b = match &d.content {
                             Content::Url(s) | Content::Text(s) => s.as_bytes(),
-                            Content::Mime { data, .. } | Content::Binary(data) => data,
+                            Content::Binary(data) => data,
                         };
                         std::fs::write(out, b).map_err(|e| format!("{out}: {e}"))?;
                         println!("wrote {out}");
@@ -1402,6 +1399,7 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
     let n = ((share * cw.min(ch) as f64 / cellf).floor() as usize).max(pc.max(pr));
     let aspect = src.width() as f64 / src.height() as f64;
     let (nx, ny) = if aspect >= 1.0 { (n, ((n as f64 / aspect).round() as usize).max(pr)) } else { (((n as f64 * aspect).round() as usize).max(pc), n) };
+    payload_fits(&codes, nx * ny)?;
 
     // The picture as an nx × ny-cell chart, scaled to cover it (trimming
     // under a cell of rounding).
