@@ -177,12 +177,11 @@ type.
    astrolabe encode picture.jpg --tones out/my-printer.json --out out/chart.pdf
    ```
 
-   Calibration prints should match the `turn` and `cell-mm` you plan to
-   use, as this affects the tone curve. If no tone curve is provided,
-   Astrolabe will default to settings appropriate for a Brother HL-3170CDW.
-   If you see cell size splotches in an Astrolabe chart, this is likely
-   from poor color registration within the printer itself, which can
-   only partly be compensated in software.
+   If no custom calibration is provided, Astrolabe will default to
+   settings appropriate for a Brother HL-3170CDW. If you see cell
+   size splotches in an Astrolabe chart, this is likely from poor
+   color registration within the printer itself, which can only partly
+   be compensated in software.
    
 6. **Finer cells.** Charts print with 1.355 mm cells by default, which an
    ordinary phone decodes even in an unsteady hand. For a finer look, with
