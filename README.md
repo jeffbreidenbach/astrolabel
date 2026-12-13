@@ -281,7 +281,7 @@ output `.csv` for a table instead: each cell's position `x,y` and deviation
 at 600 dpi (0.6 µm, 1/1000 cell) and 0.02 px at 300 dpi (1.5 µm), as per
 `jitterbench` simulation. Remember that measurement is only as good as the
 weakest link, e.g. measuring print requires high quality imaging, and 
-measuring imaging reqires high quality print.
+measuring imaging requires high quality print.
 
 <img src="docs/cells-plot.jpg" alt="Astrolabe Measure: bands of cells shifted up and down" width="400">
 
