@@ -86,50 +86,39 @@ Size 1024 gained nothing over 2048.
 0 1 1 1 0 0 1 1 0 0 0 0
 ```
 
-A chart can optionally carry a message: a link, text, or bytes. The position code
-stays in every chart; a payload changes some of its bits, in one of two
-layouts, and the decoder reads the changes against the code. The sparsest
-layout that carries the message is printed, so a chart moves gracefully
-from pure position to payload bearing.
+A chart can optionally carry a message: a link, text, or bytes. Its cells
+split into address cells, which keep the position code, and data cells,
+which carry the message; the decoder reads the data cells against the code.
 
-* **Flips.** Cells are grouped by address into blocks of 8, 16, 32 or 64
-  (4 × 2, 4 × 4, 8 × 4 or 8 × 8). Exactly one cell in each block is
-  flipped, and which one is a symbol of 3 to 6 bits. Every cell still
-  serves the position code, which loses a share 2/cells of its strength: a
-  quarter at one flip in 8, a thirty-second at one in 64. Flipping more
-  than one cell in 8 costs first fixes dearly (in simulation, 1 in 4 lost
-  half of them).
-* **Data cells.** Past the densest flips, cells split into address cells
-  and data cells. Address cells, where (j − 3i) mod 8 is 0 or 3, are a
-  quarter of all cells and hold the position code alone. Each row and each
-  column has address cells of both parities, so each reads both bits of
-  its interleaved symbol, and the pattern repeats along (1, 3), so a fix's
+* **Address cells.** Cells where (j − 3i) mod 8 is 0 or 3, a quarter of
+  all cells, hold the position code alone. Each row and each column has
+  address cells of both parities, so each reads both bits of its
+  interleaved symbol, and the pattern repeats along (1, 3), so a fix's
   mask phase leaves only 8 placements of it. Windows of address cells stay
-  as far apart as on a random quarter of the cells. The other three
-  quarters are data cells: each holds its position bit XOR one bit of the
-  message's code.
-* **Equations.** A block's symbol, or a data cell's bit, is a parity of the
-  whole message, with pseudo-random vectors seeded by address and layout,
-  then scrambled. Every part of the chart carries equations about the
-  whole message, so any large enough view reads it, and views add up: scan
-  more of the chart, and a longer message comes together. Equations follow
-  address, not paper, so a puzzle's pieces add up unassembled.
-* **Nothing else is printed.** No header, length or layout marker: the
-  decoder infers the layout (or that there is no payload) by likelihood,
-  and the message length by search.
+  as far apart as on a random quarter of the cells.
+* **Data cells.** The other three quarters each hold the position bit XOR
+  one parity of the whole message, with a pseudo-random vector seeded by
+  the cell's address, then scrambled. Every part of the chart carries
+  equations about the whole message, so any large enough view reads it,
+  and views add up: scan more of the chart, and a longer message comes
+  together. Equations follow address, not paper, so a puzzle's pieces add
+  up unassembled.
+* **Nothing else is printed.** No header, length or marker: the decoder
+  decides by likelihood whether the data cells carry a payload, and finds
+  the message length by search.
 * **Message.** Its type, its contents and a CRC-16. Types are, in order,
   link, bytes, text and MIME; as Elias gamma codes they take 1, 3, 3 and 5
-  bits. A link is a scheme prefix (`https://`, `https://www.`, …; 4 bits)
-  and 6-bit symbols, upper case by a shift symbol; bytes have no stated
-  meaning; text is UTF-8; MIME is bytes with a type such as `text/vcard`.
-  Counts are Elias gamma codes too, so no length is out of range.
-* **Capacity.** The decoder reads a k-bit message from about 1.25k
-  equations of the cells it keeps; a frame keeps about three quarters of a
-  view, so a layout is planned for 1.7k equations over the view that must
-  read it. A block gives 3 to 6 equations, a data cell 1. A 132-bit link
-  needs a 25-cell view at one flip in 8, or an 18-cell view of data cells;
-  a 248-bit link 34 or 24. A US Letter sheet of data cells, some 29,000
-  cells, holds about 1.6 kB.
+  bits. A link is a 4-bit scheme prefix code (none, `https://`,
+  `https://www.`, `http://` or `http://www.`) and 6-bit symbols, upper
+  case by a shift symbol; bytes have no stated meaning; text is UTF-8; MIME
+  is bytes with a type such as `text/vcard`. Counts are Elias gamma codes
+  too, so no length is out of range.
+* **Capacity.** One equation per data cell. The decoder reads a k-bit
+  message from about 1.25k equations of the cells it keeps; a frame keeps
+  about three quarters of a view, so a message is planned for 1.7k
+  equations over the view that must read it. A 132-bit link needs an
+  18-cell view, a 248-bit link a 24-cell view. A US Letter sheet, some
+  29,000 cells, holds about 1.6 kB.
 
 ## Encoding
 
@@ -152,8 +141,7 @@ the printed chart. Run `astrolabe` alone for every option.
 `--url`, `--text` or `--data <file>` (with `--mime <type>`, such as
 `text/vcard`) prints a payload. `--payload-view <n>` is the side, in cells,
 of the square view that must read it (default 28: the decode window);
-`encode` picks the sparsest layout (flips, then data cells) that fits
-the message in that view, or says it does not fit.
+`encode` says if the message does not fit that view.
 
 ## Printing
 
@@ -250,12 +238,12 @@ astrolabe encode examples/pillars-of-creation-square.jpg --puzzle 3x3 --out out/
 Two puzzles carry payloads. A printed piece is about 27 cells across plus
 its tabs, some 700 cells. The short link (132 bits) in data cells needs an
 18-cell view, so any one piece carries it. The text, the opening of
-Chaucer's *Treatise on the Astrolabe* (1016 bits), needs a 68-cell view:
-most of the nine pieces.
+Chaucer's *Treatise on the Astrolabe* (1016 bits), needs a 48-cell view:
+three or four of the nine pieces.
 
 ```bash
 astrolabe encode examples/full-moon-square.jpg --puzzle 3x3 --mono-deep --origin 1100,300 --url https://bit.ly/4AhJ2S1 --payload-view 20 --out out/moon-puzzle-url.pdf
-astrolabe encode examples/pillars-of-creation-square.jpg --puzzle 3x3 --origin 540,300 --payload-view 68 --out out/pillars-puzzle-text.pdf --text "Lyte Lowys my sone, I aperceyve wel by certeyne evidences thyn abilite to lerne sciences touching nombres and proporciouns."
+astrolabe encode examples/pillars-of-creation-square.jpg --puzzle 3x3 --origin 540,300 --payload-view 48 --out out/pillars-puzzle-text.pdf --text "Lyte Lowys my sone, I aperceyve wel by certeyne evidences thyn abilite to lerne sciences touching nombres and proporciouns."
 ```
 
 ## Decoding

@@ -1392,7 +1392,7 @@ pub fn decode_chart_tracked(img: &Image, codes: &CodeSet, p: &DecodeParams, prio
     let mut tab = vec![0.0f64; gw * gh];
     for y in 0..gh {
         for x in 0..gw {
-            // As printed: a payload's flips, if the code set carries one, are expected.
+            // As printed: a payload's data cells, if the code set carries one, are expected.
             let (i, j) = (gx0 + x as i64, gy0 + y as i64);
             tab[y * gw + x] = if !codes.known(i, j) {
                 0.0

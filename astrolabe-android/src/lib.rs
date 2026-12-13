@@ -318,10 +318,10 @@ fn payload_state() -> &'static Mutex<PayloadState> {
     P.get_or_init(Default::default)
 }
 
-/// The code as printed on the chart whose payload was found last, flips
-/// and all, until Clear. Decoding and painting against it give the position
-/// code its full strength back: once the payload is known, its flips are
-/// expected rather than noise.
+/// The code as printed on the chart whose payload was found last, data
+/// cells and all, until Clear. Decoding and painting against it give the
+/// fix every cell back: once the payload is known, its data cells are
+/// expected rather than unknown.
 type Printed = Option<(astrolabe_core::payload::Payload, Arc<CodeSet>)>;
 
 fn printed_slot() -> &'static Mutex<Printed> {

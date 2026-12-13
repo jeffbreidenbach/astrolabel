@@ -1,23 +1,22 @@
-//! Data payloads (experimental): a message printed into a chart as sparse
-//! flips of the h-bit, read back from any part of the chart.
+//! Data payloads (experimental): a message printed into a chart's data
+//! cells, read back from any part of the chart.
 //!
-//! Cells are grouped by address into blocks of one of the [`DENSITIES`]
-//! (8 to 64 cells). In every block exactly one cell's h-bit is flipped
-//! against the position code; which one is a symbol of log2(cells) bits:
-//! parities of the message, each with a pseudo-random vector seeded by the
-//! density and the block's address, XORed with a scrambler keyed the same
-//! way. Every region of the chart carries equations about the whole
-//! message, so any large enough view (one puzzle piece, say) reads it, and
-//! views add up.
+//! A quarter of the cells, the address cells ([`is_address`]), hold the
+//! position code alone. Every other cell, a data cell, holds its position
+//! bit XOR one parity of the message (a pseudo-random vector seeded by the
+//! cell's address), XORed with a scrambling bit keyed the same way. Every
+//! region of the chart carries equations about the whole message, so any
+//! large enough view (one puzzle piece, say) reads it, and views add up.
 //!
-//! Nothing travels outside the message. A decoder gets the fix, whose cells
-//! say how each one agrees with the position code ([`Fix::soft`]); infers
-//! the density by likelihood (or that there is no payload); turns each
-//! block into soft equations; and solves for the message by
-//! ordered-statistics decoding. The parity vectors are defined over an
-//! unbounded bit index (the message is followed by zeros), so the message
-//! length is found by search: equations are consistent for any length at
-//! least the message's, and not below it.
+//! Nothing travels outside the message. A decoder gets the fix (from the
+//! address cells alone, until the payload is known), whose cells say how
+//! each one agrees with the position code ([`Fix::soft`]); decides by
+//! likelihood whether the data cells carry a payload; turns each data cell
+//! into a soft equation; and solves for the message by ordered-statistics
+//! decoding. The parity vectors are defined over an unbounded bit index
+//! (the message is followed by zeros), so the message length is found by
+//! search: equations are consistent for any length at least the message's,
+//! and not below it.
 //!
 //! Message bits, in order: type, then by type (as NFC records are typed)
 //! - 0, URL: scheme prefix (4 bits, see [`PREFIXES`]), symbols;
@@ -35,29 +34,15 @@ use crate::codes::CodeSet;
 use crate::decode::Fix;
 use std::collections::{HashMap, HashSet};
 
-/// Block shapes (cells across, down) and flips per block, densest first:
-/// one flip per 8, 16, 32 or 64 cells. Denser carries more data and costs
-/// the position code more strength (a fraction 2/cells per flip).
-///
-/// Several flips in a bigger block carry more: 4 of 32 cells, 15 bits,
-/// against 4 × 3 bits for one in each of four blocks of 8. But tried as
-/// (8, 4, 4), it read a link from no smaller a view, and decoded 15 times
-/// slower: the decoder takes a block's bits as independent equations, and
-/// they are not. It wants a decoder that scores whole blocks.
-pub const DENSITIES: [(i64, i64, usize); 4] = [(4, 2, 1), (4, 4, 1), (8, 4, 1), (8, 8, 1)];
-/// EXPERIMENT. The split level, past DENSITIES: data cells of their own.
-/// A fixed pattern of address cells (one in 4, period 8) keeps the
-/// position code; every other cell carries one bit of the message's code
-/// on its own (the position bit, plus a parity of the message). A first fix
-/// reads the address cells alone, and the payload reader every data cell.
-pub const SPLIT: usize = DENSITIES.len();
+/// EXPERIMENT. Seed of the data cells' parity vectors and scrambling bits.
+const SEED: u64 = 4;
 /// Period (cells, both axes) of the address cells' pattern.
 pub const SPLIT_PERIOD: i64 = 8;
-/// Share of cells that carry data at the split level.
+/// Share of cells that are data cells.
 pub const SPLIT_DATA: f64 = 0.75;
 
-/// Whether cell (i, j) (absolute address) is an address cell at the split
-/// level: (j − 3i) mod 8 is 0 or 3. Each column has one on an even row
+/// Whether cell (i, j) (absolute address) is an address cell:
+/// (j − 3i) mod 8 is 0 or 3. Each column has one on an even row
 /// and one on an odd row per period, so it reads both bits of its
 /// interleaved symbol (as each row does), and the pattern is the same along
 /// (1, 3), so a fix's phase leaves only 8 placements of it. Of the 25%
@@ -79,17 +64,15 @@ pub fn is_address_at(placement: i64, c: i64, r: i64) -> bool {
     matches!((placement + r - 3 * c).rem_euclid(SPLIT_PERIOD), 0 | 3)
 }
 
-/// Largest block side; the code's period must be a multiple of it.
-pub const MAX_BLOCK_SIDE: usize = 8;
 /// Equations per message bit the encoder plans for in a view, counting
 /// every cell of the view. The decoder reads a message from as few as 1.25
 /// per bit of the cells it keeps; a frame keeps about three quarters of a
-/// view's cells (blocks cut by the view's edge, cells at the chart's edge).
+/// view's cells (cells near the view's edge or the chart's are left out).
 pub const SPARE: f64 = 1.7;
 /// A decoded message is accepted (besides its CRC) only if the other
 /// messages the decoder weighed are, together, at most this likely.
 pub const MAX_P_WRONG: f64 = 1e-6;
-/// Log-likelihood (nats) by which some density must beat "no payload".
+/// Log-likelihood (nats) by which a payload must beat "no payload".
 const MIN_EVIDENCE: f64 = 10.0;
 /// Cap on one cell read's log-likelihood ratio (nats). Real reads have a
 /// floor of confident errors (about 0.3% of cells on phone recordings,
@@ -111,63 +94,11 @@ const CRC: usize = 16;
 /// The shortest message: empty bytes or text (type, count, CRC).
 const MIN_BITS: usize = 3 + 1 + CRC;
 
-fn cells_in(level: usize) -> usize {
-    let (w, h, _) = DENSITIES[level];
-    (w * h) as usize
-}
-
-fn flips_in(level: usize) -> usize {
-    DENSITIES[level].2
-}
-
-fn binomial(n: usize, k: usize) -> u64 {
-    (0..k).fold(1u64, |c, t| c * (n - t) as u64 / (t + 1) as u64)
-}
-
-/// Bits a block's symbol carries: as many as its patterns (choices of the
-/// flipped cells) cover.
-fn symbol_bits(level: usize) -> usize {
-    symbol_bits_of(cells_in(level), flips_in(level))
-}
-
-fn symbol_bits_of(cells: usize, flips: usize) -> usize {
-    63 - binomial(cells, flips).leading_zeros() as usize
-}
-
-/// Per symbol of `level`, the cells it flips (a mask over the block): the
-/// symbol's combination of flips_in cells, in colexicographic order.
-fn patterns(level: usize) -> &'static [u64] {
-    static P: std::sync::OnceLock<Vec<Vec<u64>>> = std::sync::OnceLock::new();
-    &P.get_or_init(|| {
-        (0..DENSITIES.len())
-            .map(|l| {
-                let (n, k) = (cells_in(l), flips_in(l));
-                (0..1u64 << symbol_bits(l))
-                    .map(|mut r| {
-                        // Combinatorial number system: r = Σ C(c_t, t), c_k > … > c_1.
-                        let mut m = 0u64;
-                        for t in (1..=k).rev() {
-                            let mut c = t - 1;
-                            while c + 1 < n && binomial(c + 1, t) <= r {
-                                c += 1;
-                            }
-                            r -= binomial(c, t);
-                            m |= 1 << c;
-                        }
-                        m
-                    })
-                    .collect()
-            })
-            .collect()
-    })[level]
-}
-
-/// A message as bits, with the density it is printed at.
+/// A message as bits.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Payload {
     bits: Vec<u64>,
     k: usize,
-    level: usize,
 }
 
 fn mix(a: u64, b: u64, c: u64) -> u64 {
@@ -179,26 +110,15 @@ fn mix(a: u64, b: u64, c: u64) -> u64 {
     x ^ (x >> 33)
 }
 
-/// Word `w` of the parity vector for symbol bit `b` of block (bi, bj) at density `level`.
+/// Word `w` of data cell (i, j)'s parity vector.
 #[inline]
-fn gword(level: usize, bi: i64, bj: i64, b: usize, w: usize) -> u64 {
-    mix(bi as u64, bj as u64, (level as u64) << 48 | (b as u64) << 32 | (w as u64 + 1))
-}
-
-fn scramble(level: usize, bi: i64, bj: i64) -> usize {
-    (mix(bi as u64, bj as u64, (level as u64) << 48 | 0xFFFF_FFFF) as usize) & ((1 << symbol_bits(level)) - 1)
+fn gword(i: i64, j: i64, w: usize) -> u64 {
+    mix(i as u64, j as u64, SEED << 48 | (w as u64 + 1))
 }
 
 /// A data cell's scrambling bit, so that an empty message prints no pattern.
-fn split_scramble(i: i64, j: i64) -> u8 {
-    (mix(i as u64, j as u64, (SPLIT as u64) << 48 | 0xFFFF_FFFF) & 1) as u8
-}
-
-/// Block of cell (i, j) at density `level`, and the cell's index in it.
-#[inline]
-fn block_of(level: usize, i: i64, j: i64) -> (i64, i64, usize) {
-    let (w, h, _) = DENSITIES[level];
-    (i.div_euclid(w), j.div_euclid(h), (i.rem_euclid(w) + w * j.rem_euclid(h)) as usize)
+fn scramble(i: i64, j: i64) -> u8 {
+    (mix(i as u64, j as u64, SEED << 48 | 0xFFFF_FFFF) & 1) as u8
 }
 
 fn get(bits: &[u64], t: usize) -> u64 {
@@ -338,9 +258,8 @@ fn crc16(bits: &[u64], n: usize) -> u64 {
 }
 
 impl Payload {
-    /// A payload printed as sparsely as lets a `view` × `view` cell square
-    /// read it ([`SPARE`] equations per bit). Fails if it does not fit the
-    /// view at any density.
+    /// A payload that a `view` × `view` cell square reads ([`SPARE`]
+    /// equations per bit). Fails if it does not fit the view.
     pub fn new(content: &Content, view: usize) -> Result<Self, String> {
         let mut w = Writer::default();
         match content {
@@ -368,13 +287,10 @@ impl Payload {
         let c = crc16(&w.bits, w.n);
         w.put(c, CRC);
         let (bits, k) = (w.bits, w.n);
-        let cells = (view * view) as f64;
-        let level = (0..DENSITIES.len())
-            .rev()
-            .find(|&l| cells / cells_in(l) as f64 * symbol_bits(l) as f64 >= SPARE * k as f64)
-            .or_else(|| (cells * SPLIT_DATA >= SPARE * k as f64).then_some(SPLIT))
-            .ok_or(format!("{k} bits do not fit a {view} x {view} cell view: use a larger view"))?;
-        Ok(Payload { bits, k, level })
+        if ((view * view) as f64) * SPLIT_DATA < SPARE * k as f64 {
+            return Err(format!("{k} bits do not fit a {view} x {view} cell view: use a larger view"));
+        }
+        Ok(Payload { bits, k })
     }
 
     /// Message length, bits.
@@ -382,56 +298,23 @@ impl Payload {
         self.k
     }
 
-    /// Cells per flipped cell: 8, 16, 32 or 64 (1 at the split level).
-    pub fn cells_per_flip(&self) -> usize {
-        if self.is_split() {
-            return 1;
-        }
-        cells_in(self.level) / flips_in(self.level)
-    }
-
-    /// Whether the payload has data cells of its own ([`SPLIT`]).
-    pub fn is_split(&self) -> bool {
-        self.level == SPLIT
-    }
-
     /// How the payload is printed, in words.
     pub fn describe(&self) -> String {
-        if self.is_split() {
-            format!("data cells, {:.1}% of cells", 100.0 * SPLIT_DATA)
-        } else {
-            format!("one flip per {} cells", self.cells_per_flip())
-        }
+        format!("data cells, {:.0}% of cells", 100.0 * SPLIT_DATA)
     }
 
-    /// 1 if cell (i, j) (address within the code's period) is flipped.
+    /// 1 where cell (i, j) (address within the code's period) is printed
+    /// opposite to its position bit: never on an address cell; on a data
+    /// cell, its parity of the message, scrambled.
     pub fn flip(&self, i: i64, j: i64) -> u8 {
-        if self.is_split() {
-            return if is_address(i, j) { 0 } else { self.data_bit(i, j) };
+        if is_address(i, j) {
+            return 0;
         }
-        let (bi, bj, k) = block_of(self.level, i, j);
-        ((patterns(self.level)[self.symbol(bi, bj)] >> k) & 1) as u8
-    }
-
-    /// A data cell's bit: a parity of the message, scrambled.
-    fn data_bit(&self, i: i64, j: i64) -> u8 {
         let mut p = 0u32;
         for (w, &m) in self.bits.iter().enumerate() {
-            p ^= (gword(SPLIT, i, j, 0, w) & m).count_ones();
+            p ^= (gword(i, j, w) & m).count_ones();
         }
-        (p & 1) as u8 ^ split_scramble(i, j)
-    }
-
-    fn symbol(&self, bi: i64, bj: i64) -> usize {
-        let mut d = 0;
-        for b in 0..symbol_bits(self.level) {
-            let mut p = 0u32;
-            for (w, &m) in self.bits.iter().enumerate() {
-                p ^= (gword(self.level, bi, bj, b, w) & m).count_ones();
-            }
-            d |= ((p & 1) as usize) << b;
-        }
-        d ^ scramble(self.level, bi, bj)
+        (p & 1) as u8 ^ scramble(i, j)
     }
 }
 
@@ -456,13 +339,10 @@ pub struct Decoded {
     pub p_wrong: f64,
     /// Message length, bits.
     pub bits: usize,
-    /// Density found: cells per flipped cell.
-    pub cells_per_flip: usize,
     /// Address of the fix whose chart (cluster of cells) was decoded.
     pub at: (i64, i64),
-    /// The payload as printed: with it, the decoder can expect every
-    /// flipped cell ([`CodeSet::with_payload`]) and the position code gets
-    /// its full strength back.
+    /// The payload as printed: with it, the decoder expects every data
+    /// cell ([`CodeSet::with_payload`]) and the fix gets every cell back.
     pub printed: Payload,
 }
 
@@ -544,10 +424,10 @@ impl Reader {
         // Addresses as the fix has them (not yet wrapped into the period),
         // so blocks next to each other stay next to each other.
         let cells: Vec<(i64, i64, bool, f64)> = soft.iter().map(|&(i, j, v)| (i, j, codes.position_bit(i.rem_euclid(px), j.rem_euclid(py)) == 1, v as f64)).collect();
-        // On a split chart only the address cells follow the position code:
-        // the read channel is calibrated on them, and only they judge where
-        // the fix holds.
-        let known = |c: &(i64, i64, bool, f64)| !codes.split || is_address(c.0.rem_euclid(px), c.1.rem_euclid(py));
+        // Only the address cells surely follow the position code (the chart
+        // may have data cells): the read channel is calibrated on them, and
+        // only they judge where the fix holds.
+        let known = |c: &(i64, i64, bool, f64)| is_address(c.0.rem_euclid(px), c.1.rem_euclid(py));
         let addr: Vec<(i64, i64, bool, f64)> = cells.iter().filter(|c| known(c)).copied().collect();
         let Some(llr) = Calibration::of(&addr) else { return 0 };
         let keep = if verified {
@@ -607,112 +487,27 @@ impl Reader {
         self.found.push(d);
     }
 
-    /// The cluster's cells grouped into blocks at density `level`: per
-    /// block, each cell's evidence (None if unseen).
-    fn blocks(&self, cluster: &HashSet<(i64, i64)>, level: usize) -> HashMap<(i64, i64), Vec<Option<f64>>> {
-        let mut blocks: HashMap<(i64, i64), Vec<Option<f64>>> = HashMap::new();
-        for (&(i, j), &a) in self.acc.iter().filter(|(&(i, j), _)| cluster.contains(&(i.div_euclid(TILE), j.div_euclid(TILE)))) {
-            let (bi, bj, k) = block_of(level, i, j);
-            blocks.entry((bi, bj)).or_insert_with(|| vec![None; cells_in(level)])[k] = Some(a);
-        }
-        blocks
+    /// Whether the cluster's data cells carry a payload: each as likely the
+    /// position bit as its opposite, P(cell | payload)/P(cell | none) =
+    /// (1 + e^(−a))/2, beats the position code by [`MIN_EVIDENCE`].
+    fn carries_payload(&self, cluster: &HashSet<(i64, i64)>) -> bool {
+        let ll: f64 = self.data_cells(cluster).map(|(_, a)| log_sum_exp(&[0.0, -a]) - std::f64::consts::LN_2).sum();
+        ll > MIN_EVIDENCE
     }
 
-    /// The likeliest density of the latest fix's chart, by the
-    /// log-likelihood of its cells seen under "one flip per block" against
-    /// "no flips"; None if no density beats no payload by [`MIN_EVIDENCE`].
-    pub fn density(&self) -> Option<usize> {
-        self.density_in(&self.cluster())
-    }
-
-    fn density_in(&self, cluster: &HashSet<(i64, i64)>) -> Option<usize> {
-        let mut best: Option<(f64, usize)> = None;
-        for level in 0..DENSITIES.len() {
-            let f = flips_in(level);
-            let norm = (binomial(cells_in(level), f) as f64).ln();
-            let mut ll = 0.0;
-            for cells in self.blocks(cluster, level).values() {
-                // log of the mean over every choice of f flipped cells of
-                // P(cells | those flipped)/P(cells | none) = Π e^(−a): the
-                // elementary symmetric polynomial e_f of the cells' e^(−a),
-                // in logs (an unseen cell's ratio is 1).
-                let mut e = vec![f64::NEG_INFINITY; f + 1];
-                e[0] = 0.0;
-                for c in cells {
-                    let x = -c.unwrap_or(0.0);
-                    for t in (1..=f).rev() {
-                        e[t] = log_sum_exp(&[e[t], e[t - 1] + x]);
-                    }
-                }
-                ll += e[f] - norm;
-            }
-            if best.is_none_or(|(l, _)| ll > l) {
-                best = Some((ll, level));
-            }
-        }
-        // Split: every data cell is the position bit or its opposite, as likely
-        // either way: P(cell | split)/P(cell | none) = (1 + e^(−a))/2.
-        let ll: f64 = self.split_cells(cluster).map(|(_, a)| log_sum_exp(&[0.0, -a]) - std::f64::consts::LN_2).sum();
-        if best.is_none_or(|(l, _)| ll > l) {
-            best = Some((ll, SPLIT));
-        }
-        best.filter(|&(l, _)| l > MIN_EVIDENCE).map(|(_, level)| level)
-    }
-
-    /// The cluster's data cells at the split level, with their evidence.
-    fn split_cells<'a>(&'a self, cluster: &'a HashSet<(i64, i64)>) -> impl Iterator<Item = ((i64, i64), f64)> + 'a {
+    /// The cluster's data cells, with their evidence.
+    fn data_cells<'a>(&'a self, cluster: &'a HashSet<(i64, i64)>) -> impl Iterator<Item = ((i64, i64), f64)> + 'a {
         self.acc
             .iter()
             .filter(move |(&(i, j), _)| !is_address(i, j) && cluster.contains(&(i.div_euclid(TILE), j.div_euclid(TILE))))
             .map(|(&c, &a)| (c, a))
     }
 
-    /// Soft equations at density `level`: (block, symbol bit, log-likelihood
-    /// ratio of parity 0), from blocks at least half seen. At the split
-    /// level, one per data cell: (cell, 0, its agreement with the position
-    /// bit, signed by its scrambling bit).
-    fn equations(&self, cluster: &HashSet<(i64, i64)>, level: usize) -> Vec<(i64, i64, usize, f64)> {
-        if level == SPLIT {
-            return self.split_cells(cluster).map(|((i, j), a)| (i, j, 0, if split_scramble(i, j) == 1 { -a } else { a })).collect();
-        }
-        let mut eqs = Vec::new();
-        for ((bi, bj), cells) in self.blocks(cluster, level) {
-            if cells.iter().filter(|c| c.is_some()).count() * 2 < cells.len() {
-                continue;
-            }
-            // log P(symbol = d), up to a constant: −(agreement of the cells d flips).
-            let a: Vec<f64> = cells.iter().map(|c| c.unwrap_or(0.0)).collect();
-            let ll: Vec<f64> = patterns(level)
-                .iter()
-                .map(|&m| {
-                    let (mut m, mut l) = (m, 0.0);
-                    while m != 0 {
-                        l -= a[m.trailing_zeros() as usize];
-                        m &= m - 1;
-                    }
-                    l
-                })
-                .collect();
-            let mx = ll.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-            let s = scramble(level, bi, bj);
-            let nb = symbol_bits(level);
-            let (mut p0, mut p1) = (vec![1e-300; nb], vec![1e-300; nb]);
-            for (d, &l) in ll.iter().enumerate() {
-                let p = (l - mx).exp();
-                let x = d ^ s;
-                for b in 0..nb {
-                    if (x >> b) & 1 == 0 {
-                        p0[b] += p
-                    } else {
-                        p1[b] += p
-                    }
-                }
-            }
-            for b in 0..nb {
-                eqs.push((bi, bj, b, (p0[b] / p1[b]).ln()));
-            }
-        }
-        eqs
+    /// Soft equations, one per data cell: (cell, log-likelihood ratio of
+    /// parity 0), its agreement with the position bit signed by its
+    /// scrambling bit.
+    fn equations(&self, cluster: &HashSet<(i64, i64)>) -> Vec<(i64, i64, f64)> {
+        self.data_cells(cluster).map(|((i, j), a)| (i, j, if scramble(i, j) == 1 { -a } else { a })).collect()
     }
 
     /// Tries to decode the payload of the latest fix's chart from all its
@@ -720,17 +515,19 @@ impl Reader {
     pub fn decode(&self) -> Option<Decoded> {
         let at = self.last?;
         let cluster = self.cluster();
-        let level = self.density_in(&cluster)?;
-        let mut eqs = self.equations(&cluster, level);
-        eqs.sort_by(|a, b| b.3.abs().total_cmp(&a.3.abs()));
+        if !self.carries_payload(&cluster) {
+            return None;
+        }
+        let mut eqs = self.equations(&cluster);
+        eqs.sort_by(|a, b| b.2.abs().total_cmp(&a.2.abs()));
         // Every length tried keeps a fifth of its equations spare.
         let max_k = (eqs.len() as f64 / 1.25) as usize;
         if max_k < MIN_BITS {
             return None;
         }
         let words = max_k.div_ceil(64);
-        let rows: Vec<Vec<u64>> = eqs.iter().map(|&(bi, bj, b, _)| (0..words).map(|w| gword(level, bi, bj, b, w)).collect()).collect();
-        let llr: Vec<f64> = eqs.iter().map(|e| e.3).collect();
+        let rows: Vec<Vec<u64>> = eqs.iter().map(|&(i, j, _)| (0..words).map(|w| gword(i, j, w)).collect()).collect();
+        let llr: Vec<f64> = eqs.iter().map(|e| e.2).collect();
         // A k-bit solve uses the most reliable equations, enough for the
         // spare share and no more: its cost follows the message's size,
         // not the evidence's.
@@ -749,8 +546,8 @@ impl Reader {
             if let Some(o) = solve(k, 40).filter(|o| o.cost < 0.25 * o.free && o.p_other < MAX_P_WRONG) {
                 if let Some((content, bits)) = parse(&o.m, max_k) {
                     if (bits..k).all(|t| get(&o.m, t) == 0) {
-                        let printed = Payload { bits: o.m[..bits.div_ceil(64)].to_vec(), k: bits, level };
-                        return Some(Decoded { content, p_wrong: o.p_other, bits, cells_per_flip: printed.cells_per_flip(), at, printed });
+                        let printed = Payload { bits: o.m[..bits.div_ceil(64)].to_vec(), k: bits };
+                        return Some(Decoded { content, p_wrong: o.p_other, bits, at, printed });
                     }
                 }
             }
@@ -782,7 +579,7 @@ const HOLD_EDGE: i64 = 1;
 /// the position code are grown into a region from the fix's block through
 /// its neighbors. A block's agreement is Σ l·s / Σ |l| over its cells, `l`
 /// the read's log-likelihood ratio and s = ±1 the position bit: about 0.6
-/// on the chart (a payload flips one cell in 8 at most), about 0 ± 0.2 off it.
+/// on the chart (address cells alone are judged), about 0 ± 0.2 off it.
 fn holding(cells: &[(i64, i64, bool, f64)], llr: &[f64], at: (i64, i64)) -> Vec<bool> {
     let block = |i: i64, j: i64| (i.div_euclid(HOLD), j.div_euclid(HOLD));
     // Per block: Σ l·s, Σ |l|, cells.
@@ -1084,33 +881,29 @@ mod tests {
     }
 
     #[test]
-    fn density_follows_message_and_view() {
-        // 70 bits from a 28-cell view: one flip in 32; 126 bits: one in 8.
-        assert_eq!(link("https://www.mit.edu", 28).unwrap().cells_per_flip(), 32);
-        assert_eq!(link("https://example.com/moon", 28).unwrap().cells_per_flip(), 8);
-        assert_eq!(link("https://www.mit.edu", 60).unwrap().cells_per_flip(), 64);
-        assert!(link("https://example.com/a/long/path/that/does/not/fit", 16).is_err());
+    fn fits_view() {
+        // 126 bits: 214 equations, 286 cells, a 17-cell view.
+        assert!(link("https://example.com/moon", 17).is_ok());
+        assert!(link("https://example.com/moon", 16).is_err());
     }
 
     #[test]
-    fn flips_per_block() {
-        for (u, view) in [("https://www.mit.edu", 28), ("https://www.mit.edu", 40), ("https://www.mit.edu", 60), ("https://example.com/a/longer/path", 34)] {
-            let p = link(u, view).unwrap();
-            let (w, h, f) = DENSITIES[p.level];
-            for bj in 0..10 {
-                for bi in 0..10 {
-                    let n: u8 = (0..h).flat_map(|y| (0..w).map(move |x| (x, y))).map(|(x, y)| p.flip(bi * w + x, bj * h + y)).sum();
-                    assert_eq!(n as usize, f);
+    fn address_cells_keep_the_code() {
+        let p = link("https://example.com/moon", 28).unwrap();
+        let (mut data, mut flipped) = (0, 0);
+        for j in 0..64 {
+            for i in 0..64 {
+                if is_address(i, j) {
+                    assert_eq!(p.flip(i, j), 0);
+                } else {
+                    data += 1;
+                    flipped += p.flip(i, j) as usize;
                 }
             }
         }
-        // Distinct symbols, distinct patterns.
-        for level in 0..DENSITIES.len() {
-            let mut seen = HashSet::new();
-            assert!(patterns(level).iter().all(|&m| m.count_ones() as usize == flips_in(level) && (cells_in(level) == 64 || m < 1 << cells_in(level)) && seen.insert(m)));
-        }
-        assert_eq!((symbol_bits(0), symbol_bits(1), symbol_bits(3)), (3, 4, 6));
-        assert_eq!(symbol_bits_of(32, 4), 15);
+        assert_eq!(data, 64 * 64 * 3 / 4);
+        // Data cells: as often flipped as not.
+        assert!((flipped as f64 / data as f64 - 0.5).abs() < 0.05, "{flipped} of {data}");
     }
 
     /// What a reader decodes from `frames` simulated frames of a chart
@@ -1118,10 +911,10 @@ mod tests {
     /// decode took. The frames sweep the chart back and forth in rows, 22
     /// cells apart, as a hand might.
     fn read_frames(payload: Option<Payload>, frames: usize, seed: u64) -> (Option<Decoded>, usize, std::time::Duration) {
-        let plain = CodeSet::chart();
-        let codes = match payload {
-            Some(p) => CodeSet::chart().with_payload(p),
-            None => CodeSet::chart(),
+        // A decoder reads a chart with data cells on its address cells.
+        let (codes, plain) = match payload {
+            Some(p) => (CodeSet::chart().with_payload(p), CodeSet::chart().splitting()),
+            None => (CodeSet::chart(), CodeSet::chart()),
         };
         let mut rng = Rng::new(seed);
         let c = (rng.f64() * 2048.0, rng.f64() * 2048.0);
@@ -1149,7 +942,8 @@ mod tests {
     }
 
     /// A simulated frame centered on chart cell `at` of the chart `codes`
-    /// prints, decoded against the position code `plain`.
+    /// prints, decoded against the position code `plain` (on address cells
+    /// alone, for a chart with data cells).
     fn shoot(codes: &CodeSet, plain: &CodeSet, at: (f64, f64), rng: &mut Rng) -> Option<Fix> {
         let cam = CameraModel { width: 288, height: 288, px_per_cell: 10.0, angle: rng.f64() * std::f64::consts::TAU, ..Default::default() };
         let tone = |i: i64, j: i64| 0.45 + 0.25 * ((i as f32 * 0.11).sin() * (j as f32 * 0.07).cos());
@@ -1159,19 +953,20 @@ mod tests {
     }
 
     /// Two charts scanned by turns, a plain one and, hundreds of cells away,
-    /// one whose link takes several frames: evidence stays, each chart reads
-    /// as its own, and a payload found is kept for its chart.
+    /// one with a link: evidence stays, each chart reads as its own, and a
+    /// payload found is kept for its chart.
     #[test]
     fn reads_each_chart_apart() {
         let url = "https://example.com/moon";
         let plain = CodeSet::chart();
+        let split = CodeSet::chart().splitting();
         let linked = CodeSet::chart().with_payload(link(url, 80).unwrap());
         let mut rng = Rng::new(901);
         let mut r = Reader::default();
         let mut last_linked = None;
         for (k, at) in sweep((300.0, 300.0), 6).into_iter().enumerate() {
-            if let Some(fix) = shoot(&linked, &plain, at, &mut rng) {
-                r.add(&fix, &plain);
+            if let Some(fix) = shoot(&linked, &split, at, &mut rng) {
+                r.add(&fix, &split);
                 last_linked = Some(fix);
             }
             if let Some(fix) = shoot(&plain, &plain, (900.0 + 20.0 * k as f64, 900.0), &mut rng) {
@@ -1180,7 +975,7 @@ mod tests {
         }
         // The latest fix is on the plain chart.
         assert!(r.decode().is_none());
-        r.add(last_linked.as_ref().unwrap(), &plain);
+        r.add(last_linked.as_ref().unwrap(), &split);
         let d = r.decode().expect("the linked chart's frames, read together");
         assert_eq!(d.content, Content::Url(url.into()));
         r.keep(d);
@@ -1190,14 +985,14 @@ mod tests {
         assert!(r.found().is_none());
     }
 
-    /// A link printed for a 40-cell view, too big for the decode window,
-    /// read from one simulated 45-cell frame: from every cell where the fix
-    /// holds (as the app's map paints them), not from the window alone.
+    /// A link too big for the decode window, read from one simulated
+    /// 45-cell frame: from every cell where the fix holds (as the app's map
+    /// paints them), not from the window alone.
     #[test]
     fn reads_whole_frame() {
         use crate::region::{verified_region, RegionParams};
-        let url = "https://example.com/jeffbreidenbach/astrolabe";
-        let plain = CodeSet::chart();
+        let url = "https://example.com/jeffbreidenbach/astrolabe/data/cells/read/from/every/cell/where/the/fix/holds/not/the/window";
+        let plain = CodeSet::chart().splitting();
         let codes = CodeSet::chart().with_payload(link(url, 40).unwrap());
         let (mut ok, n) = (0, 4);
         for seed in 0..n {
@@ -1240,30 +1035,13 @@ mod tests {
         let mut ok = 0;
         for seed in 0..n {
             let (d, cells, t) = read_frames(Some(link(url, WINDOW as usize).unwrap()), 1, seed + 300);
-            eprintln!("seed {seed}: {cells} cells, decode {t:?}, {:?}", d.as_ref().map(|d| (d.p_wrong, d.cells_per_flip)));
+            eprintln!("seed {seed}: {cells} cells, decode {t:?}, {:?}", d.as_ref().map(|d| d.p_wrong));
             if let Some(d) = d {
                 assert_eq!(d.content, Content::Url(url.into()), "seed {seed}");
                 ok += 1;
             }
         }
         assert!(ok >= n - 1, "{ok} of {n}");
-    }
-
-    /// A sparse payload (one flip in 64) too big for one frame, read from
-    /// frames sweeping the chart; the density is inferred.
-    #[test]
-    fn reads_sparse_url_from_frames() {
-        let url = "https://example.com/moon";
-        let mut ok = 0;
-        for seed in 0..3 {
-            let (d, cells, _) = read_frames(Some(link(url, 80).unwrap()), 6, seed + 900);
-            eprintln!("seed {seed}: {cells} cells, {:?}", d.as_ref().map(|d| (d.p_wrong, d.cells_per_flip)));
-            if let Some(d) = d {
-                assert_eq!((d.content, d.cells_per_flip), (Content::Url(url.into()), 64), "seed {seed}");
-                ok += 1;
-            }
-        }
-        assert!(ok >= 2, "{ok} of 3");
     }
 
     /// A chart without a payload reads as none.
@@ -1282,7 +1060,7 @@ mod tests {
         let mut ok = 0;
         for seed in 0..3 {
             let (d, cells, _) = read_frames(Some(Payload::new(&Content::Binary(data.clone()), 60).unwrap()), 9, seed + 1100);
-            eprintln!("seed {seed}: {cells} cells, {:?}", d.as_ref().map(|d| (d.p_wrong, d.bits, d.cells_per_flip)));
+            eprintln!("seed {seed}: {cells} cells, {:?}", d.as_ref().map(|d| (d.p_wrong, d.bits)));
             if let Some(d) = d {
                 assert_eq!(d.content, Content::Binary(data.clone()), "seed {seed}");
                 ok += 1;
@@ -1298,13 +1076,12 @@ mod tests {
     fn bytes_scaling() {
         for n in [16usize, 64, 128, 256, 512] {
             let data = data(n);
-            // The densest level, and frames enough for 1.5 times the cells
-            // the encoder plans for (484 new cells a frame).
+            // Frames enough for 1.5 times the cells the encoder plans for
+            // (484 new cells a frame).
             let content = Content::Binary(data);
             let k = Payload::new(&content, 10_000).unwrap().k;
-            let need = SPARE * k as f64 / symbol_bits(0) as f64 * cells_in(0) as f64;
+            let need = SPARE * k as f64 / SPLIT_DATA;
             let p = Payload::new(&content, need.sqrt().ceil() as usize).unwrap();
-            assert_eq!(p.level, 0);
             let frames = (need * 1.5 / 484.0).ceil() as usize;
             let (d, cells, t) = read_frames(Some(p), frames, 1300 + n as u64);
             let ok = d.is_some_and(|d| d.content == content);

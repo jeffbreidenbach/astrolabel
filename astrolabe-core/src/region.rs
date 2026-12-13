@@ -255,10 +255,10 @@ pub fn verified_region<const C: usize>(
             y1 = y1.min(c.iter().map(|v| v.1).fold(f64::NEG_INFINITY, f64::max));
         }
     }
-    // A split chart whose payload is unknown shows the code in one cell of 8
-    // (see crate::payload::SPLIT): blocks twice as wide hold as many address
-    // cells as a quarter of them would cells, and its cells are judged over
-    // 5 × 5 neighborhoods instead of 3 × 3.
+    // A chart with data cells whose payload is unknown shows the code in one
+    // cell in 4 (see crate::payload::is_address): blocks twice as wide hold
+    // as many address cells as a plain block holds cells, and its cells are
+    // judged over 5 × 5 neighborhoods instead of 3 × 3.
     let split = codes.has_unknown();
     let bs = if split { 2 * p.block } else { p.block };
     let min_cells = if split { (p.min_cells / 2).max(4) } else { p.min_cells };

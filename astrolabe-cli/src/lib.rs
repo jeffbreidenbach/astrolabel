@@ -47,8 +47,8 @@ USAGE
       --data <file>         or a file's bytes, of a MIME type if
       --mime <type>         given (such as text/vcard)
       --payload-view <n>    side of the square view (cells) that must
-                            read the payload; the larger, the sparser it
-                            is printed (default: the decoder's window, 28)
+                            read the payload; encode fails if it does
+                            not fit (default: the decoder's window, 28)
 
   astrolabe decode <chart image> [options]
       --homography          print the homography from chart cells to

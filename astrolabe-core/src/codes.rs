@@ -211,12 +211,14 @@ pub struct CodeSet {
     /// and give the decoder a consistency check: the decoded address mod m
     /// must equal the mask phase it found.
     pub mh: Vec<u8>,
-    /// A data payload printed into the chart as sparse flips of the h-bit
-    /// (see [`crate::payload`]), or none. Decoders leave it empty: they read
-    /// the position code, and the payload from cells that disagree with it.
+    /// A data payload printed into the chart's data cells (see
+    /// [`crate::payload`]), or none. Decoders leave it empty until they have
+    /// read it: they read the position code, and the payload from the data
+    /// cells against it.
     pub payload: Option<std::sync::Arc<crate::payload::Payload>>,
-    /// The chart's data cells ([`crate::payload::SPLIT`]) carry a payload:
-    /// without it known, only the address cells can be read against the code.
+    /// The chart's data cells carry a payload: without it known, only the
+    /// address cells ([`crate::payload::is_address`]) can be read against
+    /// the code.
     pub split: bool,
 }
 
@@ -369,11 +371,12 @@ impl CodeSet {
         }
     }
 
-    /// This code set carrying `payload`. Payload blocks tile the code's
-    /// period, so it must be a multiple of every block side.
+    /// This code set carrying `payload`. The address cells' pattern tiles
+    /// the code's period, so it must be a multiple of the pattern's.
     pub fn with_payload(mut self, payload: crate::payload::Payload) -> Self {
-        assert!(self.period_x().is_multiple_of(crate::payload::MAX_BLOCK_SIDE) && self.period_y().is_multiple_of(crate::payload::MAX_BLOCK_SIDE));
-        self.split = payload.is_split();
+        let p = crate::payload::SPLIT_PERIOD as usize;
+        assert!(self.period_x().is_multiple_of(p) && self.period_y().is_multiple_of(p));
+        self.split = true;
         self.payload = Some(std::sync::Arc::new(payload));
         self
     }
