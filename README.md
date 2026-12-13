@@ -229,7 +229,7 @@ astrolabe encode examples/pillars-of-creation-square.jpg --screen --puzzle 3x3 -
 astrolabe encode examples/pillars-of-creation-square.jpg --puzzle 3x3 --out out/pillars-puzzle.pdf --origin 540,300
 ```
 
-Two puzzles carry payloads. One carries a short hyperlink, to demonstrate
+Puzzles can also demonstrate data payloads. One carries a short hyperlink, to illustrate
 message extraction from any small piece of an Astrolabe Chart. The other
 carries a larger data payload, the opening of Chaucer's *Treatise on the Astrolabe*.
 Like the apocryphal treasure map split between pirates, the information can only 
