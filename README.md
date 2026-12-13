@@ -307,7 +307,8 @@ zoomed in where the pieces meet.*
   cell's deviation from the projective lattice that best fits all the
   cells in it: hue is the direction, color strength the size, as in the
   plot of `astrolabe decode --measure`. Aim with the crosshair and the
-  status line, as in Fix View, then press the shutter. The photo shows
+  status line, as in Fix View; the preview shows exactly what
+  the photo will. Then press the shutter. The photo shows
   darkened under the plot, to pan, zoom and turn as in Chart View. The
   color wheel shows the deviation at full color, set with the slider
   under it. The status line gives the cell count and the RMS deviation,

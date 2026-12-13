@@ -469,6 +469,8 @@ class MainActivity : ComponentActivity() {
         // Measure: the camera, crosshair and status line to aim, and the
         // shutter; then the photo's plot. No overlay, no paint.
         chartOverlay.visibility = if (measure) View.GONE else View.VISIBLE
+        // Measure frames the preview as the photo, which shows whole.
+        previewView.scaleType = if (measure) PreviewView.ScaleType.FIT_CENTER else PreviewView.ScaleType.FILL_CENTER
         if (measure != (from == Screen.MEASURE)) {
             measureSeq++
             measuring = false
@@ -654,7 +656,13 @@ class MainActivity : ComponentActivity() {
             // The activity may be gone (rotated, finished) before the provider is ready.
             if (lifecycle.currentState == Lifecycle.State.DESTROYED) return@addListener
             val provider = future.get()
-            val preview = Preview.Builder().build().also { it.surfaceProvider = previewView.surfaceProvider }
+            // 4:3, the whole sensor, as Measure's photos: in Measure the
+            // preview shows the whole of it, framed as the photo will be.
+            val preview = Preview.Builder()
+                .setResolutionSelector(ResolutionSelector.Builder()
+                    .setAspectRatioStrategy(androidx.camera.core.resolutionselector.AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
+                    .build())
+                .build().also { it.surfaceProvider = previewView.surfaceProvider }
             // Full-HD analysis frames; the decoder reads an adaptive center square.
             val analysisBuilder = ImageAnalysis.Builder()
                 .setResolutionSelector(
