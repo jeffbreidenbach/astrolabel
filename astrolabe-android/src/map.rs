@@ -239,8 +239,9 @@ pub struct Map {
     pub last_blocks: usize,
     pub last_seed: (f64, f64),
     /// Last paint: every cell where the fix holds, read at the frame's
-    /// resolution (`Region::cell_reads`); empty when the paint was skipped.
-    pub last_reads: Vec<(i64, i64, f32)>,
+    /// resolution with both carriers (`Region::cell_carriers`); empty when
+    /// the paint was skipped.
+    pub last_reads: Vec<astrolabe_core::region::CellRead>,
 }
 
 /// A view joins the piece of an earlier view when at least this fraction of
@@ -381,7 +382,7 @@ impl Map {
         let params = RegionParams { max_cells: r_max, seed_search: 0.25, ..Default::default() };
         let region = verified_region(frame.w, frame.h, sample, m, codes, fx, fy, &params);
         self.last_blocks = region.count();
-        self.last_reads = region.cell_reads();
+        self.last_reads = region.cell_carriers();
         self.last_seed = region.offset_at(fx, fy);
         self.rings = [0; 18];
         for r in 0..region.rows {

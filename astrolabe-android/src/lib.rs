@@ -208,7 +208,7 @@ pub extern "system" fn Java_org_jab_astrolabe_AstrolabeDecoder_nativeDecode<'l>(
             Ok(f) => {
                 let o = pack(&f);
                 let vals: Vec<f64> = o.iter().copied().chain([f.strength]).collect();
-                record_cells(1, &vals, (f.x.round() as i64, f.y.round() as i64), &f.soft);
+                record_cells(1, &vals, (f.x.round() as i64, f.y.round() as i64), &soft_cells(&f.soft));
                 Ok((OK, o))
             }
             Err(DecodeError::LowConfidence(f)) => Ok((LOW_CONFIDENCE, pack(&f))),
@@ -255,19 +255,27 @@ fn open_cell_log(path: std::path::PathBuf) -> Option<CellLog> {
     Some(CellLog { path, w: std::io::BufWriter::new(f), bytes })
 }
 
+/// Cells with one soft value each, for [`record_cells`].
+fn soft_cells(cells: &[(i64, i64, f32)]) -> Vec<(i64, i64, [f32; 1])> {
+    cells.iter().map(|&(i, j, v)| (i, j, [v])).collect()
+}
+
 /// Appends one record, little-endian: "ACEL", the version (u16), the count
 /// of values (u16), the values (f64), the time (u64, Unix ms), the base cell
 /// (i64 x2: the cell nearest the fix), the count of cells (u32), and per
-/// cell its offset from the base (i16 x2) and soft h value (f32, positive
-/// for h-bit 1). Version 1 is a decode: the values are nativeDecode's
-/// output, then the fix's strength, and the cells the decode window's.
-/// Version 2 is a paint: the values are the fix (x, y) and the region's
-/// blocks, and the cells every one where the fix holds.
-fn record_cells(version: u16, vals: &[f64], (bi, bj): (i64, i64), cells: &[(i64, i64, f32)]) {
+/// cell its offset from the base (i16 x2) and its soft values (f32 each).
+/// Version 1 is a decode: the values are nativeDecode's output, then the
+/// fix's strength, and the cells the decode window's, one soft h value each
+/// (positive for h-bit 1). Version 2 is a paint: the values are the fix
+/// (x, y) and the region's blocks, and the cells every one where the fix
+/// holds, one soft h value each. Version 3 is a paint as version 2, with
+/// five values per cell: the soft h value, then both carriers in phase and
+/// in quadrature, x1, q1, x2, q2 (`CellRead`).
+fn record_cells<const N: usize>(version: u16, vals: &[f64], (bi, bj): (i64, i64), cells: &[(i64, i64, [f32; N])]) {
     let Some(mut g) = try_lock(cell_log()) else { return };
     let Some(log) = g.as_mut() else { return };
     let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
-    let mut b: Vec<u8> = Vec::with_capacity(8 * vals.len() + 40 + 8 * cells.len());
+    let mut b: Vec<u8> = Vec::with_capacity(8 * vals.len() + 40 + (4 + 4 * N) * cells.len());
     b.extend_from_slice(b"ACEL");
     b.extend_from_slice(&version.to_le_bytes());
     b.extend_from_slice(&(vals.len() as u16).to_le_bytes());
@@ -276,10 +284,10 @@ fn record_cells(version: u16, vals: &[f64], (bi, bj): (i64, i64), cells: &[(i64,
     b.extend_from_slice(&bi.to_le_bytes());
     b.extend_from_slice(&bj.to_le_bytes());
     b.extend_from_slice(&(cells.len() as u32).to_le_bytes());
-    for &(i, j, v) in cells {
+    for (i, j, v) in cells {
         b.extend_from_slice(&((i - bi) as i16).to_le_bytes());
         b.extend_from_slice(&((j - bj) as i16).to_le_bytes());
-        b.extend_from_slice(&v.to_le_bytes());
+        v.iter().for_each(|x| b.extend_from_slice(&x.to_le_bytes()));
     }
     use std::io::Write;
     if log.w.write_all(&b).and_then(|_| log.w.flush()).is_err() {
@@ -459,8 +467,9 @@ pub extern "system" fn Java_org_jab_astrolabe_ChartPainter_nativePaint<'l>(
         let blocks = map.last_blocks as f64;
         drop(map);
         if !reads.is_empty() {
-            lock(payload_state()).reader.add_region((fx, fy), &reads, &active);
-            record_cells(2, &[fx, fy, blocks], (fx.round() as i64, fy.round() as i64), &reads);
+            lock(payload_state()).reader.add_carriers((fx, fy), &reads, &active);
+            let cells: Vec<(i64, i64, [f32; 5])> = reads.iter().map(|c| (c.i, c.j, [c.dir, c.carriers[0], c.carriers[1], c.carriers[2], c.carriers[3]])).collect();
+            record_cells(3, &[fx, fy, blocks], (fx.round() as i64, fy.round() as i64), &cells);
         }
         Some(n)
     }));
@@ -568,9 +577,13 @@ mod tests {
     use astrolabe_core::codes::Rng;
     use astrolabe_core::sim::{CameraModel, PrintModel};
 
+    /// The cell log is one per process: its tests take turns.
+    static LOG_TEST: Mutex<()> = Mutex::new(());
+
     /// A recorded fix reads back as written (the layout `record_cells` documents).
     #[test]
     fn cell_log_round_trip() {
+        let _turn = LOG_TEST.lock().unwrap_or_else(|e| e.into_inner());
         let mut rng = Rng::new(5);
         let cam = CameraModel { width: 288, height: 288, px_per_cell: 10.0, ..Default::default() };
         let s = shoot_chart(codes(), &|_, _| 0.5, (700.3, 1200.6), &PrintModel::default(), &cam, &mut rng);
@@ -580,8 +593,8 @@ mod tests {
         let _ = std::fs::remove_file(&path);
         *lock(cell_log()) = open_cell_log(path.clone());
         let vals = [1.5; OUT_LEN + 1];
-        record_cells(1, &vals, (f.x.round() as i64, f.y.round() as i64), &f.soft);
-        record_cells(1, &vals, (f.x.round() as i64, f.y.round() as i64), &f.soft);
+        record_cells(1, &vals, (f.x.round() as i64, f.y.round() as i64), &soft_cells(&f.soft));
+        record_cells(1, &vals, (f.x.round() as i64, f.y.round() as i64), &soft_cells(&f.soft));
         *lock(cell_log()) = None;
         let b = std::fs::read(&path).unwrap();
         let rec = 8 + 8 * (OUT_LEN + 1) + 8 + 16 + 4 + 8 * f.soft.len();
@@ -598,5 +611,25 @@ mod tests {
         if std::env::var("ASTROLABE_CELL_LOG").is_err() {
             let _ = std::fs::remove_file(&path);
         }
+    }
+
+    /// A version-3 record carries five values per cell.
+    #[test]
+    fn cell_log_v3_layout() {
+        let _turn = LOG_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        let path = std::env::temp_dir().join(format!("cells-v3-test-{}.bin", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        *lock(cell_log()) = open_cell_log(path.clone());
+        let cells = [(10, 20, [0.5f32, 0.1, -0.01, 0.02, 0.03]), (12, 19, [-0.25, 0.0, 0.01, 0.2, -0.04])];
+        record_cells(3, &[10.2, 19.8, 7.0], (10, 20), &cells);
+        *lock(cell_log()) = None;
+        let b = std::fs::read(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(b.len(), 8 + 8 * 3 + 8 + 16 + 4 + 2 * 24);
+        assert_eq!(u16::from_le_bytes([b[4], b[5]]), 3);
+        let q = b.len() - 24;
+        assert_eq!((i16::from_le_bytes([b[q], b[q + 1]]), i16::from_le_bytes([b[q + 2], b[q + 3]])), (2, -1));
+        let v: Vec<f32> = (0..5).map(|t| f32::from_le_bytes(b[q + 4 + 4 * t..q + 8 + 4 * t].try_into().unwrap())).collect();
+        assert_eq!(v, cells[1].2);
     }
 }

@@ -1464,10 +1464,17 @@ fn align_cells(lc: &HatchCells, img: &Image, codes: &CodeSet) -> Result<Fix, Dec
     let mut second = f64::NEG_INFINITY;
     let mut noise = 1e-12f64;
     let mut screened = Vec::new();
-    // With a payload expected, the RESCORE best addresses (rotation, corner)
-    // are scored again against the code as printed, and the best score left
-    // out bounds the rest.
-    let printed = codes.payload.is_some();
+    // A chart with data cells is searched on its address cells alone, even
+    // once its payload is known: three in four of its cells are data cells,
+    // as likely to agree with the position code as not, so a screen over
+    // every cell misses the true address and no rescoring can recover it
+    // (on printed puzzle pieces, every one failed). Tracking
+    // ([`decode_chart_tracked`]) uses the code as printed, every cell.
+    let address_only = codes.split;
+    // With a payload expected (on a chart without data cells), the RESCORE
+    // best addresses (rotation, corner) are scored again against the code
+    // as printed, and the best score left out bounds the rest.
+    let printed = codes.payload.is_some() && !address_only;
     let mut cands: Vec<(f64, usize, usize, usize, i64, i64)> = Vec::new();
     let mut left_out = f64::NEG_INFINITY;
     let mut grids: Vec<(usize, Vec<f64>, usize, usize)> = Vec::new();
@@ -1509,9 +1516,8 @@ fn align_cells(lc: &HatchCells, img: &Image, codes: &CodeSet) -> Result<Fix, Dec
             grids.push((rot, hm.clone(), cols, rows));
         }
         let m = codes.m;
-        if codes.has_unknown() {
-            // A split chart whose payload is not known: only its address cells
-            // follow the code. A mask phase fixes where they lie in the window
+        if address_only {
+            // A split chart: only its address cells surely follow the code. A mask phase fixes where they lie in the window
             // (one of SPLIT_PERIOD placements); per placement, the other cells
             // are left out ([`split_search`] goes on from there).
             use crate::payload::{is_address_at, split_placement, SPLIT_PERIOD};
@@ -1540,7 +1546,7 @@ fn align_cells(lc: &HatchCells, img: &Image, codes: &CodeSet) -> Result<Fix, Dec
     // A wrong rotation leaves no mask phase that lines the cell pairs up, so
     // its screen peak sits near the noise floor: skip rotations under half
     // the best peak.
-    if codes.has_unknown() {
+    if address_only {
         split_search(&screened, codes, &mut best, &mut second, &mut noise);
         screened.clear();
     }

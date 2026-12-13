@@ -1188,7 +1188,7 @@ fn cmd_decode(pos: &[String], o: &Opts) -> Result<(), String> {
             // only the decode window.
             let region = fix_region(&src, &codes, &f);
             let mut reader = astrolabe_core::payload::Reader::default();
-            reader.add_region((f.x, f.y), &region.cell_reads(), &codes);
+            reader.add_carriers((f.x, f.y), &region.cell_carriers(), &codes);
             let t = std::time::Instant::now();
             match reader.decode() {
                 Some(d) => {

@@ -82,6 +82,29 @@ pub struct Region {
     /// through the corrected homography, +1 along x + y (h-bit 1), −1 along
     /// x − y; NaN where not measured (only cells in or near the region are).
     pub reads: Vec<f32>,
+    /// Per cell, laid out as `cells`: its two carriers, coherent (see
+    /// [`CellRead::carriers`]); NaN where not measured.
+    pub carriers: Vec<[f32; 4]>,
+}
+
+/// One cell's read at the frame's full resolution.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CellRead {
+    /// Chart address.
+    pub i: i64,
+    pub j: i64,
+    /// Hatch line direction, as [`Region::reads`]: (e1 − e2)/(e1 + e2) of
+    /// the two carriers' energies.
+    pub dir: f32,
+    /// The two carriers, x + y (h-bit 1) then x − y (h-bit 0), each as its
+    /// in-phase and quadrature amplitude relative to the cell's mean level:
+    /// [x1, q1, x2, q2]. Hatch lines of one direction share one global
+    /// lattice, so a carrier present in a cell is in phase with the same
+    /// carrier in the cells around it; the phase is taken from them (the
+    /// cell's 5 × 5 neighborhood, itself left out). A present carrier reads
+    /// x > 0 by its strength, an absent one x ≈ 0; q is noise (and phase
+    /// drift) either way.
+    pub carriers: [f32; 4],
 }
 
 impl Region {
@@ -186,19 +209,61 @@ impl Region {
     /// Every cell of the region that was measured: chart address and its
     /// read (see [`Region::reads`]).
     pub fn cell_reads(&self) -> Vec<(i64, i64, f32)> {
+        self.cell_carriers().into_iter().map(|c| (c.i, c.j, c.dir)).collect()
+    }
+
+    /// Every cell of the region that was measured, with both carriers.
+    pub fn cell_carriers(&self) -> Vec<CellRead> {
         let cw = self.cols * self.block as usize;
         let (ci0, cj0) = (self.bx0 * self.block, self.by0 * self.block);
         self.reads
             .iter()
             .enumerate()
             .filter(|&(k, v)| self.cells[k] && v.is_finite())
-            .map(|(k, &v)| (ci0 + (k % cw) as i64, cj0 + (k / cw) as i64, v))
+            .map(|(k, &v)| CellRead { i: ci0 + (k % cw) as i64, j: cj0 + (k / cw) as i64, dir: v, carriers: self.carriers.get(k).copied().unwrap_or([f32::NAN; 4]) })
             .collect()
     }
 
     pub fn count(&self) -> usize {
         self.inside.iter().filter(|&&v| v).count()
     }
+}
+
+/// Each cell's carriers (complex, `cw` cells a row, NaN where unmeasured)
+/// turned to the phase of its neighbors' (see [`CellRead::carriers`]).
+fn coherent(zs: &[[f64; 4]], cw: usize, ch: usize) -> Vec<[f32; 4]> {
+    const R: usize = 2;
+    let mut out = vec![[f32::NAN; 4]; zs.len()];
+    for y in 0..ch {
+        for x in 0..cw {
+            let z = zs[y * cw + x];
+            if z[0].is_nan() {
+                continue;
+            }
+            let mut s = [0.0f64; 4];
+            for yy in y.saturating_sub(R)..(y + R + 1).min(ch) {
+                for xx in x.saturating_sub(R)..(x + R + 1).min(cw) {
+                    let o = zs[yy * cw + xx];
+                    if (yy, xx) != (y, x) && !o[0].is_nan() {
+                        (0..4).for_each(|t| s[t] += o[t]);
+                    }
+                }
+            }
+            // In phase with the neighbors' sum: z · conj(s)/|s|.
+            let turn = |re: f64, im: f64, sr: f64, si: f64| {
+                let m = sr.hypot(si);
+                if m > 0.0 {
+                    ((re * sr + im * si) / m, (im * sr - re * si) / m)
+                } else {
+                    (f64::NAN, f64::NAN)
+                }
+            };
+            let (x1, q1) = turn(z[0], z[1], s[0], s[1]);
+            let (x2, q2) = turn(z[2], z[3], s[2], s[3]);
+            out[y * cw + x] = [x1 as f32, q1 as f32, x2 as f32, q2 as f32];
+        }
+    }
+    out
 }
 
 fn apply(h: &[f64; 9], x: f64, y: f64) -> Option<(f64, f64)> {
@@ -288,7 +353,9 @@ pub fn verified_region<const C: usize>(
         let a = std::f64::consts::TAU * 2.0 * k as f64 / 8.0;
         [a.cos(), a.sin()]
     });
-    let measure = |i: i64, j: i64, du: f64, dv: f64| -> Option<(f64, f64)> {
+    // Per cell: the direction measure, the contrast, and both carriers
+    // (complex, relative to the mean level: re1, im1, re2, im2).
+    let measure = |i: i64, j: i64, du: f64, dv: f64| -> Option<(f64, f64, [f64; 4])> {
         let (fi, fj) = (i as f64 + du, j as f64 + dv);
         let (cc, ex, ey) = (apply(h, fi, fj)?, apply(h, fi + 0.5, fj)?, apply(h, fi, fj + 0.5)?);
         let (ax, ay) = (2.0 * (ex.0 - cc.0), 2.0 * (ex.1 - cc.1));
@@ -331,7 +398,10 @@ pub fn verified_region<const C: usize>(
         if (e1 + e2).sqrt() / lvl / n < MIN_HATCH_ENERGY {
             return None;
         }
-        Some(((e1 - e2) / (e1 + e2 + 1e-9), var.sqrt() / lvl))
+        // Coherent: each channel's complex sum, weighted as the energies are
+        // (darkness has the same sign in every channel).
+        let zc = |dir: usize, part: usize| comb(std::array::from_fn(|k| z[k][dir][part])) / (lvl * n);
+        Some(((e1 - e2) / (e1 + e2 + 1e-9), var.sqrt() / lvl, [zc(0, 0), zc(0, 1), zc(1, 0), zc(1, 1)]))
     };
     // The code's sign per cell (+1 where its h-bit is 1), computed on first use.
     let signs: Vec<std::cell::Cell<f32>> = vec![std::cell::Cell::new(f32::NAN); ncell];
@@ -358,7 +428,7 @@ pub fn verified_region<const C: usize>(
         for dj in 0..bs {
             for di in 0..bs {
                 let (i, j) = ((bx0 + c as i64) * bs + di, (by0 + r as i64) * bs + dj);
-                if let Some((a, _)) = measure(i, j, du, dv) {
+                if let Some((a, _, _)) = measure(i, j, du, dv) {
                     let sg = sign(i, j);
                     if len < v.len() && sg != 0.0 {
                         v[len] = (a, sg);
@@ -418,6 +488,7 @@ pub fn verified_region<const C: usize>(
         cells: vec![false; ncell],
         offset: vec![(0.0, 0.0); cols * rows],
         reads: vec![],
+        carriers: vec![],
     };
     let start = (fx.round() as i64).div_euclid(bs);
     let start_y = (fy.round() as i64).div_euclid(bs);
@@ -604,6 +675,7 @@ pub fn verified_region<const C: usize>(
     let mut mx = vec![f64::NAN; ncell];
     let mut sg = vec![0.0; ncell];
     let mut ct = vec![0.0; ncell];
+    let mut zs = vec![[f64::NAN; 4]; ncell];
     {
         let b = bs as usize;
         for r in 0..rows {
@@ -621,10 +693,11 @@ pub fn verified_region<const C: usize>(
                     for dc in 0..b {
                         let (i, j) = (ci0 + (c * b + dc) as i64, cj0 + (r * b + dr) as i64);
                         let (du, dv) = region.offset_at(i as f64, j as f64);
-                        if let Some((a, con)) = measure(i, j, du, dv) {
+                        if let Some((a, con, zz)) = measure(i, j, du, dv) {
                             let k = (r * b + dr) * cw + c * b + dc;
                             mx[k] = a;
                             ct[k] = con;
+                            zs[k] = zz;
                             sg[k] = sign(i, j);
                         }
                     }
@@ -676,6 +749,7 @@ pub fn verified_region<const C: usize>(
         }
     }
     region.reads = mx.iter().map(|&v| v as f32).collect();
+    region.carriers = coherent(&zs, cw, rows * bs as usize);
     if n == 0 {
         return region;
     }
