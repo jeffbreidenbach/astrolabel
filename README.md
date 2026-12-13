@@ -299,7 +299,8 @@ zoomed in where the pieces meet.*
   few cells to fix. **Clear**, beside the thumbnail, empties the chart and
   drops the payload, as when moving to another chart; it turns into
   **Undo** until the next paint lands. The **⋮** menu holds **Overlay**
-  (the chart drawn over the camera), **Measure** and **About**.
+  (the chart drawn over the camera), **Measure** and **About** (the
+  version, and a link to the sample charts).
 * **Chart View** pans, zooms and turns (two fingers); double-tap to fit. The
   astrolabe tile, or Back, returns to Fix View.
 * **Measure** plots, over the camera, each cell's deviation from the

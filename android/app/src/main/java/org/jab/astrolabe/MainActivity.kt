@@ -392,6 +392,26 @@ class MainActivity : ComponentActivity() {
         chartOverlay.wanted = on
     }
 
+    /** The version, and a link to the sample charts' release page (which says how to print them). */
+    private fun showAbout() {
+        val dp = resources.displayMetrics.density
+        val text = android.text.SpannableStringBuilder(versionLine + "\n\n")
+        val start = text.length
+        text.append("Sample charts to print")
+        text.setSpan(android.text.style.URLSpan(SAMPLE_CHARTS_URL), start, text.length, android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+        val body = android.widget.TextView(this).apply {
+            this.text = text
+            textSize = 16f
+            movementMethod = android.text.method.LinkMovementMethod.getInstance()
+            setPadding((24 * dp).toInt(), (16 * dp).toInt(), (24 * dp).toInt(), 0)
+        }
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Astrolabe")
+            .setView(body)
+            .setPositiveButton("OK", null)
+            .show()
+    }
+
     private fun openMenu() {
         val menu = android.widget.PopupMenu(this, menuButton)
         menu.menu.add(0, 1, 0, "Overlay").apply { isCheckable = true; isChecked = chartOverlay.wanted }
@@ -401,11 +421,7 @@ class MainActivity : ComponentActivity() {
             when (item.itemId) {
                 1 -> setOverlay(!chartOverlay.wanted)
                 2 -> show(Screen.MEASURE)
-                3 -> android.app.AlertDialog.Builder(this)
-                    .setTitle("Astrolabe")
-                    .setMessage(versionLine)
-                    .setPositiveButton("OK", null)
-                    .show()
+                3 -> showAbout()
             }
             true
         }
@@ -954,6 +970,7 @@ class MainActivity : ComponentActivity() {
     }
 
     companion object {
+        const val SAMPLE_CHARTS_URL = "https://github.com/jeffbreidenbach/astrolabe/releases/tag/sample-charts"
     }
 
     /**
