@@ -1,53 +1,21 @@
 <!DOCTYPE html>
 <!-- Shows a chart image with exactly one image pixel per device pixel, so
      the hatching is never resampled by the browser or display scaling.
-     view.html?img=puzzle.png&caption=...  (click once for fullscreen)
-     The caption is shown beside the image, never drawn on it.
-     Without ?caption= it is read from the PNG's Copyright field, where the
-     page is served over http (browsers refuse to read file:// bytes). -->
+     view.html?img=puzzle.png  (click once for fullscreen) -->
 <html><head><meta charset="utf-8"><title>Astrolabe screen chart</title>
 <style>
   html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
   img { position: absolute; image-rendering: pixelated; }
   #note { position: fixed; left: 8px; bottom: 6px; font: 12px sans-serif; color: #555; }
-  #caption { position: fixed; right: 8px; bottom: 6px; font: 12px sans-serif; color: #888; }
 </style></head>
 <body>
 <img id="im">
 <div id="note"></div>
-<div id="caption"></div>
 <script>
 const q = new URLSearchParams(location.search);
 const im = document.getElementById('im');
 const note = document.getElementById('note');
 im.src = q.get('img') || 'puzzle.png';
-const caption = document.getElementById('caption');
-function showCaption(c) { if (c) caption.textContent = c; }
-// Copyright from a PNG's tEXt or iTXt chunk.
-async function pngCaption(url) {
-  const b = new Uint8Array(await (await fetch(url)).arrayBuffer());
-  const dv = new DataView(b.buffer), td = new TextDecoder();
-  for (let p = 8; p + 8 <= b.length; ) {
-    const len = dv.getUint32(p), type = td.decode(b.subarray(p + 4, p + 8));
-    const d = b.subarray(p + 8, p + 8 + len);
-    if (type === 'tEXt' || type === 'iTXt') {
-      const z = d.indexOf(0);
-      if (td.decode(d.subarray(0, z)) === 'Copyright') {
-        if (type === 'tEXt') return new TextDecoder('latin1').decode(d.subarray(z + 1));
-        // iTXt: keyword\0 flag method lang\0 translated\0 text (uncompressed only)
-        if (d[z + 1] !== 0) return null;
-        let r = z + 3;
-        for (let k = 0; k < 2; k++) r = d.indexOf(0, r) + 1;
-        return td.decode(d.subarray(r));
-      }
-    }
-    if (type === 'IDAT' || type === 'IEND') return null;
-    p += 12 + len;
-  }
-  return null;
-}
-if (q.get('caption')) showCaption(q.get('caption'));
-else pngCaption(im.src).then(showCaption, () => {});
 function place() {
   const dpr = window.devicePixelRatio || 1;
   // CSS size such that one image pixel covers exactly one device pixel.
