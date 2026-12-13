@@ -20,13 +20,16 @@ import kotlin.math.min
 
 /**
  * Deviation → color, as `astrolabe decode --measure`'s HTML plot: hue by direction
- * (screen up is up), from gray at zero to full color at [full] px.
+ * (screen up is up), from gray at zero to full color at [full] px; the
+ * color comes in as the square of the size, so small deviations stay near
+ * gray and large ones stand out.
  */
 object DeviationColor {
     private const val GRAY = 110.0
 
     fun argb(dx: Double, dy: Double, full: Double): Int {
-        val m = min(hypot(dx, dy) / full, 1.0)
+        val r = min(hypot(dx, dy) / full, 1.0)
+        val m = r * r
         val h = (atan2(-dy, dx) / (2 * Math.PI) + 1) % 1
         fun f(n: Int): Double {
             val k = (n + h * 6) % 6
@@ -98,8 +101,12 @@ class MeasureView(ctx: Context) : View(ctx) {
         return Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888)
     }
 
+    /** Darkens the camera (or the held image) under the plot, so its colors stand out. */
+    private val dim = Color.argb(191, 0, 0, 0)
+
     override fun onDraw(canvas: Canvas) {
-        val m = shown ?: return
+        val m = shown
+        if (m == null) { canvas.drawColor(dim); return }
         val fr = m.frame
         if (image != null) canvas.drawColor(Color.BLACK)
         canvas.save()
@@ -117,6 +124,10 @@ class MeasureView(ctx: Context) : View(ctx) {
             matrix.postTranslate(ox.toFloat(), oy.toFloat())
             canvas.drawBitmap(b, matrix, bitmapPaint)
         }
+        canvas.restore()
+        canvas.drawColor(dim)
+        canvas.save()
+        canvas.concat(user)
         val r = m.result ?: return canvas.restore()
         val side = max(r.cellPx * 0.55 * s, 1.5).toFloat()
         val u = upright
