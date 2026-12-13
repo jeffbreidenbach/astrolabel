@@ -27,17 +27,23 @@ down, the Moon the 3154 px square at its center.
 cropped at their centers to the default chart's shape (207 x 262 mm), for
 printing on US Letter size paper.
 
+**`astrolabe-treatise.txt`**: the Pillars puzzle's payload, the opening of
+Chaucer's *Treatise on the Astrolabe* in W. W. Skeat's edition (public domain,
+[Project Gutenberg](https://www.gutenberg.org/ebooks/45027)), cut to fit.
+
 ## Charts
 
 Charts have 1.355 mm cells. The second Pillars has 0.677 mm cells, to compare:
-finer to look at, but it decodes best with a good phone held steady.
+finer to look at, but it decodes best with a good phone held steady. The
+Moon puzzle carries a link, readable from any one piece; the Pillars puzzle
+carries text, readable once all nine pieces are seen.
 
 ```bash
 astrolabe encode examples/full-moon-sheet.jpg --out out/moon.pdf --mono-deep --origin 0,0
 astrolabe encode examples/pillars-of-creation-sheet.jpg --out out/pillars.pdf --origin 0,512
 astrolabe encode examples/pillars-of-creation-sheet.jpg --cell-mm 0.677 --out out/pillars-0.677mm.pdf --origin 0,1100
-astrolabe encode examples/pillars-of-creation-square.jpg --puzzle 3x3 --out out/pillars-puzzle.pdf --origin 540,300
-astrolabe encode examples/full-moon-square.jpg --puzzle 3x3 --out out/moon-puzzle.pdf --mono-deep --origin 1100,300
+astrolabe encode examples/pillars-of-creation-square.jpg --puzzle 3x3 --out out/pillars-puzzle.pdf --origin 540,300 --text "$(cat examples/astrolabe-treatise.txt)"
+astrolabe encode examples/full-moon-square.jpg --puzzle 3x3 --out out/moon-puzzle.pdf --mono-deep --origin 1100,300 --url https://bit.ly/4AhJ2S1
 astrolabe encode --out out/gray.pdf --origin 1100,900
 astrolabe calibrate --out out/calibrate.pdf
 

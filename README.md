@@ -237,13 +237,13 @@ astrolabe encode examples/pillars-of-creation-square.jpg --puzzle 3x3 --out out/
 
 Puzzles can also demonstrate data payloads. One carries a short hyperlink, to illustrate
 message extraction from any small piece of an Astrolabe Chart. The other
-carries a larger data payload, the opening of Chaucer's *Treatise on the Astrolabe*.
-Like the apocryphal treasure map split between pirates, the information can only 
-be extracted once a sufficient number of pieces are combined.
+carries as much as it can hold, the opening of Chaucer's *Treatise on the Astrolabe*
+(2,700 bits). Like the apocryphal treasure map split between pirates, the information
+can only be extracted once all nine pieces are combined. The sample charts carry both.
 
 ```bash
 astrolabe encode examples/full-moon-square.jpg --puzzle 3x3 --mono-deep --origin 1100,300 --url https://bit.ly/4AhJ2S1 --out out/moon-puzzle-url.pdf
-astrolabe encode examples/pillars-of-creation-square.jpg --puzzle 3x3 --origin 540,300 --out out/pillars-puzzle-text.pdf --text "Lyte Lowys my sone, I aperceyve wel by certeyne evidences thyn abilite to lerne sciences touching nombres and proporciouns."
+astrolabe encode examples/pillars-of-creation-square.jpg --puzzle 3x3 --origin 540,300 --out out/pillars-puzzle-text.pdf --text "$(cat examples/astrolabe-treatise.txt)"
 ```
 
 ## Decoding
