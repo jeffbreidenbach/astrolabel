@@ -155,10 +155,11 @@ type.
    Use `gray` for `--mono` charts. It finds the printer with `ippfind`; with
    more than one on the network, give its address after the PDF
    (`ippfind` lists them).
-2. **Set up the printer.** Run its color registration and calibration
-   routines, if it has them (usually in its menu or maintenance tool), and
-   turn off color management in the driver.
-3. **Calibrate a new printer.** Print the calibration sheet (page 6 of the
+2. **Set up the printer.** Atrolabe charts look best with a well tuned
+   printer. Look for and run any built in color registration and calibration
+   routines, usually in the printer's menu or maintenance tool. Turn off
+   color management in the printer driver, if available.
+4. **Calibrate a new printer.** Print the calibration sheet (page 6 of the
    sample charts, or make it):
 
    ```bash
@@ -179,10 +180,9 @@ type.
    Astrolabe will default to settings appropriate for a Brother HL-3170CDW.
    If you see cell size splotches in an Astrolabe chart, this is likely
    from poor color registration within the printer itself, which can
-   only partly be compensated here (mixes of toners are sent as the colors
-   they make on paper, so the printer runs them up to the black lines).
+   only partly be compensated in software.
    
-4. **Finer cells.** Charts print with 1.355 mm cells by default, which an
+5. **Finer cells.** Charts print with 1.355 mm cells by default, which an
    ordinary phone decodes even in an unsteady hand. For a finer look, with
    more of the picture's detail and less visible hatching, print 0.677 mm
    cells:
@@ -195,7 +195,7 @@ type.
    tones cover both sizes; for another printer, calibrate at the size you
    print (`astrolabe calibrate --cell-mm 0.677 --out out/calibrate.pdf`).
 
-5. **Commercial printing.** A print shop's offset or digital press normally
+6. **Commercial printing.** A print shop's offset or digital press normally
    re-screens images with its own halftone, which would erase the hatching.
    Make the chart at the press's resolution as a `.tif` (for example
    `--dpi 2400 --out out/chart.tif`; cells keep their size on paper): CMYK separations,
