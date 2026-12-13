@@ -3,20 +3,21 @@
 //!
 //! A quarter of the cells, the address cells ([`is_address`]), hold the
 //! position code alone. Every other cell, a data cell, holds its position
-//! bit XOR one parity of the message (a pseudo-random vector seeded by the
-//! cell's address), XORed with a scrambling bit keyed the same way. Every
-//! region of the chart carries equations about the whole message, so any
-//! large enough view (one puzzle piece, say) reads it, and views add up.
+//! bit XOR the parity of a few bits of the message, which the cell's
+//! address chooses (a sparse code: [`SparseCode`]), XORed with a
+//! scrambling bit keyed the same way. Every region of the chart carries
+//! equations about the whole message, so any large enough view (one puzzle
+//! piece, say) reads it, and views add up.
 //!
 //! Nothing travels outside the message. A decoder gets the fix (from the
 //! address cells alone, until the payload is known), whose cells say how
 //! each one agrees with the position code ([`Fix::soft`]); decides by
 //! likelihood whether the data cells carry a payload; turns each data cell
-//! into a soft equation; and solves for the message by ordered-statistics
-//! decoding. The parity vectors are defined over an unbounded bit index
-//! (the message is followed by zeros), so the message length is found by
-//! search: equations are consistent for any length at least the message's,
-//! and not below it.
+//! into a soft equation; and solves for the message: short ones by
+//! ordered-statistics decoding, long ones by belief propagation. The
+//! message is padded with zeros to a span, one of a fixed series of
+//! lengths, and nothing marks which: the decoder tries each span the cells
+//! could hold (see [`Reader::decode`]).
 //!
 //! Message bits, in order: type, then by type (as NFC records are typed)
 //! - 0, URL: 1 if it starts with [`HTTPS`] (then left out), symbols;
@@ -37,7 +38,7 @@ use crate::region::CellRead;
 use std::collections::{HashMap, HashSet};
 
 /// EXPERIMENT. Seed of the data cells' parity vectors and scrambling bits.
-const SEED: u64 = 4;
+const SEED: u64 = 5;
 /// Period (cells, both axes) of the address cells' pattern.
 pub const SPLIT_PERIOD: i64 = 8;
 /// Share of cells that are data cells.
@@ -101,6 +102,11 @@ const MIN_BITS: usize = 3 + 1 + CRC;
 pub struct Payload {
     bits: Vec<u64>,
     k: usize,
+    /// The span: `k` padded to the next span ([`span_for`]).
+    span: usize,
+    /// The intermediate bits: the message, zeros to the span, the
+    /// precode's parities ([`SparseCode::encode`]).
+    inter: Vec<u64>,
 }
 
 fn mix(a: u64, b: u64, c: u64) -> u64 {
@@ -110,12 +116,6 @@ fn mix(a: u64, b: u64, c: u64) -> u64 {
     x ^= x >> 33;
     x = x.wrapping_mul(0xC4CE_B9FE_1A85_EC53);
     x ^ (x >> 33)
-}
-
-/// Word `w` of data cell (i, j)'s parity vector.
-#[inline]
-fn gword(i: i64, j: i64, w: usize) -> u64 {
-    mix(i as u64, j as u64, SEED << 48 | (w as u64 + 1))
 }
 
 /// A data cell's scrambling bit, so that an empty message prints no pattern.
@@ -281,8 +281,18 @@ impl Payload {
         }
         let c = crc16(&w.bits, w.n);
         w.put(c, CRC);
-        let (bits, k) = (w.bits, w.n);
-        Payload { bits, k }
+        Payload::of_bits(&w.bits, w.n)
+    }
+
+    /// The payload whose message is the first `k` bits of `m`.
+    fn of_bits(m: &[u64], k: usize) -> Self {
+        let mut bits = m[..k.div_ceil(64)].to_vec();
+        if !k.is_multiple_of(64) {
+            bits[k / 64] &= (1 << (k % 64)) - 1;
+        }
+        let span = span_for(k);
+        let inter = SparseCode::new(span).encode(&bits);
+        Payload { bits, k, span, inter }
     }
 
     /// Message length, bits.
@@ -302,21 +312,19 @@ impl Payload {
 
     /// How the payload is printed, in words.
     pub fn describe(&self) -> String {
-        format!("data cells, {:.0}% of cells", 100.0 * SPLIT_DATA)
+        format!("data cells, {:.0}% of cells, sparse code over {} bits", 100.0 * SPLIT_DATA, self.span)
     }
 
     /// 1 where cell (i, j) (address within the code's period) is printed
     /// opposite to its position bit: never on an address cell; on a data
-    /// cell, its parity of the message, scrambled.
+    /// cell, the parity of its intermediate bits, scrambled.
     pub fn flip(&self, i: i64, j: i64) -> u8 {
         if is_address(i, j) {
             return 0;
         }
-        let mut p = 0u32;
-        for (w, &m) in self.bits.iter().enumerate() {
-            p ^= (gword(i, j, w) & m).count_ones();
-        }
-        (p & 1) as u8 ^ scramble(i, j)
+        let mut nb = [0u32; MAX_DEGREE];
+        let d = SparseCode::new(self.span).neighbors(i, j, &mut nb);
+        nb[..d].iter().fold(scramble(i, j), |p, &v| p ^ get(&self.inter, v as usize) as u8)
     }
 }
 
@@ -540,7 +548,12 @@ impl Reader {
     }
 
     /// Tries to decode the payload of the latest fix's chart from all its
-    /// cells seen so far.
+    /// cells seen so far. Spans long enough for belief propagation are
+    /// looked for first, by their cycles and peeling; failing those, every
+    /// shorter span the cells could hold is solved, shortest first: below
+    /// the message's span, the equations are inconsistent; at any other
+    /// above it, they are too; at its own, they are consistent and the
+    /// message's header and CRC check.
     pub fn decode(&self) -> Option<Decoded> {
         let at = self.last?;
         let cluster = self.cluster();
@@ -549,42 +562,592 @@ impl Reader {
         }
         let mut eqs = self.equations(&cluster);
         eqs.sort_by(|a, b| b.2.abs().total_cmp(&a.2.abs()));
-        // Every length tried keeps a fifth of its equations spare.
-        let max_k = (eqs.len() as f64 / 1.25) as usize;
-        if max_k < MIN_BITS {
-            return None;
+        // Every span tried keeps a fifth of its equations spare (the
+        // precode's checks, exact, count apart).
+        let candidates = spans(MIN_BITS, (eqs.len() as f64 / 1.25) as usize);
+        let (short, long): (Vec<usize>, Vec<usize>) = candidates.iter().partition(|&&s| s < BP_SPAN);
+        if !long.is_empty() {
+            match decode_long(&eqs, &long, at) {
+                Long::Read(d) => return Some(d),
+                // A long message shows: shorter spans would only cost time.
+                Long::Shown(shown) => return shown.into_iter().filter(|&s| s <= OSD_SPAN).find_map(|s| decode_span(&eqs, s, at)),
+                Long::None => {}
+            }
         }
-        let words = max_k.div_ceil(64);
-        let rows: Vec<Vec<u64>> = eqs.iter().map(|&(i, j, _)| (0..words).map(|w| gword(i, j, w)).collect()).collect();
-        let llr: Vec<f64> = eqs.iter().map(|e| e.2).collect();
-        // A k-bit solve uses the most reliable equations, enough for the
-        // spare share and no more: its cost follows the message's size,
-        // not the evidence's.
-        let solve = |k: usize, window: usize| {
-            let e = eqs.len().min(2 * k + 64);
-            osd(&rows[..e], &llr[..e], k, window)
-        };
-        // Solving for k bits: below the message's length the equations are
-        // inconsistent (its last one bit is missing); at or above it they
-        // are, the bits past its end solve to zero, and its header says
-        // where it ends. Lengths grow by a quarter (the last one is the
-        // most the equations allow), so the solves together cost about two
-        // at the message's length.
-        let mut k = MIN_BITS;
-        loop {
-            if let Some(o) = solve(k, 40).filter(|o| o.cost < 0.25 * o.free && o.p_other < MAX_P_WRONG) {
-                if let Some((content, bits)) = parse(&o.m, max_k) {
-                    if (bits..k).all(|t| get(&o.m, t) == 0) {
-                        let printed = Payload { bits: o.m[..bits.div_ceil(64)].to_vec(), k: bits };
-                        return Some(Decoded { content, p_wrong: o.p_other, bits, at, printed });
-                    }
+        short.into_iter().find_map(|s| decode_span(&eqs, s, at))
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The sparse code. Each data cell is the parity of a few intermediate bits,
+// which its address chooses (an LT code, as in Raptor codes). The
+// intermediate bits are the message, padded with zeros to its span (one of
+// [`SPANS_PER_OCTAVE`] lengths per octave), then the parities of a sparse
+// precode, which mends the few bits that no cell (or no reliable cell)
+// covers. Short messages are solved by elimination (ordered-statistics
+// decoding), long ones by belief propagation on the soft reads, in time
+// linear in the cells.
+//
+// Nothing marks the span. For a long message, a reader finds it by testing
+// each span the cells could hold: under the right one, cells' parities
+// agree with what other cells imply (around cycles of cells of one or two
+// bits, or by peeling); under any other, about half disagree. A short one
+// is found by solving each span in turn.
+// ---------------------------------------------------------------------------
+
+/// Spans per octave: a message is padded with zeros to the next span.
+const SPANS_PER_OCTAVE: f64 = 32.0;
+/// Precode parities: this share of the span, and this many more.
+const PRECODE_SHARE: f64 = 0.03;
+const PRECODE_MIN: usize = 16;
+/// Precode checks each message bit joins.
+const PRECODE_DEGREE: usize = 3;
+/// Cells' degree distribution: (degree, probability). Shokrollahi's for
+/// Raptor codes (IEEE Trans. Inf. Theory 52(6), 2006, table I, k = 65536).
+const DEGREES: [(usize, f64); 10] =
+    [(1, 0.007969), (2, 0.493570), (3, 0.166220), (4, 0.072646), (5, 0.082558), (8, 0.056058), (9, 0.037229), (19, 0.055590), (65, 0.025023), (66, 0.003135)];
+const MAX_DEGREE: usize = 66;
+/// Cap on one data cell's log-likelihood ratio (nats) for the sparse decoder.
+const MAX_EQ_LLR: f64 = 12.0;
+/// A span is decoded if its cycles ([`span_score`]) or its peeling
+/// ([`Graph::peel_score`]) score at least this (about normal under a wrong
+/// span: a false one in 10⁹ spans tried).
+const MIN_SPAN_Z: f64 = 6.0;
+/// Failing that, the best span is decoded if its two scores sum to this.
+const MIN_WEAK_Z: f64 = 4.0;
+/// Spans peeled, best cycle scores ([`span_score`]) first.
+const SPANS_TRIED: usize = 8;
+/// Sweeps of belief propagation a message that checks is given to firm up.
+const FIRM: usize = 4;
+/// Belief propagation's iterations, at most.
+const MAX_ITERATIONS: usize = 200;
+
+/// Span `g`: 2^(g / [`SPANS_PER_OCTAVE`]), rounded up.
+fn span_of(g: u32) -> usize {
+    2f64.powf(g as f64 / SPANS_PER_OCTAVE).ceil() as usize
+}
+
+/// The shortest span holding `k` bits.
+fn span_for(k: usize) -> usize {
+    let mut g = ((k.max(2) as f64).log2() * SPANS_PER_OCTAVE).floor() as u32;
+    g = g.saturating_sub(1);
+    while span_of(g) < k {
+        g += 1;
+    }
+    span_of(g)
+}
+
+/// The spans from `lo` to `hi` bits.
+fn spans(lo: usize, hi: usize) -> Vec<usize> {
+    let mut v = Vec::new();
+    let mut s = span_for(lo);
+    while s <= hi {
+        v.push(s);
+        s = span_for(s + 1);
+    }
+    v
+}
+
+/// `h` scaled to 0..n.
+#[inline]
+fn below(h: u64, n: usize) -> usize {
+    ((h as u128 * n as u128) >> 64) as usize
+}
+
+/// The sparse code over a span of `s` bits: intermediate bits are the span,
+/// then `p` precode parities.
+#[derive(Clone, Copy, Debug)]
+struct SparseCode {
+    s: usize,
+    p: usize,
+}
+
+impl SparseCode {
+    fn new(s: usize) -> Self {
+        SparseCode { s, p: (s as f64 * PRECODE_SHARE).ceil() as usize + PRECODE_MIN }
+    }
+
+    /// Intermediate bits.
+    fn n(&self) -> usize {
+        self.s + self.p
+    }
+
+    /// Data cell (i, j)'s degree, whatever the span.
+    fn degree(i: i64, j: i64) -> usize {
+        let u = (mix(i as u64, j as u64, SEED << 48 | 0xFFFF_FF00) >> 11) as f64 / (1u64 << 53) as f64;
+        let mut c = 0.0;
+        for &(d, p) in &DEGREES {
+            c += p;
+            if u < c {
+                return d;
+            }
+        }
+        DEGREES[DEGREES.len() - 1].0
+    }
+
+    /// Data cell (i, j)'s intermediate bits, distinct, into `out`; returns
+    /// how many.
+    fn neighbors(&self, i: i64, j: i64, out: &mut [u32; MAX_DEGREE]) -> usize {
+        self.neighbors_of(i, j, Self::degree(i, j).min(self.n()), out)
+    }
+
+    /// [`SparseCode::neighbors`] of a cell whose degree `d` is known.
+    fn neighbors_of(&self, i: i64, j: i64, d: usize, out: &mut [u32; MAX_DEGREE]) -> usize {
+        let n = self.n();
+        let mut c = 0u64;
+        let mut k = 0;
+        while k < d {
+            let t = below(mix(i as u64, j as u64, SEED << 48 | (n as u64) << 16 | c), n) as u32;
+            c += 1;
+            if !out[..k].contains(&t) {
+                out[k] = t;
+                k += 1;
+            }
+        }
+        d
+    }
+
+    /// The precode checks message bit `t` joins, distinct.
+    fn checks(&self, t: usize) -> [u32; PRECODE_DEGREE] {
+        let mut out = [0u32; PRECODE_DEGREE];
+        let mut c = 0u64;
+        let mut k = 0;
+        while k < PRECODE_DEGREE {
+            let x = below(mix(t as u64, self.s as u64, SEED << 48 | 0xF000_0000 | c), self.p) as u32;
+            c += 1;
+            if !out[..k].contains(&x) {
+                out[k] = x;
+                k += 1;
+            }
+        }
+        out
+    }
+
+    /// The intermediate bits of message `m` (zeros past its end).
+    fn encode(&self, m: &[u64]) -> Vec<u64> {
+        let n = self.n();
+        let mut x = vec![0u64; n.div_ceil(64)];
+        for t in 0..self.s {
+            if get(m, t) == 1 {
+                x[t / 64] |= 1 << (t % 64);
+                for c in self.checks(t) {
+                    let q = self.s + c as usize;
+                    x[q / 64] ^= 1 << (q % 64);
                 }
             }
-            if k == max_k {
-                return None;
-            }
-            k = (k + k / 4).min(max_k);
         }
+        x
+    }
+}
+
+/// Union-find with parities: node → (parent, parity to parent).
+struct Parities {
+    up: Vec<u32>,
+    par: Vec<u8>,
+}
+
+impl Parities {
+    fn reset(&mut self, n: usize) {
+        self.up.clear();
+        self.up.extend(0..n as u32);
+        self.par.clear();
+        self.par.resize(n, 0);
+    }
+
+    /// x's root, and x's parity relative to it.
+    fn find(&mut self, x: u32) -> (u32, u8) {
+        let (mut r, mut acc) = (x, 0u8);
+        while self.up[r as usize] != r {
+            acc ^= self.par[r as usize];
+            r = self.up[r as usize];
+        }
+        let (mut y, mut a) = (x, acc);
+        while self.up[y as usize] != y {
+            let (next, q) = (self.up[y as usize], self.par[y as usize]);
+            self.up[y as usize] = r;
+            self.par[y as usize] = a;
+            a ^= q;
+            y = next;
+        }
+        (r, acc)
+    }
+}
+
+/// Matched-filter score of soft parity checks: Σ x / √(Σ x²), x the
+/// product of a check's predicted and observed correlations. About normal
+/// when the predictions are unrelated to the observations.
+#[derive(Default)]
+struct Agreement {
+    sum: f64,
+    sq: f64,
+}
+
+impl Agreement {
+    fn add(&mut self, x: f64) {
+        self.sum += x;
+        self.sq += x * x;
+    }
+
+    fn z(&self) -> f64 {
+        if self.sq > 0.0 {
+            self.sum / self.sq.sqrt()
+        } else {
+            0.0
+        }
+    }
+}
+
+/// Weight of agreement ([`Agreement::sq`]) at which a span test stops: z
+/// can reach 30.
+const ENOUGH: f64 = 900.0;
+
+/// How well `code`'s span explains the cells of degree 1 and 2 (address,
+/// degree and tanh(llr / 2) of parity 0, most reliable first): each one
+/// either joins two groups of bits, fixing their parity, or closes a cycle
+/// whose parities agree or not, weighted by the cell's reliability
+/// ([`Agreement`]; the cycle's other cells, taken earlier, are more
+/// reliable). Under a wrong span, the score is about normal.
+fn span_score(code: &SparseCode, low: &[(i64, i64, u8, f32)], uf: &mut Parities) -> f64 {
+    let ground = code.n() as u32;
+    uf.reset(code.n() + 1);
+    let mut agreement = Agreement::default();
+    let mut nb = [0u32; MAX_DEGREE];
+    for &(i, j, d, te) in low {
+        let d = code.neighbors_of(i, j, d as usize, &mut nb);
+        let (a, b) = (nb[0], if d == 2 { nb[1] } else { ground });
+        let bit = (te < 0.0) as u8;
+        let ((ra, pa), (rb, pb)) = (uf.find(a), uf.find(b));
+        if ra == rb {
+            agreement.add(if pa ^ pb == bit { te.abs() as f64 } else { -te.abs() as f64 });
+            if agreement.sq >= ENOUGH {
+                break;
+            }
+        } else {
+            uf.up[ra as usize] = rb;
+            uf.par[ra as usize] = pa ^ pb ^ bit;
+        }
+    }
+    agreement.z()
+}
+
+/// Soft parity equations as a factor graph: per check, its intermediate
+/// bits and tanh(llr / 2) of its parity being 0 (1 for a precode check).
+struct Graph {
+    ptr: Vec<u32>,
+    var: Vec<u32>,
+    t: Vec<f64>,
+    n: usize,
+}
+
+impl Graph {
+    fn new(code: &SparseCode, eqs: &[(i64, i64, f64)]) -> Self {
+        let mut g = Graph { ptr: vec![0], var: Vec::new(), t: Vec::new(), n: code.n() };
+        let mut nb = [0u32; MAX_DEGREE];
+        for &(i, j, l) in eqs {
+            let d = code.neighbors(i, j, &mut nb);
+            g.var.extend_from_slice(&nb[..d]);
+            g.ptr.push(g.var.len() as u32);
+            g.t.push((l / 2.0).tanh());
+        }
+        let mut members: Vec<Vec<u32>> = vec![Vec::new(); code.p];
+        for t in 0..code.s {
+            for c in code.checks(t) {
+                members[c as usize].push(t as u32);
+            }
+        }
+        for (c, m) in members.into_iter().enumerate() {
+            g.var.extend(m);
+            g.var.push((code.s + c) as u32);
+            g.ptr.push(g.var.len() as u32);
+            g.t.push(1.0);
+        }
+        g
+    }
+
+    /// How well the graph's span explains its equations, by peeling: an
+    /// equation with one bit left unresolved resolves it, the most reliable
+    /// resolution first (a resolved bit's reliability is the product of its
+    /// equation's and the other bits'). An equation whose bits all resolve
+    /// through others agrees with them or not ([`Agreement`]). Under a wrong
+    /// span, the score is about normal.
+    fn peel_score(&self) -> f64 {
+        use std::collections::BinaryHeap;
+        let checks = self.t.len();
+        // Bits' equations.
+        let mut vptr = vec![0u32; self.n + 1];
+        for &v in &self.var {
+            vptr[v as usize + 1] += 1;
+        }
+        for v in 0..self.n {
+            vptr[v + 1] += vptr[v];
+        }
+        let mut fill = vptr.clone();
+        let mut vchk = vec![0u32; self.var.len()];
+        for c in 0..checks {
+            for e in self.ptr[c]..self.ptr[c + 1] {
+                let v = self.var[e as usize] as usize;
+                vchk[fill[v] as usize] = c as u32;
+                fill[v] += 1;
+            }
+        }
+        // Per equation: bits unresolved, and the product of its own tanh
+        // and the resolved bits' signed reliabilities (its prediction for
+        // the rest).
+        let mut deg: Vec<u32> = (0..checks).map(|c| self.ptr[c + 1] - self.ptr[c]).collect();
+        let mut pred: Vec<f32> = self.t.iter().map(|&x| x as f32).collect();
+        let mut resolved = vec![false; self.n];
+        let key = |p: f32| p.abs().to_bits();
+        let mut heap: BinaryHeap<(u32, u32)> = (0..checks).filter(|&c| deg[c] == 1).map(|c| (key(pred[c]), c as u32)).collect();
+        let mut agreement = Agreement::default();
+        while let Some((_, c)) = heap.pop() {
+            let c = c as usize;
+            if deg[c] != 1 {
+                continue;
+            }
+            let Some(v) = (self.ptr[c]..self.ptr[c + 1]).map(|e| self.var[e as usize] as usize).find(|&v| !resolved[v]) else { continue };
+            // E[(−1)^v] as this equation and the bits resolved so far imply.
+            let x = pred[c];
+            resolved[v] = true;
+            deg[c] = 0;
+            for &c2 in &vchk[vptr[v] as usize..vptr[v + 1] as usize] {
+                let c2 = c2 as usize;
+                if c2 == c || deg[c2] == 0 {
+                    continue;
+                }
+                pred[c2] *= x;
+                deg[c2] -= 1;
+                if deg[c2] == 0 {
+                    // pred = t_c2 · Π E[(−1)^u]: agreement, weighted.
+                    agreement.add(pred[c2] as f64);
+                } else if deg[c2] == 1 {
+                    heap.push((key(pred[c2]), c2 as u32));
+                }
+            }
+            if agreement.sq >= ENOUGH {
+                break;
+            }
+        }
+        agreement.z()
+    }
+
+    /// Belief propagation (sum-product), layered: each check in turn takes
+    /// its bits' latest beliefs and updates them at once, which converges in
+    /// about half the sweeps of flooding. After each sweep, calls `done`
+    /// with the hard decisions and the bits' log-likelihood ratios of 0; stops when it returns true, when the
+    /// count of weak bits has not fallen for a while, or after `max` sweeps.
+    fn propagate(&self, max: usize, done: &mut dyn FnMut(&[u64], &[f32]) -> bool) -> Vec<f32> {
+        // Stops once the count of weak bits has not fallen for STALL sweeps.
+        const STALL: usize = 8;
+        // |tanh| below 1 by at least this: messages of at most about 2 atanh(1 − 1e-7) ≈ 16.
+        const EDGE: f32 = 1e-7;
+        let mut c2v = vec![0f32; self.var.len()];
+        let mut total = vec![0f32; self.n];
+        let t: Vec<f32> = self.t.iter().map(|&x| x as f32).collect();
+        let (mut v2c, mut th, mut ext): (Vec<f32>, Vec<f32>, Vec<f32>) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut weakest, mut since) = (usize::MAX, 0);
+        for _ in 0..max {
+            for c in 0..t.len() {
+                let (a, b) = (self.ptr[c] as usize, self.ptr[c + 1] as usize);
+                let vars = &self.var[a..b];
+                v2c.clear();
+                v2c.extend(vars.iter().zip(&c2v[a..b]).map(|(&v, &m)| total[v as usize] - m));
+                th.clear();
+                th.extend(v2c.iter().map(|&x| (0.5 * x).tanh()));
+                // Products excluding each edge: prefix products, then suffix.
+                ext.clear();
+                let mut p = t[c];
+                for &x in &th {
+                    ext.push(p);
+                    p *= x;
+                }
+                let mut s = 1.0f32;
+                for k in (0..th.len()).rev() {
+                    ext[k] *= s;
+                    s *= th[k];
+                }
+                for (k, &v) in vars.iter().enumerate() {
+                    let x = ext[k].clamp(-1.0 + EDGE, 1.0 - EDGE);
+                    let m = ((1.0 + x) / (1.0 - x)).ln();
+                    c2v[a + k] = m;
+                    total[v as usize] = v2c[k] + m;
+                }
+            }
+            let mut h = vec![0u64; self.n.div_ceil(64)];
+            for (i, &l) in total.iter().enumerate() {
+                if l < 0.0 {
+                    h[i / 64] |= 1 << (i % 64);
+                }
+            }
+            if done(&h, &total) {
+                break;
+            }
+            let weak = total.iter().filter(|l| l.abs() < 4.0).count();
+            if weak < weakest {
+                (weakest, since) = (weak, 0);
+            } else {
+                since += 1;
+                if since == STALL {
+                    break;
+                }
+            }
+        }
+        total
+    }
+}
+
+
+/// Spans from this length up are found by their cycles and peeling
+/// ([`decode_long`]) and decoded by belief propagation; shorter ones by
+/// ordered-statistics decoding, each span tried in turn ([`decode_span`]),
+/// which is cheap at these lengths and reads from fewer cells.
+const BP_SPAN: usize = 512;
+/// Longest span ordered-statistics decoding takes on: past this, its cost
+/// (cubic in the span) is too much for a phone.
+const OSD_SPAN: usize = 1023;
+/// Log-likelihood ratio (nats) given the precode's checks, which always hold.
+const CHECK_LLR: f64 = 30.0;
+
+/// Decodes span `s` by ordered-statistics decoding over its intermediate
+/// bits: the precode's checks, exact, and the most reliable of `eqs`
+/// (data cells as soft equations, most reliable first).
+fn decode_span(eqs: &[(i64, i64, f64)], s: usize, at: (i64, i64)) -> Option<Decoded> {
+    let code = SparseCode::new(s);
+    let n = code.n();
+    let w = n.div_ceil(64);
+    let flip = |r: &mut [u64], v: usize| r[v / 64] ^= 1 << (v % 64);
+    let mut rows: Vec<Vec<u64>> = (0..code.p)
+        .map(|c| {
+            let mut r = vec![0u64; w];
+            flip(&mut r, s + c);
+            r
+        })
+        .collect();
+    for t in 0..s {
+        for c in code.checks(t) {
+            flip(&mut rows[c as usize], t);
+        }
+    }
+    let mut llr = vec![CHECK_LLR; code.p];
+    // A solve uses enough of the most reliable equations for a fifth to
+    // spare and no more: its cost follows the span, not the evidence.
+    let mut nb = [0u32; MAX_DEGREE];
+    for &(i, j, l) in eqs.iter().take((2 * n + 64).saturating_sub(code.p)) {
+        let d = code.neighbors(i, j, &mut nb);
+        let mut r = vec![0u64; w];
+        for &v in &nb[..d] {
+            flip(&mut r, v as usize);
+        }
+        rows.push(r);
+        llr.push(l);
+    }
+    let o = osd(&rows, &llr, n, 40).filter(|o| o.cost < 0.25 * o.free && o.p_other < MAX_P_WRONG)?;
+    let (content, bits) = parse(&o.m, s)?;
+    if !(bits..s).all(|t| get(&o.m, t) == 0) {
+        return None;
+    }
+    Some(Decoded { content, p_wrong: o.p_other, bits, at, printed: Payload::of_bits(&o.m, bits) })
+}
+
+/// What [`decode_long`] found.
+enum Long {
+    Read(Decoded),
+    /// The cells show a long message's span (these, likeliest first), but
+    /// belief propagation does not read it yet.
+    Shown(Vec<usize>),
+    None,
+}
+
+/// Looks for a message of one of the spans `candidates` (at least
+/// [`BP_SPAN`]) among `eqs` (most reliable first) and decodes it by belief
+/// propagation.
+fn decode_long(eqs: &[(i64, i64, f64)], candidates: &[usize], at: (i64, i64)) -> Long {
+    // SPARSE_DEBUG: what the decoder tries, on standard error.
+    let debug = std::env::var("SPARSE_DEBUG").is_ok();
+    let eqs: Vec<(i64, i64, f64)> = eqs.iter().map(|&(i, j, l)| (i, j, l.clamp(-MAX_EQ_LLR, MAX_EQ_LLR))).collect();
+    // The span: every one the cells could hold, scored by the cycles of
+    // their cells of degree 1 and 2 (cheap; telling with many cells or
+    // noisy reads), longest first, as a reader adding cells finds the span
+    // among the longest the cells allow. A span the cycles show is decoded
+    // at once; failing those, the best few are peeled (telling near the
+    // fewest cells that decode, if reads are clean).
+    let t0 = std::time::Instant::now();
+    let low: Vec<(i64, i64, u8, f32)> = eqs
+        .iter()
+        .filter_map(|&(i, j, l)| {
+            let d = SparseCode::degree(i, j);
+            (d <= 2).then_some((i, j, d as u8, (l / 2.0).tanh() as f32))
+        })
+        .collect();
+    let mut uf = Parities { up: Vec::new(), par: Vec::new() };
+    let solve = |s: usize, graph: &Graph| -> Option<Decoded> {
+        let t = std::time::Instant::now();
+        let mut found = None;
+        let (mut sweeps, mut good) = (0, 0);
+        graph.propagate(MAX_ITERATIONS, &mut |x, llr| {
+            sweeps += 1;
+            let Some((content, bits)) = parse(x, s).filter(|&(_, bits)| (bits..s).all(|t| get(x, t) == 0)) else {
+                (found, good) = (None, 0);
+                return false;
+            };
+            // How likely BP's beliefs make some bit of the message wrong.
+            // Once the message checks, beliefs firm up for a few sweeps more.
+            let p_wrong: f64 = llr[..bits].iter().map(|&l| 1.0 / (1.0 + (l.abs() as f64).exp())).sum();
+            found = Some((content, bits, p_wrong, x.to_vec()));
+            good += 1;
+            p_wrong < MAX_P_WRONG || good == FIRM
+        });
+        if debug {
+            eprintln!("span {s}: {} edges, {sweeps} sweeps, {:?}, read {}", graph.var.len(), t.elapsed(), found.is_some());
+        }
+        let (content, bits, p_wrong, m) = found?;
+        Some(Decoded { content, p_wrong, bits, at, printed: Payload::of_bits(&m, bits) })
+    };
+    let mut scored: Vec<(f64, usize)> = Vec::new();
+    let mut shown = Vec::new();
+    for &s in candidates.iter().rev() {
+        let z = span_score(&SparseCode::new(s), &low, &mut uf);
+        scored.push((z, s));
+        if z >= MIN_SPAN_Z {
+            if debug {
+                eprintln!("span {s}: cycles z {z:.1} after {:?}", t0.elapsed());
+            }
+            if let Some(d) = solve(s, &Graph::new(&SparseCode::new(s), &eqs)) {
+                return Long::Read(d);
+            }
+            shown.push(s);
+        }
+    }
+    scored.sort_by(|a, b| b.0.total_cmp(&a.0));
+    if debug {
+        eprintln!("{} equations, {} spans scored in {:?}, best {:?}", eqs.len(), scored.len(), t0.elapsed(), &scored[..scored.len().min(3)]);
+    }
+    let mut weak: Option<(f64, usize, Graph)> = None;
+    for &(z, s) in scored.iter().take(SPANS_TRIED).filter(|c| c.0 < MIN_SPAN_Z) {
+        let graph = Graph::new(&SparseCode::new(s), &eqs);
+        let pz = graph.peel_score();
+        if debug {
+            eprintln!("span {s}: cycles z {z:.1}, peeling z {pz:.1}");
+        }
+        if pz >= MIN_SPAN_Z {
+            if let Some(d) = solve(s, &graph) {
+                return Long::Read(d);
+            }
+            shown.push(s);
+        } else if z + pz >= MIN_WEAK_Z && weak.as_ref().is_none_or(|w| z + pz > w.0) {
+            weak = Some((z + pz, s, graph));
+        }
+    }
+    // Failing those, the span the two tests together favor, if they favor
+    // one somewhat.
+    if let Some((_, s, graph)) = weak {
+        if let Some(d) = solve(s, &graph) {
+            return Long::Read(d);
+        }
+    }
+    if shown.is_empty() {
+        Long::None
+    } else {
+        Long::Shown(shown)
     }
 }
 
@@ -1169,7 +1732,7 @@ mod tests {
     /// the full search (not only by tracking), anywhere on it.
     #[test]
     fn fixes_with_payload_known() {
-        let codes = CodeSet::chart().with_payload(link("https://example.com/moon", 28).unwrap());
+        let codes = CodeSet::chart().with_payload(link("https://example.com/moon"));
         let mut rng = Rng::new(77);
         let mut ok = 0;
         for k in 0..6 {
@@ -1364,5 +1927,160 @@ mod tests {
             let ok = d.is_some_and(|d| d.content == content);
             eprintln!("{n} bytes ({k} bits): {frames} frames, {cells} cells, read {ok}, decode {t:?}");
         }
+    }
+
+    /// The whole decoder (span search included) on a real channel: one
+    /// paint's data cells nearest its center, with their carrier-model
+    /// LLRs (toward the right bit) carried onto a payload's cells.
+    /// CHANNEL=<per-paint data cells: u32 n, then n x (i32 i, j, wi, wj, f32
+    /// llr)> URL=<link> TEXT=<text> RATIOS=1.3,1.5 (data cells per message
+    /// bit) SUM=s (each patch summed with the next s − 1 paints' reads).
+    #[test]
+    #[ignore]
+    #[allow(clippy::type_complexity)]
+    fn replay_channel() {
+        let b = std::fs::read(std::env::var("CHANNEL").unwrap()).unwrap();
+        let mut paints: Vec<Vec<(i32, i32, i64, i64, f64)>> = Vec::new();
+        let mut p = 0;
+        let i32_at = |q: usize| i32::from_le_bytes(b[q..q + 4].try_into().unwrap());
+        while p < b.len() {
+            let n = u32::from_le_bytes(b[p..p + 4].try_into().unwrap()) as usize;
+            p += 4;
+            paints.push(
+                (0..n)
+                    .map(|k| {
+                        let q = p + 20 * k;
+                        (i32_at(q), i32_at(q + 4), i32_at(q + 8) as i64, i32_at(q + 12) as i64, f32::from_le_bytes(b[q + 16..q + 20].try_into().unwrap()) as f64)
+                    })
+                    .collect(),
+            );
+            p += 20 * n;
+        }
+        let content = match (std::env::var("URL"), std::env::var("TEXT")) {
+            (Ok(u), _) => Content::Url(u),
+            (_, Ok(t)) => Content::Text(t),
+            _ => Content::Url("https://bit.ly/4AhJ2S1".into()),
+        };
+        let payload = Payload::new(&content);
+        let k = payload.len_bits();
+        let sum: usize = std::env::var("SUM").ok().and_then(|v| v.parse().ok()).unwrap_or(1);
+        let ratios: Vec<f64> = std::env::var("RATIOS").unwrap_or("1.2,1.3,1.4,1.5,1.7,2.0".into()).split(',').map(|t| t.parse().unwrap()).collect();
+        for ratio in ratios {
+            let n_cells = (ratio * k as f64).ceil() as usize;
+            let (mut ok, mut wrong, mut tried) = (0, 0, 0);
+            let (mut t_ok, mut t_fail) = (std::time::Duration::ZERO, std::time::Duration::ZERO);
+            for (pi, cells) in paints.iter().enumerate() {
+                if cells.len() < n_cells {
+                    continue;
+                }
+                let (ci, cj) = (cells.iter().map(|c| c.0 as f64).sum::<f64>() / cells.len() as f64, cells.iter().map(|c| c.1 as f64).sum::<f64>() / cells.len() as f64);
+                let d2 = |c: &(i32, i32, i64, i64, f64)| (c.0 as f64 - ci).powi(2) + (c.1 as f64 - cj).powi(2);
+                let mut near = cells.clone();
+                near.sort_by(|a, b| d2(a).total_cmp(&d2(b)));
+                near.truncate(n_cells);
+                for later in paints.iter().skip(pi + 1).take(sum - 1) {
+                    let at: HashMap<(i64, i64), f64> = later.iter().map(|c| ((c.2, c.3), c.4)).collect();
+                    near.iter_mut().for_each(|c| c.4 += at.get(&(c.2, c.3)).copied().unwrap_or(0.0));
+                }
+                let mut r = Reader { period: (2048, 2048), last: Some((near[0].2, near[0].3)), ..Default::default() };
+                for &(_, _, i, j, a) in &near {
+                    r.acc.insert((i, j), if payload.flip(i, j) == 1 { -a } else { a });
+                    r.tiles.insert((i.div_euclid(TILE), j.div_euclid(TILE)));
+                }
+                tried += 1;
+                let t = std::time::Instant::now();
+                match r.decode() {
+                    Some(d) if d.content == content => {
+                        ok += 1;
+                        t_ok += t.elapsed();
+                    }
+                    Some(_) => wrong += 1,
+                    None => t_fail += t.elapsed(),
+                }
+            }
+            eprintln!(
+                "{k} bits, {ratio:.2} cells/bit ({n_cells} cells), sum {sum}: read {ok} of {tried} ({:.1}%), wrong {wrong}; decode {:?} when read, {:?} when not",
+                100.0 * ok as f64 / tried.max(1) as f64,
+                t_ok / ok.max(1) as u32,
+                t_fail / (tried - ok - wrong).max(1) as u32
+            );
+        }
+    }
+
+    /// A phone scan of a printed payload chart, paint by paint: v3 cell log
+    /// records (LOG) from time AFTER (ms since the epoch) on. Prints, per
+    /// puzzle piece (PIECES=x0,y0,side: 3 x 3 pieces of `side` cells from
+    /// (x0, y0)), the paints whose fix lies on it and how many of them read
+    /// the payload alone, and the paint at which the piece's paints summed
+    /// first read it.
+    #[test]
+    #[ignore]
+    fn replay_log() {
+        let b = std::fs::read(std::env::var("LOG").unwrap()).unwrap();
+        let after: u64 = std::env::var("AFTER").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
+        let pieces: Vec<f64> = std::env::var("PIECES").unwrap_or("300,1200,26.33".into()).split(',').map(|t| t.parse().unwrap()).collect();
+        let codes = CodeSet::chart();
+        let mut recs: Vec<((f64, f64), Vec<CellRead>)> = Vec::new();
+        let mut p = 0;
+        let u16_at = |p: usize| u16::from_le_bytes([b[p], b[p + 1]]);
+        let f32_at = |q: usize| f32::from_le_bytes(b[q..q + 4].try_into().unwrap());
+        while p + 8 <= b.len() && &b[p..p + 4] == b"ACEL" {
+            let (ver, nv) = (u16_at(p + 4), u16_at(p + 6) as usize);
+            p += 8;
+            let vals: Vec<f64> = (0..nv).map(|k| f64::from_le_bytes(b[p + 8 * k..p + 8 * k + 8].try_into().unwrap())).collect();
+            p += 8 * nv;
+            let t = u64::from_le_bytes(b[p..p + 8].try_into().unwrap());
+            let bi = i64::from_le_bytes(b[p + 8..p + 16].try_into().unwrap());
+            let bj = i64::from_le_bytes(b[p + 16..p + 24].try_into().unwrap());
+            let n = u32::from_le_bytes(b[p + 24..p + 28].try_into().unwrap()) as usize;
+            p += 28;
+            let per = if ver >= 3 { 5 } else { 1 };
+            let sz = 4 + 4 * per;
+            if ver >= 3 && t >= after {
+                let cells = (0..n)
+                    .map(|k| {
+                        let q = p + sz * k;
+                        let (i, j) = (bi + i16::from_le_bytes([b[q], b[q + 1]]) as i64, bj + i16::from_le_bytes([b[q + 2], b[q + 3]]) as i64);
+                        CellRead { i, j, dir: f32_at(q + 4), carriers: std::array::from_fn(|t| f32_at(q + 8 + 4 * t)) }
+                    })
+                    .collect();
+                recs.push(((vals[0], vals[1]), cells));
+            }
+            p += sz * n;
+        }
+        let piece = |at: (f64, f64)| -> Option<usize> {
+            let (c, r) = (((at.0 - pieces[0]) / pieces[2]).floor(), ((at.1 - pieces[1]) / pieces[2]).floor());
+            ((0.0..3.0).contains(&c) && (0.0..3.0).contains(&r)).then_some(r as usize * 3 + c as usize)
+        };
+        eprintln!("{} paints", recs.len());
+        let mut summed: Vec<Reader> = vec![Reader::default(); 9];
+        let mut stats = [(0usize, 0usize, None::<usize>, 0usize, std::time::Duration::ZERO); 9];
+        let (mut wrong, mut off) = (0, 0);
+        for (at, cells) in &recs {
+            let Some(k) = piece(*at) else {
+                off += 1;
+                continue;
+            };
+            let mut one = Reader::default();
+            let kept = one.add_carriers(*at, cells, &codes);
+            summed[k].add_carriers(*at, cells, &codes);
+            let st = &mut stats[k];
+            st.0 += 1;
+            st.3 += kept;
+            let t = std::time::Instant::now();
+            match one.decode() {
+                Some(d) if d.content == Content::Url("https://bit.ly/4AhJ2S1".into()) => st.1 += 1,
+                Some(_) => wrong += 1,
+                None => {}
+            }
+            st.4 += t.elapsed();
+            if st.2.is_none() && summed[k].decode().is_some() {
+                st.2 = Some(st.0);
+            }
+        }
+        for (k, st) in stats.iter().enumerate() {
+            eprintln!("piece {k}: {} paints, {} cells kept per paint, read alone by {} ({:.0}%), summed read at paint {:?}, decode {:?} per paint", st.0, st.3 / st.0.max(1), st.1, 100.0 * st.1 as f64 / st.0.max(1) as f64, st.2, st.4 / st.0.max(1) as u32);
+        }
+        eprintln!("wrong reads {wrong}, paints off the pieces {off}");
     }
 }

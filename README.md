@@ -97,15 +97,18 @@ which carry the message; the decoder reads the data cells against the code.
   mask phase leaves only 8 placements of it. Windows of address cells stay
   as far apart as on a random quarter of the cells.
 * **Data cells.** The other three quarters each hold the position bit XOR
-  one parity of the whole message, with a pseudo-random vector seeded by
-  the cell's address, then scrambled. Every part of the chart carries
-  equations about the whole message, so any large enough view reads it,
-  and views add up: scan more of the chart, and a longer message comes
-  together. Equations follow address, not paper, so a puzzle's pieces add
-  up unassembled.
+  the parity of a few message bits, which the cell's address chooses (a
+  sparse code, as in Raptor codes), then scrambled. The message is padded
+  with zeros to a span, one of 32 lengths per octave, and followed by a
+  few parities of its own bits. Every part of the chart carries equations
+  about the whole message, so any large enough view reads it, and views
+  add up: scan more of the chart, and a longer message comes together.
+  Equations follow address, not paper, so a puzzle's pieces add up
+  unassembled. Short messages are solved by elimination, long ones by
+  belief propagation, in time linear in the cells.
 * **Nothing else is printed.** No header, length or marker: the decoder
   decides by likelihood whether the data cells carry a payload, and finds
-  the message length by search.
+  the span by search.
 * **Message.** Its type, its contents and a CRC-16. Types are, in order,
   link, bytes and text; as Elias gamma codes they take 1, 3 and 3 bits. A
   link is 1 bit, set if it starts with `https://` (then left out; any other
