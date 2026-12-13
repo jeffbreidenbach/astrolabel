@@ -124,8 +124,7 @@ from pure position to payload bearing.
   bits. A link is a scheme prefix (`https://`, `https://www.`, …; 4 bits)
   and 6-bit symbols, upper case by a shift symbol; bytes have no stated
   meaning; text is UTF-8; MIME is bytes with a type such as `text/vcard`.
-  Counts are Elias gamma codes too, so no length is out of range. A link
-  of `bit.ly/` and 7 characters is 132 bits.
+  Counts are Elias gamma codes too, so no length is out of range.
 * **Capacity.** The decoder reads a k-bit message from about 1.25k
   equations of the cells it keeps; a frame keeps about three quarters of a
   view, so a layout is planned for 1.7k equations over the view that must
