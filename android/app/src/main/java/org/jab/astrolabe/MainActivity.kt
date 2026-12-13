@@ -153,6 +153,9 @@ class MainActivity : ComponentActivity() {
         Telemetry.version = versionLine
         // Diagnostics (telemetry log, frame and chart captures) only in debug builds.
         Telemetry.enabled = (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        // Every accepted fix's cell reads, for measuring the payload channel:
+        // `adb exec-out run-as org.jab.astrolabe.debug cat files/cells.bin`.
+        if (Telemetry.enabled) AstrolabeDecoder.recordCells(java.io.File(filesDir, "cells.bin").path)
         previewView = PreviewView(this).apply { scaleType = PreviewView.ScaleType.FILL_CENTER }
         reticle = Reticle(this)
         hud = Hud(this).apply {

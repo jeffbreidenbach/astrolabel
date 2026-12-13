@@ -19,17 +19,21 @@
 //! length is found by search: equations are consistent for any length at
 //! least the message's, and not below it.
 //!
-//! Message bits, in order: mode (2 bits), then by mode
-//! - URL (0): scheme prefix (4 bits, see [`PREFIXES`]), length n, n
-//!   symbols of 6 bits (see [`ALPHABET`]);
-//! - bytes (1): length n, n bytes;
+//! Message bits, in order: type, then by type (as NFC records are typed)
+//! - 0, URL: scheme prefix (4 bits, see [`PREFIXES`]), symbols;
+//! - 1, text: UTF-8 bytes;
+//! - 2, MIME: the type (such as text/vcard) as symbols, then bytes;
+//! - 3, binary: bytes with no stated meaning;
 //!
-//! then CRC-16 of all of the above. Lengths are Elias gamma codes of n + 1
-//! (2⌊log2(n + 1)⌋ + 1 bits), so no size is out of range.
+//! then CRC-16 of all of the above. Numbers (the type, and every count)
+//! are Elias gamma codes of n + 1, 2⌊log2(n + 1)⌋ + 1 bits: a URL's type
+//! takes 1 bit, the others 3, any later ones 5 or more, and no count is
+//! out of range. Symbols are a count, then 6 bits each (see [`ALPHABET`]);
+//! bytes a count, then 8 bits each.
 
 use crate::codes::CodeSet;
 use crate::decode::Fix;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// Block shapes (cells across, down), densest first: one flip per 8, 16,
 /// 32 or 64 cells. Denser carries more data and costs the position code
@@ -44,6 +48,11 @@ pub const SPARE: f64 = 2.0;
 pub const MAX_P_WRONG: f64 = 1e-6;
 /// Log-likelihood (nats) by which some density must beat "no payload".
 const MIN_EVIDENCE: f64 = 10.0;
+/// Cap on one cell read's log-likelihood ratio (nats). Real reads have a
+/// floor of confident errors (about 0.3% of cells on phone recordings,
+/// whatever the read's apparent confidence), which this keeps from
+/// swamping the other frames' reads.
+const MAX_CELL_LLR: f64 = 6.0;
 /// URL scheme prefixes, by code (as NFC URI records do).
 pub const PREFIXES: [&str; 5] = ["", "https://", "https://www.", "http://", "http://www."];
 /// The 6-bit URL symbols; 62 shifts the next letter to upper case, 63
@@ -51,11 +60,13 @@ pub const PREFIXES: [&str; 5] = ["", "https://", "https://www.", "http://", "htt
 pub const ALPHABET: &str = "abcdefghijklmnopqrstuvwxyz0123456789-._~/?=&#%:@+!$,;*()'[]";
 const SHIFT: u8 = 62;
 const ESC: u8 = 63;
-const MODE_URL: u64 = 0;
-const MODE_BYTES: u64 = 1;
+const TYPE_URL: usize = 0;
+const TYPE_TEXT: usize = 1;
+const TYPE_MIME: usize = 2;
+const TYPE_BINARY: usize = 3;
 const CRC: usize = 16;
-/// The shortest message: mode, prefix, empty length, CRC.
-const MIN_BITS: usize = 2 + 4 + 1 + CRC;
+/// The shortest message: empty text (type, count, CRC).
+const MIN_BITS: usize = 3 + 1 + CRC;
 
 fn cells_in(level: usize) -> usize {
     let (w, h) = DENSITIES[level];
@@ -104,48 +115,123 @@ fn get(bits: &[u64], t: usize) -> u64 {
     bits.get(t / 64).map_or(0, |w| (w >> (t % 64)) & 1)
 }
 
-fn put(bits: &mut Vec<u64>, t: &mut usize, v: u64, n: usize) {
-    for b in 0..n {
-        if *t / 64 >= bits.len() {
-            bits.push(0);
+/// Message bits being written.
+#[derive(Default)]
+struct Writer {
+    bits: Vec<u64>,
+    n: usize,
+}
+
+impl Writer {
+    /// The low `n` bits of `v`, least significant first.
+    fn put(&mut self, v: u64, n: usize) {
+        for b in 0..n {
+            if self.n / 64 >= self.bits.len() {
+                self.bits.push(0);
+            }
+            self.bits[self.n / 64] |= ((v >> b) & 1) << (self.n % 64);
+            self.n += 1;
         }
-        bits[*t / 64] |= ((v >> b) & 1) << (*t % 64);
-        *t += 1;
+    }
+
+    /// `x` as the Elias gamma code of x + 1: as many zeros as x + 1 has bits
+    /// after its leading one, then x + 1, most significant bit first.
+    fn num(&mut self, x: usize) {
+        let v = x as u64 + 1;
+        let top = 63 - v.leading_zeros() as usize;
+        self.put(0, top);
+        for b in (0..=top).rev() {
+            self.put((v >> b) & 1, 1);
+        }
+    }
+
+    /// A count, then 6-bit symbols: [`ALPHABET`], shifted to upper case, or
+    /// escaped bytes.
+    fn symbols(&mut self, s: &str) {
+        let mut syms: Vec<u8> = Vec::new();
+        for &byte in s.as_bytes() {
+            match ALPHABET.bytes().position(|a| a == byte.to_ascii_lowercase()) {
+                Some(c) if byte.is_ascii_uppercase() => syms.extend([SHIFT, c as u8]),
+                Some(c) => syms.push(c as u8),
+                None => syms.extend([ESC, byte >> 6, byte & 63]),
+            }
+        }
+        self.num(syms.len());
+        syms.iter().for_each(|&c| self.put(c as u64, 6));
+    }
+
+    /// A count, then bytes.
+    fn bytes(&mut self, data: &[u8]) {
+        self.num(data.len());
+        data.iter().for_each(|&b| self.put(b as u64, 8));
     }
 }
 
-fn read(bits: &[u64], t: &mut usize, n: usize) -> u64 {
-    let v = (0..n).fold(0, |a, b| a | get(bits, *t + b) << b);
-    *t += n;
-    v
+/// Message bits being read: zeros past the end of `m`; nothing past `max`.
+struct Cursor<'a> {
+    m: &'a [u64],
+    t: usize,
+    max: usize,
 }
 
-/// Writes length `n` as the Elias gamma code of n + 1: as many zeros as
-/// n + 1 has bits after its leading one, then n + 1, most significant first.
-fn put_len(bits: &mut Vec<u64>, t: &mut usize, n: usize) {
-    let x = n as u64 + 1;
-    let top = 63 - x.leading_zeros() as usize;
-    put(bits, t, 0, top);
-    for b in (0..=top).rev() {
-        put(bits, t, (x >> b) & 1, 1);
-    }
-}
-
-fn read_len(bits: &[u64], t: &mut usize) -> Option<usize> {
-    let mut top = 0;
-    while get(bits, *t) == 0 {
-        top += 1;
-        *t += 1;
-        if top > 40 {
+impl Cursor<'_> {
+    fn read(&mut self, n: usize) -> Option<u64> {
+        if self.t + n > self.max {
             return None;
         }
+        let v = (0..n).fold(0, |a, b| a | get(self.m, self.t + b) << b);
+        self.t += n;
+        Some(v)
     }
-    let x = (0..=top).fold(0u64, |a, _| {
-        let b = get(bits, *t);
-        *t += 1;
-        a << 1 | b
-    });
-    Some(x as usize - 1)
+
+    fn num(&mut self) -> Option<usize> {
+        let mut top = 0;
+        while self.read(1)? == 0 {
+            top += 1;
+            if top > 40 {
+                return None;
+            }
+        }
+        let mut v = 1u64;
+        for _ in 0..top {
+            v = v << 1 | self.read(1)?;
+        }
+        Some(v as usize - 1)
+    }
+
+    fn symbols(&mut self) -> Option<String> {
+        let n = self.num()?;
+        if self.t + 6 * n > self.max {
+            return None;
+        }
+        let mut bytes = Vec::new();
+        let mut next = || self.read(6).map(|c| c as u8);
+        let mut left = n;
+        while left > 0 {
+            left -= 1;
+            match next()? {
+                SHIFT => {
+                    left = left.checked_sub(1)?;
+                    bytes.push(ALPHABET.as_bytes().get(next()? as usize)?.to_ascii_uppercase())
+                }
+                ESC => {
+                    left = left.checked_sub(2)?;
+                    let (hi, lo) = (next()?, next()?);
+                    bytes.push(((hi as u32) << 6 | lo as u32) as u8);
+                }
+                c => bytes.push(*ALPHABET.as_bytes().get(c as usize)?),
+            }
+        }
+        String::from_utf8(bytes).ok()
+    }
+
+    fn bytes(&mut self) -> Option<Vec<u8>> {
+        let n = self.num()?;
+        if self.t + 8 * n > self.max {
+            return None;
+        }
+        (0..n).map(|_| self.read(8).map(|b| b as u8)).collect()
+    }
 }
 
 /// CRC-16/CCITT of the first `n` bits.
@@ -162,53 +248,42 @@ fn crc16(bits: &[u64], n: usize) -> u64 {
 }
 
 impl Payload {
-    /// A URL payload, printed as sparsely as lets a `view` × `view` cell
-    /// square read it ([`SPARE`] equations per bit). Fails if it does not
-    /// fit the view at any density.
-    pub fn url(url: &str, view: usize) -> Result<Self, String> {
-        let lower = url.to_ascii_lowercase();
-        let (code, rest) = PREFIXES.iter().enumerate().skip(1).filter(|(_, p)| lower.starts_with(*p)).max_by_key(|(_, p)| p.len()).map_or((0, url), |(c, p)| (c, &url[p.len()..]));
-        let mut syms: Vec<u8> = Vec::new();
-        for &byte in rest.as_bytes() {
-            match ALPHABET.bytes().position(|a| a == byte.to_ascii_lowercase()) {
-                Some(s) if byte.is_ascii_uppercase() => syms.extend([SHIFT, s as u8]),
-                Some(s) => syms.push(s as u8),
-                None => syms.extend([ESC, byte >> 6, byte & 63]),
+    /// A payload printed as sparsely as lets a `view` × `view` cell square
+    /// read it ([`SPARE`] equations per bit). Fails if it does not fit the
+    /// view at any density.
+    pub fn new(content: &Content, view: usize) -> Result<Self, String> {
+        let mut w = Writer::default();
+        match content {
+            Content::Url(url) => {
+                let lower = url.to_ascii_lowercase();
+                let (code, prefix) = PREFIXES.iter().enumerate().filter(|(_, p)| lower.starts_with(*p)).max_by_key(|(_, p)| p.len()).unwrap_or((0, &""));
+                w.num(TYPE_URL);
+                w.put(code as u64, 4);
+                w.symbols(&url[prefix.len()..]);
+            }
+            Content::Text(text) => {
+                w.num(TYPE_TEXT);
+                w.bytes(text.as_bytes());
+            }
+            Content::Mime { mime, data } => {
+                w.num(TYPE_MIME);
+                w.symbols(mime);
+                w.bytes(data);
+            }
+            Content::Binary(data) => {
+                w.num(TYPE_BINARY);
+                w.bytes(data);
             }
         }
-        let mut bits = Vec::new();
-        let mut t = 0;
-        put(&mut bits, &mut t, MODE_URL, 2);
-        put(&mut bits, &mut t, code as u64, 4);
-        put_len(&mut bits, &mut t, syms.len());
-        for &s in &syms {
-            put(&mut bits, &mut t, s as u64, 6);
-        }
-        Self::finish(bits, t, view)
-    }
-
-    /// A payload of arbitrary bytes, printed as [`Payload::url`] prints.
-    pub fn bytes(data: &[u8], view: usize) -> Result<Self, String> {
-        let mut bits = Vec::new();
-        let mut t = 0;
-        put(&mut bits, &mut t, MODE_BYTES, 2);
-        put_len(&mut bits, &mut t, data.len());
-        for &b in data {
-            put(&mut bits, &mut t, b as u64, 8);
-        }
-        Self::finish(bits, t, view)
-    }
-
-    /// Appends the CRC to the `t` message bits and picks the density.
-    fn finish(mut bits: Vec<u64>, mut t: usize, view: usize) -> Result<Self, String> {
-        let c = crc16(&bits, t);
-        put(&mut bits, &mut t, c, CRC);
+        let c = crc16(&w.bits, w.n);
+        w.put(c, CRC);
+        let (bits, k) = (w.bits, w.n);
         let cells = (view * view) as f64;
         let level = (0..DENSITIES.len())
             .rev()
-            .find(|&l| cells / cells_in(l) as f64 * symbol_bits(l) as f64 >= SPARE * t as f64)
-            .ok_or(format!("{t} bits do not fit a {view} x {view} cell view: use a larger view"))?;
-        Ok(Payload { bits, k: t, level })
+            .find(|&l| cells / cells_in(l) as f64 * symbol_bits(l) as f64 >= SPARE * k as f64)
+            .ok_or(format!("{k} bits do not fit a {view} x {view} cell view: use a larger view"))?;
+        Ok(Payload { bits, k, level })
     }
 
     /// Message length, bits.
@@ -240,11 +315,17 @@ impl Payload {
     }
 }
 
-/// A decoded payload.
+/// What a payload says.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Content {
+    /// A link.
     Url(String),
-    Bytes(Vec<u8>),
+    /// Text.
+    Text(String),
+    /// Bytes of a MIME type, such as text/vcard or image/png.
+    Mime { mime: String, data: Vec<u8> },
+    /// Bytes with no stated meaning.
+    Binary(Vec<u8>),
 }
 
 #[derive(Clone, Debug)]
@@ -257,96 +338,149 @@ pub struct Decoded {
     pub bits: usize,
     /// Density found: cells per flipped cell.
     pub cells_per_flip: usize,
+    /// Address of the fix whose chart (cluster of cells) was decoded.
+    pub at: (i64, i64),
 }
 
-/// Accumulates soft cell evidence over frames and decodes the payload.
-#[derive(Default)]
+/// Cells linked by a chain of seen cells at most this far apart (cells,
+/// about) belong to one chart. A puzzle's pieces lie side by side in
+/// address space, wherever they lie on the table, so a skipped piece
+/// leaves a gap of about 50 cells; separate charts are printed at origins
+/// hundreds of cells apart.
+const LINK: i64 = 80;
+/// Side (cells) of the tiles clusters are found on.
+const TILE: i64 = 16;
+
+/// Accumulates soft cell evidence over frames and decodes the payload of
+/// the chart under the latest fix.
+///
+/// Evidence is kept until [`Reader::clear`], wherever the camera goes.
+/// Cells fall into clusters (see [`LINK`]), and only the latest fix's
+/// cluster is decoded: a chart's parts join up as they are scanned, in any
+/// order, and other charts stay apart.
+#[derive(Clone, Default)]
 pub struct Reader {
     /// Per cell (address within the code's period): summed log-likelihood
     /// ratio that it agrees with the position code rather than is flipped.
     acc: HashMap<(i64, i64), f64>,
-    last: Option<(f64, f64)>,
-    /// Frames added since the reader last started over.
+    /// Tiles holding seen cells.
+    tiles: HashSet<(i64, i64)>,
+    /// The code's period, cells.
+    period: (i64, i64),
+    /// Address of the latest fix.
+    last: Option<(i64, i64)>,
+    /// Frames added.
     pub frames: usize,
-    /// Counts the times the reader started over: evidence (and anything
-    /// decoded from it) belongs to one epoch.
-    pub epoch: u64,
+    /// Payloads decoded so far (see [`Reader::keep`]).
+    found: Vec<Decoded>,
 }
 
 impl Reader {
-    /// Forgets all evidence and starts a new epoch.
+    /// Forgets all evidence and everything decoded.
     pub fn clear(&mut self) {
-        let epoch = self.epoch + 1;
-        *self = Reader { epoch, ..Reader::default() };
+        *self = Reader::default();
     }
 
-    /// Cells seen so far.
+    /// Cells seen so far, on every chart.
     pub fn cells(&self) -> usize {
         self.acc.len()
     }
 
-    /// Adds the cells of an accepted `fix`. A fix far from the last one
-    /// (another chart, most likely) starts over. Returns the cells added.
+    /// Every cell seen (address within the period) with its summed
+    /// log-likelihood ratio that it agrees with the position code.
+    pub fn evidence(&self) -> impl Iterator<Item = ((i64, i64), f64)> + '_ {
+        self.acc.iter().map(|(&c, &a)| (c, a))
+    }
+
+    /// Adds the cells of an accepted `fix`, which becomes the latest.
+    /// Returns the cells added.
     pub fn add(&mut self, fix: &Fix, codes: &CodeSet) -> usize {
         let (px, py) = (codes.period_x() as i64, codes.period_y() as i64);
-        let (fx, fy) = (fix.x.rem_euclid(px as f64), fix.y.rem_euclid(py as f64));
-        if let Some((lx, ly)) = self.last {
-            let d = |a: f64, b: f64, p: f64| {
-                let d = (a - b).rem_euclid(p);
-                d.min(p - d)
-            };
-            if d(fx, lx, px as f64).hypot(d(fy, ly, py as f64)) > 150.0 {
-                self.clear();
-            }
-        }
-        self.last = Some((fx, fy));
+        self.period = (px, py);
+        self.last = Some(((fix.x.round() as i64).rem_euclid(px), (fix.y.round() as i64).rem_euclid(py)));
         if fix.soft.len() < 64 {
             return 0;
         }
-        // r > 0: the cell agrees with the position code.
-        let rs: Vec<(i64, i64, f64)> = fix
-            .soft
-            .iter()
-            .map(|&(i, j, v)| {
-                let (i, j) = (i.rem_euclid(px), j.rem_euclid(py));
-                (i, j, if codes.position_bit(i, j) == 1 { v as f64 } else { -v as f64 })
-            })
-            .collect();
-        // Channel: r ≈ ±mu + noise, whatever share of cells is flipped.
-        let n = rs.len() as f64;
-        let mu = rs.iter().map(|c| c.2.abs()).sum::<f64>() / n;
-        if mu <= 0.0 {
-            return 0;
-        }
-        let var = (rs.iter().map(|c| (c.2.abs() - mu).powi(2)).sum::<f64>() / n).max(1e-4 * mu * mu);
-        let lam = 2.0 * mu / var;
-        for &(i, j, r) in &rs {
-            *self.acc.entry((i, j)).or_insert(0.0) += lam * r;
+        // Addresses as the fix has them (not yet wrapped into the period),
+        // so blocks next to each other stay next to each other.
+        let cells: Vec<(i64, i64, bool, f64)> = fix.soft.iter().map(|&(i, j, v)| (i, j, codes.position_bit(i.rem_euclid(px), j.rem_euclid(py)) == 1, v as f64)).collect();
+        let Some(llr) = Calibration::of(&cells) else { return 0 };
+        let keep = holding(&cells, &cells.iter().map(|c| llr.of_read(c.3)).collect::<Vec<f64>>(), (fix.x.round() as i64, fix.y.round() as i64));
+        // Calibrated again on the cells kept alone.
+        let cells: Vec<(i64, i64, bool, f64)> = cells.into_iter().zip(keep).filter(|c| c.1).map(|c| c.0).collect();
+        let Some(llr) = Calibration::of(&cells) else { return 0 };
+        for &(i, j, bit, v) in &cells {
+            let (i, j) = (i.rem_euclid(px), j.rem_euclid(py));
+            // > 0: the cell agrees with the position code.
+            let l = llr.of_read(v);
+            *self.acc.entry((i, j)).or_insert(0.0) += if bit { l } else { -l };
+            self.tiles.insert((i.div_euclid(TILE), j.div_euclid(TILE)));
         }
         self.frames += 1;
-        rs.len()
+        cells.len()
     }
 
-    /// Cells grouped into blocks at density `level`: per block, each
-    /// cell's evidence (None if unseen).
-    fn blocks(&self, level: usize) -> HashMap<(i64, i64), Vec<Option<f64>>> {
+    /// The tiles of the latest fix's cluster: tiles of seen cells reached
+    /// from the fix's tile through steps of at most [`LINK`] cells.
+    fn cluster(&self) -> HashSet<(i64, i64)> {
+        let Some((x, y)) = self.last else { return HashSet::new() };
+        let (tx, ty) = ((self.period.0 + TILE - 1) / TILE, (self.period.1 + TILE - 1) / TILE);
+        let r = LINK / TILE;
+        let start = (x.div_euclid(TILE), y.div_euclid(TILE));
+        let mut seen = HashSet::from([start]);
+        let mut todo = vec![start];
+        while let Some((a, b)) = todo.pop() {
+            for da in -r..=r {
+                for db in -r..=r {
+                    let t = ((a + da).rem_euclid(tx), (b + db).rem_euclid(ty));
+                    if self.tiles.contains(&t) && seen.insert(t) {
+                        todo.push(t);
+                    }
+                }
+            }
+        }
+        seen
+    }
+
+    /// A payload kept from the latest fix's chart, if any.
+    pub fn found(&self) -> Option<&Decoded> {
+        if self.found.is_empty() {
+            return None;
+        }
+        let c = self.cluster();
+        self.found.iter().rev().find(|d| c.contains(&(d.at.0.div_euclid(TILE), d.at.1.div_euclid(TILE))))
+    }
+
+    /// Keeps a payload that [`Reader::decode`] found (on this reader or a
+    /// copy of it), for [`Reader::found`].
+    pub fn keep(&mut self, d: Decoded) {
+        self.found.push(d);
+    }
+
+    /// The cluster's cells grouped into blocks at density `level`: per
+    /// block, each cell's evidence (None if unseen).
+    fn blocks(&self, cluster: &HashSet<(i64, i64)>, level: usize) -> HashMap<(i64, i64), Vec<Option<f64>>> {
         let mut blocks: HashMap<(i64, i64), Vec<Option<f64>>> = HashMap::new();
-        for (&(i, j), &a) in &self.acc {
+        for (&(i, j), &a) in self.acc.iter().filter(|(&(i, j), _)| cluster.contains(&(i.div_euclid(TILE), j.div_euclid(TILE)))) {
             let (bi, bj, k) = block_of(level, i, j);
             blocks.entry((bi, bj)).or_insert_with(|| vec![None; cells_in(level)])[k] = Some(a);
         }
         blocks
     }
 
-    /// The likeliest density, by the log-likelihood of the cells seen under
-    /// "one flip per block" against "no flips"; None if no density beats
-    /// no payload by [`MIN_EVIDENCE`].
+    /// The likeliest density of the latest fix's chart, by the
+    /// log-likelihood of its cells seen under "one flip per block" against
+    /// "no flips"; None if no density beats no payload by [`MIN_EVIDENCE`].
     pub fn density(&self) -> Option<usize> {
+        self.density_in(&self.cluster())
+    }
+
+    fn density_in(&self, cluster: &HashSet<(i64, i64)>) -> Option<usize> {
         let mut best: Option<(f64, usize)> = None;
         for level in 0..DENSITIES.len() {
             let b = cells_in(level) as f64;
             let mut ll = 0.0;
-            for cells in self.blocks(level).values() {
+            for cells in self.blocks(cluster, level).values() {
                 // log (1/b) Σ_k P(cells | k flipped)/P(cells | none); an
                 // unseen cell's ratio is 1.
                 let unseen = cells.iter().filter(|c| c.is_none()).count() as f64;
@@ -362,9 +496,9 @@ impl Reader {
 
     /// Soft equations at density `level`: (block, symbol bit, log-likelihood
     /// ratio of parity 0), from blocks at least half seen.
-    fn equations(&self, level: usize) -> Vec<(i64, i64, usize, f64)> {
+    fn equations(&self, cluster: &HashSet<(i64, i64)>, level: usize) -> Vec<(i64, i64, usize, f64)> {
         let mut eqs = Vec::new();
-        for ((bi, bj), cells) in self.blocks(level) {
+        for ((bi, bj), cells) in self.blocks(cluster, level) {
             if cells.iter().filter(|c| c.is_some()).count() * 2 < cells.len() {
                 continue;
             }
@@ -388,10 +522,13 @@ impl Reader {
         eqs
     }
 
-    /// Tries to decode the payload from everything seen so far.
+    /// Tries to decode the payload of the latest fix's chart from all its
+    /// cells seen so far.
     pub fn decode(&self) -> Option<Decoded> {
-        let level = self.density()?;
-        let mut eqs = self.equations(level);
+        let at = self.last?;
+        let cluster = self.cluster();
+        let level = self.density_in(&cluster)?;
+        let mut eqs = self.equations(&cluster, level);
         eqs.sort_by(|a, b| b.3.abs().total_cmp(&a.3.abs()));
         // Every length tried keeps a fifth of its equations spare.
         let max_k = (eqs.len() as f64 / 1.25) as usize;
@@ -419,7 +556,7 @@ impl Reader {
             if let Some(o) = solve(k, 40).filter(|o| o.cost < 0.25 * o.free && o.p_other < MAX_P_WRONG) {
                 if let Some((content, bits)) = parse(&o.m, max_k) {
                     if (bits..k).all(|t| get(&o.m, t) == 0) {
-                        return Some(Decoded { content, p_wrong: o.p_other, bits, cells_per_flip: cells_in(level) });
+                        return Some(Decoded { content, p_wrong: o.p_other, bits, cells_per_flip: cells_in(level), at });
                     }
                 }
             }
@@ -428,6 +565,108 @@ impl Reader {
             }
             k = (k + k / 4).min(max_k);
         }
+    }
+}
+
+/// Side (cells) of the blocks [`holding`] judges.
+const HOLD: i64 = 5;
+/// Fewest cells read for a block to be judged.
+const HOLD_MIN: usize = 10;
+/// Agreement (see [`holding`]) for a block next to the region to join it; a
+/// block reaching only [`HOLD_WEAK`] joins once two of its neighbors are in.
+const HOLD_STRONG: f64 = 0.4;
+const HOLD_WEAK: f64 = 0.25;
+/// Cells kept clear of the region's edge (see [`holding`]). On real scans
+/// of puzzle pieces, 2 removed the most wrong evidence for the cells lost.
+const HOLD_EDGE: i64 = 1;
+
+/// Which of a fix's cells (address, position bit, read) lie where the fix
+/// holds. Past a cut edge, on the table or on a neighboring piece, the
+/// fix's lattice runs on over cells that are not its chart's, and their
+/// reads, the same frame after frame, would add up to confident nonsense.
+/// As [`crate::region`] does from the image, blocks whose reads agree with
+/// the position code are grown into a region from the fix's block through
+/// its neighbors. A block's agreement is Σ l·s / Σ |l| over its cells, `l`
+/// the read's log-likelihood ratio and s = ±1 the position bit: about 0.6
+/// on the chart (a payload flips one cell in 8 at most), about 0 ± 0.2 off it.
+fn holding(cells: &[(i64, i64, bool, f64)], llr: &[f64], at: (i64, i64)) -> Vec<bool> {
+    let block = |i: i64, j: i64| (i.div_euclid(HOLD), j.div_euclid(HOLD));
+    // Per block: Σ l·s, Σ |l|, cells.
+    let mut sum: HashMap<(i64, i64), (f64, f64, usize)> = HashMap::new();
+    for (c, &l) in cells.iter().zip(llr) {
+        let e = sum.entry(block(c.0, c.1)).or_default();
+        e.0 += if c.2 { l } else { -l };
+        e.1 += l.abs();
+        e.2 += 1;
+    }
+    let passes = |b: &(i64, i64), min: f64| sum.get(b).is_some_and(|&(a, m, n)| n >= HOLD_MIN && a >= min * m);
+    let start = block(at.0, at.1);
+    let mut region = HashSet::new();
+    if passes(&start, HOLD_WEAK) {
+        region.insert(start);
+        loop {
+            let join: Vec<(i64, i64)> = sum
+                .keys()
+                .filter(|b| !region.contains(*b))
+                .filter(|b| {
+                    let near = [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().filter(|d| region.contains(&(b.0 + d.0, b.1 + d.1))).count();
+                    (near >= 1 && passes(b, HOLD_STRONG)) || (near >= 2 && passes(b, HOLD_WEAK))
+                })
+                .copied()
+                .collect();
+            if join.is_empty() {
+                break;
+            }
+            region.extend(join);
+        }
+    }
+    // Blocks straddle the region's edge, and the frame's edge reads worst
+    // (the phase map drifts there): keep only cells at least HOLD_EDGE
+    // cells inside both.
+    let kept: HashSet<(i64, i64)> = cells.iter().filter(|c| region.contains(&block(c.0, c.1))).map(|c| (c.0, c.1)).collect();
+    let r = HOLD_EDGE;
+    cells.iter().map(|c| (-r..=r).all(|di| (-r..=r).all(|dj| kept.contains(&(c.0 + di, c.1 + dj))))).collect()
+}
+
+/// One frame's read channel. Each h-bit is read from one of two carriers,
+/// and the two fade independently (motion blur along one hatch direction
+/// wipes out that carrier, for one), so a read is v ≈ A1 + noise for h-bit
+/// 1 and v ≈ −A0 + noise for h-bit 0, with A1 ≠ A0. The log-likelihood
+/// ratio of h-bit 1 is then k·(v − t), t = (A1 − A0)/2 and
+/// k = (A1 + A0)/σ²: when one carrier fades, the midpoint moves toward it.
+struct Calibration {
+    t: f64,
+    k: f64,
+}
+
+impl Calibration {
+    /// Estimated from a fix's cells (address, position bit, read): class
+    /// medians and the pooled median absolute deviation, which flipped
+    /// (payload) cells, a small share, barely move. None if the frame
+    /// cannot tell the two classes apart.
+    fn of(cells: &[(i64, i64, bool, f64)]) -> Option<Self> {
+        let median = |mut v: Vec<f64>| {
+            if v.is_empty() {
+                return None;
+            }
+            let m = v.len() / 2;
+            Some(*v.select_nth_unstable_by(m, f64::total_cmp).1)
+        };
+        let class = |b: bool| cells.iter().filter(|c| c.2 == b).map(|c| c.3).collect::<Vec<f64>>();
+        let (m1, m0) = (median(class(true))?, median(class(false))?);
+        let gap = m1 - m0;
+        if gap.is_nan() || gap <= 0.0 {
+            return None;
+        }
+        let mad = median(cells.iter().map(|c| (c.3 - if c.2 { m1 } else { m0 }).abs()).collect())?;
+        let sigma = (1.4826 * mad).max(0.01 * gap);
+        Some(Calibration { t: (m1 + m0) / 2.0, k: gap / (sigma * sigma) })
+    }
+
+    /// Log-likelihood ratio of h-bit 1 for read `v`, at most [`MAX_CELL_LLR`]
+    /// either way.
+    fn of_read(&self, v: f64) -> f64 {
+        (self.k * (v - self.t)).clamp(-MAX_CELL_LLR, MAX_CELL_LLR)
     }
 }
 
@@ -442,48 +681,19 @@ fn log_sum_exp(v: &[f64]) -> f64 {
 /// The message in `m` (zeros past its end), and its length in bits, if it
 /// is well formed, at most `max_bits` long, and its CRC is good.
 fn parse(m: &[u64], max_bits: usize) -> Option<(Content, usize)> {
-    let mut t = 0;
-    let mode = read(m, &mut t, 2);
-    let (content, len) = match mode {
-        MODE_URL => {
-            let prefix = *PREFIXES.get(read(m, &mut t, 4) as usize)?;
-            let n = read_len(m, &mut t)?;
-            if t + 6 * n + CRC > max_bits {
-                return None;
-            }
-            let syms: Vec<u8> = (0..n).map(|_| read(m, &mut t, 6) as u8).collect();
-            (url_text(prefix, syms)?, t)
+    let mut c = Cursor { m, t: 0, max: max_bits };
+    let content = match c.num()? {
+        TYPE_URL => {
+            let prefix = PREFIXES.get(c.read(4)? as usize)?;
+            Content::Url(format!("{prefix}{}", c.symbols()?))
         }
-        MODE_BYTES => {
-            let n = read_len(m, &mut t)?;
-            if t + 8 * n + CRC > max_bits {
-                return None;
-            }
-            (Content::Bytes((0..n).map(|_| read(m, &mut t, 8) as u8).collect()), t)
-        }
+        TYPE_TEXT => Content::Text(String::from_utf8(c.bytes()?).ok()?),
+        TYPE_MIME => Content::Mime { mime: c.symbols()?, data: c.bytes()? },
+        TYPE_BINARY => Content::Binary(c.bytes()?),
         _ => return None,
     };
-    if read(m, &mut t, CRC) != crc16(m, len) {
-        return None;
-    }
-    Some((content, t))
-}
-
-/// A URL from its prefix and symbols.
-fn url_text(prefix: &str, syms: Vec<u8>) -> Option<Content> {
-    let mut bytes = prefix.as_bytes().to_vec();
-    let mut it = syms.into_iter();
-    while let Some(s) = it.next() {
-        match s {
-            SHIFT => bytes.push(ALPHABET.as_bytes().get(it.next()? as usize)?.to_ascii_uppercase()),
-            ESC => {
-                let (hi, lo) = (it.next()?, it.next()?);
-                bytes.push(((hi as u32) << 6 | lo as u32) as u8);
-            }
-            s => bytes.push(*ALPHABET.as_bytes().get(s as usize)?),
-        }
-    }
-    Some(Content::Url(String::from_utf8_lossy(&bytes).into_owned()))
+    let len = c.t;
+    (c.read(CRC)? == crc16(m, len)).then_some((content, c.t))
 }
 
 /// Result of [`osd`].
@@ -635,47 +845,58 @@ mod tests {
     use crate::decode::{DecodeParams, Image};
     use crate::sim::{CameraModel, PrintModel};
 
+    fn link(u: &str, view: usize) -> Result<Payload, String> {
+        Payload::new(&Content::Url(u.into()), view)
+    }
+
+    fn data(n: usize) -> Vec<u8> {
+        (0..n).map(|i| (i * 89 % 251) as u8).collect()
+    }
+
     #[test]
-    fn url_round_trip() {
-        for url in ["https://example.com/moon", "http://www.Example.org/a?b=1&c=%20", "ftp://x.y/Ünï"] {
-            let p = Payload::url(url, 60).unwrap();
-            assert_eq!(parse(&p.bits, p.k), Some((Content::Url(url.into()), p.k)), "{url}");
+    fn round_trip() {
+        let contents = [
+            Content::Url("https://example.com/moon".into()),
+            Content::Url("http://www.Example.org/a?b=1&c=%20".into()),
+            Content::Url("ftp://x.y/Ünï".into()),
+            Content::Url("".into()),
+            Content::Text("Ad Astra Per Astrolabe ✶".into()),
+            Content::Text("".into()),
+            Content::Mime { mime: "text/vcard".into(), data: b"BEGIN:VCARD".to_vec() },
+            Content::Binary(vec![]),
+            Content::Binary(data(1)),
+            Content::Binary(data(1000)),
+        ];
+        for c in contents {
+            let p = Payload::new(&c, 400).unwrap();
+            assert_eq!(parse(&p.bits, p.k), Some((c.clone(), p.k)), "{c:?}");
+            assert_eq!(parse(&p.bits, p.k - 1), None, "{c:?}, cut short");
         }
     }
 
     #[test]
-    fn bytes_round_trip() {
-        for n in [0, 1, 2, 7, 100, 1000] {
-            let data: Vec<u8> = (0..n).map(|i| (i * 37 % 256) as u8).collect();
-            let p = Payload::bytes(&data, 400).unwrap();
-            assert_eq!(parse(&p.bits, p.k), Some((Content::Bytes(data), p.k)), "{n} bytes");
-            assert_eq!(parse(&p.bits, p.k - 1), None, "{n} bytes, too long");
-        }
-    }
-
-    #[test]
-    fn lengths_are_unbounded() {
-        for n in [0, 1, 2, 3, 254, 255, 256, 65535, 1 << 30] {
-            let (mut bits, mut t) = (Vec::new(), 0);
-            put_len(&mut bits, &mut t, n);
-            let mut r = 0;
-            assert_eq!((read_len(&bits, &mut r), r), (Some(n), t));
+    fn numbers_are_unbounded() {
+        for (n, len) in [(0, 1), (1, 3), (2, 3), (3, 5), (254, 15), (255, 17), (65535, 33), (1 << 30, 61)] {
+            let mut w = Writer::default();
+            w.num(n);
+            let mut c = Cursor { m: &w.bits, t: 0, max: usize::MAX };
+            assert_eq!((c.num(), c.t, w.n), (Some(n), len, len));
         }
     }
 
     #[test]
     fn density_follows_message_and_view() {
-        // 72 bits from a 28-cell view: one flip in 16; 126 bits: one in 8.
-        assert_eq!(Payload::url("https://www.mit.edu", 28).unwrap().cells_per_flip(), 16);
-        assert_eq!(Payload::url("https://example.com/moon", 28).unwrap().cells_per_flip(), 8);
-        assert_eq!(Payload::url("https://www.mit.edu", 60).unwrap().cells_per_flip(), 64);
-        assert!(Payload::url("https://example.com/a/long/path/that/does/not/fit", 16).is_err());
+        // 70 bits from a 28-cell view: one flip in 16; 126 bits: one in 8.
+        assert_eq!(link("https://www.mit.edu", 28).unwrap().cells_per_flip(), 16);
+        assert_eq!(link("https://example.com/moon", 28).unwrap().cells_per_flip(), 8);
+        assert_eq!(link("https://www.mit.edu", 60).unwrap().cells_per_flip(), 64);
+        assert!(link("https://example.com/a/long/path/that/does/not/fit", 16).is_err());
     }
 
     #[test]
     fn one_flip_per_block() {
         for view in [28, 40, 50, 60] {
-            let p = Payload::url("https://www.mit.edu", view).unwrap();
+            let p = link("https://www.mit.edu", view).unwrap();
             let (w, h) = DENSITIES[p.level];
             for bj in 0..10 {
                 for bi in 0..10 {
@@ -698,22 +919,69 @@ mod tests {
         };
         let mut rng = Rng::new(seed);
         let c = (rng.f64() * 2048.0, rng.f64() * 2048.0);
-        let cols = (frames as f64).sqrt().ceil() as usize;
         let mut r = Reader::default();
-        for f in 0..frames {
-            let cam = CameraModel { width: 288, height: 288, px_per_cell: 10.0, angle: rng.f64() * std::f64::consts::TAU, ..Default::default() };
-            let (row, col) = (f / cols, f % cols);
-            let col = if row % 2 == 0 { col } else { cols - 1 - col };
-            let at = (c.0 + 22.0 * col as f64, c.1 + 22.0 * row as f64);
-            let tone = |i: i64, j: i64| 0.45 + 0.25 * ((i as f32 * 0.11).sin() * (j as f32 * 0.07).cos());
-            let s = shoot_chart(&codes, &tone, at, &PrintModel::default(), &cam, &mut rng);
-            let img = Image::darkness_from_rgb8(s.width, s.height, &s.rgb);
-            if let Ok(fix) = decode_chart(&img, &plain, &DecodeParams::default()) {
+        for at in sweep(c, frames) {
+            if let Some(fix) = shoot(&codes, &plain, at, &mut rng) {
                 r.add(&fix, &plain);
             }
         }
         let t = std::time::Instant::now();
         (r.decode(), r.cells(), t.elapsed())
+    }
+
+    /// `frames` frame centers from `c`, a serpentine over a square grid 22
+    /// cells apart.
+    fn sweep(c: (f64, f64), frames: usize) -> Vec<(f64, f64)> {
+        let cols = (frames as f64).sqrt().ceil() as usize;
+        (0..frames)
+            .map(|f| {
+                let (row, col) = (f / cols, f % cols);
+                let col = if row % 2 == 0 { col } else { cols - 1 - col };
+                (c.0 + 22.0 * col as f64, c.1 + 22.0 * row as f64)
+            })
+            .collect()
+    }
+
+    /// A simulated frame centered on chart cell `at` of the chart `codes`
+    /// prints, decoded against the position code `plain`.
+    fn shoot(codes: &CodeSet, plain: &CodeSet, at: (f64, f64), rng: &mut Rng) -> Option<Fix> {
+        let cam = CameraModel { width: 288, height: 288, px_per_cell: 10.0, angle: rng.f64() * std::f64::consts::TAU, ..Default::default() };
+        let tone = |i: i64, j: i64| 0.45 + 0.25 * ((i as f32 * 0.11).sin() * (j as f32 * 0.07).cos());
+        let s = shoot_chart(codes, &tone, at, &PrintModel::default(), &cam, rng);
+        let img = Image::darkness_from_rgb8(s.width, s.height, &s.rgb);
+        decode_chart(&img, plain, &DecodeParams::default()).ok()
+    }
+
+    /// Two charts scanned by turns, a plain one and, hundreds of cells away,
+    /// one whose link takes several frames: evidence stays, each chart reads
+    /// as its own, and a payload found is kept for its chart.
+    #[test]
+    fn reads_each_chart_apart() {
+        let url = "https://example.com/moon";
+        let plain = CodeSet::chart();
+        let linked = CodeSet::chart().with_payload(link(url, 80).unwrap());
+        let mut rng = Rng::new(901);
+        let mut r = Reader::default();
+        let mut last_linked = None;
+        for (k, at) in sweep((300.0, 300.0), 6).into_iter().enumerate() {
+            if let Some(fix) = shoot(&linked, &plain, at, &mut rng) {
+                r.add(&fix, &plain);
+                last_linked = Some(fix);
+            }
+            if let Some(fix) = shoot(&plain, &plain, (900.0 + 20.0 * k as f64, 900.0), &mut rng) {
+                r.add(&fix, &plain);
+            }
+        }
+        // The latest fix is on the plain chart.
+        assert!(r.decode().is_none());
+        r.add(last_linked.as_ref().unwrap(), &plain);
+        let d = r.decode().expect("the linked chart's frames, read together");
+        assert_eq!(d.content, Content::Url(url.into()));
+        r.keep(d);
+        assert!(r.found().is_some());
+        let fix = shoot(&plain, &plain, (950.0, 950.0), &mut rng).unwrap();
+        r.add(&fix, &plain);
+        assert!(r.found().is_none());
     }
 
     /// A URL read back from single simulated frames of a chart printed for
@@ -724,7 +992,7 @@ mod tests {
         let n = 8;
         let mut ok = 0;
         for seed in 0..n {
-            let (d, cells, t) = read_frames(Some(Payload::url(url, WINDOW as usize).unwrap()), 1, seed + 300);
+            let (d, cells, t) = read_frames(Some(link(url, WINDOW as usize).unwrap()), 1, seed + 300);
             eprintln!("seed {seed}: {cells} cells, decode {t:?}, {:?}", d.as_ref().map(|d| (d.p_wrong, d.cells_per_flip)));
             if let Some(d) = d {
                 assert_eq!(d.content, Content::Url(url.into()), "seed {seed}");
@@ -741,7 +1009,7 @@ mod tests {
         let url = "https://example.com/moon";
         let mut ok = 0;
         for seed in 0..3 {
-            let (d, cells, _) = read_frames(Some(Payload::url(url, 80).unwrap()), 6, seed + 900);
+            let (d, cells, _) = read_frames(Some(link(url, 80).unwrap()), 6, seed + 900);
             eprintln!("seed {seed}: {cells} cells, {:?}", d.as_ref().map(|d| (d.p_wrong, d.cells_per_flip)));
             if let Some(d) = d {
                 assert_eq!((d.content, d.cells_per_flip), (Content::Url(url.into()), 64), "seed {seed}");
@@ -763,13 +1031,13 @@ mod tests {
     /// Bytes read from frames sweeping a chart printed for a view to fit them.
     #[test]
     fn reads_bytes_from_frames() {
-        let data: Vec<u8> = (0..64u32).map(|i| (i * 89 % 251) as u8).collect();
+        let data = data(64);
         let mut ok = 0;
         for seed in 0..3 {
-            let (d, cells, _) = read_frames(Some(Payload::bytes(&data, 60).unwrap()), 9, seed + 1100);
+            let (d, cells, _) = read_frames(Some(Payload::new(&Content::Binary(data.clone()), 60).unwrap()), 9, seed + 1100);
             eprintln!("seed {seed}: {cells} cells, {:?}", d.as_ref().map(|d| (d.p_wrong, d.bits, d.cells_per_flip)));
             if let Some(d) = d {
-                assert_eq!(d.content, Content::Bytes(data.clone()), "seed {seed}");
+                assert_eq!(d.content, Content::Binary(data.clone()), "seed {seed}");
                 ok += 1;
             }
         }
@@ -782,16 +1050,17 @@ mod tests {
     #[ignore]
     fn bytes_scaling() {
         for n in [16usize, 64, 128, 256, 512] {
-            let data: Vec<u8> = (0..n).map(|i| (i * 89 % 251) as u8).collect();
+            let data = data(n);
             // The densest level, and frames enough for 1.5 times the cells
             // the encoder plans for (484 new cells a frame).
-            let k = Payload::bytes(&data, 10_000).unwrap().k;
+            let content = Content::Binary(data);
+            let k = Payload::new(&content, 10_000).unwrap().k;
             let need = SPARE * k as f64 / symbol_bits(0) as f64 * cells_in(0) as f64;
-            let p = Payload::bytes(&data, need.sqrt().ceil() as usize).unwrap();
+            let p = Payload::new(&content, need.sqrt().ceil() as usize).unwrap();
             assert_eq!(p.cells_per_flip(), cells_in(0));
             let frames = (need * 1.5 / 484.0).ceil() as usize;
             let (d, cells, t) = read_frames(Some(p), frames, 1300 + n as u64);
-            let ok = d.is_some_and(|d| d.content == Content::Bytes(data));
+            let ok = d.is_some_and(|d| d.content == content);
             eprintln!("{n} bytes ({k} bits): {frames} frames, {cells} cells, read {ok}, decode {t:?}");
         }
     }

@@ -42,7 +42,7 @@ data class Pose(
 sealed class Payload {
     data class Url(val url: String) : Payload()
     data class Text(val text: String) : Payload()
-    /** Bytes that are not text: their count and leading bytes in hex. */
+    /** Bytes: their MIME type (or "binary"), count and leading bytes in hex. */
     data class Bytes(val summary: String) : Payload()
 }
 
@@ -73,6 +73,16 @@ object AstrolabeDecoder {
 
     @JvmStatic
     private external fun nativePayload(): String?
+
+    @JvmStatic
+    private external fun nativeRecordCells(path: String?)
+
+    /**
+     * Diagnostics: appends every accepted fix's cell reads to [path] (rotated
+     * to <name>.old.bin past 150 MB), or stops if null. Read them with the
+     * payload experiments' harness.
+     */
+    fun recordCells(path: String?) = nativeRecordCells(path)
 
     /**
      * Experimental: the chart's data payload from the accepted frames seen

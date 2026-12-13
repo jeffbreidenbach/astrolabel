@@ -196,6 +196,43 @@ astrolabe encode examples/pillars-of-creation-square.jpg --screen --puzzle 3x3 -
 astrolabe encode examples/pillars-of-creation-square.jpg --puzzle 3x3 --out out/pillars-puzzle.pdf --origin 540,300
 ```
 
+## Payloads (experimental)
+
+A chart can also carry data: a link, text, or a file's bytes. In every
+block of 8 to 64 cells, one cell's bit is flipped against the position
+code, and which cell is flipped spells out part of the data. The decoder
+still takes its fix from the position code, then reads the flips. Every
+part of the chart carries equations about the whole message, so any large
+enough view reads it, and views add up: scan more of the chart, and a
+longer message comes together.
+
+```bash
+astrolabe encode examples/full-moon-square.jpg --puzzle 3x3 --mono-deep --origin 1100,300 --url https://github.com/jeffbreidenbach/astrolabe --payload-view 40 --out out/moon-puzzle-url.pdf
+astrolabe encode examples/pillars-of-creation-square.jpg --puzzle 3x3 --origin 540,300 --payload-view 75 --out out/pillars-puzzle-text.pdf --text "Lyte Lowys my sone, I aperceyve wel by certeyne evidences thyn abilite to lerne sciences touching nombres and proporciouns."
+```
+
+* **Data.** `--url`, `--text`, or `--data <file>` (with `--mime <type>`,
+  such as `text/vcard`, if it has one). The message is its type, its
+  contents and a CRC-16; its length is not printed, the decoder finds it.
+* **Density.** `--payload-view <n>` is the side, in cells, of the square view
+  that must read the payload (default 28: one camera frame). `encode` picks
+  the sparsest flips that fit the message in that view, or says it does
+  not fit. Flips cost the position code a share 2/cells of its strength:
+  a quarter at one flip per 8 cells, the densest.
+* **The two puzzles above.** The link (248 bits) needs a 40-cell view, so
+  any one piece, about 53 cells across, reads it. The text, the opening of
+  Chaucer's *Treatise on the Astrolabe* (1016 bits), needs a 75-cell view:
+  it comes together only after about three pieces are scanned.
+* **Decoding.** `astrolabe decode` prints `payload: …` when it finds one;
+  `--payload-out <file>` writes the text or bytes.
+* **The app.** Every accepted fix adds its cells' reads, calibrated per
+  frame (motion blur can fade one hatch direction). The payload shows as a
+  chip: 🔗 opens a link, 📋 copies text. Like Chart View's paint, the
+  evidence stays until **Clear** (and **Undo** brings it back). It is
+  grouped by chart: cells within about 80 cells of each other belong
+  together, so a puzzle's pieces join up in any order, while other charts,
+  printed at other origins, stay apart.
+
 ## Decoding
 
 The decoder (`astrolabe-core/src/chart.rs`) finds the two hatch directions in

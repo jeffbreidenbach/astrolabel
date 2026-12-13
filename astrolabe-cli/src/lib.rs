@@ -41,10 +41,11 @@ USAGE
                             (default: <picture stem>.caption.txt)
       --screen              optimize for computer display instead of printer
       --puzzle <c>x<r>      cut into c x r jigsaw pieces
-      --url <url>           experimental: print a URL into the chart as a
-                            data payload, readable from any part of it
-      --data <file>         experimental: print the file's bytes into the
-                            chart as a data payload (instead of --url)
+      --url <url>           experimental: print a data payload into the
+                            chart, readable from any part of it: a link,
+      --text <text>         text,
+      --data <file>         or a file's bytes, of a MIME type if
+      --mime <type>         given (such as text/vcard)
       --payload-view <n>    side of the square view (cells) that must
                             read the payload; the larger, the sparser it
                             is printed (default: the decoder's window, 28)
@@ -59,7 +60,7 @@ USAGE
                             .csv, a table (x,y,dx,dy,i,j)
       --min-confidence <z>  accept a fix only if its margin over the next
                             best address is at least z (default 1.5)
-      --payload-out <file>  write the data payload's bytes, if any
+      --payload-out <file>  write the data payload's text or bytes
 
   astrolabe calibrate [options]
       --out <file>          write calibration PDF for printing
@@ -123,7 +124,7 @@ fn parse(cmd: &str, args: &[String]) -> (Vec<String>, Opts) {
     let (switches, valued): (&[&str], &[&str]) = match cmd {
         "encode" => (
             &["mono", "mono-deep", "linear", "screen"],
-            &["size-mm", "size-px", "gray", "dpi", "cell-mm", "cell-px", "origin", "turn", "caption", "puzzle", "tones", "url", "data", "payload-view"],
+            &["size-mm", "size-px", "gray", "dpi", "cell-mm", "cell-px", "origin", "turn", "caption", "puzzle", "tones", "url", "text", "data", "mime", "payload-view"],
         ),
         "decode" => (&["homography"], &["mask", "measure", "min-confidence", "payload-out"]),
         "calibrate" => (&[], &["caption", "turn", "cell-mm", "image", "tones"]),
@@ -1103,40 +1104,45 @@ fn par_rows<T: Send>(out: &mut [T], row_len: usize, f: impl Fn(usize, &mut [T]) 
 /// at the bottom for a caption.
 const FILL_MM: (f64, f64) = (207.0, 262.0);
 
-/// The chart code, carrying the --url or --data payload if given.
+/// The chart code, carrying the payload of --url, --text or --data if given.
 fn chart_codes(o: &Opts) -> Result<CodeSet, String> {
-    use astrolabe_core::payload::Payload;
+    use astrolabe_core::payload::{Content, Payload};
     let codes = CodeSet::chart();
+    let content = match (o.get("url"), o.get("text"), o.get("data")) {
+        (None, None, None) => return Ok(codes),
+        (Some(url), None, None) => Content::Url(url.clone()),
+        (None, Some(text), None) => Content::Text(text.clone()),
+        (None, None, Some(file)) => {
+            let data = std::fs::read(file).map_err(|e| format!("{file}: {e}"))?;
+            match o.get("mime") {
+                Some(mime) => Content::Mime { mime: mime.clone(), data },
+                None => Content::Binary(data),
+            }
+        }
+        _ => return Err("give one of --url, --text and --data".into()),
+    };
     let view = match o.get("payload-view") {
         Some(v) => v.parse().map_err(|_| format!("bad --payload-view: {v}"))?,
         None => astrolabe_core::chart::WINDOW as usize,
     };
-    let (p, what) = match (o.get("url"), o.get("data")) {
-        (None, None) => return Ok(codes),
-        (Some(_), Some(_)) => return Err("give --url or --data, not both".into()),
-        (Some(url), None) => (Payload::url(url, view)?, url.clone()),
-        (None, Some(file)) => {
-            let data = std::fs::read(file).map_err(|e| format!("{file}: {e}"))?;
-            (Payload::bytes(&data, view)?, format!("{file}, {} bytes", data.len()))
-        }
-    };
-    println!("payload: {what} ({} bits, one flip per {} cells)", p.len_bits(), p.cells_per_flip());
+    let p = Payload::new(&content, view)?;
+    println!("payload: {} ({} bits, one flip per {} cells)", payload_text(&content), p.len_bits(), p.cells_per_flip());
     Ok(codes.with_payload(p))
 }
 
-/// A payload for a terminal: a URL as is, bytes as text if they are
-/// printable UTF-8, else in hex (the first 64 bytes).
+/// A payload for a terminal: a link as is, text quoted, bytes by type
+/// and count with the first 32 in hex.
 fn payload_text(c: &astrolabe_core::payload::Content) -> String {
     use astrolabe_core::payload::Content;
+    let bytes = |what: &str, b: &[u8]| {
+        let hex: String = b.iter().take(32).map(|x| format!("{x:02x}")).collect();
+        format!("{what}, {} bytes: {hex}{}", b.len(), if b.len() > 32 { "..." } else { "" })
+    };
     match c {
         Content::Url(u) => u.clone(),
-        Content::Bytes(b) => match std::str::from_utf8(b) {
-            Ok(t) if !t.chars().any(|c| c.is_control() && c != '\n' && c != '\t') => format!("{t:?}"),
-            _ => {
-                let hex: String = b.iter().take(64).map(|x| format!("{x:02x}")).collect();
-                format!("{} bytes: {hex}{}", b.len(), if b.len() > 64 { "..." } else { "" })
-            }
-        },
+        Content::Text(t) => format!("{t:?}"),
+        Content::Mime { mime, data } => bytes(mime, data),
+        Content::Binary(data) => bytes("binary", data),
     }
 }
 
@@ -1168,7 +1174,12 @@ fn cmd_decode(pos: &[String], o: &Opts) -> Result<(), String> {
                 Some(d) => {
                     let ms = t.elapsed().as_secs_f64() * 1e3;
                     println!("payload: {}  ({} bits, one flip per {} cells, p wrong {:.0e}, {ms:.1} ms)", payload_text(&d.content), d.bits, d.cells_per_flip, d.p_wrong);
-                    if let (Some(out), astrolabe_core::payload::Content::Bytes(b)) = (o.get("payload-out"), &d.content) {
+                    if let Some(out) = o.get("payload-out") {
+                        use astrolabe_core::payload::Content;
+                        let b = match &d.content {
+                            Content::Url(s) | Content::Text(s) => s.as_bytes(),
+                            Content::Mime { data, .. } | Content::Binary(data) => data,
+                        };
                         std::fs::write(out, b).map_err(|e| format!("{out}: {e}"))?;
                         println!("wrote {out}");
                     }

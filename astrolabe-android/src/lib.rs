@@ -154,12 +154,14 @@ pub extern "system" fn Java_org_jab_astrolabe_AstrolabeDecoder_nativeDecode<'l>(
         };
         match result {
             Ok(f) => {
-                // Payload evidence from every accepted frame; skipped while a
-                // payload decode holds the reader.
+                // Payload evidence from every accepted frame; skipped in the
+                // rare moment another thread holds the reader.
                 if let Some(mut p) = try_lock(payload_state()) {
                     p.reader.add(&f, codes());
                 }
-                Ok((OK, pack(&f)))
+                let o = pack(&f);
+                record_cells(&o, &f);
+                Ok((OK, o))
             }
             Err(DecodeError::LowConfidence(f)) => Ok((LOW_CONFIDENCE, pack(&f))),
             Err(DecodeError::TooFewCells { .. }) => Err(TOO_FEW_CELLS),
@@ -179,15 +181,86 @@ pub extern "system" fn Java_org_jab_astrolabe_AstrolabeDecoder_nativeDecode<'l>(
     }
 }
 
-/// Experimental data payload: cell evidence from accepted frames, and what
-/// it last decoded to.
+/// Diagnostics: every accepted fix's cell reads, appended to a file (see
+/// [`record_cells`]).
+struct CellLog {
+    path: std::path::PathBuf,
+    w: std::io::BufWriter<std::fs::File>,
+    bytes: u64,
+}
+
+/// Past this size the log moves to `<name>.old` and starts over.
+const CELL_LOG_MAX: u64 = 150 << 20;
+
+fn cell_log() -> &'static Mutex<Option<CellLog>> {
+    static L: OnceLock<Mutex<Option<CellLog>>> = OnceLock::new();
+    L.get_or_init(Default::default)
+}
+
+fn open_cell_log(path: std::path::PathBuf) -> Option<CellLog> {
+    let old = path.with_extension("old.bin");
+    if std::fs::metadata(&path).is_ok_and(|m| m.len() > CELL_LOG_MAX) {
+        let _ = std::fs::rename(&path, &old);
+    }
+    let f = std::fs::OpenOptions::new().create(true).append(true).open(&path).ok()?;
+    let bytes = f.metadata().map_or(0, |m| m.len());
+    Some(CellLog { path, w: std::io::BufWriter::new(f), bytes })
+}
+
+/// Appends one record, little-endian: "ACEL", version (u16, 1), the count of
+/// values (u16), the values (f64: nativeDecode's output, then the fix's
+/// strength), the time (u64, Unix ms), the base cell (i64 x2: the cell
+/// nearest the fix), the count of cells (u32), and per cell its offset from
+/// the base (i16 x2) and soft h value (f32, positive for h-bit 1).
+fn record_cells(out: &[f64; OUT_LEN], f: &astrolabe_core::decode::Fix) {
+    let Some(mut g) = try_lock(cell_log()) else { return };
+    let Some(log) = g.as_mut() else { return };
+    let (bi, bj) = (f.x.round() as i64, f.y.round() as i64);
+    let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+    let mut b: Vec<u8> = Vec::with_capacity(8 * OUT_LEN + 40 + 8 * f.soft.len());
+    b.extend_from_slice(b"ACEL");
+    b.extend_from_slice(&1u16.to_le_bytes());
+    b.extend_from_slice(&((OUT_LEN + 1) as u16).to_le_bytes());
+    out.iter().chain([f.strength].iter()).for_each(|v| b.extend_from_slice(&v.to_le_bytes()));
+    b.extend_from_slice(&ms.to_le_bytes());
+    b.extend_from_slice(&bi.to_le_bytes());
+    b.extend_from_slice(&bj.to_le_bytes());
+    b.extend_from_slice(&(f.soft.len() as u32).to_le_bytes());
+    for &(i, j, v) in &f.soft {
+        b.extend_from_slice(&((i - bi) as i16).to_le_bytes());
+        b.extend_from_slice(&((j - bj) as i16).to_le_bytes());
+        b.extend_from_slice(&v.to_le_bytes());
+    }
+    use std::io::Write;
+    if log.w.write_all(&b).and_then(|_| log.w.flush()).is_err() {
+        *g = None;
+        return;
+    }
+    log.bytes += b.len() as u64;
+    if log.bytes > CELL_LOG_MAX {
+        let path = log.path.clone();
+        *g = None;
+        *g = open_cell_log(path);
+    }
+}
+
+/// Starts recording every accepted fix's cells to `path` (appending), or
+/// stops if `path` is null.
+#[no_mangle]
+pub extern "system" fn Java_org_jab_astrolabe_AstrolabeDecoder_nativeRecordCells<'l>(mut env: JNIEnv<'l>, _class: JClass<'l>, path: jni::objects::JString<'l>) {
+    let path: Option<String> = if path.is_null() { None } else { env.get_string(&path).ok().map(|s| s.into()) };
+    *lock(cell_log()) = path.and_then(|p| open_cell_log(p.into()));
+}
+
+/// Experimental data payload: cell evidence from accepted frames. It is kept
+/// as long as the chart map keeps paint, and clears and undoes with it.
 #[derive(Default)]
 struct PayloadState {
     reader: astrolabe_core::payload::Reader,
-    /// Reader epoch and frames at the last decode attempt.
-    epoch: u64,
+    /// Reader frames at the last decode attempt.
     tried: usize,
-    found: Option<String>,
+    /// The reader from before the last clear.
+    undo: Option<astrolabe_core::payload::Reader>,
 }
 
 fn payload_state() -> &'static Mutex<PayloadState> {
@@ -195,41 +268,46 @@ fn payload_state() -> &'static Mutex<PayloadState> {
     P.get_or_init(Default::default)
 }
 
-/// A payload for Kotlin: its kind ('U' URL, 'T' text, 'B' other bytes),
-/// then the URL, the text, or "n bytes: " and the first 32 in hex.
+/// A payload for Kotlin: its kind ('U' link, 'T' text, 'B' bytes), then
+/// the link, the text, or the bytes' type ("binary" if none), count and
+/// first 32 in hex.
 fn payload_string(c: astrolabe_core::payload::Content) -> String {
     use astrolabe_core::payload::Content;
+    let bytes = |what: &str, b: &[u8]| {
+        let hex: String = b.iter().take(32).map(|x| format!("{x:02x}")).collect();
+        format!("B{what}, {} bytes: {hex}{}", b.len(), if b.len() > 32 { "…" } else { "" })
+    };
     match c {
         Content::Url(u) => format!("U{u}"),
-        Content::Bytes(b) => match std::str::from_utf8(&b) {
-            Ok(t) if !t.chars().any(|c| c.is_control() && c != '\n' && c != '\t') => format!("T{t}"),
-            _ => {
-                let hex: String = b.iter().take(32).map(|x| format!("{x:02x}")).collect();
-                format!("B{} bytes: {hex}{}", b.len(), if b.len() > 32 { "…" } else { "" })
-            }
-        },
+        Content::Text(t) => format!("T{t}"),
+        Content::Mime { mime, data } => bytes(&mime, &data),
+        Content::Binary(data) => bytes("binary", &data),
     }
 }
 
-/// The chart's payload ([`payload_string`]) from the frames seen so far, or null. Decodes
-/// only when new frames arrived since the last call; a found payload is kept
-/// until the reader starts over (the camera moved to another chart). Takes
-/// tens of milliseconds: call it off the camera thread.
+/// The payload ([`payload_string`]) of the chart under the latest fix, or
+/// null: one found before, or else, if frames arrived since the last try, a
+/// decode of everything seen of that chart. The decode runs on a copy of the
+/// reader, so frames keep adding meanwhile. Takes up to about a second for
+/// large payloads: call it off the camera thread.
 #[no_mangle]
 pub extern "system" fn Java_org_jab_astrolabe_AstrolabeDecoder_nativePayload<'l>(env: JNIEnv<'l>, _class: JClass<'l>) -> jni::sys::jstring {
     let found = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let mut p = lock(payload_state());
-        // The reader started over (another chart): forget what it found.
-        if p.reader.epoch != p.epoch {
-            p.epoch = p.reader.epoch;
-            p.tried = 0;
-            p.found = None;
-        }
-        if p.reader.frames > p.tried && p.found.is_none() {
+        let copy = {
+            let mut p = lock(payload_state());
+            if let Some(d) = p.reader.found() {
+                return Some(payload_string(d.content.clone()));
+            }
+            if p.reader.frames <= p.tried {
+                return None;
+            }
             p.tried = p.reader.frames;
-            p.found = p.reader.decode().map(|d| payload_string(d.content));
-        }
-        p.found.clone()
+            p.reader.clone()
+        };
+        let d = copy.decode()?;
+        let s = payload_string(d.content.clone());
+        lock(payload_state()).reader.keep(d);
+        Some(s)
     }))
     .ok()
     .flatten();
@@ -312,6 +390,11 @@ pub extern "system" fn Java_org_jab_astrolabe_ChartPainter_nativeClear<'l>(_env:
     let old = std::mem::take(&mut *m);
     m.generation = generation;
     *lock(undo_slot()) = Some(old);
+    drop(m);
+    // The payload evidence goes (and comes back) with the paint.
+    let mut p = lock(payload_state());
+    p.undo = Some(std::mem::take(&mut p.reader));
+    p.tried = 0;
 }
 
 fn undo_slot() -> &'static Mutex<Option<map::Map>> {
@@ -327,6 +410,12 @@ pub extern "system" fn Java_org_jab_astrolabe_ChartPainter_nativeUndoClear<'l>(_
     let mut m = lock(the_map());
     old.generation = m.generation.wrapping_add(1);
     *m = old;
+    drop(m);
+    let mut p = lock(payload_state());
+    if let Some(r) = p.undo.take() {
+        p.reader = r;
+        p.tried = 0;
+    }
     1
 }
 
@@ -381,5 +470,45 @@ pub extern "system" fn Java_org_jab_astrolabe_ChartPainter_nativeRings<'l>(env: 
             arr.into_raw()
         }
         Err(_) => std::ptr::null_mut(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use astrolabe_core::chart::shoot_chart;
+    use astrolabe_core::codes::Rng;
+    use astrolabe_core::sim::{CameraModel, PrintModel};
+
+    /// A recorded fix reads back as written (the layout `record_cells` documents).
+    #[test]
+    fn cell_log_round_trip() {
+        let mut rng = Rng::new(5);
+        let cam = CameraModel { width: 288, height: 288, px_per_cell: 10.0, ..Default::default() };
+        let s = shoot_chart(codes(), &|_, _| 0.5, (700.3, 1200.6), &PrintModel::default(), &cam, &mut rng);
+        let img = Image::darkness_from_rgb8(s.width, s.height, &s.rgb);
+        let f = decode_chart(&img, codes(), &DecodeParams::default()).unwrap();
+        let path = std::env::var("ASTROLABE_CELL_LOG").map_or_else(|_| std::env::temp_dir().join(format!("cells-test-{}.bin", std::process::id())), Into::into);
+        let _ = std::fs::remove_file(&path);
+        *lock(cell_log()) = open_cell_log(path.clone());
+        let out = [1.5; OUT_LEN];
+        record_cells(&out, &f);
+        record_cells(&out, &f);
+        *lock(cell_log()) = None;
+        let b = std::fs::read(&path).unwrap();
+        let rec = 8 + 8 * (OUT_LEN + 1) + 8 + 16 + 4 + 8 * f.soft.len();
+        assert_eq!(b.len(), 2 * rec);
+        assert_eq!(&b[..4], b"ACEL");
+        let p = 8 + 8 * (OUT_LEN + 1) + 8;
+        let bi = i64::from_le_bytes(b[p..p + 8].try_into().unwrap());
+        let bj = i64::from_le_bytes(b[p + 8..p + 16].try_into().unwrap());
+        let n = u32::from_le_bytes(b[p + 16..p + 20].try_into().unwrap()) as usize;
+        assert_eq!((bi, bj, n), (f.x.round() as i64, f.y.round() as i64, f.soft.len()));
+        let q = p + 20 + 8 * (n - 1);
+        let last = (bi + i16::from_le_bytes([b[q], b[q + 1]]) as i64, bj + i16::from_le_bytes([b[q + 2], b[q + 3]]) as i64, f32::from_le_bytes(b[q + 4..q + 8].try_into().unwrap()));
+        assert_eq!(last, *f.soft.last().unwrap());
+        if std::env::var("ASTROLABE_CELL_LOG").is_err() {
+            let _ = std::fs::remove_file(&path);
+        }
     }
 }
