@@ -130,7 +130,8 @@ astrolabe encode examples/pillars-of-creation-sheet.jpg --out out/pillars.pdf --
 
 In this example, the Astrolabe chart will have the cosmetic appearance
 of an astronomy photograph. If no input picture is supplied, the chart
-will print as a smooth gray pattern.
+will print as a smooth gray pattern. Origin refers to the starting position
+in the position code, and is optional.
 
 The output format is typically PDF for printing. The encoder also supports
 TIFF, containing CYMK color separations for commercial printing. There are
