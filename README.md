@@ -86,9 +86,7 @@ Size 1024 gained nothing over 2048.
 0 1 1 1 0 0 1 1 0 0 0 0
 ```
 
-### Payload (experimental)
-
-A chart can also carry a message: a link, text, or bytes. The position code
+A chart can optionally carry a message: a link, text, or bytes. The position code
 stays in every chart; a payload changes some of its bits, in one of two
 layouts, and the decoder reads the changes against the code. The sparsest
 layout that carries the message is printed, so a chart moves gracefully
