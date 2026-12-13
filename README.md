@@ -137,8 +137,8 @@ The output format is typically PDF for printing. The encoder also supports
 TIFF, containing CYMK color separations for commercial printing. There are
 also options for optimizing for RGB computer screens and monochrome printers. 
 There encoder includes a mechanism to label the Astrolabe chart with a caption.
-Optional payloads may be provided, as either URL, UTF-8 text, or binary data
-supplied from a file. The binary data may optionally labelled with a MIME
+Optional data payloads may be provided, as either URL, UTF-8 text, or binary
+data supplied from a file. The binary data may optionally labelled with a MIME
 type.
 
 ## Printing
