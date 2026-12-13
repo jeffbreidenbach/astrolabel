@@ -108,16 +108,16 @@ which carry the message; the decoder reads the data cells against the code.
   the message length by search.
 * **Message.** Its type, its contents and a CRC-16. Types are, in order,
   link, bytes, text and MIME; as Elias gamma codes they take 1, 3, 3 and 5
-  bits. A link is a 4-bit scheme prefix code (none, `https://`,
-  `https://www.`, `http://` or `http://www.`) and 6-bit symbols, upper
-  case by a shift symbol; bytes have no stated meaning; text is UTF-8; MIME
-  is bytes with a type such as `text/vcard`. Counts are Elias gamma codes
-  too, so no length is out of range.
+  bits. A link is 1 bit, set if it starts with `https://` (then left
+  out; any other link, such as `mailto:` or `geo:`, is spelled out), and
+  6-bit symbols, upper case by a shift symbol; bytes have no stated
+  meaning; text is UTF-8; MIME is bytes with a type such as `text/vcard`.
+  Counts are Elias gamma codes too, so no length is out of range.
 * **Capacity.** One equation per data cell. The decoder reads a k-bit
   message from about 1.25k equations of the cells it keeps; a frame keeps
   about three quarters of a view, so a message is planned for 1.7k
-  equations over the view that must read it. A 132-bit link needs an
-  18-cell view, a 248-bit link a 24-cell view. A US Letter sheet, some
+  equations over the view that must read it. A 129-bit link needs an
+  18-cell view, a 245-bit link a 24-cell view. A US Letter sheet, some
   29,000 cells, holds about 1.6 kB.
 
 ## Encoding
@@ -236,7 +236,7 @@ astrolabe encode examples/pillars-of-creation-square.jpg --puzzle 3x3 --out out/
 ```
 
 Two puzzles carry payloads. A printed piece is about 27 cells across plus
-its tabs, some 700 cells. The short link (132 bits) in data cells needs an
+its tabs, some 700 cells. The short link (129 bits) in data cells needs an
 18-cell view, so any one piece carries it. The text, the opening of
 Chaucer's *Treatise on the Astrolabe* (1016 bits), needs a 48-cell view:
 three or four of the nine pieces.

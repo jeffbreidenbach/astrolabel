@@ -19,7 +19,7 @@
 //! and not below it.
 //!
 //! Message bits, in order: type, then by type (as NFC records are typed)
-//! - 0, URL: scheme prefix (4 bits, see [`PREFIXES`]), symbols;
+//! - 0, URL: 1 if it starts with [`HTTPS`] (then left out), symbols;
 //! - 1, binary: bytes with no stated meaning;
 //! - 2, text: UTF-8 bytes;
 //! - 3, MIME: the type (such as text/vcard) as symbols, then bytes;
@@ -79,8 +79,9 @@ const MIN_EVIDENCE: f64 = 10.0;
 /// whatever the read's apparent confidence), which this keeps from
 /// swamping the other frames' reads.
 const MAX_CELL_LLR: f64 = 6.0;
-/// URL scheme prefixes, by code (as NFC URI records do).
-pub const PREFIXES: [&str; 5] = ["", "https://", "https://www.", "http://", "http://www."];
+/// The scheme a link's first bit stands for. Any other link (mailto:,
+/// tel:, geo:, otpauth://, http://) is spelled out in full.
+pub const HTTPS: &str = "https://";
 /// The 6-bit URL symbols; 62 shifts the next letter to upper case, 63
 /// escapes a byte (two more symbols: its top 2 bits, then its low 6).
 pub const ALPHABET: &str = "abcdefghijklmnopqrstuvwxyz0123456789-._~/?=&#%:@+!$,;*()'[]";
@@ -264,11 +265,10 @@ impl Payload {
         let mut w = Writer::default();
         match content {
             Content::Url(url) => {
-                let lower = url.to_ascii_lowercase();
-                let (code, prefix) = PREFIXES.iter().enumerate().filter(|(_, p)| lower.starts_with(*p)).max_by_key(|(_, p)| p.len()).unwrap_or((0, &""));
+                let https = url.get(..HTTPS.len()).is_some_and(|p| p.eq_ignore_ascii_case(HTTPS));
                 w.num(TYPE_URL);
-                w.put(code as u64, 4);
-                w.symbols(&url[prefix.len()..]);
+                w.put(https as u64, 1);
+                w.symbols(if https { &url[HTTPS.len()..] } else { url });
             }
             Content::Text(text) => {
                 w.num(TYPE_TEXT);
@@ -680,7 +680,7 @@ fn parse(m: &[u64], max_bits: usize) -> Option<(Content, usize)> {
     let mut c = Cursor { m, t: 0, max: max_bits };
     let content = match c.num()? {
         TYPE_URL => {
-            let prefix = PREFIXES.get(c.read(4)? as usize)?;
+            let prefix = if c.read(1)? == 1 { HTTPS } else { "" };
             Content::Url(format!("{prefix}{}", c.symbols()?))
         }
         TYPE_TEXT => Content::Text(String::from_utf8(c.bytes()?).ok()?),
@@ -853,6 +853,7 @@ mod tests {
     fn round_trip() {
         let contents = [
             Content::Url("https://example.com/moon".into()),
+            Content::Url("mailto:moon@example.com".into()),
             Content::Url("http://www.Example.org/a?b=1&c=%20".into()),
             Content::Url("ftp://x.y/Ünï".into()),
             Content::Url("".into()),
@@ -881,8 +882,19 @@ mod tests {
     }
 
     #[test]
+    fn https_takes_one_bit() {
+        // "https://x.y" costs no more than "x.y", spelled out.
+        let (https, bare) = (link("https://x.y", 28).unwrap(), link("x.y", 28).unwrap());
+        assert_eq!(https.k, bare.k);
+        assert_eq!(parse(&bare.bits, bare.k).map(|r| r.0), Some(Content::Url("x.y".into())));
+        // The scheme in any case reads back as https://.
+        let p = link("HTTPS://example.com/Moon", 28).unwrap();
+        assert_eq!(parse(&p.bits, p.k).map(|r| r.0), Some(Content::Url("https://example.com/Moon".into())));
+    }
+
+    #[test]
     fn fits_view() {
-        // 126 bits: 214 equations, 286 cells, a 17-cell view.
+        // 123 bits: 210 equations, 279 cells, a 17-cell view.
         assert!(link("https://example.com/moon", 17).is_ok());
         assert!(link("https://example.com/moon", 16).is_err());
     }
