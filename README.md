@@ -102,7 +102,7 @@ full resolution. A `.tif` holds CMYK separations for commercial printing. Withou
 makes a flat gray chart in black toner, every hatch stroke 2 px wide
 (25 %, or `--gray`), the easiest to print and decode. A caption
 (`<picture>.caption.txt` or `--caption`) goes in the metadata and under
-the printed chart. Run `astrolabe` alone for every option.
+the printed chart.
 
 ## Printing
 
