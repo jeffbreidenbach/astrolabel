@@ -123,6 +123,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var clearButton: android.widget.TextView
     private lateinit var menuButton: android.widget.TextView
     private lateinit var measureView: MeasureView
+    private lateinit var shutter: Shutter
     private lateinit var colorKey: ColorKey
     private val paintExecutor = Executors.newSingleThreadExecutor()
     private val paintBusy = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -178,7 +179,8 @@ class MainActivity : ComponentActivity() {
         }
         chartView = ChartView(this)
         chartOverlay = ChartOverlay(this)
-        measureView = MeasureView(this).apply { onTap = { hold(false) } }
+        measureView = MeasureView(this)
+        shutter = Shutter(this).apply { setOnClickListener { takeMeasurePhoto() } }
         cameraBox = FrameLayout(this).apply {
             addView(previewView)
             addView(measureView)
@@ -252,6 +254,7 @@ class MainActivity : ComponentActivity() {
             addView(buttons)
             addView(menuButton)
             addView(colorKey)
+            addView(shutter, FrameLayout.LayoutParams((68 * dp).toInt(), (68 * dp).toInt(), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
             addView(linkChip, FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
         }
@@ -278,9 +281,9 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** Back: from a held Measure frame to live Measure, else to Fix View. */
+    /** Back: from a measured photo to Measure's camera, else to Fix View. */
     private val backToSight = object : androidx.activity.OnBackPressedCallback(false) {
-        override fun handleOnBackPressed() = if (held != null) hold(false) else show(Screen.FIX)
+        override fun handleOnBackPressed() = if (measured != null) showMeasured(null) else show(Screen.FIX)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -319,7 +322,7 @@ class MainActivity : ComponentActivity() {
             chartView.bottomInset = if (hud.visibility == View.VISIBLE) (hud.parent as View).height - hud.top else bottom
             // The link chip and Measure's color key sit just above the HUD pill.
             val above = (hud.parent as View).height - hud.top + (8 * dp).toInt()
-            for (v in arrayOf<View>(linkChip, colorKey)) (v.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
+            for (v in arrayOf<View>(linkChip, colorKey, shutter)) (v.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
                 if (lp.bottomMargin != above) {
                     lp.bottomMargin = above
                     v.layoutParams = lp
@@ -463,23 +466,17 @@ class MainActivity : ComponentActivity() {
         menuButton.visibility = if (fix) View.VISIBLE else View.GONE
         showClear()
         if (!fix) linkChip.visibility = View.GONE
-        // Measure: the plot, its color key and the status line; nothing of Fix View's.
-        reticle.visibility = if (measure) View.GONE else View.VISIBLE
+        // Measure: the camera, crosshair and status line to aim, and the
+        // shutter; then the photo's plot. No overlay, no paint.
         chartOverlay.visibility = if (measure) View.GONE else View.VISIBLE
-        measureView.visibility = if (measure) View.VISIBLE else View.GONE
-        if (measure && from != Screen.MEASURE) {
-            held = null
-            lastMeasured = null
+        if (measure != (from == Screen.MEASURE)) {
+            measureSeq++
+            measuring = false
             measureFull = Double.NaN
-            measureView.show(null, false)
-            hud.searching("Point at a chart", versionLine)
-        }
-        if (!measure) held = null
-        colorKey.visibility = if (measure && !measureFull.isNaN()) View.VISIBLE else View.GONE
-        if (fix && from == Screen.MEASURE) {
             lastLock = null
             hud.searching("Point at a chart", versionLine)
-        }
+            showMeasured(null)
+        } else showMeasured(measured)
         backToSight.isEnabled = !fix
         // The readout is about what the camera sees: Sight only.
         hud.visibility = if (map) View.GONE else View.VISIBLE
@@ -489,72 +486,110 @@ class MainActivity : ComponentActivity() {
             chartView.update(null, false, 0, 0, 0, Long.MAX_VALUE / 2)
         }
         hudBottomWatch?.invoke()
-        if (map || from == Screen.CHART) bindCamera()
+        // The camera is off in Chart View; Measure adds the still camera.
+        if (map || from == Screen.CHART || measure != (from == Screen.MEASURE)) bindCamera()
         else track = null
     }
 
     /*
-     * Measure. Each analyzed frame is measured by itself: its cells, and each
-     * one's deviation from the projective lattice that best fits them all
-     * (no averaging across frames). A tap holds the last measured frame,
-     * with its own image; a tap or Back resumes.
+     * Measure. The shutter takes a full-resolution photo, which is measured
+     * by itself: its cells, and each one's deviation from the projective
+     * lattice that best fits them all. The result shows the photo itself
+     * under the plot, to pan, zoom and turn; Back returns to the camera.
      */
-    /** UI thread: the frame on screen while held, else null. */
-    @Volatile private var held: MeasuredFrame? = null
-    private var lastMeasured: MeasuredFrame? = null
-    /** Deviation (px) at full color: 2 × RMS of the first measured frame, then the slider's. */
+    /** UI thread: the photo measured and on screen, or null (the camera). */
+    @Volatile private var measured: MeasuredFrame? = null
+    /** UI thread: a photo is being taken or measured. */
+    @Volatile private var measuring = false
+    /** Counts entries to and exits from Measure, so a late photo is dropped. */
+    private var measureSeq = 0
+    /** Deviation (px) at full color: 2 × RMS of the first photo measured, then the slider's. */
     private var measureFull = Double.NaN
+    private val measureExecutor = Executors.newSingleThreadExecutor()
+    private var imageCapture: androidx.camera.core.ImageCapture? = null
 
-    private fun hold(on: Boolean) {
-        val m = if (on) lastMeasured else null
-        held = m
-        measureView.show(m ?: lastMeasured, m != null)
+    /** Shows the measured photo [m], or (null) Measure's camera; also Measure's controls. */
+    private fun showMeasured(m: MeasuredFrame?) {
+        val measure = screen == Screen.MEASURE
+        measured = if (measure) m else null
+        val result = measure && m != null
+        measureView.show(if (result) m else null)
+        measureView.visibility = if (result) View.VISIBLE else View.GONE
+        colorKey.visibility = if (result && m.result != null) View.VISIBLE else View.GONE
+        shutter.visibility = if (measure && !result && !measuring) View.VISIBLE else View.GONE
+        reticle.visibility = if (result) View.GONE else View.VISIBLE
+        if (measure && !result && !measuring) {
+            lastLock = null
+            hud.searching("Point at a chart", versionLine)
+        }
     }
 
-    /** Analysis thread: measures [image] by itself, from a copy of its luma. */
-    private fun measureFrame(image: androidx.camera.core.ImageProxy) {
+    private fun takeMeasurePhoto() {
+        val capture = imageCapture ?: return
+        if (measuring || screen != Screen.MEASURE) return
+        measuring = true
+        shutter.visibility = View.GONE
+        hud.plain("Measuring…", versionLine)
+        val seq = measureSeq
         val t0 = SystemClock.elapsedRealtimeNanos()
-        val fr = Frame(image.width, image.height, image.imageInfo.rotationDegrees)
-        // Copied before the frame is closed: a hold shows this image.
-        val luma = ByteArray(fr.w * fr.h)
-        try {
-            val p = image.planes[0]
-            val b = p.buffer.duplicate()
-            if (p.pixelStride != 1) return
-            for (r in 0 until fr.h) {
-                b.position(r * p.rowStride)
-                b.get(luma, r * fr.w, fr.w)
+        capture.takePicture(measureExecutor, object : androidx.camera.core.ImageCapture.OnImageCapturedCallback() {
+            override fun onCaptureSuccess(image: androidx.camera.core.ImageProxy) {
+                val rotation = image.imageInfo.rotationDegrees
+                val jpeg = try {
+                    val b = image.planes[0].buffer.duplicate().apply { rewind() }
+                    ByteArray(b.remaining()).also { b.get(it) }
+                } finally {
+                    image.close()
+                }
+                val shot = (SystemClock.elapsedRealtimeNanos() - t0) / 1e6
+                val bmp = android.graphics.BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size)
+                if (bmp == null) {
+                    runOnUiThread { photoFailed(seq, "Cannot read the photo") }
+                    return
+                }
+                val (w, h) = bmp.width to bmp.height
+                val luma = ByteArray(w * h)
+                val row = IntArray(w)
+                for (y in 0 until h) {
+                    bmp.getPixels(row, 0, w, 0, y, w, 1)
+                    for (x in 0 until w) {
+                        val c = row[x]
+                        luma[y * w + x] = ((299 * ((c shr 16) and 0xFF) + 587 * ((c shr 8) and 0xFF) + 114 * (c and 0xFF) + 500) / 1000).toByte()
+                    }
+                }
+                val m0 = SystemClock.elapsedRealtimeNanos()
+                val result = AstrolabeDecoder.measure(luma, w, h)
+                val ms = (SystemClock.elapsedRealtimeNanos() - m0) / 1e6
+                if (Telemetry.enabled) Telemetry.line(filesDir, String.format(Locale.US,
+                    "measure photo %dx%d jpeg %d shot %.0f ms cells %d cellpx %.2f rms %.4f ms %.1f",
+                    w, h, jpeg.size, shot, result?.count ?: 0, result?.cellPx ?: 0.0, result?.rms ?: 0.0, ms))
+                val m = MeasuredFrame(Frame(w, h, rotation), bmp, result, ms)
+                runOnUiThread { onMeasured(seq, m) }
             }
-        } finally {
-            image.close()
-        }
-        val result = AstrolabeDecoder.measure(luma, fr.w, fr.h)
-        val ms = (SystemClock.elapsedRealtimeNanos() - t0) / 1e6
-        if (Telemetry.enabled) Telemetry.line(filesDir, String.format(Locale.US,
-            "measure %dx%d cells %d cellpx %.2f rms %.4f ms %.1f",
-            fr.w, fr.h, result?.count ?: 0, result?.cellPx ?: 0.0, result?.rms ?: 0.0, ms))
-        runOnUiThread { onMeasured(MeasuredFrame(fr, luma, result, ms)) }
+
+            override fun onError(e: androidx.camera.core.ImageCaptureException) {
+                runOnUiThread { photoFailed(seq, "Photo failed") }
+            }
+        })
     }
 
-    private fun onMeasured(m: MeasuredFrame) {
-        if (screen != Screen.MEASURE || held != null) return
-        lastMeasured = m
-        val diagnostics = String.format(Locale.US, "%.0f ms · %s", m.ms, versionLine)
+    private fun photoFailed(seq: Int, why: String) {
+        if (seq != measureSeq) return
+        measuring = false
+        showMeasured(null)
+        hud.message(why, "")
+    }
+
+    private fun onMeasured(seq: Int, m: MeasuredFrame) {
+        if (seq != measureSeq || screen != Screen.MEASURE) return
+        measuring = false
         val r = m.result
-        if (r == null) {
-            // No fix: nothing plotted, nothing stale.
-            measureView.show(null, false)
-            hud.searching("Cannot see chart", diagnostics)
-            return
-        }
-        val rms = r.rms
-        if (measureFull.isNaN()) {
-            measureFull = colorKey.set(2 * rms)
-            colorKey.visibility = View.VISIBLE
-        }
-        measureView.full = measureFull
-        measureView.show(m, false)
-        hud.plain(String.format(Locale.US, "%,d cells · RMS %.3f px · %.3f cell", r.count, rms, rms / r.cellPx), diagnostics)
+        if (r != null && measureFull.isNaN()) measureFull = colorKey.set(2 * r.rms)
+        if (!measureFull.isNaN()) measureView.full = measureFull
+        showMeasured(m)
+        val diagnostics = String.format(Locale.US, "%d×%d · %.1f s · %s", m.frame.w, m.frame.h, m.ms / 1000, versionLine)
+        if (r == null) hud.plain("No fix in this photo", diagnostics)
+        else hud.plain(String.format(Locale.US, "%,d cells · RMS %.3f px · %.3f cell", r.count, r.rms, r.rms / r.cellPx), diagnostics)
     }
 
     /** Pinch zooms the camera (so the decoder sees the zoomed frames too); a tap refocuses there. */
@@ -571,8 +606,7 @@ class MainActivity : ComponentActivity() {
         })
         val tap = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
             override fun onSingleTapUp(e: MotionEvent): Boolean {
-                // Measure: a tap holds the last measured frame, or resumes.
-                if (screen == Screen.MEASURE) hold(held == null) else focusAt(e.x, e.y)
+                focusAt(e.x, e.y)
                 return true
             }
         })
@@ -634,9 +668,9 @@ class MainActivity : ComponentActivity() {
             val analysis = analysisBuilder.build()
             this.analysis = analysis
             analysis.setAnalyzer(analysisExecutor) { image ->
-                if (screen == Screen.MEASURE) {
-                    // Held: nothing to measure until resumed.
-                    if (held != null) image.close() else measureFrame(image)
+                // Measure, once the shutter is pressed: nothing to aim.
+                if (screen == Screen.MEASURE && (measuring || measured != null)) {
+                    image.close()
                     return@setAnalyzer
                 }
                 val t0 = SystemClock.elapsedRealtimeNanos()
@@ -675,7 +709,8 @@ class MainActivity : ComponentActivity() {
                         val p0 = SystemClock.elapsedRealtimeNanos()
                         // Paint the whole camera view on the paint thread, from a
                         // copy of the frame; skip this fix if it is still busy.
-                        if (paintBusy.compareAndSet(false, true)) {
+                        // Measure aims only: it paints nothing.
+                        if (screen == Screen.FIX && paintBusy.compareAndSet(false, true)) {
                             val planes = ChartPainter.snapshot(image, spare.getAndSet(null))
                             try {
                                 paintExecutor.execute {
@@ -728,6 +763,16 @@ class MainActivity : ComponentActivity() {
                     fix?.pose?.tiltDeg ?: -1.0, fix?.x ?: 0.0, fix?.y ?: 0.0, ms, paintMs, lastPaintMs, lastPaintPx, lastRings, center.first, center.second, frameExposureNs, frameIso, zoom))
                 runOnUiThread { onFrame(code, fix, ms, crop, Frame(sw, sh, rotation), zoom) }
             }
+            // Measure's photos: the largest 4:3 frame, at the best JPEG quality.
+            imageCapture = androidx.camera.core.ImageCapture.Builder()
+                .setCaptureMode(androidx.camera.core.ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
+                .setJpegQuality(100)
+                .setResolutionSelector(
+                    ResolutionSelector.Builder()
+                        .setAspectRatioStrategy(androidx.camera.core.resolutionselector.AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
+                        .setResolutionStrategy(ResolutionStrategy.HIGHEST_AVAILABLE_STRATEGY)
+                        .build())
+                .build()
             cameraProvider = provider
             useCases = arrayOf(preview, analysis)
             bindCamera()
@@ -748,7 +793,8 @@ class MainActivity : ComponentActivity() {
             track = null
             return
         }
-        val cam = provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, *cases)
+        val all = if (screen == Screen.MEASURE) cases + listOfNotNull(imageCapture) else cases
+        val cam = provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, *all)
         camera = cam
         readCameraFacts(cam)
         // Keep focus on the center of the frame, where the decoder looks.
@@ -816,7 +862,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun onFrame(code: Int, fix: Fix?, ms: Double, crop: Int, frame: Frame, zoom: Float) {
-        if (screen == Screen.MEASURE) return
+        if (screen == Screen.MEASURE && (measuring || measured != null)) return
         val now = SystemClock.elapsedRealtime()
         msAvg = if (msAvg == 0.0) ms else 0.9 * msAvg + 0.1 * ms
         if (fix != null && fix.accepted) {
@@ -834,7 +880,7 @@ class MainActivity : ComponentActivity() {
         if (mapMode) chartView.update(held ?: lastLock, held != null, lastLockCrop, frame.w, frame.h, now - lastLockAt - holdMs)
         // Camera settings, tracking mode, px/cell and tilt go to the telemetry log only.
         val diagnostics = String.format(Locale.US, "%.0f ms · %s", msAvg, versionLine)
-        askPayload(now, held != null)
+        if (screen == Screen.FIX) askPayload(now, held != null)
         if (held != null) {
             hud.locked(String.format(Locale.US, "(%.1f, %.1f)", held.x, held.y), held.confidence, diagnostics)
             hintVotes.clear()
@@ -950,6 +996,7 @@ class MainActivity : ComponentActivity() {
         analysisExecutor.shutdown()
         paintExecutor.shutdown()
         payloadExecutor.shutdown()
+        measureExecutor.shutdown()
     }
 
     /** Analysis-frame geometry: sensor-oriented size and the rotation that makes it upright. */

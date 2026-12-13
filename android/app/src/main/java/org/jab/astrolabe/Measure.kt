@@ -40,22 +40,23 @@ object DeviationColor {
     }
 }
 
-/** One measured analysis frame: its geometry, its luma and what was measured (null: no fix). */
-class MeasuredFrame(val frame: MainActivity.Frame, val luma: ByteArray, val result: Measured?, val ms: Double)
+/**
+ * One measured photo: its geometry (sensor orientation and the turn that
+ * makes it upright), the photo, what was measured (null: no fix) and how
+ * long measuring took.
+ */
+class MeasuredFrame(val frame: MainActivity.Frame, val image: Bitmap, val result: Measured?, val ms: Double)
 
 /**
- * Measure's plot over the camera: each cell a small square at its place in
- * the frame, colored by its deviation ([DeviationColor]). Held, it also
- * shows the frame's own image under the plot, since the live preview runs
- * ahead of the analyzed frame, and pans, zooms and turns as Chart View does
- * (drag, pinch, two-finger twist; double-tap fits). Hue stays by direction
- * on screen, so the color wheel holds when the view is turned.
+ * Measure's result: the photo, darkened, and over it each cell a small
+ * square at its place, colored by its deviation ([DeviationColor]). It
+ * pans, zooms and turns as Chart View does (drag, pinch, two-finger twist;
+ * double-tap fits). Hue stays by direction on screen, so the color wheel
+ * holds when the view is turned.
  */
 class MeasureView(ctx: Context) : View(ctx) {
     private companion object { const val TWIST_START = 12f }
-    /** A single tap on a held frame (the activity resumes). */
-    var onTap: () -> Unit = {}
-    /** The user's pan, zoom and turn of a held frame, in view px. */
+    /** The user's pan, zoom and turn, in view px. */
     private val user = android.graphics.Matrix()
     private var userTurn = 0f
     /** Deviation (px) drawn at full color. */
@@ -70,8 +71,8 @@ class MeasureView(ctx: Context) : View(ctx) {
     private val matrix = android.graphics.Matrix()
     private val rect = RectF()
 
-    /** Shows [m] (null clears), with its image when [held]. */
-    fun show(m: MeasuredFrame?, held: Boolean) {
+    /** Shows [m] (null clears). */
+    fun show(m: MeasuredFrame?) {
         shown = m
         val r = m?.result
         val fr = m?.frame
@@ -90,29 +91,22 @@ class MeasureView(ctx: Context) : View(ctx) {
                 u[4 * k] = x; u[4 * k + 1] = y; u[4 * k + 2] = ux; u[4 * k + 3] = uy
             }
         }
-        image = if (held && m != null) grayBitmap(m) else null
+        image = m?.image
         user.reset(); userTurn = 0f
         invalidate()
     }
 
-    private fun grayBitmap(m: MeasuredFrame): Bitmap {
-        val (w, h) = m.frame.w to m.frame.h
-        val px = IntArray(w * h) { k -> val v = m.luma[k].toInt() and 0xFF; (0xFF shl 24) or (v * 0x010101) }
-        return Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888)
-    }
-
-    /** Darkens the camera (or the held image) under the plot, so its colors stand out. */
+    /** Darkens the photo under the plot, so its colors stand out. */
     private val dim = Color.argb(191, 0, 0, 0)
 
     override fun onDraw(canvas: Canvas) {
-        val m = shown
-        if (m == null) { canvas.drawColor(dim); return }
+        val m = shown ?: return
         val fr = m.frame
-        if (image != null) canvas.drawColor(Color.BLACK)
+        canvas.drawColor(Color.BLACK)
         canvas.save()
         canvas.concat(user)
-        // FILL_CENTER, as the preview: the upright frame covers the view.
-        val s = max(width.toDouble() / fr.displayW, height.toDouble() / fr.displayH)
+        // The whole photo, upright, fitted into the view.
+        val s = min(width.toDouble() / fr.displayW, height.toDouble() / fr.displayH)
         val ox = width / 2.0 - s * fr.displayW / 2.0
         val oy = height / 2.0 - s * fr.displayH / 2.0
         image?.let { b ->
@@ -166,16 +160,11 @@ class MeasureView(ctx: Context) : View(ctx) {
             invalidate()
             return true
         }
-        override fun onSingleTapConfirmed(e: android.view.MotionEvent): Boolean {
-            onTap()
-            return true
-        }
     })
 
-    /** Takes touches only while a frame is held (live, they reach the camera). */
     @android.annotation.SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: android.view.MotionEvent): Boolean {
-        if (image == null) return false
+        if (shown == null) return false
         scaler.onTouchEvent(event)
         twist(event)
         gestures.onTouchEvent(event)
@@ -282,5 +271,32 @@ class ColorKey(ctx: Context, private val onFull: (Double) -> Unit) : LinearLayou
         const val LOG_MIN = -3.0
         const val LOG_MAX = 1.5
         const val STEPS = ((LOG_MAX - LOG_MIN) * 100).toInt()
+    }
+}
+
+/** Measure's shutter: a white ring around a white disc, as camera apps draw it. */
+class Shutter(ctx: Context) : View(ctx) {
+    private val dp = ctx.resources.displayMetrics.density
+    private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 4 * dp; color = Color.WHITE }
+    private val disc = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+    private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 7 * dp; color = Color.argb(110, 0, 0, 0) }
+
+    init {
+        isClickable = true
+        contentDescription = "Take a photo to measure"
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val (cx, cy) = width / 2f to height / 2f
+        val r = min(width, height) / 2f - 4 * dp
+        canvas.drawCircle(cx, cy, r, edge)
+        canvas.drawCircle(cx, cy, r, ring)
+        disc.alpha = if (isPressed) 170 else 255
+        canvas.drawCircle(cx, cy, r - 7 * dp, disc)
+    }
+
+    override fun drawableStateChanged() {
+        super.drawableStateChanged()
+        invalidate()
     }
 }
