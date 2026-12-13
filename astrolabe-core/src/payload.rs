@@ -33,6 +33,7 @@
 
 use crate::codes::CodeSet;
 use crate::decode::Fix;
+use crate::region::CellRead;
 use std::collections::{HashMap, HashSet};
 
 /// EXPERIMENT. Seed of the data cells' parity vectors and scrambling bits.
@@ -409,6 +410,35 @@ impl Reader {
         self.add_cells(at, reads, codes, true)
     }
 
+    /// As [`Reader::add_region`], but each cell's evidence is weighed from
+    /// both of its carriers ([`carrier_llrs`]) rather than from the
+    /// direction measure alone.
+    pub fn add_carriers(&mut self, at: (f64, f64), reads: &[CellRead], codes: &CodeSet) -> usize {
+        let (px, py) = (codes.period_x() as i64, codes.period_y() as i64);
+        self.period = (px, py);
+        self.last = Some(((at.0.round() as i64).rem_euclid(px), (at.1.round() as i64).rem_euclid(py)));
+        if reads.len() < 64 {
+            return 0;
+        }
+        let Some(m) = carrier_llrs(reads, codes) else { return 0 };
+        let cells: Vec<(i64, i64, bool, f64)> = reads.iter().map(|c| (c.i, c.j, codes.position_bit(c.i.rem_euclid(px), c.j.rem_euclid(py)) == 1, 0.0)).collect();
+        let keep = inner(&cells.iter().map(|c| (c.0, c.1)).collect(), &cells);
+        let mut n = 0;
+        for ((&(i, j, bit, _), &l), k) in cells.iter().zip(&m.llr).zip(keep) {
+            if !k || !l.is_finite() {
+                continue;
+            }
+            let (i, j) = (i.rem_euclid(px), j.rem_euclid(py));
+            // > 0: the cell agrees with the position code.
+            let l = with_outliers(l, m.eps);
+            *self.acc.entry((i, j)).or_insert(0.0) += if bit { l } else { -l };
+            self.tiles.insert((i.div_euclid(TILE), j.div_euclid(TILE)));
+            n += 1;
+        }
+        self.frames += 1;
+        n
+    }
+
     /// Adds one frame's cell reads (address, soft h value positive for
     /// h-bit 1). Unless `verified` (the region check already judged them
     /// block by block), only cells where the fix holds are kept ([`holding`]);
@@ -663,6 +693,180 @@ impl Calibration {
     fn of_read(&self, v: f64) -> f64 {
         (self.k * (v - self.t)).clamp(-MAX_CELL_LLR, MAX_CELL_LLR)
     }
+}
+
+/// One frame's cells weighed from both carriers ([`carrier_llrs`]).
+#[derive(Clone, Debug)]
+pub struct CarrierLlrs {
+    /// Per read, in order: the log-likelihood ratio of h-bit 1 under the
+    /// two-carrier Gaussian model, before outliers ([`with_outliers`]); NaN
+    /// where the cell cannot be weighed (too few neighbors, say).
+    pub llr: Vec<f64>,
+    /// The frame's outlier rate: the share of reads flipped outright,
+    /// whatever the model says.
+    pub eps: f64,
+    /// The frame's channel: per carrier (1 then 2), its mean (in units of
+    /// the local carrier strength) where present and where absent, and its
+    /// noise scale (variance over the local quadrature variance).
+    pub channel: [[f64; 3]; 2],
+}
+
+/// Neighborhood radius (cells) for a cell's local carrier strength and noise.
+const LOCAL: i64 = 2;
+/// Fewest neighbors measured for a cell to be weighed.
+const LOCAL_MIN: usize = 8;
+/// Fewest address cells of each bit for a frame to be calibrated.
+const CAL_MIN: usize = 16;
+
+/// Each cell's log-likelihood ratio of h-bit 1 from its two carriers
+/// ([`CellRead::carriers`]), calibrated on the frame's own address cells.
+///
+/// Per cell, from its 5 × 5 neighborhood (itself left out): the noise
+/// variance σ², the mean square of the quadrature parts (which hold no
+/// signal), and the carrier strength A² (the in-phase parts' mean square
+/// less their noise). The hatch line width, so the carrier, follows the
+/// picture's tone, and A follows it; in units of A, a cell's in-phase
+/// parts u1, u2 are a frame's few physical parameters:
+/// u_c ≈ μ_c(present or absent) + noise of variance κ_c·σ²/A².
+/// Carrier 1 is present for h-bit 1, carrier 2 for h-bit 0; blur along one
+/// hatch direction fades that carrier alone, so each carrier has its own
+/// means and scale, taken from the address cells (medians, so the few
+/// wrong reads barely move them). The log-likelihood ratio is the sum of
+/// the two carriers' Gaussian terms, each weighed by its separation over
+/// its noise: a faint cell, a noisy one or one whose carrier has faded
+/// counts for less.
+///
+/// Some reads are wrong outright, whatever the model says (a cell read
+/// from its neighbor, glare): the frame's rate of them, eps, is the
+/// likeliest given its inner address cells' log-likelihood ratios (with a
+/// Jeffreys prior), so a frame bounds its reads' confidence at about
+/// log((1 − eps)/eps) by what its own known cells show.
+pub fn carrier_llrs(reads: &[CellRead], codes: &CodeSet) -> Option<CarrierLlrs> {
+    let (px, py) = (codes.period_x() as i64, codes.period_y() as i64);
+    let ok = |c: &CellRead| c.carriers.iter().all(|v| v.is_finite());
+    let at: HashMap<(i64, i64), usize> = reads.iter().enumerate().filter(|(_, c)| ok(c)).map(|(k, c)| ((c.i, c.j), k)).collect();
+    // Per read: (u1, u2, σ²/A²), or None.
+    let norm: Vec<Option<(f64, f64, f64)>> = reads
+        .iter()
+        .map(|c| {
+            if !ok(c) {
+                return None;
+            }
+            let (mut q2, mut x2, mut n) = (0.0, 0.0, 0usize);
+            for di in -LOCAL..=LOCAL {
+                for dj in -LOCAL..=LOCAL {
+                    if (di, dj) == (0, 0) {
+                        continue;
+                    }
+                    if let Some(&k) = at.get(&(c.i + di, c.j + dj)) {
+                        let z = reads[k].carriers.map(|v| v as f64);
+                        q2 += z[1] * z[1] + z[3] * z[3];
+                        x2 += z[0] * z[0] + z[2] * z[2];
+                        n += 1;
+                    }
+                }
+            }
+            if n < LOCAL_MIN {
+                return None;
+            }
+            let (q2, x2) = (q2 / n as f64, x2 / n as f64);
+            // σ² per part; the two in-phase parts carry 2σ² of noise.
+            let var = q2 / 2.0;
+            let a2 = (x2 - 2.0 * var).max(0.1 * x2);
+            if a2 <= 0.0 {
+                return None;
+            }
+            let a = a2.sqrt();
+            Some((c.carriers[0] as f64 / a, c.carriers[2] as f64 / a, var / a2))
+        })
+        .collect();
+    let bit = |c: &CellRead| codes.position_bit(c.i.rem_euclid(px), c.j.rem_euclid(py)) == 1;
+    // Calibrated on the address cells [`Reader::add_carriers`] keeps (every
+    // neighbor read): the region's edge reads far worse, and its cells
+    // would raise eps for the cells kept.
+    let inside = |c: &CellRead| (-HOLD_EDGE..=HOLD_EDGE).all(|di| (-HOLD_EDGE..=HOLD_EDGE).all(|dj| at.contains_key(&(c.i + di, c.j + dj))));
+    let known: Vec<(bool, (f64, f64, f64))> = reads
+        .iter()
+        .zip(&norm)
+        .filter(|(c, _)| is_address(c.i.rem_euclid(px), c.j.rem_euclid(py)) && inside(c))
+        .filter_map(|(c, n)| Some((bit(c), (*n)?)))
+        .collect();
+    let median = |mut v: Vec<f64>| -> Option<f64> {
+        if v.is_empty() {
+            return None;
+        }
+        let m = v.len() / 2;
+        Some(*v.select_nth_unstable_by(m, f64::total_cmp).1)
+    };
+    let class = |b: bool, f: fn(&(f64, f64, f64)) -> f64| known.iter().filter(|k| k.0 == b).map(|k| f(&k.1)).collect::<Vec<f64>>();
+    if class(true, |n| n.0).len() < CAL_MIN || class(false, |n| n.0).len() < CAL_MIN {
+        return None;
+    }
+    // Means: carrier 1 present (h-bit 1) and absent, carrier 2 present
+    // (h-bit 0) and absent.
+    let (m1p, m1a) = (median(class(true, |n| n.0))?, median(class(false, |n| n.0))?);
+    let (m2p, m2a) = (median(class(false, |n| n.1))?, median(class(true, |n| n.1))?);
+    let mean = |b: bool, carrier: usize| match (carrier, b) {
+        (0, true) => m1p,
+        (0, false) => m1a,
+        (_, false) => m2p,
+        (_, true) => m2a,
+    };
+    // Noise scale per carrier: the median of r²/(σ²/A²) is 0.455 κ for a
+    // Gaussian of variance κ·σ²/A².
+    const MEDIAN_CHI2_1: f64 = 0.454_936;
+    let scale = |carrier: usize| {
+        median(
+            known
+                .iter()
+                .map(|(b, n)| {
+                    let u = if carrier == 0 { n.0 } else { n.1 };
+                    (u - mean(*b, carrier)).powi(2) / n.2
+                })
+                .collect(),
+        )
+        .map(|m| (m / MEDIAN_CHI2_1).max(1e-3))
+    };
+    let (k1, k2) = (scale(0)?, scale(1)?);
+    // A carrier whose means do not separate (faded or swapped) says nothing.
+    let (d1, d2) = ((m1p - m1a).max(0.0), (m2p - m2a).max(0.0));
+    if d1 + d2 <= 0.0 {
+        return None;
+    }
+    let llr_of = |n: &(f64, f64, f64)| {
+        let (u1, u2, s2) = *n;
+        // Each carrier's Gaussian log-likelihood ratio, equal variances:
+        // d·(u − midpoint)/variance, carrier 2 counting against h-bit 1.
+        d1 * (u1 - (m1p + m1a) / 2.0) / (k1 * s2) - d2 * (u2 - (m2p + m2a) / 2.0) / (k2 * s2)
+    };
+    let llr: Vec<f64> = norm.iter().map(|n| n.as_ref().map_or(f64::NAN, llr_of)).collect();
+    // Outlier rate: maximum a posteriori under a Beta(1/2, 1/2) prior, by
+    // expectation-maximization over the address cells' ratios toward their
+    // known bit, l: a read is an outlier with odds eps·e^(−l)/(1 − eps).
+    let toward: Vec<f64> = known.iter().map(|(b, n)| if *b { llr_of(n) } else { -llr_of(n) }).collect();
+    let mut eps: f64 = 0.01;
+    for _ in 0..50 {
+        let odds = ((1.0 - eps) / eps).ln();
+        let w: f64 = toward.iter().map(|&l| 1.0 / (1.0 + (odds + l).min(700.0).exp())).sum();
+        let next = (w + 0.5) / (toward.len() as f64 + 1.0);
+        if (next - eps).abs() < 1e-7 {
+            eps = next;
+            break;
+        }
+        eps = next;
+    }
+    Some(CarrierLlrs { llr, eps: eps.min(0.5), channel: [[m1p, m1a, k1], [m2p, m2a, k2]] })
+}
+
+/// A read's log-likelihood ratio `l` once a share `eps` of reads are
+/// flipped outright: log(((1 − eps)·e^l + eps)/((1 − eps) + eps·e^l)), at
+/// most log((1 − eps)/eps) either way.
+pub fn with_outliers(l: f64, eps: f64) -> f64 {
+    if eps <= 0.0 {
+        return l;
+    }
+    let (a, b) = ((1.0 - eps).ln(), eps.ln());
+    log_sum_exp(&[a + l, b]) - log_sum_exp(&[a, b + l])
 }
 
 fn log_sum_exp(v: &[f64]) -> f64 {
@@ -961,6 +1165,23 @@ mod tests {
         decode_chart(&img, plain, &DecodeParams::default()).ok()
     }
 
+    /// Once its payload is known, a chart with data cells still fixes by
+    /// the full search (not only by tracking), anywhere on it.
+    #[test]
+    fn fixes_with_payload_known() {
+        let codes = CodeSet::chart().with_payload(link("https://example.com/moon", 28).unwrap());
+        let mut rng = Rng::new(77);
+        let mut ok = 0;
+        for k in 0..6 {
+            let at = (300.0 + 37.0 * k as f64, 500.0 + 23.0 * k as f64);
+            if let Some(f) = shoot(&codes, &codes, at, &mut rng) {
+                assert!((f.x - at.0).abs() < 2.0 && (f.y - at.1).abs() < 2.0, "{k}: {:?} for {at:?}", (f.x, f.y));
+                ok += 1;
+            }
+        }
+        assert!(ok >= 5, "{ok} of 6");
+    }
+
     /// Two charts scanned by turns, a plain one and, hundreds of cells away,
     /// one with a link: evidence stays, each chart reads as its own, and a
     /// payload found is kept for its chart.
@@ -1024,7 +1245,7 @@ mod tests {
             };
             let region = verified_region(w, h, sample, &fix.h, &plain, fix.x, fix.y, &RegionParams::default());
             let mut r = Reader::default();
-            let added = r.add_region((fix.x, fix.y), &region.cell_reads(), &plain);
+            let added = r.add_carriers((fix.x, fix.y), &region.cell_carriers(), &plain);
             let d = r.decode();
             eprintln!("seed {seed}: window {} cells, region {added} cells, {:?}", fix.soft.len(), d.as_ref().map(|d| d.p_wrong));
             if let Some(d) = d {
@@ -1033,6 +1254,54 @@ mod tests {
             }
         }
         assert!(ok >= n - 1, "{ok} of {n}");
+    }
+
+    /// The outlier bound: unchanged without outliers, odd, and at most
+    /// log((1 − eps)/eps).
+    #[test]
+    fn outliers_bound_reads() {
+        assert_eq!(with_outliers(3.0, 0.0), 3.0);
+        for eps in [1e-4f64, 1e-2, 0.2] {
+            let cap = ((1.0 - eps) / eps).ln();
+            for l in [0.5, 4.0, 40.0, 4000.0] {
+                let v = with_outliers(l, eps);
+                assert!(v > 0.0 && v <= l + 1e-12 && v <= cap + 1e-9, "{l} {eps} {v}");
+                assert!((with_outliers(-l, eps) + v).abs() < 1e-9);
+            }
+            assert!((with_outliers(4000.0, eps) - cap).abs() < 1e-9);
+        }
+    }
+
+    /// On a simulated frame the carrier model's reads are right where it
+    /// is confident, its outlier rate small, and both carriers present.
+    #[test]
+    fn carrier_model_on_a_frame() {
+        use crate::region::{verified_region, RegionParams};
+        let codes = CodeSet::chart();
+        let mut rng = Rng::new(31);
+        let cam = CameraModel { width: 400, height: 400, px_per_cell: 10.0, angle: 0.4, ..Default::default() };
+        let s = shoot_chart(&codes, &|_, _| 0.45, (500.0, 800.0), &PrintModel::default(), &cam, &mut rng);
+        let img = Image::darkness_from_rgb8(s.width, s.height, &s.rgb);
+        let fix = decode_chart(&img, &codes, &DecodeParams::default()).unwrap();
+        let (w, h) = (s.width, s.height);
+        let sample = |x: f64, y: f64| -> [f64; 3] {
+            let (x, y) = (x.clamp(0.0, (w - 1) as f64) as usize, y.clamp(0.0, (h - 1) as f64) as usize);
+            std::array::from_fn(|k| s.rgb[3 * (y * w + x) + k] as f64)
+        };
+        let reads = verified_region(w, h, sample, &fix.h, &codes, fix.x, fix.y, &RegionParams::default()).cell_carriers();
+        let m = carrier_llrs(&reads, &codes).unwrap();
+        let (px, py) = (codes.period_x() as i64, codes.period_y() as i64);
+        let (mut n, mut wrong) = (0, 0);
+        for (c, &l) in reads.iter().zip(&m.llr) {
+            if l.is_finite() && l.abs() > 6.0 {
+                n += 1;
+                wrong += ((l > 0.0) != (codes.position_bit(c.i.rem_euclid(px), c.j.rem_euclid(py)) == 1)) as usize;
+            }
+        }
+        eprintln!("{} reads, {n} confident, {wrong} wrong, eps {:.4}, channel {:?}", reads.len(), m.eps, m.channel);
+        assert!(n > reads.len() / 2 && wrong * 200 <= n, "{wrong} of {n}");
+        assert!(m.eps < 0.01);
+        assert!(m.channel.iter().all(|c| c[0] > c[1] + 0.3));
     }
 
     /// A URL read back from single simulated frames of a chart printed for
