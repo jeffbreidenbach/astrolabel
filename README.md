@@ -217,24 +217,23 @@ Click for fullscreen.
 
 ## Puzzles
 
-<img src="docs/puzzle.png" alt="A chart cut into nine jigsaw pieces, scattered on a black screen">
+<img src="docs/puzzle.png" alt="Asrolabe chart cut into nine jigsaw pieces">
 
-`encode --puzzle 3x3` makes a test puzzle to demonstrate self-location: a
-square chart cut into 3 x 3 jigsaw pieces and scattered. Puzzles are printed,
-or shown on a black screen with `--screen`.
-The chart keeps the picture's shape; `examples/` has square crops of
-both pictures for puzzles.
+Astrolabe jigsaw puzzles help demonstrate self-location. A square chart is 
+cut into 3 x 3 jigsaw pieces, and scattered. One can decode them a single
+piece at a time, effectively reassemblng the chart and identifying where
+each piece belongs in context of the whole.
 
 ```bash
 astrolabe encode examples/pillars-of-creation-square.jpg --screen --puzzle 3x3 --out screen/puzzle.png --origin 700,300
 astrolabe encode examples/pillars-of-creation-square.jpg --puzzle 3x3 --out out/pillars-puzzle.pdf --origin 540,300
 ```
 
-Two puzzles carry payloads. A printed piece is about 27 cells across plus
-its tabs, some 700 cells. The short link (129 bits) in data cells needs an
-18-cell view, so any one piece carries it. The text, the opening of
-Chaucer's *Treatise on the Astrolabe* (1016 bits), needs a 48-cell view:
-three or four of the nine pieces.
+Two puzzles carry payloads. One carries a short hyperlink, to demonstrate
+message extraction from any small piece of an Astrolabe Chart. The other
+carries a larger data payload, the opening of Chaucer's *Treatise on the Astrolabe*.
+Like the apocryphal treasure map split between pirates, the information can only 
+be extracted once a sufficient number of pieces are combined.
 
 ```bash
 astrolabe encode examples/full-moon-square.jpg --puzzle 3x3 --mono-deep --origin 1100,300 --url https://bit.ly/4AhJ2S1 --payload-view 20 --out out/moon-puzzle-url.pdf
