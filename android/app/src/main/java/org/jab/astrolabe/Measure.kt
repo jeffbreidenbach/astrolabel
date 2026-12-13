@@ -44,9 +44,17 @@ class MeasuredFrame(val frame: MainActivity.Frame, val luma: ByteArray, val resu
  * Measure's plot over the camera: each cell a small square at its place in
  * the frame, colored by its deviation ([DeviationColor]). Held, it also
  * shows the frame's own image under the plot, since the live preview runs
- * ahead of the analyzed frame.
+ * ahead of the analyzed frame, and pans, zooms and turns as Chart View does
+ * (drag, pinch, two-finger twist; double-tap fits). Hue stays by direction
+ * on screen, so the color wheel holds when the view is turned.
  */
 class MeasureView(ctx: Context) : View(ctx) {
+    private companion object { const val TWIST_START = 12f }
+    /** A single tap on a held frame (the activity resumes). */
+    var onTap: () -> Unit = {}
+    /** The user's pan, zoom and turn of a held frame, in view px. */
+    private val user = android.graphics.Matrix()
+    private var userTurn = 0f
     /** Deviation (px) drawn at full color. */
     var full = 1.0
         set(v) { field = v; invalidate() }
@@ -80,6 +88,7 @@ class MeasureView(ctx: Context) : View(ctx) {
             }
         }
         image = if (held && m != null) grayBitmap(m) else null
+        user.reset(); userTurn = 0f
         invalidate()
     }
 
@@ -92,6 +101,9 @@ class MeasureView(ctx: Context) : View(ctx) {
     override fun onDraw(canvas: Canvas) {
         val m = shown ?: return
         val fr = m.frame
+        if (image != null) canvas.drawColor(Color.BLACK)
+        canvas.save()
+        canvas.concat(user)
         // FILL_CENTER, as the preview: the upright frame covers the view.
         val s = max(width.toDouble() / fr.displayW, height.toDouble() / fr.displayH)
         val ox = width / 2.0 - s * fr.displayW / 2.0
@@ -103,19 +115,88 @@ class MeasureView(ctx: Context) : View(ctx) {
             matrix.postTranslate(-rect.left, -rect.top)
             matrix.postScale(s.toFloat(), s.toFloat())
             matrix.postTranslate(ox.toFloat(), oy.toFloat())
-            canvas.drawColor(Color.BLACK)
             canvas.drawBitmap(b, matrix, bitmapPaint)
         }
-        val r = m.result ?: return
+        val r = m.result ?: return canvas.restore()
         val side = max(r.cellPx * 0.55 * s, 1.5).toFloat()
         val u = upright
+        // Deviations as seen on screen, turned with the view.
+        val t = Math.toRadians(userTurn.toDouble())
+        val (ct, st) = kotlin.math.cos(t) to kotlin.math.sin(t)
         for (k in 0 until u.size / 4) {
             val x = (ox + u[4 * k] * s).toFloat()
             val y = (oy + u[4 * k + 1] * s).toFloat()
-            if (x < -side || y < -side || x > width + side || y > height + side) continue
-            square.color = DeviationColor.argb(u[4 * k + 2], u[4 * k + 3], full)
+            val (dx, dy) = u[4 * k + 2] to u[4 * k + 3]
+            square.color = DeviationColor.argb(ct * dx - st * dy, st * dx + ct * dy, full)
             canvas.drawRect(x - side / 2, y - side / 2, x + side / 2, y + side / 2, square)
         }
+        canvas.restore()
+    }
+
+    private val scaler = android.view.ScaleGestureDetector(ctx, object : android.view.ScaleGestureDetector.SimpleOnScaleGestureListener() {
+        override fun onScale(d: android.view.ScaleGestureDetector): Boolean {
+            // Zoom about the fingers, within 1/4× to 80× of the fitted view.
+            val now = user.mapRadius(1f)
+            val f = (now * d.scaleFactor).coerceIn(0.25f, 80f) / now
+            user.postScale(f, f, d.focusX, d.focusY)
+            invalidate()
+            return true
+        }
+    })
+    private val gestures = android.view.GestureDetector(ctx, object : android.view.GestureDetector.SimpleOnGestureListener() {
+        override fun onScroll(e1: android.view.MotionEvent?, e2: android.view.MotionEvent, dx: Float, dy: Float): Boolean {
+            if (scaler.isInProgress) return false
+            user.postTranslate(-dx, -dy)
+            invalidate()
+            return true
+        }
+        override fun onDoubleTap(e: android.view.MotionEvent): Boolean {
+            user.reset(); userTurn = 0f
+            invalidate()
+            return true
+        }
+        override fun onSingleTapConfirmed(e: android.view.MotionEvent): Boolean {
+            onTap()
+            return true
+        }
+    })
+
+    /** Takes touches only while a frame is held (live, they reach the camera). */
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(event: android.view.MotionEvent): Boolean {
+        if (image == null) return false
+        scaler.onTouchEvent(event)
+        twist(event)
+        gestures.onTouchEvent(event)
+        return true
+    }
+
+    // Two-finger twist, as Chart View's: it starts only past TWIST_START
+    // degrees, so a pinch doesn't turn the view by accident; then the view
+    // follows the fingers, turning about the point between them.
+    private var twistFrom = Float.NaN
+    private var twisting = false
+    private fun fingerAngle(e: android.view.MotionEvent) =
+        Math.toDegrees(atan2((e.getY(1) - e.getY(0)).toDouble(), (e.getX(1) - e.getX(0)).toDouble())).toFloat()
+    private fun twist(e: android.view.MotionEvent) {
+        if (e.pointerCount != 2 || e.actionMasked == android.view.MotionEvent.ACTION_POINTER_UP) {
+            twistFrom = Float.NaN; twisting = false
+            return
+        }
+        val a = fingerAngle(e)
+        if (twistFrom.isNaN()) { twistFrom = a; return }
+        var d = a - twistFrom
+        d -= 360f * kotlin.math.round(d / 360f)
+        if (!twisting) {
+            if (kotlin.math.abs(d) < TWIST_START) return
+            twisting = true; twistFrom = a
+            return
+        }
+        if (d == 0f) return
+        user.postRotate(d, (e.getX(0) + e.getX(1)) / 2, (e.getY(0) + e.getY(1)) / 2)
+        userTurn += d
+        twistFrom = a
+        invalidate()
     }
 }
 

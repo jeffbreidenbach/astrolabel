@@ -308,7 +308,8 @@ zoomed in where the pieces meet.*
   `astrolabe decode --measure`. Each frame is measured by itself. The color wheel shows the deviation at
   full color, set with the slider under it. The status line gives the cell
   count and the RMS deviation, in px and as a fraction of a cell. A tap
-  holds the frame, with its own image; a tap or Back resumes. The astrolabe
+  holds the frame, with its own image, to pan, zoom and turn as in Chart
+  View; a tap or Back resumes. The astrolabe
   tile, or Back, returns to Fix View. Lens distortion shows as a smooth
   radial pattern: the lattice absorbs tilt, not distortion.
 

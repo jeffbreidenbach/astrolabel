@@ -178,7 +178,7 @@ class MainActivity : ComponentActivity() {
         }
         chartView = ChartView(this)
         chartOverlay = ChartOverlay(this)
-        measureView = MeasureView(this)
+        measureView = MeasureView(this).apply { onTap = { hold(false) } }
         cameraBox = FrameLayout(this).apply {
             addView(previewView)
             addView(measureView)
