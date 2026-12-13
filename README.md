@@ -135,9 +135,9 @@ will print as a smooth gray pattern. Origin refers to the starting position
 in the position code, and is optional.
 
 The output format is typically PDF for printing. The encoder also supports
-TIFF, containing CYMK color separations for commercial printing. There are
+TIFF, containing CMYK color separations for commercial printing. There are
 also options for optimizing for RGB computer screens and monochrome printers. 
-There encoder includes a mechanism to label the Astrolabe chart with a caption.
+The encoder includes a mechanism to label the Astrolabe chart with a caption.
 Optional data payloads may be provided, as either URL, UTF-8 text, or binary
 data supplied from a file.
 
@@ -155,11 +155,11 @@ data supplied from a file.
    Use `gray` for `--mono` charts. It finds the printer with `ippfind`; with
    more than one on the network, give its address after the PDF
    (`ippfind` lists them).
-2. **Set up the printer.** Atrolabe charts look best with a well tuned
+2. **Set up the printer.** Astrolabe charts look best with a well tuned
    printer. Look for and run any built in color registration and calibration
    routines, usually in the printer's menu or maintenance tool. Turn off
    color management in the printer driver, if available.
-4. **Calibrate a new printer.** For best results, Astrolabe charts can
+3. **Calibrate a new printer.** For best results, Astrolabe charts can
    be calibrated to a particular brand of printer. Print the calibration
    sheet. The calibration sheet can be found in the sample charts, or can
    be generated from the command line.
@@ -183,7 +183,7 @@ data supplied from a file.
    color registration within the printer itself, which can only partly
    be compensated in software.
    
-6. **Finer cells.** Charts print with 1.355 mm cells by default, which an
+4. **Finer cells.** Charts print with 1.355 mm cells by default, which an
    ordinary phone decodes even in an unsteady hand. For a finer look, with
    more of the picture's detail and less visible hatching, print 0.677 mm
    cells. For best results, calibrate with the same cell size you print with.
@@ -192,7 +192,7 @@ data supplied from a file.
    astrolabe encode picture.jpg --cell-mm 0.677 --out out/chart.pdf
    ```
 
-8. **Commercial printing.** A print shop's offset or digital press normally
+5. **Commercial printing.** A print shop's offset or digital press normally
    re-screens images with its own halftone, which would erase the hatching.
    Make the chart at the press's resolution as a `.tif` (for example
    `--dpi 2400 --out out/chart.tif`; cells keep their size on paper): CMYK separations,
@@ -217,11 +217,11 @@ Click for fullscreen.
 
 ## Puzzles
 
-<img src="docs/puzzle.png" alt="Asrolabe chart cut into nine jigsaw pieces">
+<img src="docs/puzzle.png" alt="Astrolabe chart cut into nine jigsaw pieces">
 
 Astrolabe jigsaw puzzles help demonstrate self-location. A square chart is 
 cut into 3 x 3 jigsaw pieces, and scattered. One can decode them a single
-piece at a time, effectively reassemblng the chart and identifying where
+piece at a time, effectively reassembling the chart and identifying where
 each piece belongs in context of the whole.
 
 ```bash
