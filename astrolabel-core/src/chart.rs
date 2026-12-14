@@ -28,9 +28,9 @@ use crate::fft::{fft2, C32};
 /// printed under an older one. Built with the `private` feature (the private
 /// mask), "-private" follows it.
 #[cfg(not(feature = "private"))]
-pub const SYMBOLOGY_VERSION: &str = "0.2";
+pub const SYMBOLOGY_VERSION: &str = "0.3";
 #[cfg(feature = "private")]
-pub const SYMBOLOGY_VERSION: &str = "0.2-private";
+pub const SYMBOLOGY_VERSION: &str = "0.3-private";
 
 /// Device px between hatch lines, along a row.
 pub const PERIOD: usize = 8;

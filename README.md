@@ -27,7 +27,7 @@ To make charts of your own pictures, see Printing below and
 
 ## Version
 
-This is **Astrolabel symbology 0.2**: the cells, hatching and position code
+This is **Astrolabel symbology 0.3**: the cells, hatching and position code
 together. It is not final: until 1.0, a new version may not read charts
 printed under an older one. While each chart records its version in electronic
 metadata, `astrolabel --version` shows the software and symbology versions.
