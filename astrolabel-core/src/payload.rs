@@ -31,6 +31,10 @@
 //! takes 1 bit, binary's and text's 3, any later ones 5 or more, and no
 //! count is out of range. Symbols are a count, then 6 bits each (see
 //! [`ALPHABET`]); bytes a count, then 8 bits each.
+//!
+//! A link holds only the characters RFC 3986 allows ([`check_url`]), when
+//! written and when read: no control, space, non-ASCII or look-alike
+//! character can make a link show one thing and open another.
 
 use crate::codes::CodeSet;
 use crate::decode::Fix;
@@ -85,11 +89,11 @@ const MAX_CELL_LLR: f64 = 6.0;
 /// The scheme a link's first bit stands for. Any other link (mailto:,
 /// tel:, geo:, otpauth://, http://) is spelled out in full.
 pub const HTTPS: &str = "https://";
-/// The 6-bit URL symbols; 62 shifts the next letter to upper case, 63
-/// escapes a byte (two more symbols: its top 2 bits, then its low 6).
+/// The 6-bit URL symbols, exactly RFC 3986's characters (letters lower
+/// case); 62 shifts the next letter to upper case. 59–61 and 63 are unused:
+/// a link holding one is malformed.
 pub const ALPHABET: &str = "abcdefghijklmnopqrstuvwxyz0123456789-._~/?=&#%:@+!$,;*()'[]";
 const SHIFT: u8 = 62;
-const ESC: u8 = 63;
 const TYPE_URL: usize = 0;
 const TYPE_BINARY: usize = 1;
 const TYPE_TEXT: usize = 2;
@@ -157,16 +161,16 @@ impl Writer {
         }
     }
 
-    /// A count, then 6-bit symbols: [`ALPHABET`], shifted to upper case, or
-    /// escaped bytes.
+    /// A count, then 6-bit symbols: [`ALPHABET`], shifted to upper case.
+    /// `s` has passed [`check_url`].
     fn symbols(&mut self, s: &str) {
         let mut syms: Vec<u8> = Vec::new();
         for &byte in s.as_bytes() {
-            match ALPHABET.bytes().position(|a| a == byte.to_ascii_lowercase()) {
-                Some(c) if byte.is_ascii_uppercase() => syms.extend([SHIFT, c as u8]),
-                Some(c) => syms.push(c as u8),
-                None => syms.extend([ESC, byte >> 6, byte & 63]),
+            let c = ALPHABET.bytes().position(|a| a == byte.to_ascii_lowercase()).expect("checked link") as u8;
+            if byte.is_ascii_uppercase() {
+                syms.push(SHIFT);
             }
+            syms.push(c);
         }
         self.num(syms.len());
         syms.iter().for_each(|&c| self.put(c as u64, 6));
@@ -226,11 +230,6 @@ impl Cursor<'_> {
                     left = left.checked_sub(1)?;
                     bytes.push(ALPHABET.as_bytes().get(next()? as usize)?.to_ascii_uppercase())
                 }
-                ESC => {
-                    left = left.checked_sub(2)?;
-                    let (hi, lo) = (next()?, next()?);
-                    bytes.push(((hi as u32) << 6 | lo as u32) as u8);
-                }
                 c => bytes.push(*ALPHABET.as_bytes().get(c as usize)?),
             }
         }
@@ -259,12 +258,37 @@ fn crc16(bits: &[u64], n: usize) -> u64 {
     c as u64
 }
 
+/// Whether `url` holds only what RFC 3986 allows in a URI: ASCII letters,
+/// digits, `-._~:/?#[]@!$&'()*+,;=`, and `%` followed by two hex digits.
+/// Anything else (spaces, controls, non-ASCII) must be percent-encoded, and
+/// a non-ASCII host name written in its `xn--` form. Only the characters
+/// are checked, not the scheme or the structure.
+pub fn check_url(url: &str) -> Result<(), String> {
+    let b = url.as_bytes();
+    for (i, &c) in b.iter().enumerate() {
+        if c == b'%' {
+            if !(b.get(i + 1).is_some_and(u8::is_ascii_hexdigit) && b.get(i + 2).is_some_and(u8::is_ascii_hexdigit)) {
+                return Err(format!("link has '%' not followed by two hex digits at byte {i}"));
+            }
+        } else if !ALPHABET.as_bytes().contains(&c.to_ascii_lowercase()) {
+            // Every earlier byte is ASCII, so `i` starts a character.
+            let ch = url[i..].chars().next().map_or_else(String::new, |ch| format!("{ch:?}"));
+            return Err(format!(
+                "link has {ch} at byte {i}: links take RFC 3986 characters only; percent-encode others (lower-case hex is shorter: %c3%bc), and write a non-ASCII host name in its xn-- form"
+            ));
+        }
+    }
+    Ok(())
+}
+
 impl Payload {
-    /// The payload of `content`.
-    pub fn new(content: &Content) -> Self {
+    /// The payload of `content`, or why a link cannot be one
+    /// ([`check_url`]).
+    pub fn new(content: &Content) -> Result<Self, String> {
         let mut w = Writer::default();
         match content {
             Content::Url(url) => {
+                check_url(url)?;
                 let https = url.get(..HTTPS.len()).is_some_and(|p| p.eq_ignore_ascii_case(HTTPS));
                 w.num(TYPE_URL);
                 w.put(https as u64, 1);
@@ -281,7 +305,7 @@ impl Payload {
         }
         let c = crc16(&w.bits, w.n);
         w.put(c, CRC);
-        Payload::of_bits(&w.bits, w.n)
+        Ok(Payload::of_bits(&w.bits, w.n))
     }
 
     /// The payload whose message is the first `k` bits of `m`.
@@ -1449,7 +1473,9 @@ fn parse(m: &[u64], max_bits: usize) -> Option<(Content, usize)> {
     let content = match c.num()? {
         TYPE_URL => {
             let prefix = if c.read(1)? == 1 { HTTPS } else { "" };
-            Content::Url(format!("{prefix}{}", c.symbols()?))
+            let url = format!("{prefix}{}", c.symbols()?);
+            check_url(&url).ok()?;
+            Content::Url(url)
         }
         TYPE_TEXT => Content::Text(String::from_utf8(c.bytes()?).ok()?),
         TYPE_BINARY => Content::Binary(c.bytes()?),
@@ -1618,7 +1644,7 @@ mod tests {
     use crate::sim::{CameraModel, PrintModel};
 
     fn link(u: &str) -> Payload {
-        Payload::new(&Content::Url(u.into()))
+        Payload::new(&Content::Url(u.into())).unwrap()
     }
 
     fn data(n: usize) -> Vec<u8> {
@@ -1631,7 +1657,7 @@ mod tests {
             Content::Url("https://example.com/moon".into()),
             Content::Url("mailto:moon@example.com".into()),
             Content::Url("http://www.Example.org/a?b=1&c=%20".into()),
-            Content::Url("ftp://x.y/Ünï".into()),
+            Content::Url("ftp://x.y/%C3%9Cn%c3%af".into()),
             Content::Url("".into()),
             Content::Text("Ad Astra Per Astrolabel ✶".into()),
             Content::Text("".into()),
@@ -1641,9 +1667,39 @@ mod tests {
             Content::Binary(data(1000)),
         ];
         for c in contents {
-            let p = Payload::new(&c);
+            let p = Payload::new(&c).unwrap();
             assert_eq!(parse(&p.bits, p.k), Some((c.clone(), p.k)), "{c:?}");
             assert_eq!(parse(&p.bits, p.k - 1), None, "{c:?}, cut short");
+        }
+    }
+
+    #[test]
+    fn links_take_rfc3986_only() {
+        for ok in ["https://example.com/a?b=1&c=%20#x", "mailto:moon@example.com", "http://[::1]:80/~a_b", "%41%c3%bc", ""] {
+            assert!(check_url(ok).is_ok(), "{ok}");
+        }
+        // Space, control, non-ASCII, right-to-left override, look-alike
+        // letters, and a broken percent escape.
+        for bad in ["https://a b", "https://a\x1b]8;;", "https://münchen.de", "https://a\u{202e}gpj.exe", "https://pаypal.com", "https://a/%", "https://a/%g1", "https://a/%4", "a\"b", "a<b", "a{b}", "a|b", "a^b", "a`b"] {
+            assert!(Payload::new(&Content::Url(bad.into())).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn link_symbols_59_to_61_and_63_are_malformed() {
+        // "x" (23), an unused symbol, "a", "a": well formed but for that
+        // symbol (63 was once an escape, which made this "x\0").
+        for sym in [59u64, 60, 61, 63] {
+            let mut w = Writer::default();
+            w.num(TYPE_URL);
+            w.put(0, 1);
+            w.num(4);
+            for v in [23, sym, 0, 0] {
+                w.put(v, 6);
+            }
+            let c = crc16(&w.bits, w.n);
+            w.put(c, CRC);
+            assert_eq!(parse(&w.bits, w.n), None, "symbol {sym}");
         }
     }
 
@@ -1911,7 +1967,7 @@ mod tests {
         let data = data(64);
         let mut ok = 0;
         for seed in 0..3 {
-            let (d, cells, _) = read_frames(Some(Payload::new(&Content::Binary(data.clone()))), 9, seed + 1100);
+            let (d, cells, _) = read_frames(Some(Payload::new(&Content::Binary(data.clone())).unwrap()), 9, seed + 1100);
             eprintln!("seed {seed}: {cells} cells, {:?}", d.as_ref().map(|d| (d.p_wrong, d.bits)));
             if let Some(d) = d {
                 assert_eq!(d.content, Content::Binary(data.clone()), "seed {seed}");
@@ -1931,7 +1987,7 @@ mod tests {
             // Frames enough for 1.5 times the cells the encoder plans for
             // (484 new cells a frame).
             let content = Content::Binary(data);
-            let p = Payload::new(&content);
+            let p = Payload::new(&content).unwrap();
             let (k, need) = (p.k, p.cells() as f64);
             let frames = (need * 1.5 / 484.0).ceil() as usize;
             let (d, cells, t) = read_frames(Some(p), frames, 1300 + n as u64);
@@ -1978,7 +2034,7 @@ mod tests {
             (_, Ok(t)) => Content::Text(t),
             _ => Content::Url("https://bit.ly/4AhJ2S1".into()),
         };
-        let payload = Payload::new(&content);
+        let payload = Payload::new(&content).unwrap();
         let k = payload.len_bits();
         let sum: usize = std::env::var("SUM").ok().and_then(|v| v.parse().ok()).unwrap_or(1);
         let ratios: Vec<f64> = std::env::var("RATIOS").unwrap_or("1.2,1.3,1.4,1.5,1.7,2.0".into()).split(',').map(|t| t.parse().unwrap()).collect();

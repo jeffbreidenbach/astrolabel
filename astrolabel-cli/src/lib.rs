@@ -1137,13 +1137,14 @@ fn chart_codes(o: &Opts) -> Result<CodeSet, String> {
         (None, None, Some(file)) => Content::Binary(std::fs::read(file).map_err(|e| format!("{file}: {e}"))?),
         _ => return Err("give one of --url, --text and --data".into()),
     };
-    let p = Payload::new(&content);
+    let p = Payload::new(&content)?;
     println!("payload: {} ({} bits, {}, read from a view {} cells across)", payload_text(&content), p.len_bits(), p.describe(), p.view());
     Ok(codes.with_payload(p))
 }
 
-/// A payload for a terminal: a link as is, text quoted, bytes by type
-/// and count with the first 32 in hex.
+/// A payload for a terminal: a link as is (RFC 3986 characters only, so
+/// nothing in it acts on the terminal), text quoted and escaped, bytes by
+/// type and count with the first 32 in hex.
 fn payload_text(c: &astrolabel_core::payload::Content) -> String {
     use astrolabel_core::payload::Content;
     let bytes = |what: &str, b: &[u8]| {

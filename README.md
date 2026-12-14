@@ -164,11 +164,18 @@ chart, the payload message can be similarly obtained if sufficiently small.
   |---|---|---|---|
   | link | https | 1 | 0: do not prepend anything to link 1: prepend `https://` to the link |
   | | count | gamma | number of symbols |
-  | | symbols | 6 each | 0–25 `a`–`z`, 26–35 `0`–`9`, 36–58 `-._~/?=&#%:@+!$,;*()'[]`; 59–61 unused; 62 shifts the next letter to upper case; 63 escapes a byte, as two more symbols: its top 2 bits, then its low 6 |
+  | | symbols | 6 each | 0–25 `a`–`z`, 26–35 `0`–`9`, 36–58 `-._~/?=&#%:@+!$,;*()'[]`; 62 shifts the next letter to upper case; 59–61 and 63 unused (a link holding one is malformed) |
   | bytes | count | gamma | number of bytes |
   | | bytes | 8 each | no stated meaning; common formats (PNG, JPEG, PDF) name themselves in their first bytes |
   | text | count | gamma | number of bytes |
   | | bytes | 8 each | UTF-8, which also carries vCards and calendar events |
+
+  A link holds only the characters RFC 3986 allows, which are exactly
+  the symbols above: the encoder refuses any other, and the decoder
+  rejects a link with any other. Percent-encode the rest (lower-case hex
+  is shorter, `%c3%bc`) and write a non-ASCII host name in its `xn--`
+  form. So no space, control, non-ASCII or look-alike character can make
+  a link show one thing and open another.
 
   Example: the link `https://bit.ly/4AhJ2S1` takes 129 bits.
 
@@ -384,11 +391,11 @@ with the code, and follows cut edges to the cell. Each pixel is blended into
 the chart, weighted by how well its block agreed.
 
 Each paint also adds the cells it painted to the payload reader. A payload
-shows as a chip: 🔗 opens a link, 📋 copies text. Like the paint, the
-evidence stays until **Clear** (and **Undo** brings it back). It is grouped
-by chart: cells within about 80 cells of each other belong together, so a
-puzzle's pieces join up in any order, while other charts, printed at other
-origins, stay apart.
+shows as a chip: 🔗 opens a web link (the chip shows its host), 📋 copies
+text. Like the paint, the evidence stays until **Clear** (and **Undo**
+brings it back). It is grouped by chart: cells within about 80 cells of
+each other belong together, so a puzzle's pieces join up in any order,
+while other charts, printed at other origins, stay apart.
 
 Debug builds (`org.jab.astrolabe.debug`, installable beside the release)
 keep a telemetry log (`files/telemetry.log`) and save frames (long-press the

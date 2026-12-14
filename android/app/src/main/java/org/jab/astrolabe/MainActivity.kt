@@ -211,9 +211,11 @@ class MainActivity : ComponentActivity() {
         colorKey = ColorKey(this) { measureFull = it; measureView.full = it }
         linkChip = pill("") { openPayload() }.apply {
             // As the camera app shows a QR code's link: one line, tap to open.
+            // A web link shows its host alone and, when too long, loses its
+            // start, never its end, where the registered domain is.
             textSize = 15f
             isSingleLine = true
-            ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
+            ellipsize = android.text.TextUtils.TruncateAt.START
             maxWidth = (300 * dp).toInt()
             background = android.graphics.drawable.GradientDrawable().apply {
                 cornerRadius = 22 * dp
@@ -943,14 +945,22 @@ class MainActivity : ComponentActivity() {
         val show = p != null && screen == Screen.FIX && now - lastLockAt <= linkHoldMs
         if (show) {
             val label = when (val q = p!!) {
-                // As the camera app does: the address without its scheme.
-                is Payload.Url -> "🔗  " + q.url.replaceFirst(Regex("^https?://", RegexOption.IGNORE_CASE), "")
+                // As the camera app does: a web link's host (where it opens,
+                // whatever comes before an @), any other link in full.
+                is Payload.Url -> "🔗  " + (webHost(q.url) ?: q.url)
                 is Payload.Text -> "📋  " + q.text.replace(Regex("\\s+"), " ")
                 is Payload.Bytes -> "📋  " + q.summary
             }
             if (linkChip.text != label) linkChip.text = label
         }
         linkChip.visibility = if (show) View.VISIBLE else View.GONE
+    }
+
+    /** A web link's host, or null for any other link (or none). */
+    private fun webHost(url: String): String? {
+        val uri = android.net.Uri.parse(url)
+        if (uri.scheme?.lowercase(Locale.US) !in setOf("http", "https")) return null
+        return uri.host?.takeIf { it.isNotEmpty() }
     }
 
     /** Opens the chip's link in the browser (web links only), or copies its text. */
@@ -962,7 +972,7 @@ class MainActivity : ComponentActivity() {
             null -> return
         }
         val uri = android.net.Uri.parse(url)
-        if (uri.scheme?.lowercase(Locale.US) !in setOf("http", "https")) {
+        if (webHost(url) == null) {
             android.widget.Toast.makeText(this, url, android.widget.Toast.LENGTH_LONG).show()
             return
         }

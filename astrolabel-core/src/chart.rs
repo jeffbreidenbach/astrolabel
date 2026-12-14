@@ -2102,7 +2102,7 @@ mod whole_eval {
         let recs = read_log(&std::env::var("LOG").unwrap(), std::env::var("AFTER").ok().map_or(0, |v| v.parse().unwrap()));
         let mut codes = CodeSet::chart();
         if let Ok(u) = std::env::var("URL") {
-            codes = codes.with_payload(Payload::new(&Content::Url(u)));
+            codes = codes.with_payload(Payload::new(&Content::Url(u)).unwrap());
         }
         if std::env::var("SPLIT").is_ok() {
             codes = codes.splitting();
