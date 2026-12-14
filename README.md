@@ -170,10 +170,8 @@ chart, the payload message can be similarly obtained if sufficiently small.
   | | bytes | 8 each | UTF-8, which also carries vCards and calendar events |
 
   A link is https only, and holds only the 85 characters RFC 3986 allows:
-  letters, digits and `-._~:/?#[]@!$&'()*+,;=%`. The encoder refuses any
-  other link, and the decoder rejects a link holding the code of any other
-  character. Percent-encode other characters and write a non-ASCII host
-  name in its `xn--` form.
+  letters, digits and `-._~:/?#[]@!$&'()*+,;=%`.  Percent-encode other
+  characters and write a non-ASCII host name in its `xn--` form.
 
   Example: the link `https://bit.ly/4AhJ2S1` takes 107 bits.
 
