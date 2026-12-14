@@ -44,8 +44,12 @@ data class Pose(
 sealed class Payload {
     data class Url(val url: String) : Payload()
     data class Text(val text: String) : Payload()
-    /** Bytes: "binary", their count and leading bytes in hex. */
-    data class Bytes(val summary: String) : Payload()
+    /** Bytes with no stated meaning: never opened, only saved to a file. */
+    class Bytes(val bytes: ByteArray) : Payload() {
+        override fun equals(other: Any?) = other is Bytes && bytes.contentEquals(other.bytes)
+        override fun hashCode() = bytes.contentHashCode()
+        override fun toString() = "Bytes(${bytes.size})"
+    }
 }
 
 /** One image measured: cell pitch (px) and per cell x, y, dx, dy (px). */
@@ -85,7 +89,7 @@ object AstrolabelDecoder {
     ): Int
 
     @JvmStatic
-    private external fun nativePayload(): String?
+    private external fun nativePayload(): ByteArray?
 
     @JvmStatic
     private external fun nativeMeasure(width: Int, height: Int, rowStride: Int, luma: ByteArray): DoubleArray?
@@ -115,11 +119,11 @@ object AstrolabelDecoder {
      * so far, or null. Takes milliseconds to seconds (with the payload's
      * size) when there is new evidence: call it off the camera and UI threads.
      */
-    fun payload(): Payload? = nativePayload()?.let { s ->
-        val body = s.substring(1)
-        when (s.first()) {
-            'U' -> Payload.Url(body)
-            'T' -> Payload.Text(body)
+    fun payload(): Payload? = nativePayload()?.takeIf { it.isNotEmpty() }?.let { b ->
+        val body = b.copyOfRange(1, b.size)
+        when (b[0].toInt().toChar()) {
+            'U' -> Payload.Url(String(body, Charsets.UTF_8))
+            'T' -> Payload.Text(String(body, Charsets.UTF_8))
             else -> Payload.Bytes(body)
         }
     }

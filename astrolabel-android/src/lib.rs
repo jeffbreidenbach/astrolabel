@@ -380,34 +380,31 @@ fn set_printed(p: Option<&astrolabel_core::payload::Payload>) {
     }
 }
 
-/// A payload for Kotlin: its kind ('U' link, 'T' text, 'B' bytes), then
-/// the link, the text, or "binary", the bytes' count and first 32 in hex.
-fn payload_string(c: astrolabel_core::payload::Content) -> String {
+/// A payload for Kotlin: its kind (b'U' link, b'T' text, b'B' bytes),
+/// then the link or text in UTF-8, or the bytes as they are.
+fn payload_bytes(c: astrolabel_core::payload::Content) -> Vec<u8> {
     use astrolabel_core::payload::Content;
-    let bytes = |what: &str, b: &[u8]| {
-        let hex: String = b.iter().take(32).map(|x| format!("{x:02x}")).collect();
-        format!("B{what}, {} bytes: {hex}{}", b.len(), if b.len() > 32 { "…" } else { "" })
+    let (kind, body) = match c {
+        Content::Url(u) => (b'U', u.into_bytes()),
+        Content::Text(t) => (b'T', t.into_bytes()),
+        Content::Binary(data) => (b'B', data),
     };
-    match c {
-        Content::Url(u) => format!("U{u}"),
-        Content::Text(t) => format!("T{t}"),
-        Content::Binary(data) => bytes("binary", &data),
-    }
+    std::iter::once(kind).chain(body).collect()
 }
 
-/// The payload ([`payload_string`]) of the chart under the latest fix, or
+/// The payload ([`payload_bytes`]) of the chart under the latest fix, or
 /// null: one found before, or else, if frames arrived since the last try, a
 /// decode of everything seen of that chart. The decode runs on a copy of the
 /// reader, so frames keep adding meanwhile. Takes up to about a second for
 /// large payloads: call it off the camera thread.
 #[no_mangle]
-pub extern "system" fn Java_org_jab_astrolabe_AstrolabelDecoder_nativePayload<'l>(env: JNIEnv<'l>, _class: JClass<'l>) -> jni::sys::jstring {
+pub extern "system" fn Java_org_jab_astrolabe_AstrolabelDecoder_nativePayload<'l>(env: JNIEnv<'l>, _class: JClass<'l>) -> jni::sys::jbyteArray {
     let found = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let copy = {
             let mut p = lock(payload_state());
             if let Some(d) = p.reader.found() {
                 set_printed(Some(&d.printed));
-                return Some(payload_string(d.content.clone()));
+                return Some(payload_bytes(d.content.clone()));
             }
             if p.reader.frames <= p.tried {
                 return None;
@@ -416,14 +413,14 @@ pub extern "system" fn Java_org_jab_astrolabe_AstrolabelDecoder_nativePayload<'l
             p.reader.clone()
         };
         let d = copy.decode()?;
-        let s = payload_string(d.content.clone());
+        let s = payload_bytes(d.content.clone());
         set_printed(Some(&d.printed));
         lock(payload_state()).reader.keep(d);
         Some(s)
     }))
     .ok()
     .flatten();
-    match found.and_then(|s| env.new_string(s).ok()) {
+    match found.and_then(|s| env.byte_array_from_slice(&s).ok()) {
         Some(s) => s.into_raw(),
         None => std::ptr::null_mut(),
     }

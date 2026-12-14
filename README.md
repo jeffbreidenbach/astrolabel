@@ -392,8 +392,9 @@ the chart, weighted by how well its block agreed.
 
 Each paint also adds the cells it painted to the payload reader. A payload
 shows as a chip: 🔗 opens a web link (the chip shows its host), 📋 copies
-text. Like the paint, the evidence stays until **Clear** (and **Undo**
-brings it back). It is grouped by chart: cells within about 80 cells of
+text, and 💾 saves bytes to a file you choose (never opened by the app).
+Like the paint, the evidence stays until **Clear** (and **Undo** brings it
+back). It is grouped by chart: cells within about 80 cells of
 each other belong together, so a puzzle's pieces join up in any order,
 while other charts, printed at other origins, stay apart.
 

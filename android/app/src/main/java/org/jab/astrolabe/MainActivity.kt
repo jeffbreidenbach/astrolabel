@@ -949,7 +949,7 @@ class MainActivity : ComponentActivity() {
                 // whatever comes before an @), any other link in full.
                 is Payload.Url -> "🔗  " + (webHost(q.url) ?: q.url)
                 is Payload.Text -> "📋  " + q.text.replace(Regex("\\s+"), " ")
-                is Payload.Bytes -> "📋  " + q.summary
+                is Payload.Bytes -> "💾  " + String.format(Locale.US, "%,d bytes", q.bytes.size)
             }
             if (linkChip.text != label) linkChip.text = label
         }
@@ -963,12 +963,12 @@ class MainActivity : ComponentActivity() {
         return uri.host?.takeIf { it.isNotEmpty() }
     }
 
-    /** Opens the chip's link in the browser (web links only), or copies its text. */
+    /** Opens the chip's link in the browser (web links only), copies its text, or saves its bytes. */
     private fun openPayload() {
         val url = when (val p = payload) {
             is Payload.Url -> p.url
             is Payload.Text -> return copyPayload(p.text)
-            is Payload.Bytes -> return copyPayload(p.summary)
+            is Payload.Bytes -> return savePayload(p.bytes)
             null -> return
         }
         val uri = android.net.Uri.parse(url)
@@ -980,6 +980,35 @@ class MainActivity : ComponentActivity() {
             startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, uri))
         } catch (e: android.content.ActivityNotFoundException) {
             android.widget.Toast.makeText(this, "No app opens $url", android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
+
+    /** Bytes waiting for the Save dialog's answer. */
+    private var bytesToSave: ByteArray? = null
+
+    /**
+     * Bytes are never opened, only saved where the system Save dialog says
+     * (no storage permission). The name states no type: the bytes do not.
+     */
+    private val saveBytes = registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        val b = bytesToSave
+        bytesToSave = null
+        if (uri == null || b == null) return@registerForActivityResult
+        val ok = try {
+            contentResolver.openOutputStream(uri)?.use { it.write(b) } != null
+        } catch (e: java.io.IOException) {
+            false
+        }
+        android.widget.Toast.makeText(this, if (ok) "Saved" else "Could not save", android.widget.Toast.LENGTH_SHORT).show()
+    }
+
+    private fun savePayload(bytes: ByteArray) {
+        bytesToSave = bytes
+        try {
+            saveBytes.launch("payload.bin")
+        } catch (e: android.content.ActivityNotFoundException) {
+            bytesToSave = null
+            android.widget.Toast.makeText(this, "No app saves files", android.widget.Toast.LENGTH_LONG).show()
         }
     }
 
