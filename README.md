@@ -170,9 +170,16 @@ chart, the payload message can be similarly obtained if sufficiently small.
   | text | count | gamma | number of bytes |
   | | bytes | 8 each | UTF-8, which also carries vCards and calendar events |
 
-  Example: embedding the link `https://bit.ly/4AhJ2S1` requires 129 bits.
-  Type 1, https 1, count 9 (17 symbols: 14 characters, 3 of them upper case),
-  symbols 102, CRC 16.
+  Example: the link `https://bit.ly/4AhJ2S1` takes 129 bits.
+
+  | Field | Bits | Value |
+  |---|---|---|
+  | type | 1 | `1`: link |
+  | https | 1 | `1`: `https://` left out |
+  | count | 9 | 17: `bit.ly/4AhJ2S1` is 14 characters, plus a shift for each of `A`, `J`, `S` |
+  | symbols | 102 | 17 × 6 |
+  | CRC | 16 | |
+  | total | 129 | |
 
 ## Encoding
 
