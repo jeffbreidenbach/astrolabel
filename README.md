@@ -67,20 +67,16 @@ can be spatially separated by using a different origin.
 
 The sequences and the 32 × 32 mask are in `astrolabel-core/src/codes.txt`.
 The mask breaks up the plaid the sequences alone would print, and tells the
-decoder the address modulo 32.
-
-A private symbology experiment, not compatible with this version, should
-print with the private mask (`astrolabel-core/src/private-mask.txt`) in its
-place. Official decoders find no fix on such charts, so they are never taken
-for Astrolabel charts. Build with the `private` feature, and the symbology
-version reads `0.2-private`:
+decoder the address modulo 32. Private symbology experiments should use the 
+private mask. Official decoders should find no fix on such charts, reducing 
+the possibility of confusion with Astrolabel charts.
 
 ```bash
 cargo build --release -p astrolabel-cli --features private
 cd android && ./gradlew assembleDebug -Pprivate
 ```
 
-Why 2048? A longer code gives more room, but more places for a misread to
+Why size 2048? A longer code gives more room, but more places for a misread to
 match by chance. With 1.355 mm cells, size 2048 covers about 140 sheets of
 US Letter paper. In simulation, size 4096 decoded 25 % slower, with lower confidence, and made about
 20 times as many false fixes on frames of a chart made with another code,
