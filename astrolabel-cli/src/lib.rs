@@ -1555,7 +1555,9 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
 
     // Scatter: random spots and turns, each piece (tabs included) inside the
     // sheet and clear of those placed, as far from them as can be. Shapes are
-    // kept on a grid of 1 mm samples, a placed piece grown by two.
+    // kept on a grid of 1 mm samples, a placed piece grown by its clearance:
+    // printed, 2 mm; on a screen, where a mm is a few px, the widest of 8 to
+    // 1 cells that fits, so the camera sees one piece at a time.
     let reach = pw.max(ph) * cellf * 1.05; // half-diagonal plus a tab, px
     let mut places: Vec<(f64, f64, f64)> = Vec::new();
     let order: Vec<(usize, usize)> = {
@@ -1567,63 +1569,68 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
     };
     let gap = dpi as f64 / 25.4;
     let (gw, gh) = ((cw as f64 / gap) as i64, (ch as f64 / gap) as i64);
-    // Tries again from a new start when a piece finds no room.
-    for _ in 0..100 {
-        let mut taken = vec![false; (gw * gh) as usize];
-        for &(a, b) in &order {
-            let (ccx, ccy) = ((a as f64 + 0.5) * pw - 0.5, (b as f64 + 0.5) * ph - 0.5);
-            // The samples piece (a, b) covers, centered at (x, y) px and turned by
-            // ang; None if it leaves the sheet or meets a placed piece.
-            let cover = |x: f64, y: f64, ang: f64| -> Option<Vec<i64>> {
-                let (cs, sn) = (ang.cos(), ang.sin());
-                let r = (reach / gap).ceil() as i64;
-                let (gx, gy) = ((x / gap) as i64, (y / gap) as i64);
-                let mut v = Vec::new();
-                for qy in gy - r..=gy + r {
-                    for qx in gx - r..=gx + r {
-                        let (dx, dy) = ((qx as f64 + 0.5) * gap - x, (qy as f64 + 0.5) * gap - y);
-                        if owner(ccx + (cs * dx + sn * dy) / cellf, ccy + (-sn * dx + cs * dy) / cellf) != Some((a, b)) {
-                            continue;
+    let (clears, tries): (Vec<i64>, usize) =
+        if print { (vec![2], 100) } else { ([8.0, 6.0, 5.0, 4.0, 3.0, 2.0, 1.0].iter().map(|c: &f64| (c * cellf / gap).ceil() as i64).collect(), 10) };
+    // Tries again from a new start when a piece finds no room, then with
+    // less clearance.
+    'clear: for &grow in &clears {
+        for _ in 0..tries {
+            let mut taken = vec![false; (gw * gh) as usize];
+            for &(a, b) in &order {
+                let (ccx, ccy) = ((a as f64 + 0.5) * pw - 0.5, (b as f64 + 0.5) * ph - 0.5);
+                // The samples piece (a, b) covers, centered at (x, y) px and turned by
+                // ang; None if it leaves the sheet or meets a placed piece.
+                let cover = |x: f64, y: f64, ang: f64| -> Option<Vec<i64>> {
+                    let (cs, sn) = (ang.cos(), ang.sin());
+                    let r = (reach / gap).ceil() as i64;
+                    let (gx, gy) = ((x / gap) as i64, (y / gap) as i64);
+                    let mut v = Vec::new();
+                    for qy in gy - r..=gy + r {
+                        for qx in gx - r..=gx + r {
+                            let (dx, dy) = ((qx as f64 + 0.5) * gap - x, (qy as f64 + 0.5) * gap - y);
+                            if owner(ccx + (cs * dx + sn * dy) / cellf, ccy + (-sn * dx + cs * dy) / cellf) != Some((a, b)) {
+                                continue;
+                            }
+                            if qx < 0 || qy < 0 || qx >= gw || qy >= gh || taken[(qy * gw + qx) as usize] {
+                                return None;
+                            }
+                            v.push(qy * gw + qx);
                         }
-                        if qx < 0 || qy < 0 || qx >= gw || qy >= gh || taken[(qy * gw + qx) as usize] {
-                            return None;
-                        }
-                        v.push(qy * gw + qx);
+                    }
+                    Some(v)
+                };
+                let mut best: Option<(f64, f64, f64, Vec<i64>)> = None;
+                let mut far = -1.0;
+                for _ in 0..600 {
+                    let (x, y) = (rng.f64() * cw as f64, rng.f64() * ch as f64);
+                    // Pieces turn by --turn plus quarter turns, so their hatch lines print
+                    // at the chart's angles (see chart::TILT_DEG).
+                    let ang = (hatch_turn + 90.0 * (rng.next_u64() % 4) as f64).to_radians();
+                    let d = places.iter().map(|p| ((p.0 - x).powi(2) + (p.1 - y).powi(2)).sqrt()).fold(f64::INFINITY, f64::min);
+                    if d <= far {
+                        continue;
+                    }
+                    if let Some(v) = cover(x, y, ang) {
+                        (far, best) = (d, Some((x, y, ang, v)));
                     }
                 }
-                Some(v)
-            };
-            let mut best: Option<(f64, f64, f64, Vec<i64>)> = None;
-            let mut far = -1.0;
-            for _ in 0..600 {
-                let (x, y) = (rng.f64() * cw as f64, rng.f64() * ch as f64);
-                // Pieces turn by --turn plus quarter turns, so their hatch lines print
-                // at the chart's angles (see chart::TILT_DEG).
-                let ang = (hatch_turn + 90.0 * (rng.next_u64() % 4) as f64).to_radians();
-                let d = places.iter().map(|p| ((p.0 - x).powi(2) + (p.1 - y).powi(2)).sqrt()).fold(f64::INFINITY, f64::min);
-                if d <= far {
-                    continue;
-                }
-                if let Some(v) = cover(x, y, ang) {
-                    (far, best) = (d, Some((x, y, ang, v)));
-                }
-            }
-            let Some((x, y, ang, v)) = best else {
-                places.clear();
-                break;
-            };
-            for k in v {
-                let (qx, qy) = (k % gw, k / gw);
-                for sy in (qy - 2).max(0)..=(qy + 2).min(gh - 1) {
-                    for sx in (qx - 2).max(0)..=(qx + 2).min(gw - 1) {
-                        taken[(sy * gw + sx) as usize] = true;
+                let Some((x, y, ang, v)) = best else {
+                    places.clear();
+                    break;
+                };
+                for k in v {
+                    let (qx, qy) = (k % gw, k / gw);
+                    for sy in (qy - grow).max(0)..=(qy + grow).min(gh - 1) {
+                        for sx in (qx - grow).max(0)..=(qx + grow).min(gw - 1) {
+                            taken[(sy * gw + sx) as usize] = true;
+                        }
                     }
                 }
+                places.push((x, y, ang));
             }
-            places.push((x, y, ang));
-        }
-        if places.len() == order.len() {
-            break;
+            if places.len() == order.len() {
+                break 'clear;
+            }
         }
     }
     if places.len() < order.len() {
