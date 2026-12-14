@@ -1,5 +1,5 @@
 #!/bin/sh
-# Makes the sample charts: the example charts of examples/README.md and
+# Makes the sample charts: the charts of pictures/README.md and
 # the calibration sheet as one multi-page PDF, astrolabel-sample-charts.pdf;
 # a small preview of each page (previews/page-<n>.jpg, the README's
 # docs/charts/ images); NOTES.md for the release; and the same charts for
@@ -17,16 +17,16 @@ trap 'rm -rf "$tmp"' EXIT
 ver=$(sed -n 's/^pub const SYMBOLOGY_VERSION: &str = "\(.*\)";$/\1/p' astrolabel-core/src/chart.rs)
 [ -n "$ver" ] || { echo "no SYMBOLOGY_VERSION" >&2; exit 1; }
 
-# Each chart at its own origin (see examples/README.md), in page order:
+# Each chart at its own origin (see pictures/README.md), in page order:
 # charts <dir> <ext> [<encode option>...] writes <dir>/1.<ext> to 5.<ext>.
 charts() {
     d=$1 x=$2
     shift 2
-    "$bin" encode examples/pillars-of-creation-sheet.jpg --out "$d/1.$x" --origin 0,512 "$@"
-    "$bin" encode examples/full-moon-sheet.jpg --out "$d/2.$x" --mono-deep --origin 0,0 "$@"
-    "$bin" encode examples/pillars-of-creation-square.jpg --puzzle 3x3 --out "$d/3.$x" --origin 540,300 \
-        --text "$(cat examples/astrolabe-treatise.txt)" "$@"
-    "$bin" encode examples/full-moon-square.jpg --puzzle 3x3 --out "$d/4.$x" --mono-deep --origin 1100,300 \
+    "$bin" encode pictures/pillars-of-creation-sheet.jpg --out "$d/1.$x" --origin 0,512 "$@"
+    "$bin" encode pictures/full-moon-sheet.jpg --out "$d/2.$x" --mono-deep --origin 0,0 "$@"
+    "$bin" encode pictures/pillars-of-creation-square.jpg --puzzle 3x3 --out "$d/3.$x" --origin 540,300 \
+        --text "$(cat pictures/astrolabe-treatise.txt)" "$@"
+    "$bin" encode pictures/full-moon-square.jpg --puzzle 3x3 --out "$d/4.$x" --mono-deep --origin 1100,300 \
         --url https://bit.ly/4AhJ2S1 "$@"
     "$bin" encode --out "$d/5.$x" --origin 1100,900 "$@"
 }

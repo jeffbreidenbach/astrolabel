@@ -23,7 +23,7 @@ US Letter page, and a sheet to calibrate your printer. Print the pages you want 
 | Pillars of Creation, color | full Moon, gray | Pillars puzzle | Moon puzzle | flat gray: easiest to print and decode | printer calibration (see Printing) |
 
 To make charts of your own pictures, see Printing below and
-`examples/README.md`.
+`pictures/README.md`.
 
 ## Version
 
@@ -129,7 +129,7 @@ which carry the message; the decoder reads the data cells against the code.
 Encoding creates an Astrolabel chart.
 
 ```bash
-astrolabel encode examples/pillars-of-creation-sheet.jpg --out out/pillars.pdf --origin 0,512
+astrolabel encode pictures/pillars-of-creation-sheet.jpg --out out/pillars.pdf --origin 0,512
 ```
 
 In this example, the Astrolabel chart will have the cosmetic appearance
@@ -214,7 +214,7 @@ An Astrolabel Chart optimized for displays is the picture in continuous tone wit
 hatching darkening it.
 
 ```bash
-astrolabel encode examples/pillars-of-creation.jpg --screen --out screen/pillars.png --size-px 1236x2160 --origin 700,0
+astrolabel encode pictures/pillars-of-creation.jpg --screen --out screen/pillars.png --size-px 1236x2160 --origin 700,0
 ```
 
 Display the image on the screen without rescaling; rescaling blurs the
@@ -242,8 +242,8 @@ piece at a time, effectively reassembling the chart and identifying where
 each piece belongs in context of the whole.
 
 ```bash
-astrolabel encode examples/pillars-of-creation-square.jpg --screen --puzzle 3x3 --out screen/puzzle.png --origin 700,300
-astrolabel encode examples/pillars-of-creation-square.jpg --puzzle 3x3 --out out/pillars-puzzle.pdf --origin 540,300
+astrolabel encode pictures/pillars-of-creation-square.jpg --screen --puzzle 3x3 --out screen/puzzle.png --origin 700,300
+astrolabel encode pictures/pillars-of-creation-square.jpg --puzzle 3x3 --out out/pillars-puzzle.pdf --origin 540,300
 ```
 
 Puzzles can also demonstrate data payloads. One carries a short hyperlink, to illustrate
@@ -253,8 +253,8 @@ carries as much as it can hold, the opening of Chaucer's *Treatise on the Astrol
 can only be extracted once all nine pieces are combined. The sample charts carry both.
 
 ```bash
-astrolabel encode examples/full-moon-square.jpg --puzzle 3x3 --mono-deep --origin 1100,300 --url https://bit.ly/4AhJ2S1 --out out/moon-puzzle-url.pdf
-astrolabel encode examples/pillars-of-creation-square.jpg --puzzle 3x3 --origin 540,300 --out out/pillars-puzzle-text.pdf --text "$(cat examples/astrolabe-treatise.txt)"
+astrolabel encode pictures/full-moon-square.jpg --puzzle 3x3 --mono-deep --origin 1100,300 --url https://bit.ly/4AhJ2S1 --out out/moon-puzzle-url.pdf
+astrolabel encode pictures/pillars-of-creation-square.jpg --puzzle 3x3 --origin 540,300 --out out/pillars-puzzle-text.pdf --text "$(cat pictures/astrolabe-treatise.txt)"
 ```
 
 ## Decoding
@@ -440,7 +440,7 @@ astrolabel-cli/      `astrolabel` command: charts for paper and screens, puzzles
 astrolabel-android/  JNI bridge (cdylib) and the store behind the app's Chart View
 astrolabel-python/   Python package astrolabel-chart (PyO3, built with maturin from pyproject.toml)
 android/            Kotlin + CameraX app
-examples/           example pictures and their captions
+pictures/           source pictures for the sample charts, and their captions
 screen/view.html    shows a screen chart one image pixel per screen pixel
 screen/index.html   the same for the sample charts' screen copies, as a gallery
 tools/              printing (ipp-print.sh), the sample charts (make-charts.sh)
@@ -484,5 +484,5 @@ Benchmarks in `astrolabel-core/examples/`, run with
 
 ## License
 
-Apache 2.0 (see `LICENSE`). The example pictures have their own licenses; see
-`examples/README.md`.
+Apache 2.0 (see `LICENSE`). The pictures in `pictures/` have their own licenses; see
+`pictures/README.md`.
