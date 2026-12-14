@@ -19,8 +19,11 @@ US Letter page, and a sheet to calibrate your printer. Print the pages you want 
 
 | 1 | 2 | 3 | 4 | 5 | 6 |
 |---|---|---|---|---|---|
-| <img src="docs/charts/page-1.jpg" alt="The Pillars of Creation chart" width="120"> | <img src="docs/charts/page-2.jpg" alt="The full Moon chart" width="120"> | <img src="docs/charts/page-3.jpg" alt="The Pillars as nine puzzle pieces" width="120"> | <img src="docs/charts/page-4.jpg" alt="The Moon as nine puzzle pieces" width="120"> | <img src="docs/charts/page-5.jpg" alt="A flat gray chart" width="120"> | <img src="docs/charts/page-6.jpg" alt="The printer calibration sheet" width="120"> |
-| Pillars of Creation, color | full Moon, gray | Pillars puzzle | Moon puzzle | flat gray: easiest to print and decode | printer calibration (see Printing) |
+| <img src="docs/charts/page-1.jpg" alt="The Pillars of Creation chart" width="100"> | <img src="docs/charts/page-2.jpg" alt="The full Moon chart" width="100"> | <img src="docs/charts/page-3.jpg" alt="The Pillars as nine puzzle pieces" width="100"> | <img src="docs/charts/page-4.jpg" alt="The Moon as nine puzzle pieces" width="100"> | <img src="docs/charts/page-5.jpg" alt="A flat gray chart" width="100"> | <img src="docs/charts/page-6.jpg" alt="The printer calibration sheet" width="100"> |
+
+1 the Pillars of Creation, color; 2 the full Moon, gray; 3 the Pillars
+puzzle; 4 the Moon puzzle; 5 flat gray, easiest to print and decode;
+6 printer calibration (see Printing).
 
 ## Version
 
