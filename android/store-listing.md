@@ -21,12 +21,18 @@ Aim the crosshair at a chart. Once the app has a fix, the status line says Locke
 CHART VIEW
 Everything the camera sees is painted into a picture of the whole chart. Sweep the phone across a print and watch the chart fill in. Pan, zoom and turn with two fingers; double-tap to fit. Clear starts over, and Undo brings it back.
 
+MEASURE
+Tap the shutter for a full-resolution photo. Astrolabel measures every cell against the lattice that best fits them all and plots the deviations in color, so lens distortion and print errors show at a glance.
+
+PAYLOADS
+A chart can also carry a short link or text in its halftone. Astrolabel gathers it as you sweep: tap a link to open it in your browser, or copy text to the clipboard.
+
 WORKS WITH
 • Charts printed on an ordinary laser printer, in black or color
 • Charts shown full size on a computer screen
 • Puzzles cut from a chart: each piece knows where it belongs
 
 PRIVATE BY DESIGN
-Astrolabel has no internet access, no ads, no analytics and no account. The camera is used only to read charts; images are processed on the phone and never leave it.
+Astrolabel has no internet access, no ads, no analytics and no account. The camera is used only to read charts; images are processed on the phone and never leave it. A chart's link opens in your own browser, and only when you tap it.
 
 Feature graphic: Pillars of Creation, NASA, ESA, CSA, STScI; J. DePasquale, A. Koekemoer, A. Pagan (STScI), CC BY 4.0.
