@@ -119,19 +119,17 @@ which carry the message; the decoder reads the data cells against the code.
   few parities of its own bits. Every part of the chart carries equations
   about the whole message, so any large enough view reads it, and views
   add up: scan more of the chart, and a longer message comes together.
-  Equations follow address, not paper, so a puzzle's pieces add up
-  unassembled. Short messages are solved by elimination, long ones by
-  belief propagation, in time linear in the cells.
+  Short messages are solved by elimination, long ones by belief propagation,
+  in linear time with cell count.
 * **Nothing else is printed.** No header, length or marker: the decoder
   decides by likelihood whether the data cells carry a payload, and finds
   the span by search.
 * **Message.** Its type, its contents and a CRC-16. Types are, in order,
-  link, bytes and text; as Elias gamma codes they take 1, 3 and 3 bits. A
-  link is 1 bit, set if it starts with `https://` (then left out; any other
-  link, such as `mailto:` or `geo:`, is spelled out), and 6-bit symbols,
-  upper case by a shift symbol. Bytes state no type: common formats such as
-  PNG or PDF say what they are in their first bytes. Text is UTF-8, which
-  also carries vCards and calendar events. Counts are Elias gamma codes
+  link, bytes and text; as Elias gamma codes they types take 1, 3 and
+  3 bits. A link is 1 bit, set if it starts with `https://` (then left out;
+  any other link, such as `mailto:` or `geo:`, is spelled out), and 6-bit
+  symbols, upper case by a shift symbol. Bytes state no type Text is UTF-8,
+  which also carries vCards and calendar events. Counts are Elias gamma codes
   too, so no length is out of range.
 * **Capacity.** One equation per data cell. The decoder reads a k-bit
   message from about 1.25k equations of the cells it keeps; a frame keeps
