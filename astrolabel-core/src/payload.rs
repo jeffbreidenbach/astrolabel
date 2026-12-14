@@ -2182,7 +2182,7 @@ mod tests {
         let after: u64 = std::env::var("AFTER").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
         let codes = CodeSet::chart();
         let content = Content::Url("https://bit.ly/4AhJ2S1".into());
-        let truth = Payload::new(&content);
+        let truth = Payload::new(&content).unwrap();
         let k = truth.len_bits();
         let mut readers: Vec<Reader> = Vec::new();
         let mut p = 0;
