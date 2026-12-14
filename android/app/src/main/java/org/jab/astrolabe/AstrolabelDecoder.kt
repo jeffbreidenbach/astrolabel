@@ -21,6 +21,8 @@ data class Fix(
     val pose: Pose?,
     /** Decoded by tracking from the prior (true) or by the full search. */
     val tracked: Boolean,
+    /** The full search scored every address (the whole chart). */
+    val whole: Boolean = false,
 ) {
     /** Maps chart coordinates (cells) to frame pixels. */
     fun toFrame(x: Double, y: Double): Pair<Double, Double> {
@@ -144,7 +146,7 @@ object AstrolabelDecoder {
         )
         val fix = if (status == OK || status == LOW_CONFIDENCE) {
             val pose = if (out[15].isNaN()) null else Pose(out[15], out[16], out[17], out[18], out[19])
-            Fix(out[0], out[1], out[2], out[3], out[4], out[5].toInt(), status == OK, out.copyOfRange(6, 15), pose, out[20] == 1.0)
+            Fix(out[0], out[1], out[2], out[3], out[4], out[5].toInt(), status == OK, out.copyOfRange(6, 15), pose, out[20] == 1.0, out[20] == 2.0)
         } else null
         return status to fix
     }

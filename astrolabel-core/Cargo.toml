@@ -12,3 +12,4 @@ repository = "https://github.com/jeffbreidenbach/astrolabel"
 private = []
 
 [dependencies]
+rustfft = "6"

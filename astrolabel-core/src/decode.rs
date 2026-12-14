@@ -158,6 +158,8 @@ pub struct Fix {
     /// (h-bit 1). Cells that disagree with the position code carry a
     /// payload, if the chart has one (see [`crate::payload`]).
     pub soft: Vec<(i64, i64, f32)>,
+    /// The full search scored every address against the whole chart.
+    pub whole: bool,
 }
 
 impl Fix {

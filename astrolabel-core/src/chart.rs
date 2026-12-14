@@ -1456,6 +1456,7 @@ pub fn decode_chart_tracked(img: &Image, codes: &CodeSet, p: &DecodeParams, prio
         strength: best / noise,
         cells: lc.cells,
         soft: cells.iter().map(|&(i, j, v)| (i + ti, j + tj, v as f32)).collect(),
+        whole: false,
     };
     let fix = fix.wrapped(codes);
     if fix.confidence < p.min_confidence || fix.strength < p.min_strength {
@@ -1471,6 +1472,56 @@ pub fn decode_chart_tracked(img: &Image, codes: &CodeSet, p: &DecodeParams, prio
 /// Candidate addresses the full search scores again against a payload as
 /// printed (see [`align_cells`]).
 const RESCORE: usize = 16;
+
+/// EXPERIMENT. When the full search scores the whole chart as printed
+/// ([`crate::whole`]): WHOLE_AUTO, a chart whose payload is known, once
+/// [`prepare_whole`] has built it (until then, its address cells alone);
+/// WHOLE_NEVER; WHOLE_ALWAYS, any chart, built on the spot if need be.
+pub static WHOLE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(WHOLE_AUTO);
+pub const WHOLE_AUTO: u8 = 0;
+pub const WHOLE_NEVER: u8 = 1;
+pub const WHOLE_ALWAYS: u8 = 2;
+
+type WholeSlot = std::sync::Mutex<Vec<(usize, std::sync::Arc<crate::whole::WholeChart>)>>;
+
+/// The whole charts built, newest last: (code set's key, chart). Two are
+/// kept: a payload chart's address cells, then its printed chart.
+fn whole_slot() -> &'static WholeSlot {
+    static S: WholeSlot = std::sync::Mutex::new(Vec::new());
+    &S
+}
+
+/// Which chart a code set prints: its payload's, else its address cells
+/// (a chart with data cells), else the position code.
+fn whole_key(codes: &CodeSet) -> usize {
+    match &codes.payload {
+        Some(p) => std::sync::Arc::as_ptr(p) as usize,
+        None => 1 + codes.split as usize,
+    }
+}
+
+/// The whole chart of `codes`, if built.
+fn whole_ready(codes: &CodeSet) -> Option<std::sync::Arc<crate::whole::WholeChart>> {
+    let k = whole_key(codes);
+    whole_slot().lock().unwrap().iter().find(|(key, _)| *key == k).map(|(_, w)| w.clone())
+}
+
+/// Builds the whole chart `codes` prints, for the full search to use (a
+/// fraction of a second, 16 MB, plus 96 MB of scratch shared by all):
+/// call it off the camera thread, at start (the address cells of charts
+/// with data cells) and once a payload is known. Keeps the two built last.
+pub fn prepare_whole(codes: &CodeSet) -> std::sync::Arc<crate::whole::WholeChart> {
+    if let Some(w) = whole_ready(codes) {
+        return w;
+    }
+    let w = std::sync::Arc::new(crate::whole::WholeChart::new(codes));
+    let mut s = whole_slot().lock().unwrap();
+    s.push((whole_key(codes), w.clone()));
+    if s.len() > 2 {
+        s.remove(0);
+    }
+    w
+}
 
 fn align_cells(lc: &HatchCells, img: &Image, codes: &CodeSet) -> Result<Fix, DecodeError> {
     let lh = codes.len_of(&codes.hx);
@@ -1496,6 +1547,13 @@ fn align_cells(lc: &HatchCells, img: &Image, codes: &CodeSet) -> Result<Fix, Dec
     let mut cands: Vec<(f64, usize, usize, usize, i64, i64)> = Vec::new();
     let mut left_out = f64::NEG_INFINITY;
     let mut grids: Vec<(usize, Vec<f64>, usize, usize)> = Vec::new();
+    // EXPERIMENT: every address scored against the chart as printed.
+    let whole = match WHOLE.load(std::sync::atomic::Ordering::Relaxed) {
+        WHOLE_ALWAYS => Some(prepare_whole(codes)),
+        WHOLE_AUTO if codes.split => whole_ready(codes),
+        _ => None,
+    };
+    let mut wgrids: Vec<(usize, Vec<f64>, usize, usize, i64, i64)> = Vec::new();
     for rot in 0..4 {
         // A quarter turn swaps the two hatch line directions: the bit flips.
         let sign = if rot % 2 == 0 { 1.0 } else { -1.0 };
@@ -1530,6 +1588,10 @@ fn align_cells(lc: &HatchCells, img: &Image, codes: &CodeSet) -> Result<Fix, Dec
             hm[(j - jmin) as usize * cols + (i - imin) as usize] = v;
         }
         noise = hm.iter().map(|x| x * x).sum::<f64>().sqrt().max(1e-12);
+        if whole.is_some() {
+            wgrids.push((rot, hm, cols, rows, imin, jmin));
+            continue;
+        }
         if printed {
             grids.push((rot, hm.clone(), cols, rows));
         }
@@ -1565,7 +1627,22 @@ fn align_cells(lc: &HatchCells, img: &Image, codes: &CodeSet) -> Result<Fix, Dec
     // A wrong rotation leaves no mask phase that lines the cell pairs up, so
     // its screen peak sits near the noise floor: skip rotations under half
     // the best peak.
-    if address_only {
+    let used_whole = whole.is_some();
+    if let Some(w) = &whole {
+        let g = |rot: usize| wgrids.iter().find(|t| t.0 == rot).map(|t| (t.1.as_slice(), t.2, t.3));
+        if let Some(f) = w.search(g(0), g(1)) {
+            let t = wgrids.iter().find(|t| t.0 == f.rot).unwrap();
+            best = Some((f.score, f.rot, f.i0, f.j0, t.4, t.5));
+            second = f.second;
+            // With bits unknown, only the known cells count: the noise is theirs.
+            if codes.has_unknown() {
+                let (hm, cols) = (&t.1, t.2);
+                let e: f64 = (0..hm.len()).filter(|&k| codes.known((f.i0 + k % cols) as i64, (f.j0 + k / cols) as i64)).map(|k| hm[k] * hm[k]).sum();
+                noise = e.sqrt().max(1e-12);
+            }
+        }
+        screened.clear();
+    } else if address_only {
         split_search(&screened, codes, &mut best, &mut second, &mut noise);
         screened.clear();
     }
@@ -1676,6 +1753,7 @@ fn align_cells(lc: &HatchCells, img: &Image, codes: &CodeSet) -> Result<Fix, Dec
         strength,
         cells: lc.cells,
         soft,
+        whole: used_whole,
     })
 }
 
@@ -1938,6 +2016,162 @@ mod tilted {
                 );
                 assert!(fix.y >= origin.1 as f64 - 0.5 && fix.y <= origin.1 as f64 + ey, "turn {turn}: y {:.1} outside the turned page", fix.y);
                 assert!(fix.x >= origin.0 as f64 - 0.5 && fix.x <= origin.0 as f64 + ex, "turn {turn}: x {:.1} outside the turned page", fix.x);
+            }
+        }
+    }
+}
+
+/// EXPERIMENT: the whole-chart search against the current one, on windows
+/// of logged cell reads (true addresses known).
+#[cfg(test)]
+mod whole_eval {
+    use super::*;
+    use crate::codes::Rng;
+    use crate::payload::{Content, Payload};
+    use crate::region::CellRead;
+    use std::sync::atomic::Ordering;
+
+    fn read_log(path: &str, after: u64) -> Vec<Vec<CellRead>> {
+        let b = std::fs::read(path).unwrap();
+        let mut recs = Vec::new();
+        let mut p = 0;
+        let u16_at = |p: usize| u16::from_le_bytes([b[p], b[p + 1]]);
+        let f32_at = |q: usize| f32::from_le_bytes(b[q..q + 4].try_into().unwrap());
+        while p + 8 <= b.len() && &b[p..p + 4] == b"ACEL" {
+            let (ver, nv) = (u16_at(p + 4), u16_at(p + 6) as usize);
+            p += 8 + 8 * nv;
+            let t = u64::from_le_bytes(b[p..p + 8].try_into().unwrap());
+            let bi = i64::from_le_bytes(b[p + 8..p + 16].try_into().unwrap());
+            let bj = i64::from_le_bytes(b[p + 16..p + 24].try_into().unwrap());
+            let n = u32::from_le_bytes(b[p + 24..p + 28].try_into().unwrap()) as usize;
+            p += 28;
+            let per = if ver >= 3 { 5 } else { 1 };
+            let sz = 4 + 4 * per;
+            if ver >= 3 && t >= after {
+                recs.push(
+                    (0..n)
+                        .map(|k| {
+                            let q = p + sz * k;
+                            let (i, j) = (bi + i16::from_le_bytes([b[q], b[q + 1]]) as i64, bj + i16::from_le_bytes([b[q + 2], b[q + 3]]) as i64);
+                            CellRead { i, j, dir: f32_at(q + 4), carriers: std::array::from_fn(|t| f32_at(q + 8 + 4 * t)) }
+                        })
+                        .collect(),
+                );
+            }
+            p += sz * n;
+        }
+        recs
+    }
+
+    /// A W × W window of the record around its middle: (corner, grid).
+    fn window(cells: &[CellRead], w: i64, shuffle: Option<&mut Rng>) -> ((i64, i64), HatchCells) {
+        let mut is: Vec<i64> = cells.iter().map(|c| c.i).collect();
+        let mut js: Vec<i64> = cells.iter().map(|c| c.j).collect();
+        is.sort();
+        js.sort();
+        let (ia, ja) = (is[is.len() / 2] - w / 2, js[js.len() / 2] - w / 2);
+        let wu = w as usize;
+        let mut s = vec![0.0; wu * wu];
+        for c in cells {
+            let (col, row) = (c.i - ia, c.j - ja);
+            if (0..w).contains(&col) && (0..w).contains(&row) {
+                s[row as usize * wu + col as usize] = (c.carriers[0] - c.carriers[2]) as f64;
+            }
+        }
+        let mut mags: Vec<f64> = s.iter().filter(|&&v| v != 0.0).map(|v| v.abs()).collect();
+        mags.sort_by(|a, b| a.total_cmp(b));
+        let lim = 3.0 * mags.get(mags.len() / 2).copied().unwrap_or(1.0);
+        s.iter_mut().for_each(|v| *v = v.clamp(-lim, lim));
+        if let Some(rng) = shuffle {
+            for k in (1..s.len()).rev() {
+                let q = (rng.next_u64() % (k as u64 + 1)) as usize;
+                s.swap(k, q);
+            }
+        }
+        let cells = s.iter().filter(|&&v| v != 0.0).count();
+        let lat = Lattice::from_h([10.0, 0.0, 0.0, 0.0, 10.0, 0.0, 0.0, 0.0, 1.0]).unwrap();
+        ((ia, ja), HatchCells { lat, m0: 0, n0: 0, cols: wu, rows: wu, s, cells })
+    }
+
+    /// LOG (cell log), AFTER, URL (payload; none: plain chart), SIZES,
+    /// NULL=1 (shuffled reads: every accepted fix is false), STEP (every
+    /// STEPth record).
+    #[test]
+    #[ignore]
+    fn whole_vs_current() {
+        let recs = read_log(&std::env::var("LOG").unwrap(), std::env::var("AFTER").ok().map_or(0, |v| v.parse().unwrap()));
+        let mut codes = CodeSet::chart();
+        if let Ok(u) = std::env::var("URL") {
+            codes = codes.with_payload(Payload::new(&Content::Url(u)));
+        }
+        if std::env::var("SPLIT").is_ok() {
+            codes = codes.splitting();
+        }
+        let sizes: Vec<i64> = std::env::var("SIZES").unwrap_or("13,16,20,28".into()).split(',').map(|t| t.parse().unwrap()).collect();
+        let null = std::env::var("NULL").is_ok();
+        let step: usize = std::env::var("STEP").ok().map_or(1, |v| v.parse().unwrap());
+        let n = codes.period_x() as i64;
+        let img = Image { width: 100, height: 100, data: Vec::new() };
+        let p = DecodeParams::default();
+        let t = std::time::Instant::now();
+        drop(prepare_whole(&codes));
+        eprintln!("{} records; whole chart built in {:?}", recs.len(), t.elapsed());
+        for &w in &sizes {
+            // per method: (right, accepted right, accepted wrong, confidences of right, time)
+            let mut st: [(usize, usize, usize, Vec<f64>, std::time::Duration); 3] = std::array::from_fn(|_| (0, 0, 0, Vec::new(), std::time::Duration::ZERO));
+            let mut rng = Rng::new(7);
+            let mut tried = 0;
+            let total: usize = std::env::var("N").ok().map_or(recs.len().div_ceil(step), |v| v.parse().unwrap());
+            let mut all: [Vec<f64>; 3] = Default::default();
+            for cells in recs.iter().step_by(step).cycle().take(total) {
+                let ((ia, ja), lc) = window(cells, w, if null { Some(&mut rng) } else { None });
+                if lc.cells < 20 {
+                    continue;
+                }
+                tried += 1;
+                let first = lc.s.iter().position(|&v| v != 0.0).unwrap();
+                let (fc, fr) = ((first % w as usize) as i64, (first / w as usize) as i64);
+                for (m, mode) in [WHOLE_NEVER, WHOLE_AUTO, WHOLE_ALWAYS].into_iter().enumerate() {
+                    WHOLE.store(mode, Ordering::Relaxed);
+                    let t = std::time::Instant::now();
+                    let r = align_cells(&lc, &img, &codes);
+                    st[m].4 += t.elapsed();
+                    let Ok(fix) = r else { continue };
+                    if fix.strength >= p.min_strength {
+                        all[m].push(fix.confidence);
+                    }
+                    let (si, sj, _) = fix.soft[0];
+                    let right = !null && (si - ia - fc).rem_euclid(n) == 0 && (sj - ja - fr).rem_euclid(n) == 0;
+                    let ok = fix.confidence >= p.min_confidence && fix.strength >= p.min_strength;
+                    if right {
+                        st[m].0 += 1;
+                        st[m].3.push(fix.confidence);
+                    }
+                    if ok && right {
+                        st[m].1 += 1;
+                    }
+                    if ok && !right {
+                        st[m].2 += 1;
+                    }
+                }
+            }
+            WHOLE.store(WHOLE_AUTO, Ordering::Relaxed);
+            for (m, name) in ["current", "auto", "whole"].iter().enumerate() {
+                let c = &mut st[m].3;
+                c.sort_by(|a, b| a.total_cmp(b));
+                let med = c.get(c.len() / 2).copied().unwrap_or(0.0);
+                eprintln!(
+                    "W {w:2} {name:7}: {tried} windows, best right {}, accepted right {}, accepted wrong {}, median conf when right {med:.1}, {:?} each",
+                    st[m].0,
+                    st[m].1,
+                    st[m].2,
+                    st[m].4 / tried.max(1) as u32
+                );
+                if null {
+                    let a = &mut all[m];
+                    a.sort_by(|x, y| y.total_cmp(x));
+                    eprintln!("           null confidences (strength passing), highest: {:?}", &a[..a.len().min(5)]);
+                }
             }
         }
     }
