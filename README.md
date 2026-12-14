@@ -143,7 +143,7 @@ chart, the payload message can be similarly obtained if sufficiently small.
 * **Capacity.** One equation per data cell. The decoder reads a k-bit
   message from about 1.25k equations of the cells it keeps; a frame keeps
   about three quarters of a view, so a message is planned for 1.7k
-  equations over the view that must read it. A 115-bit link needs a
+  equations over the view that must read it. A 107-bit link needs a
   17-cell view, a 245-bit link a 24-cell view. A US Letter sheet, some
   29,000 cells, holds about 1.6 kB.
 
@@ -163,37 +163,29 @@ chart, the payload message can be similarly obtained if sufficiently small.
   | Type | Field | Bits | Value |
   |---|---|---|---|
   | link | count | gamma | number of characters after `https://` |
-  | | pairs | 13 each | two characters, 85 × first + second; 7225–8191 unused |
-  | | last | 7 | when the count is odd, the last character; 85–127 unused |
+  | | characters | 5–13 each | each one's HPACK Huffman code ([RFC 7541, Appendix B](https://www.rfc-editor.org/rfc/rfc7541#appendix-B)), first bit first |
   | bytes | count | gamma | number of bytes |
   | | bytes | 8 each | no stated meaning; common formats (PNG, JPEG, PDF) name themselves in their first bytes |
   | text | count | gamma | number of bytes |
   | | bytes | 8 each | UTF-8, which also carries vCards and calendar events |
 
-  | Characters | Values |
-  |---|---|
-  | `a`–`z` | 0–25 |
-  | `A`–`Z` | 26–51 |
-  | `0`–`9` | 52–61 |
-  | `-._~/?=&#%:@+!$,;*()'[]` | 62–84 |
+  A link is https only, and holds only the 85 characters RFC 3986 allows:
+  letters, digits and `-._~:/?#[]@!$&'()*+,;=%`. The encoder refuses any
+  other link, and the decoder rejects a link holding the code of any other
+  character. Percent-encode other characters and write a non-ASCII host
+  name in its `xn--` form. So no other scheme, and no space, control,
+  non-ASCII or look-alike character, can make a link show one thing and
+  open another. Other links (`mailto:`, `tel:`) go in as text.
 
-  A link is https only, and holds only the characters RFC 3986 allows,
-  which are exactly the 85 above. The encoder refuses any other link, and
-  the decoder rejects a message holding an unused value. Percent-encode
-  other characters and write a non-ASCII host name in its `xn--` form. So
-  no other scheme, and no space, control, non-ASCII or look-alike
-  character, can make a link show one thing and open another. Other
-  links (`mailto:`, `tel:`) go in as text.
-
-  Example: the link `https://bit.ly/4AhJ2S1` takes 115 bits.
+  Example: the link `https://bit.ly/4AhJ2S1` takes 107 bits.
 
   | Field | Bits | Value |
   |---|---|---|
   | type | 1 | `1`: link |
   | count | 7 | 14: `bit.ly/4AhJ2S1` |
-  | pairs | 91 | 7 × 13 |
+  | characters | 83 | `i` `t` `2` `1`: 5 each; `b` `.` `l` `/` `4` `A` `h`: 6 each; `y` `J` `S`: 7 each |
   | CRC | 16 | |
-  | total | 115 | |
+  | total | 107 | |
 
 ## Encoding
 

@@ -29,9 +29,8 @@
 //! formats (vCard, iCalendar) are text. Numbers (the type, and every count)
 //! are Elias gamma codes of n + 1, 2⌊log2(n + 1)⌋ + 1 bits: a link's type
 //! takes 1 bit, binary's and text's 3, any later ones 5 or more, and no
-//! count is out of range. Characters are a count, then base 85
-//! ([`ALPHABET`]): 13 bits a pair, 7 for an odd last one; bytes a count,
-//! then 8 bits each.
+//! count is out of range. Characters are a count, then each one's HPACK
+//! Huffman code ([`LINK_CODES`]); bytes a count, then 8 bits each.
 //!
 //! A link is https only, and holds only the characters RFC 3986 allows
 //! ([`check_url`]), when written and when read: no other scheme, and no
@@ -90,12 +89,29 @@ const MIN_EVIDENCE: f64 = 10.0;
 const MAX_CELL_LLR: f64 = 6.0;
 /// Every link's scheme, left out of the message.
 pub const HTTPS: &str = "https://";
-/// A link's characters, exactly RFC 3986's, as base-85 digits 0–84. A pair
-/// is 85·first + second, in 13 bits; an odd last character, 7 bits. Pairs
-/// 7225–8191 and last characters 85–127 are unused: a link holding one is
-/// malformed.
-pub const ALPHABET: &str = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~/?=&#%:@+!$,;*()'[]";
-const BASE: usize = 85;
+/// A link's characters, exactly RFC 3986's, and their codes: the HPACK
+/// Huffman code (RFC 7541, Appendix B) for each, written first bit first,
+/// 5–13 bits. A code for any other character makes a link malformed.
+/// (character, code, bits), shortest first.
+pub const LINK_CODES: [(u8, u32, u8); 85] = [
+    (b'0', 0x0, 5), (b'1', 0x1, 5), (b'2', 0x2, 5), (b'a', 0x3, 5), (b'c', 0x4, 5), (b'e', 0x5, 5),
+    (b'i', 0x6, 5), (b'o', 0x7, 5), (b's', 0x8, 5), (b't', 0x9, 5), (b'%', 0x15, 6), (b'-', 0x16, 6),
+    (b'.', 0x17, 6), (b'/', 0x18, 6), (b'3', 0x19, 6), (b'4', 0x1a, 6), (b'5', 0x1b, 6), (b'6', 0x1c, 6),
+    (b'7', 0x1d, 6), (b'8', 0x1e, 6), (b'9', 0x1f, 6), (b'=', 0x20, 6), (b'A', 0x21, 6), (b'_', 0x22, 6),
+    (b'b', 0x23, 6), (b'd', 0x24, 6), (b'f', 0x25, 6), (b'g', 0x26, 6), (b'h', 0x27, 6), (b'l', 0x28, 6),
+    (b'm', 0x29, 6), (b'n', 0x2a, 6), (b'p', 0x2b, 6), (b'r', 0x2c, 6), (b'u', 0x2d, 6), (b':', 0x5c, 7),
+    (b'B', 0x5d, 7), (b'C', 0x5e, 7), (b'D', 0x5f, 7), (b'E', 0x60, 7), (b'F', 0x61, 7), (b'G', 0x62, 7),
+    (b'H', 0x63, 7), (b'I', 0x64, 7), (b'J', 0x65, 7), (b'K', 0x66, 7), (b'L', 0x67, 7), (b'M', 0x68, 7),
+    (b'N', 0x69, 7), (b'O', 0x6a, 7), (b'P', 0x6b, 7), (b'Q', 0x6c, 7), (b'R', 0x6d, 7), (b'S', 0x6e, 7),
+    (b'T', 0x6f, 7), (b'U', 0x70, 7), (b'V', 0x71, 7), (b'W', 0x72, 7), (b'Y', 0x73, 7), (b'j', 0x74, 7),
+    (b'k', 0x75, 7), (b'q', 0x76, 7), (b'v', 0x77, 7), (b'w', 0x78, 7), (b'x', 0x79, 7), (b'y', 0x7a, 7),
+    (b'z', 0x7b, 7), (b'&', 0xf8, 8), (b'*', 0xf9, 8), (b',', 0xfa, 8), (b';', 0xfb, 8), (b'X', 0xfc, 8),
+    (b'Z', 0xfd, 8), (b'!', 0x3f8, 10), (b'(', 0x3fa, 10), (b')', 0x3fb, 10), (b'?', 0x3fc, 10), (b'\'', 0x7fa, 11),
+    (b'+', 0x7fb, 11), (b'#', 0xffa, 12), (b'$', 0x1ff9, 13), (b'@', 0x1ffa, 13), (b'[', 0x1ffb, 13), (b']', 0x1ffc, 13),
+    (b'~', 0x1ffd, 13),
+];
+/// The longest code in [`LINK_CODES`].
+const LINK_CODE_MAX: u8 = 13;
 const TYPE_URL: usize = 0;
 const TYPE_BINARY: usize = 1;
 const TYPE_TEXT: usize = 2;
@@ -163,16 +179,14 @@ impl Writer {
         }
     }
 
-    /// A count, then base-85 characters ([`ALPHABET`]): 13 bits a pair, 7
-    /// for an odd last one. `s` has passed [`check_url`].
+    /// A count, then each character's code ([`LINK_CODES`]), first bit
+    /// first. `s` has passed [`check_url`].
     fn chars(&mut self, s: &str) {
-        let d: Vec<u64> = s.bytes().map(|b| ALPHABET.bytes().position(|a| a == b).expect("checked link") as u64).collect();
-        self.num(d.len());
-        for p in d.chunks(2) {
-            match *p {
-                [a, b] => self.put(a * BASE as u64 + b, 13),
-                [a] => self.put(a, 7),
-                _ => unreachable!(),
+        self.num(s.len());
+        for b in s.bytes() {
+            let &(_, code, len) = LINK_CODES.iter().find(|e| e.0 == b).expect("checked link");
+            for t in (0..len).rev() {
+                self.put((code >> t) as u64 & 1, 1);
             }
         }
     }
@@ -216,25 +230,28 @@ impl Cursor<'_> {
         Some(v as usize - 1)
     }
 
-    /// [`Writer::chars`]'s characters; none if a pair or last character
-    /// is out of range.
+    /// [`Writer::chars`]'s characters; none if a code is not in
+    /// [`LINK_CODES`].
     fn chars(&mut self) -> Option<String> {
         let n = self.num()?;
-        if self.t + 13 * (n / 2) + 7 * (n % 2) > self.max {
+        // Every code is at least 5 bits.
+        if self.t + 5 * n > self.max {
             return None;
         }
-        let a = ALPHABET.as_bytes();
         let mut s = String::with_capacity(n);
-        for _ in 0..n / 2 {
-            let v = self.read(13)? as usize;
-            if v >= BASE * BASE {
-                return None;
-            }
-            s.push(a[v / BASE] as char);
-            s.push(a[v % BASE] as char);
-        }
-        if n % 2 == 1 {
-            s.push(*a.get(self.read(7)? as usize)? as char);
+        for _ in 0..n {
+            let (mut code, mut len) = (0u32, 0u8);
+            let c = loop {
+                code = code << 1 | self.read(1)? as u32;
+                len += 1;
+                if let Some(e) = LINK_CODES.iter().find(|e| e.1 == code && e.2 == len) {
+                    break e.0;
+                }
+                if len == LINK_CODE_MAX {
+                    return None;
+                }
+            };
+            s.push(c as char);
         }
         Some(s)
     }
@@ -273,7 +290,7 @@ pub fn check_url(url: &str) -> Result<(), String> {
             if !(b.get(i + 1).is_some_and(u8::is_ascii_hexdigit) && b.get(i + 2).is_some_and(u8::is_ascii_hexdigit)) {
                 return Err(format!("link has '%' not followed by two hex digits at byte {i}"));
             }
-        } else if !ALPHABET.as_bytes().contains(&c) {
+        } else if !LINK_CODES.iter().any(|e| e.0 == c) {
             // Every earlier byte is ASCII, so `i` starts a character.
             let ch = url[i..].chars().next().map_or_else(String::new, |ch| format!("{ch:?}"));
             return Err(format!(
@@ -1690,20 +1707,40 @@ mod tests {
     }
 
     #[test]
-    fn link_values_past_85_are_malformed() {
-        assert_eq!(ALPHABET.len(), BASE);
-        // "https://" then 3 characters: a pair and a last one, each at its
-        // largest good value, then one past it.
-        for (pair, last, ok) in [(7224, 84, true), (7225, 0, false), (0, 85, false), (8191, 127, false)] {
+    fn link_codes_are_rfc3986_and_hpack() {
+        // RFC 3986's characters, once each; prefix-free; RFC 7541's code
+        // for 'a' and '~'.
+        let mut cs: Vec<u8> = LINK_CODES.iter().map(|e| e.0).collect();
+        cs.sort();
+        cs.dedup();
+        assert_eq!(cs.len(), 85);
+        assert!(cs.iter().all(|&c| c.is_ascii_alphanumeric() || b"-._~:/?#[]@!$&'()*+,;=%".contains(&c)));
+        for a in &LINK_CODES {
+            for b in &LINK_CODES {
+                assert!(a.0 == b.0 || !(a.2 <= b.2 && b.1 >> (b.2 - a.2) == a.1), "{} prefixes {}", a.0 as char, b.0 as char);
+            }
+        }
+        assert!(LINK_CODES.contains(&(b'a', 0x3, 5)) && LINK_CODES.contains(&(b'~', 0x1ffd, 13)));
+    }
+
+    #[test]
+    fn other_codes_are_malformed() {
+        // "https://" then 'a' and a second code: '1' reads; space (RFC 7541
+        // 0x14, 6 bits), '"' (0x3f9, 10) and 13 ones (part of a longer
+        // code) do not.
+        for (code, len, ok) in [(0x1u32, 5u8, true), (0x14, 6, false), (0x3f9, 10, false), (0x1fff, 13, false)] {
             let mut w = Writer::default();
             w.num(TYPE_URL);
-            w.num(3);
-            w.put(pair, 13);
-            w.put(last, 7);
+            w.num(2);
+            for (c, l) in [(0x3, 5), (code, len)] {
+                for t in (0..l).rev() {
+                    w.put((c >> t) as u64 & 1, 1);
+                }
+            }
             let c = crc16(&w.bits, w.n);
             w.put(c, CRC);
             let r = parse(&w.bits, w.n).map(|r| r.0);
-            assert_eq!(r, ok.then(|| Content::Url("https://]]]".into())), "pair {pair}, last {last}");
+            assert_eq!(r, ok.then(|| Content::Url("https://a1".into())), "code {code:#x}");
         }
     }
 
@@ -1719,10 +1756,10 @@ mod tests {
 
     #[test]
     fn link_bits() {
-        // Type 1, count 7, 7 pairs of 13, CRC 16.
-        assert_eq!(link("https://bit.ly/4AhJ2S1").k, 115);
-        // Odd: type 1, count 7, 6 pairs, a last 7, CRC 16.
-        assert_eq!(link("https://bit.ly/4AhJ2S").k, 109);
+        // Type 1, count 7, codes 83, CRC 16.
+        assert_eq!(link("https://bit.ly/4AhJ2S1").k, 107);
+        // Type 1, count 11, codes 207, CRC 16.
+        assert_eq!(link("https://github.com/jeffbreidenbach/astrolabel").k, 235);
         // The scheme in any case reads back as https://.
         let p = link("HTTPS://example.com/Moon");
         assert_eq!(parse(&p.bits, p.k).map(|r| r.0), Some(Content::Url("https://example.com/Moon".into())));
@@ -1730,8 +1767,8 @@ mod tests {
 
     #[test]
     fn view_follows_message() {
-        // 130 bits: 221 equations, 295 cells, an 18-cell view.
-        assert_eq!((link("https://example.com/moon").cells(), link("https://example.com/moon").view()), (295, 18));
+        // 116 bits: 198 equations, 263 cells, a 17-cell view.
+        assert_eq!((link("https://example.com/moon").cells(), link("https://example.com/moon").view()), (263, 17));
     }
 
     #[test]
