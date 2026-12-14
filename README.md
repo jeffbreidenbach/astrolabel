@@ -22,9 +22,6 @@ US Letter page, and a sheet to calibrate your printer. Print the pages you want 
 | <img src="docs/charts/page-1.jpg" alt="The Pillars of Creation chart" width="120"> | <img src="docs/charts/page-2.jpg" alt="The full Moon chart" width="120"> | <img src="docs/charts/page-3.jpg" alt="The Pillars as nine puzzle pieces" width="120"> | <img src="docs/charts/page-4.jpg" alt="The Moon as nine puzzle pieces" width="120"> | <img src="docs/charts/page-5.jpg" alt="A flat gray chart" width="120"> | <img src="docs/charts/page-6.jpg" alt="The printer calibration sheet" width="120"> |
 | Pillars of Creation, color | full Moon, gray | Pillars puzzle | Moon puzzle | flat gray: easiest to print and decode | printer calibration (see Printing) |
 
-To make charts of your own pictures, see Printing below and
-`pictures/README.md`.
-
 ## Version
 
 This is **Astrolabel symbology 0.3**: the cells, hatching and position code
