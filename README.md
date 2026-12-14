@@ -355,10 +355,13 @@ at 600 dpi (0.6 µm, 1/1000 cell) and 0.02 px at 300 dpi (1.5 µm), as per
 weakest link, e.g. measuring print requires high quality imaging, and 
 measuring imaging requires high quality print.
 
-<img src="docs/cells-plot.jpg" alt="Astrolabe Measure: bands of cells shifted up and down" width="400">
+<img src="docs/measure-phone.jpg" alt="A measured photo in the app: a smooth swirl of color across 26,345 cells" width="600">
 
-*A simulated print with 4 µm banding down the sheet (an 11 mm sine),
-scanned at 600 dpi.*
+*A flat gray chart drawn on a color computer display, photographed with a
+smartphone (Pixel 8a, 4032 × 3024) and measured on the phone: 26,345 cells,
+RMS 2.7 px. The lens distortion is clearly visible: the lattice fitted to
+the whole photo absorbs tilt, not the lens, so the colors sweep smoothly
+from center to edge.*
 
 ## API
 
