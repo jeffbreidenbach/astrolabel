@@ -477,6 +477,9 @@ class MainActivity : ComponentActivity() {
         if (!fix) linkChip.visibility = View.GONE
         measureView.show(measured)
         measureView.visibility = if (photo) View.VISIBLE else View.GONE
+        // The crosshair and overlay are the camera's, not the photo's.
+        reticle.visibility = if (photo) View.GONE else View.VISIBLE
+        chartOverlay.visibility = if (photo) View.GONE else View.VISIBLE
         colorKey.visibility = if (photo && measured?.result != null) View.VISIBLE else View.GONE
         if (fix && from != Screen.FIX) {
             lastLock = null
