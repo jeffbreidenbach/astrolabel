@@ -2,7 +2,8 @@
 # Makes the sample charts: the example charts of examples/README.md and
 # the calibration sheet as one multi-page PDF, astrolabel-sample-charts.pdf;
 # a small preview of each page (previews/page-<n>.jpg, the README's
-# docs/charts/ images); and NOTES.md for the release. The charts workflow (.github/workflows/charts.yml) runs
+# docs/charts/ images); NOTES.md for the release; and the same charts for
+# screens with a gallery to show them (screen/). The charts workflow (.github/workflows/charts.yml) runs
 # it; it runs the same anywhere, given poppler-utils (pdfunite, pdftoppm).
 #
 # Usage: tools/make-charts.sh <astrolabel binary> <out dir>
@@ -16,14 +17,20 @@ trap 'rm -rf "$tmp"' EXIT
 ver=$(sed -n 's/^pub const SYMBOLOGY_VERSION: &str = "\(.*\)";$/\1/p' astrolabel-core/src/chart.rs)
 [ -n "$ver" ] || { echo "no SYMBOLOGY_VERSION" >&2; exit 1; }
 
-# Each chart at its own origin (see examples/README.md), in page order.
-"$bin" encode examples/pillars-of-creation-sheet.jpg --out "$tmp/1.pdf" --origin 0,512
-"$bin" encode examples/full-moon-sheet.jpg --out "$tmp/2.pdf" --mono-deep --origin 0,0
-"$bin" encode examples/pillars-of-creation-square.jpg --puzzle 3x3 --out "$tmp/3.pdf" --origin 540,300 \
-    --text "$(cat examples/astrolabe-treatise.txt)"
-"$bin" encode examples/full-moon-square.jpg --puzzle 3x3 --out "$tmp/4.pdf" --mono-deep --origin 1100,300 \
-    --url https://bit.ly/4AhJ2S1
-"$bin" encode --out "$tmp/5.pdf" --origin 1100,900
+# Each chart at its own origin (see examples/README.md), in page order:
+# charts <dir> <ext> [<encode option>...] writes <dir>/1.<ext> to 5.<ext>.
+charts() {
+    d=$1 x=$2
+    shift 2
+    "$bin" encode examples/pillars-of-creation-sheet.jpg --out "$d/1.$x" --origin 0,512 "$@"
+    "$bin" encode examples/full-moon-sheet.jpg --out "$d/2.$x" --mono-deep --origin 0,0 "$@"
+    "$bin" encode examples/pillars-of-creation-square.jpg --puzzle 3x3 --out "$d/3.$x" --origin 540,300 \
+        --text "$(cat examples/astrolabe-treatise.txt)" "$@"
+    "$bin" encode examples/full-moon-square.jpg --puzzle 3x3 --out "$d/4.$x" --mono-deep --origin 1100,300 \
+        --url https://bit.ly/4AhJ2S1 "$@"
+    "$bin" encode --out "$d/5.$x" --origin 1100,900 "$@"
+}
+charts "$tmp" pdf
 "$bin" calibrate --out "$tmp/6.pdf"
 
 pdf="$out/astrolabel-sample-charts.pdf"
@@ -47,4 +54,21 @@ cat > "$out/NOTES.md" <<EOF
 | 6 | printer calibration sheet |
 
 EOF
-ls -l "$pdf" "$out/previews"
+# The same five charts for screens, at the same addresses, and the gallery
+# that shows them 1:1 (screen/index.html): open screen/index.html in a
+# browser. SCREEN_PX is the image size (default 2560x1440; the Pillars puzzle
+# needs 1440 px high to carry its text).
+mkdir -p "$out/screen"
+charts "$out/screen" png --screen --size-px "${SCREEN_PX:-2560x1440}"
+cp screen/index.html "$out/screen/index.html"
+cat > "$out/screen/charts.js" <<'EOF2'
+const CHARTS = [
+  ["1.png", "the Pillars of Creation, color"],
+  ["2.png", "the full Moon, gray"],
+  ["3.png", "the Pillars puzzle: all nine pieces carry Chaucer's text"],
+  ["4.png", "the Moon puzzle: each piece carries a link"],
+  ["5.png", "flat 25 % gray"],
+];
+EOF2
+
+ls -l "$pdf" "$out/previews" "$out/screen"

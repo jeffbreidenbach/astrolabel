@@ -221,6 +221,17 @@ Display the image on the screen without rescaling; rescaling blurs the
 hatching and may stop it from decoding. `screen/view.html` does this: open
 `screen/view.html?img=pillars.png` in a browser and click for fullscreen.
 
+To test the app on paper and on a screen side by side,
+
+```bash
+tools/make-charts.sh target/release/astrolabel out/sample
+```
+
+writes the sample charts' PDF and the same five charts for screens, at the
+same addresses, with a gallery: open `out/sample/screen/index.html`. Left and
+Right switch charts, a drag pans, a click goes fullscreen. `SCREEN_PX`
+sets the image size (default 2560x1440).
+
 ## Puzzles
 
 <img src="docs/puzzle.png" alt="Astrolabel chart cut into nine jigsaw pieces">
@@ -431,6 +442,7 @@ astrolabel-python/   Python package astrolabel-chart (PyO3, built with maturin f
 android/            Kotlin + CameraX app
 examples/           example pictures and their captions
 screen/view.html    shows a screen chart one image pixel per screen pixel
+screen/index.html   the same for the sample charts' screen copies, as a gallery
 tools/              printing (ipp-print.sh), the sample charts (make-charts.sh)
 ```
 

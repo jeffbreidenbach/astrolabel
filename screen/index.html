@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<!-- The sample charts for screens, one image pixel per device pixel, as
+     tools/make-charts.sh writes them beside this page (charts.js lists them).
+     Left/Right or 1-9: another chart. Drag: pan a chart bigger than the
+     window. Click: fullscreen. -->
+<html><head><meta charset="utf-8"><title>Astrolabel screen charts</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  img { position: absolute; image-rendering: pixelated; user-select: none; -webkit-user-drag: none; }
+  #note { position: fixed; left: 8px; bottom: 6px; font: 12px sans-serif; color: #555; }
+</style></head>
+<body>
+<img id="im" draggable="false">
+<div id="note"></div>
+<script src="charts.js"></script>
+<script>
+// CHARTS (charts.js): [[image, title], ...]
+const charts = typeof CHARTS === 'undefined' ? [] : CHARTS;
+const im = document.getElementById('im');
+const note = document.getElementById('note');
+let k = 0, panX = 0, panY = 0;
+
+function show(i) {
+  if (!charts.length) { note.textContent = 'no charts.js: run tools/make-charts.sh'; return; }
+  k = (i + charts.length) % charts.length;
+  panX = panY = 0;
+  history.replaceState(null, '', '#' + (k + 1));
+  im.src = charts[k][0];
+}
+function place() {
+  const dpr = window.devicePixelRatio || 1;
+  // CSS size such that one image pixel covers exactly one device pixel.
+  const w = im.naturalWidth / dpr, h = im.naturalHeight / dpr;
+  im.style.width = w + 'px'; im.style.height = h + 'px';
+  // Centered, panned no farther than the image's overhang; on whole device px.
+  const ox = Math.max(0, (w - innerWidth) / 2), oy = Math.max(0, (h - innerHeight) / 2);
+  panX = Math.min(ox, Math.max(-ox, panX)); panY = Math.min(oy, Math.max(-oy, panY));
+  im.style.left = Math.round(((innerWidth - w) / 2 + panX) * dpr) / dpr + 'px';
+  im.style.top = Math.round(((innerHeight - h) / 2 + panY) * dpr) / dpr + 'px';
+  const crop = w > innerWidth + 0.5 || h > innerHeight + 0.5 ? ' · drag to pan' : '';
+  const full = document.fullscreenElement ? '' : ' · click for fullscreen';
+  note.textContent = `${k + 1}/${charts.length} ${charts[k][1]} · ← → for others · 1 image px = 1 screen px (scale ${dpr})${crop}${full}`;
+}
+im.onload = place;
+addEventListener('resize', place);
+document.addEventListener('fullscreenchange', place);
+addEventListener('keydown', e => {
+  if (e.key === 'ArrowRight' || e.key === ' ' || e.key === 'PageDown') show(k + 1);
+  else if (e.key === 'ArrowLeft' || e.key === 'PageUp') show(k - 1);
+  else if (e.key >= '1' && e.key <= '9' && +e.key <= charts.length) show(+e.key - 1);
+});
+// A drag pans; a click without one goes fullscreen.
+let drag = null;
+addEventListener('pointerdown', e => { drag = { x: e.clientX, y: e.clientY, px: panX, py: panY, moved: false }; });
+addEventListener('pointermove', e => {
+  if (!drag) return;
+  const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+  if (Math.abs(dx) + Math.abs(dy) > 4) drag.moved = true;
+  if (drag.moved) { panX = drag.px + dx; panY = drag.py + dy; place(); }
+});
+addEventListener('pointerup', () => {
+  if (drag && !drag.moved && !document.fullscreenElement) document.documentElement.requestFullscreen();
+  drag = null;
+});
+show((parseInt(location.hash.slice(1)) || 1) - 1);
+</script>
+</body></html>
