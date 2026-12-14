@@ -86,6 +86,24 @@ Size 1024 gained nothing over 2048.
 0 1 1 1 0 0 1 1 0 0 0 0
 ```
 
+With a payload, only the address cells (below) keep these bits; the rest
+carry the message.
+
+```
+0 · · · · · · 1 0 · · ·
+· · 1 1 · · · · · · 1 0
+· · · · · 0 1 · · · · ·
+1 0 · · · · · · 0 1 · ·
+· · · 0 0 · · · · · · 1
+· · · · · · 1 0 · · · ·
+· 0 0 · · · · · · 0 0 ·
+· · · · 1 1 · · · · · ·
+1 · · · · · · 1 1 · · ·
+· · 1 0 · · · · · · 0 0
+· · · · · 1 0 · · · · ·
+0 1 · · · · · · 0 0 · ·
+```
+
 A chart can optionally carry a message: a link, text, or bytes. Its cells
 split into address cells, which keep the position code, and data cells,
 which carry the message; the decoder reads the data cells against the code.
