@@ -86,8 +86,16 @@ Size 1024 gained nothing over 2048.
 0 1 1 1 0 0 1 1 0 0 0 0
 ```
 
-With a payload, only the address cells (below) keep these bits; the rest
-carry the message.
+A chart can optionally carry a message: a link, text, or bytes. Its cells
+split into address cells, which keep the position code, and data cells,
+which carry the message; the decoder reads the data cells against the code.
+
+* **Address cells.** Cells where (j − 3i) mod 8 is 0 or 3, a quarter of
+  all cells, hold the position code alone. Each row and each column has
+  address cells of both parities, so each reads both bits of its
+  interleaved symbol, and the pattern repeats along (1, 3), so a fix's
+  mask phase leaves only 8 placements of it. Windows of address cells stay
+  as far apart as on a random quarter of the cells.
 
 ```
 0 · · · · · · 1 0 · · ·
@@ -103,17 +111,7 @@ carry the message.
 · · · · · 1 0 · · · · ·
 0 1 · · · · · · 0 0 · ·
 ```
-
-A chart can optionally carry a message: a link, text, or bytes. Its cells
-split into address cells, which keep the position code, and data cells,
-which carry the message; the decoder reads the data cells against the code.
-
-* **Address cells.** Cells where (j − 3i) mod 8 is 0 or 3, a quarter of
-  all cells, hold the position code alone. Each row and each column has
-  address cells of both parities, so each reads both bits of its
-  interleaved symbol, and the pattern repeats along (1, 3), so a fix's
-  mask phase leaves only 8 placements of it. Windows of address cells stay
-  as far apart as on a random quarter of the cells.
+  
 * **Data cells.** The other three quarters each hold the position bit XOR
   the parity of a few message bits, which the cell's address chooses (a
   sparse code, as in Raptor codes), then scrambled. The message is padded
