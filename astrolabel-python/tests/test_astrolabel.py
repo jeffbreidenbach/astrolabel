@@ -27,7 +27,7 @@ def expected_center(turn):
 
 
 def test_version():
-    assert ac.SYMBOLOGY_VERSION == "0.1"
+    assert ac.SYMBOLOGY_VERSION == "0.2"
 
 
 @pytest.mark.parametrize("turn", [0.0, ac.TILT_DEG])

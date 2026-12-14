@@ -26,7 +26,7 @@ use crate::fft::{fft2, C32};
 /// Version of the Astrolabel symbology: the cells, hatching and position code
 /// together. Below 1.0 it is not final: a new version may not read charts
 /// printed under an older one.
-pub const SYMBOLOGY_VERSION: &str = "0.1";
+pub const SYMBOLOGY_VERSION: &str = "0.2";
 
 /// Device px between hatch lines, along a row.
 pub const PERIOD: usize = 8;
