@@ -14,6 +14,7 @@ metadata and under the printed chart.
 
 **`full-moon.jpg`** (gray): the full Moon, from NASA's Scientific
 Visualization Studio, [Moon Phase and Libration](https://svs.gsfc.nasa.gov/5048/).
+Visualized by Ernie Wright (STC) from Lunar Reconnaissance Orbiter data.
 Public domain; NASA asks for the credit "NASA's Scientific Visualization
 Studio". Its tones were stretched (the darkest maria a deep
 gray, not solid) and the disk centered on a white background. The caption
