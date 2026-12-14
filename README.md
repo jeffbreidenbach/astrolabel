@@ -177,16 +177,12 @@ of an astronomy photograph. If no input picture is supplied, the chart
 will print as a smooth gray pattern. Origin refers to the starting position
 in the position code, and is optional.
 
-`--out` writes the format its extension names, and may be
-repeated. A PDF carries metadata giving the chart's origin, turn and size,
-and holds every device pixel as a solid RGB color (or, with `--mono`, a
-black image mask) so the printer has nothing to re-screen. A `.png` is
-full resolution. A `.tif` holds CMYK separations for commercial printing. Without a picture, `encode --out out/gray.pdf`
-makes a flat gray chart in black toner, every hatch stroke 2 px wide
-(25 %, or `--gray`), the easiest to print and decode. A caption
-(`<picture>.caption.txt` or `--caption`) goes in the metadata and under
-the printed chart. Optional data payloads may be provided, as either URL,
-UTF-8 text, or binary data supplied from a file.
+The output format is typically PDF for printing. The encoder also supports
+TIFF, containing CMYK color separations for commercial printing. There are
+also options for optimizing for RGB computer screens and monochrome printers.
+The encoder includes a mechanism to label the Astrolabel chart with a caption.
+Optional data payloads may be provided, as either URL, UTF-8 text, or binary
+data supplied from a file.
 
 ## Printing
 
