@@ -91,6 +91,8 @@ Size 1024 gained nothing over 2048.
 A chart can optionally carry a message: a link, text, or bytes. Its cells
 split into address cells, which keep the position code, and data cells,
 which carry the message; the decoder reads the data cells against the code.
+Just like we can fix a position from examining a small portion of an Astrolabel
+chart, the payload message can be similarly obtained if sufficiently small.
 
 * **Address cells.** Cells where (j − 3i) mod 8 is 0 or 3, a quarter of
   all cells, hold the position code alone. Each row and each column has
