@@ -165,7 +165,7 @@ chart, the payload message can be similarly obtained if sufficiently small.
   | link | count | gamma | number of characters after `https://` |
   | | characters | 5–13 each | each one's HPACK Huffman code ([RFC 7541, Appendix B](https://www.rfc-editor.org/rfc/rfc7541#appendix-B)), first bit first |
   | bytes | count | gamma | number of bytes |
-  | | bytes | 8 each | no stated meaning; common formats (PNG, JPEG, PDF) name themselves in their first bytes |
+  | | bytes | 8 each | no stated meaning |
   | text | count | gamma | number of bytes |
   | | bytes | 8 each | UTF-8, which also carries vCards and calendar events |
 
