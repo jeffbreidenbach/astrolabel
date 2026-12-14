@@ -275,6 +275,28 @@ pub fn mask_worst_rank1(m: &[u8], n: usize) -> f64 {
     worst
 }
 
+/// Largest rank-1 energy fraction of `a XOR b(shifted)` over every cyclic
+/// shift, zero included: how close mask `b` comes, at any phase, to passing
+/// for `a` (1.0: indistinguishable). Rank-1 patterns don't count as a
+/// difference, since the sequences absorb them.
+pub fn masks_worst_rank1(a: &[u8], b: &[u8], n: usize) -> f64 {
+    assert!(a.len() == n * n && b.len() == n * n);
+    let mut worst: f64 = 0.0;
+    for sa in 0..n {
+        for sb in 0..n {
+            let d: Vec<f64> = (0..n * n)
+                .map(|k| {
+                    let (i, j) = (k % n, k / n);
+                    let x = a[j * n + i] ^ b[((j + sb) % n) * n + (i + sa) % n];
+                    1.0 - 2.0 * x as f64
+                })
+                .collect();
+            worst = worst.max(rank1_fraction(&d, n, n, 12));
+        }
+    }
+    worst
+}
+
 /// σ₁² / ‖A‖²_F of a rows×cols matrix (power iteration).
 pub fn rank1_fraction(a: &[f64], cols: usize, rows: usize, iters: usize) -> f64 {
     let fro: f64 = a.iter().map(|v| v * v).sum();
@@ -640,6 +662,16 @@ mod tests {
         let s = (0..500).find_map(|seed| search_sequence(60, 10, 2, seed, 100_000)).expect("found");
         assert_eq!(s.len(), 60);
         assert!(min_window_distance(&s, 10) >= 2);
+    }
+
+    #[test]
+    fn private_mask_valid() {
+        let c = CodeSet::chart();
+        let p = CodeSet::private_mask();
+        assert!(p.len() == c.m * c.m && p.iter().all(|&b| b <= 1));
+        assert!(mask_worst_rank1(&p, c.m) < 0.5, "its own phases must be distinguishable");
+        let official = CodeSet::from_text(include_str!("codes.txt")).unwrap();
+        assert!(masks_worst_rank1(&official.mh, &p, c.m) < 0.5, "no phase of it may pass for the chart's mask");
     }
 
     #[test]

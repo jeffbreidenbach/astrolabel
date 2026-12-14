@@ -6,4 +6,9 @@ license = "Apache-2.0"
 description = "Self-locating halftone charts: code, encoder, decoder"
 repository = "https://github.com/jeffbreidenbach/astrolabel"
 
+[features]
+# Charts with the private mask (src/private-mask.txt) for experiments not
+# compatible with this symbology: official decoders find no fix on them.
+private = []
+
 [dependencies]

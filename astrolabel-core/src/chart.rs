@@ -25,8 +25,12 @@ use crate::fft::{fft2, C32};
 
 /// Version of the Astrolabel symbology: the cells, hatching and position code
 /// together. Below 1.0 it is not final: a new version may not read charts
-/// printed under an older one.
+/// printed under an older one. Built with the `private` feature (the private
+/// mask), "-private" follows it.
+#[cfg(not(feature = "private"))]
 pub const SYMBOLOGY_VERSION: &str = "0.2";
+#[cfg(feature = "private")]
+pub const SYMBOLOGY_VERSION: &str = "0.2-private";
 
 /// Device px between hatch lines, along a row.
 pub const PERIOD: usize = 8;
@@ -53,8 +57,26 @@ impl CodeSet {
     /// The code set for charts: one bit per cell (h), sequences of 2048
     /// symbols, so addresses repeat every 2048 cells (32768 device px, about
     /// 1.39 m at 600 dpi) each way.
+    ///
+    /// Built with the `private` feature, its mask is the private mask
+    /// ([`CodeSet::private_mask`]).
     pub fn chart() -> Self {
-        Self::from_text(include_str!("codes.txt")).expect("built-in code set is valid")
+        #[allow(unused_mut)]
+        let mut c = Self::from_text(include_str!("codes.txt")).expect("built-in code set is valid");
+        #[cfg(feature = "private")]
+        {
+            c.mh = Self::private_mask();
+        }
+        c
+    }
+
+    /// The mask for private symbology experiments (`private-mask.txt`):
+    /// charts printed with it in place of the chart's mask never fix under
+    /// an official decoder.
+    pub fn private_mask() -> Vec<u8> {
+        let t = include_str!("private-mask.txt");
+        let bits = t.lines().find_map(|l| l.strip_prefix("mh ")).expect("private-mask.txt has mh");
+        bits.trim().bytes().map(|c| c - b'0').collect()
     }
 }
 

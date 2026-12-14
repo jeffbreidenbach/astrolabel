@@ -15,6 +15,10 @@ crate-type = ["cdylib"]
 test = false
 doctest = false
 
+[features]
+# The private mask: see astrolabel-core's feature of the same name.
+private = ["astrolabel-core/private"]
+
 [dependencies]
 astrolabel-core = { path = "../astrolabel-core" }
 astrolabel-cli = { path = "../astrolabel-cli" }

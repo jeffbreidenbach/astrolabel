@@ -14,7 +14,7 @@ mkdir -p "$out"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
-ver=$(sed -n 's/^pub const SYMBOLOGY_VERSION: &str = "\(.*\)";$/\1/p' astrolabel-core/src/chart.rs)
+ver=$(sed -n 's/^pub const SYMBOLOGY_VERSION: &str = "\(.*\)";$/\1/p' astrolabel-core/src/chart.rs | head -1)
 [ -n "$ver" ] || { echo "no SYMBOLOGY_VERSION" >&2; exit 1; }
 
 # Each chart at its own origin (see pictures/README.md), in page order:

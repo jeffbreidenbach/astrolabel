@@ -89,11 +89,15 @@ val cargoNdk = tasks.register<Exec>("cargoNdk") {
         environment("ANDROID_NDK_HOME", ndkDir.get().asFile.absolutePath)
         environment("PATH", cargoBin.parent + File.pathSeparator + System.getenv("PATH"))
     }
+    // `./gradlew assembleDebug -Pprivate`: the private mask (see README).
+    val private = if (project.hasProperty("private")) listOf("--features", "private") else emptyList()
     commandLine(
-        cargo, "ndk",
-        "-t", "arm64-v8a", "-t", "armeabi-v7a", "-t", "x86_64",
-        "-o", project.file("src/main/jniLibs").absolutePath,
-        "build", "--release", "-p", "astrolabel-android",
+        listOf(
+            cargo, "ndk",
+            "-t", "arm64-v8a", "-t", "armeabi-v7a", "-t", "x86_64",
+            "-o", project.file("src/main/jniLibs").absolutePath,
+            "build", "--release", "-p", "astrolabel-android",
+        ) + private,
     )
 }
 tasks.named("preBuild") { dependsOn(cargoNdk) }
