@@ -173,9 +173,7 @@ chart, the payload message can be similarly obtained if sufficiently small.
   letters, digits and `-._~:/?#[]@!$&'()*+,;=%`. The encoder refuses any
   other link, and the decoder rejects a link holding the code of any other
   character. Percent-encode other characters and write a non-ASCII host
-  name in its `xn--` form. So no other scheme, and no space, control,
-  non-ASCII or look-alike character, can make a link show one thing and
-  open another. Other links (`mailto:`, `tel:`) go in as text.
+  name in its `xn--` form.
 
   Example: the link `https://bit.ly/4AhJ2S1` takes 107 bits.
 
