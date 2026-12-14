@@ -124,19 +124,41 @@ which carry the message; the decoder reads the data cells against the code.
 * **Nothing else is printed.** No header, length or marker: the decoder
   decides by likelihood whether the data cells carry a payload, and finds
   the span by search.
-* **Message.** Its type, its contents and a CRC-16. Types are, in order,
-  link, bytes and text; as Elias gamma codes they types take 1, 3 and
-  3 bits. A link is 1 bit, set if it starts with `https://` (then left out;
-  any other link, such as `mailto:` or `geo:`, is spelled out), and 6-bit
-  symbols, upper case by a shift symbol. Bytes state no type Text is UTF-8,
-  which also carries vCards and calendar events. Counts are Elias gamma codes
-  too, so no length is out of range.
+* **Message.** Type, body and CRC; see Payload message below.
 * **Capacity.** One equation per data cell. The decoder reads a k-bit
   message from about 1.25k equations of the cells it keeps; a frame keeps
   about three quarters of a view, so a message is planned for 1.7k
   equations over the view that must read it. A 129-bit link needs an
   18-cell view, a 245-bit link a 24-cell view. A US Letter sheet, some
   29,000 cells, holds about 1.6 kB.
+
+### Payload message
+
+A message is these fields in order, then zeros to its span. A number is
+the Elias gamma code of n + 1, most significant bit first:
+2⌊log2(n + 1)⌋ + 1 bits, so no count has an upper limit. Other fields are
+written least significant bit first.
+
+| Field | Bits | Value |
+|---|---|---|
+| type | gamma | 0 link (`1`), 1 bytes (`010`), 2 text (`011`) |
+| body | | by type, below |
+| CRC | 16 | CRC-16/CCITT-FALSE (polynomial 0x1021, initial 0xFFFF) of all bits before it |
+
+| Type | Field | Bits | Value |
+|---|---|---|---|
+| link | https | 1 | 1: the link starts with `https://`, which is left out |
+| | count | gamma | number of symbols |
+| | symbols | 6 each | 0–25 `a`–`z`, 26–35 `0`–`9`, 36–58 `-._~/?=&#%:@+!$,;*()'[]`; 59–61 unused; 62 shifts the next letter to upper case; 63 escapes a byte, as two more symbols: its top 2 bits, then its low 6 |
+| bytes | count | gamma | number of bytes |
+| | bytes | 8 each | no stated meaning; common formats (PNG, JPEG, PDF) name themselves in their first bytes |
+| text | count | gamma | number of bytes |
+| | bytes | 8 each | UTF-8, which also carries vCards and calendar events |
+
+Links other than `https://`, such as `mailto:` or `geo:`, are spelled out
+in full. Example: the Moon puzzle's `https://bit.ly/4AhJ2S1` is 129 bits.
+Type 1, https 1, count 9 (17 symbols: 14 characters, 3 of them upper
+case), symbols 102, CRC 16.
 
 ## Encoding
 
