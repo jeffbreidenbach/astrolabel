@@ -4,7 +4,7 @@ version.workspace = true
 edition = "2021"
 license = "Apache-2.0"
 description = "Python bindings for Astrolabel self-locating halftone charts"
-repository = "https://github.com/jeffbreidenbach/astrolabe"
+repository = "https://github.com/jeffbreidenbach/astrolabel"
 publish = false
 
 [lib]

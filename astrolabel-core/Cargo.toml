@@ -4,6 +4,6 @@ version.workspace = true
 edition = "2021"
 license = "Apache-2.0"
 description = "Self-locating halftone charts: code, encoder, decoder"
-repository = "https://github.com/jeffbreidenbach/astrolabe"
+repository = "https://github.com/jeffbreidenbach/astrolabel"
 
 [dependencies]

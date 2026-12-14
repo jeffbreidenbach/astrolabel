@@ -13,7 +13,7 @@ A. Koekemoer, A. Pagan (STScI), [CC BY 4.0](https://creativecommons.org/licenses
 
 ## Sample charts
 
-**[Download the sample charts](https://github.com/jeffbreidenbach/astrolabe/releases/download/sample-charts/astrolabel-sample-charts.pdf)**: one PDF (9 MB), a chart on each
+**[Download the sample charts](https://github.com/jeffbreidenbach/astrolabel/releases/download/sample-charts/astrolabel-sample-charts.pdf)**: one PDF (9 MB), a chart on each
 US Letter page, and a sheet to calibrate your printer. Print the pages you want **at Actual size (100 %)**, not
 "Fit to page", on a laser printer.
 

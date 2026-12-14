@@ -1016,7 +1016,7 @@ class MainActivity : ComponentActivity() {
     }
 
     companion object {
-        const val SAMPLE_CHARTS_URL = "https://github.com/jeffbreidenbach/astrolabe/releases/tag/sample-charts"
+        const val SAMPLE_CHARTS_URL = "https://github.com/jeffbreidenbach/astrolabel/releases/tag/sample-charts"
     }
 
     /**

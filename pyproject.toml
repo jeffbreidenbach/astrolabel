@@ -24,7 +24,7 @@ classifiers = [
 ]
 
 [project.urls]
-Repository = "https://github.com/jeffbreidenbach/astrolabe"
+Repository = "https://github.com/jeffbreidenbach/astrolabel"
 
 [project.scripts]
 astrolabel = "astrolabel_chart:main"
