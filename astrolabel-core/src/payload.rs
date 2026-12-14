@@ -1456,8 +1456,17 @@ fn parse(m: &[u64], max_bits: usize) -> Option<(Content, usize)> {
         _ => return None,
     };
     let len = c.t;
-    (c.read(CRC)? == crc16(m, len)).then_some((content, c.t))
+    let good = c.read(CRC)? == crc16(m, len);
+    #[cfg(test)]
+    if NO_CRC.load(std::sync::atomic::Ordering::Relaxed) {
+        return Some((content, c.t));
+    }
+    good.then_some((content, c.t))
 }
+
+/// Tests: parse ignores the CRC (to see what it alone catches).
+#[cfg(test)]
+static NO_CRC: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Result of [`osd`].
 struct Osd {
@@ -2099,5 +2108,145 @@ mod tests {
             );
         }
         eprintln!("wrong reads {wrong}, paints off the pieces {off}");
+    }
+
+    /// What the CRC alone catches, on single puzzle pieces carrying a link
+    /// (LOG: v3 cell log of the printed sparse puzzle, AFTER as replay_log).
+    /// For each paint that reads the link: a near miss m′ (W message bits of
+    /// the link's symbols flipped), the cells whose printed bit differs
+    /// between m and m′, and a share Q of those misread (their evidence
+    /// negated, as confident as it was). Decoded with the CRC check off:
+    /// how often the decoder returns a wrong message (m′ or other), which
+    /// only the CRC would stop.
+    #[test]
+    #[ignore]
+    fn crc_breaking_point() {
+        use std::sync::atomic::Ordering;
+        let b = std::fs::read(std::env::var("LOG").unwrap()).unwrap();
+        let after: u64 = std::env::var("AFTER").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
+        let codes = CodeSet::chart();
+        let content = Content::Url("https://bit.ly/4AhJ2S1".into());
+        let truth = Payload::new(&content);
+        let k = truth.len_bits();
+        let mut readers: Vec<Reader> = Vec::new();
+        let mut p = 0;
+        let u16_at = |p: usize| u16::from_le_bytes([b[p], b[p + 1]]);
+        let f32_at = |q: usize| f32::from_le_bytes(b[q..q + 4].try_into().unwrap());
+        while p + 8 <= b.len() && &b[p..p + 4] == b"ACEL" {
+            let (ver, nv) = (u16_at(p + 4), u16_at(p + 6) as usize);
+            p += 8;
+            let vals: Vec<f64> = (0..nv).map(|q| f64::from_le_bytes(b[p + 8 * q..p + 8 * q + 8].try_into().unwrap())).collect();
+            p += 8 * nv;
+            let t = u64::from_le_bytes(b[p..p + 8].try_into().unwrap());
+            let bi = i64::from_le_bytes(b[p + 8..p + 16].try_into().unwrap());
+            let bj = i64::from_le_bytes(b[p + 16..p + 24].try_into().unwrap());
+            let n = u32::from_le_bytes(b[p + 24..p + 28].try_into().unwrap()) as usize;
+            p += 28;
+            let per = if ver >= 3 { 5 } else { 1 };
+            let sz = 4 + 4 * per;
+            if ver >= 3 && t >= after {
+                let cells: Vec<CellRead> = (0..n)
+                    .map(|q| {
+                        let o = p + sz * q;
+                        let (i, j) = (bi + i16::from_le_bytes([b[o], b[o + 1]]) as i64, bj + i16::from_le_bytes([b[o + 2], b[o + 3]]) as i64);
+                        CellRead { i, j, dir: f32_at(o + 4), carriers: std::array::from_fn(|t| f32_at(o + 8 + 4 * t)) }
+                    })
+                    .collect();
+                let mut r = Reader::default();
+                r.add_carriers((vals[0], vals[1]), &cells, &codes);
+                if r.decode().is_some_and(|d| d.content == content) {
+                    readers.push(r);
+                }
+            }
+            p += sz * n;
+        }
+        // The link's symbols: after type (1), https (1) and the count.
+        let syms = match &content {
+            Content::Url(u) => u.len() - HTTPS.len(),
+            _ => unreachable!(),
+        };
+        let count_bits = 2 * (usize::BITS - (syms + 1).leading_zeros()) as usize - 1;
+        let (lo, hi) = (2 + count_bits, k - CRC);
+        eprintln!("{} paints read the link alone; {k}-bit message, symbol bits {lo}..{hi}", readers.len());
+        let ws: Vec<usize> = std::env::var("W").unwrap_or("1,2,4,8".into()).split(',').map(|t| t.parse().unwrap()).collect();
+        let qs: Vec<f64> = std::env::var("Q").unwrap_or("0,0.25,0.5,0.75,1".into()).split(',').map(|t| t.parse().unwrap()).collect();
+        let mut rng = crate::codes::Rng::new(11);
+        NO_CRC.store(true, Ordering::Relaxed);
+        // Bad frames: a share R of all cells misread at random, as
+        // confident as they were.
+        if let Ok(rs) = std::env::var("R") {
+            for r_share in rs.split(',').map(|t| t.parse::<f64>().unwrap()) {
+                let (mut right, mut wrong, mut none) = (0, 0, 0);
+                for _ in 0..std::env::var("REPEAT").ok().map_or(1, |v| v.parse::<usize>().unwrap()) {
+                    for r in &readers {
+                        let mut x = r.clone();
+                        for v in x.acc.values_mut() {
+                            if (rng.next_u64() % 1_000_000) as f64 / 1e6 < r_share {
+                                *v = -*v;
+                            }
+                        }
+                        match x.decode() {
+                            Some(d) if d.content == content => right += 1,
+                            Some(_) => wrong += 1,
+                            None => none += 1,
+                        }
+                    }
+                }
+                eprintln!("R {:>4.1}% of cells misread: right {right}, wrong {wrong}, none {none}", 100.0 * r_share);
+            }
+            NO_CRC.store(false, Ordering::Relaxed);
+            return;
+        }
+        for &w in &ws {
+            // Per Q: (right, m′, other wrong, none); and cells differing.
+            let mut st = vec![(0usize, 0usize, 0usize, 0usize); qs.len()];
+            let (mut diff_sum, mut cells_sum) = (0usize, 0usize);
+            for r in &readers {
+                let mut m = truth.bits.clone();
+                let mut picked = Vec::new();
+                while picked.len() < w {
+                    let t = lo + (rng.next_u64() as usize) % (hi - lo);
+                    if !picked.contains(&t) {
+                        picked.push(t);
+                        m[t / 64] ^= 1 << (t % 64);
+                    }
+                }
+                let near = Payload::of_bits(&m, k);
+                let near_content = parse(&near.bits, k).map(|c| c.0);
+                let mut d: Vec<(i64, i64)> = r.acc.keys().copied().filter(|&(i, j)| truth.flip(i, j) != near.flip(i, j)).collect();
+                d.sort();
+                for q in (1..d.len()).rev() {
+                    d.swap(q, (rng.next_u64() as usize) % (q + 1));
+                }
+                diff_sum += d.len();
+                cells_sum += r.acc.len();
+                for (qi, &q) in qs.iter().enumerate() {
+                    let mut x = r.clone();
+                    for c in &d[..((q * d.len() as f64).round() as usize)] {
+                        if let Some(v) = x.acc.get_mut(c) {
+                            *v = -*v;
+                        }
+                    }
+                    let e = &mut st[qi];
+                    match x.decode() {
+                        Some(dd) if dd.content == content => e.0 += 1,
+                        Some(dd) if Some(&dd.content) == near_content.as_ref() => e.1 += 1,
+                        Some(_) => e.2 += 1,
+                        None => e.3 += 1,
+                    }
+                }
+            }
+            eprintln!(
+                "W {w}: near miss differs on {:.1}% of a paint's cells ({:.0} of {:.0})",
+                100.0 * diff_sum as f64 / cells_sum as f64,
+                diff_sum as f64 / readers.len() as f64,
+                cells_sum as f64 / readers.len() as f64
+            );
+            for (qi, &q) in qs.iter().enumerate() {
+                let e = st[qi];
+                eprintln!("   misread {:>3.0}% of them: right {:3}, near miss {:3}, other wrong {:3}, none {:3}", 100.0 * q, e.0, e.1, e.2, e.3);
+            }
+        }
+        NO_CRC.store(false, Ordering::Relaxed);
     }
 }
