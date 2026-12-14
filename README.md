@@ -162,7 +162,7 @@ chart, the payload message can be similarly obtained if sufficiently small.
 
   | Type | Field | Bits | Value |
   |---|---|---|---|
-  | link | https | 1 | 1: the link starts with `https://`, which is left out |
+  | link | https | 1 | 0: do not prepend anything to link 1: prepend `https://` to the link |
   | | count | gamma | number of symbols |
   | | symbols | 6 each | 0–25 `a`–`z`, 26–35 `0`–`9`, 36–58 `-._~/?=&#%:@+!$,;*()'[]`; 59–61 unused; 62 shifts the next letter to upper case; 63 escapes a byte, as two more symbols: its top 2 bits, then its low 6 |
   | bytes | count | gamma | number of bytes |
@@ -170,10 +170,9 @@ chart, the payload message can be similarly obtained if sufficiently small.
   | text | count | gamma | number of bytes |
   | | bytes | 8 each | UTF-8, which also carries vCards and calendar events |
 
-  Links other than `https://`, such as `mailto:` or `geo:`, are spelled out
-  in full. Example: the Moon puzzle's payload, the link
-  `https://bit.ly/4AhJ2S1`, is 129 bits. Type 1, https 1, count 9
-  (17 symbols: 14 characters, 3 of them upper case), symbols 102, CRC 16.
+  Example: embedding the link `https://bit.ly/4AhJ2S1` requires 129 bits.
+  Type 1, https 1, count 9 (17 symbols: 14 characters, 3 of them upper case),
+  symbols 102, CRC 16.
 
 ## Encoding
 
