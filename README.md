@@ -97,7 +97,7 @@ which carry the message; the decoder reads the data cells against the code.
   mask phase leaves only 8 placements of it. Windows of address cells stay
   as far apart as on a random quarter of the cells.
 
-```
+  ```
 0 · · · · · · 1 0 · · ·
 · · 1 1 · · · · · · 1 0
 · · · · · 0 1 · · · · ·
