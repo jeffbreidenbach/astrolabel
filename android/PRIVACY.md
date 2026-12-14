@@ -1,10 +1,11 @@
 # Privacy Policy - Astrolabel
 
 Astrolabel uses the camera to read printed charts. Camera images are processed
-on the device and are never stored or transmitted. The app has no internet
-access, no ads and no analytics. No personal data of any sort is collected,
-stored, transmitted or shared.
+on the device and are never stored or transmitted. The app has no ads, no
+analytics and no account, and collects no personal data.
 
-A chart may carry a link or a short text. Astrolabel opens a link in your web
-browser only when you tap it, and copies text to the clipboard only when you
-tap it; the app itself never connects to the internet.
+A chart may carry a link or a short text. When you tap a link, Astrolabel
+opens it in your web browser, which then visits that site like any other
+link; what that site collects is governed by its own policy. When you tap a
+text, Astrolabel copies it to the clipboard. Astrolabel sends nothing anywhere
+on its own.

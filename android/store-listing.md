@@ -33,6 +33,6 @@ WORKS WITH
 • Puzzles cut from a chart: each piece knows where it belongs
 
 PRIVATE BY DESIGN
-Astrolabel has no internet access, no ads, no analytics and no account. The camera is used only to read charts; images are processed on the phone and never leave it. A chart's link opens in your own browser, and only when you tap it.
+No ads, no analytics and no account. The camera is used only to read charts; images are processed on the phone and never leave it. Astrolabel sends nothing on its own, but a chart can carry a link: tap it and it opens in your web browser.
 
 Feature graphic: Pillars of Creation, NASA, ESA, CSA, STScI; J. DePasquale, A. Koekemoer, A. Pagan (STScI), CC BY 4.0.
