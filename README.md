@@ -482,26 +482,35 @@ screen/index.html   the same for the sample charts' screen copies, as a gallery
 tools/              printing (ipp-print.sh), the sample charts (make-charts.sh)
 ```
 
-Install the `astrolabel` command with `cargo install --path astrolabel-cli`.
-`pip install .` installs the Python package, with the same command;
-`astrolabel-python/README.md` shows its API (`encode`, `decode`,
-`locate_cells`, `lattice_residuals`, over numpy arrays). Its tests:
-`maturin develop --release && pytest`.
+This software publication strategy is to be as low friction and painless
+as possible. The implementation language is Rust, and may be installed 
+using Rust packages.
 
-A version tag (`v0.1.0`) builds the `astrolabel` command for Linux, macOS
-and Windows on GitHub Releases, with install scripts and a Homebrew formula
-(`dist-workspace.toml`, made with `cargo-dist`), and builds the Python
-package, publishing it to PyPI once the repository variable `PYPI_PUBLISH`
-is `true`. A prerelease tag (`v0.1.0-alpha.1`) makes a prerelease and skips
-Homebrew. The version is set in one place, `[workspace.package]` in the root
-`Cargo.toml`, and the tag must match it. The sample charts don't wait for a version: the
-**charts** workflow, run by hand from GitHub's Actions tab, makes them
-(`tools/make-charts.sh`) and publishes the PDF as the release **Sample
-Astrolabel Charts**, replacing the last one at the same link. The previews
-in `docs/charts/` come from the same script; copy them in when the charts
-change.
+```
+cargo install --path astrolabel-cli
+```
 
-Test and lint:
+Python developers may utilize the Python bindings published through PyPi.
+The language bindings include API calls for encode, decode, and cell
+location measurements. See `astolabel-python/README.md` for more details.
+Where applicable, numpy is used for representing arrays of numbers. The
+Python to Rust bindings are implemented using `maturin`
+
+```
+pip install astrolabel-chart
+```
+
+The release process of this GitHub repository is partially automated.
+Sample charts are generated from a GitHub action triggered by hand.
+Software builds are also produced by a GitHub action, triggered by
+a version tag such as `v0.1.0`. Builds are produced for Linux, MacOS,
+and Windows, along with install scripts and a Homebrew formula. This
+will also kick of publication to PyPi. If a prerelease tag is supplied
+such as `v0.1.0-alpha.1`, some of the publication steps are skipped.
+The software version is set in one place, `[workspace.package]` in 
+the root `Cargo.toml`, and the git tag must match it.
+
+To test and lint the software:
 
 ```bash
 cargo test --release
