@@ -156,8 +156,8 @@ which carry the message; the decoder reads the data cells against the code.
   | | bytes | 8 each | UTF-8, which also carries vCards and calendar events |
 
   Links other than `https://`, such as `mailto:` or `geo:`, are spelled out
-  in full. Example: the Moon puzzle's `https://bit.ly/4AhJ2S1` is 129 bits.
-  Type 1, https 1, count 9 (17 symbols: 14 characters, 3 of them upper
+  in full. Example: the Moon puzzle's payload, the link
+  `https://bit.ly/4AhJ2S1`, is 129 bits. Type 1, https 1, count 9 (17 symbols: 14 characters, 3 of them upper
   case), symbols 102, CRC 16.
 
 ## Encoding
