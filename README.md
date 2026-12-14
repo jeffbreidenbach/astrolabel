@@ -334,7 +334,7 @@ and the confidence. The chart must cover the center of the photo.
 `--homography` also prints the map from chart cells to photo pixels (pixel
 centers at integers), and
 `--mask mask.png` writes a mask, white where the fix holds. A payload
-prints as `payload: …`; `--payload-out <file>` writes its text or bytes.
+prints as `payload: …`; `--data <file>` writes its link, text or bytes.
 
 ```
 homography

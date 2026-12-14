@@ -53,9 +53,7 @@ USAGE
       --measure <file>      write every cell's position and how far each
                             sits from a perfect lattice: .html, a plot;
                             .csv, a table (x,y,dx,dy,i,j)
-      --min-confidence <z>  accept a fix only if its margin over the next
-                            best address is at least z (default 1.5)
-      --payload-out <file>  write the data payload's text or bytes
+      --data <file>         write the data payload: the link, text or bytes
 
   astrolabel calibrate [options]
       --out <file>          write calibration PDF for printing
@@ -119,7 +117,7 @@ fn parse(cmd: &str, args: &[String]) -> (Vec<String>, Opts) {
             &["mono", "mono-deep", "linear", "screen"],
             &["size-mm", "size-px", "gray", "dpi", "cell-mm", "cell-px", "origin", "turn", "caption", "puzzle", "tones", "url", "text", "data"],
         ),
-        "decode" => (&["homography"], &["mask", "measure", "min-confidence", "payload-out"]),
+        "decode" => (&["homography"], &["mask", "measure", "data"]),
         "calibrate" => (&[], &["caption", "turn", "cell-mm", "image", "tones"]),
         _ => (&[], &[]),
     };
@@ -1162,7 +1160,7 @@ fn cmd_decode(pos: &[String], o: &Opts) -> Result<(), String> {
     let mut codes = CodeSet::chart();
     let src = image::open(input).map_err(|e| format!("{input}: {e}"))?.to_rgb8();
     let img = Image::darkness_from_rgb8(src.width() as usize, src.height() as usize, src.as_raw());
-    let p = DecodeParams { min_confidence: opt(o, "min-confidence", DecodeParams::default().min_confidence)?, ..Default::default() };
+    let p = DecodeParams::default();
     let t = std::time::Instant::now();
     let mut r = decode_chart(&img, &codes, &p);
     // No fix from the whole code: perhaps a chart with data cells, whose
@@ -1197,7 +1195,7 @@ fn cmd_decode(pos: &[String], o: &Opts) -> Result<(), String> {
                 Some(d) => {
                     let ms = t.elapsed().as_secs_f64() * 1e3;
                     println!("payload: {}  ({} bits, {}, p wrong {:.0e}, {ms:.1} ms)", payload_text(&d.content), d.bits, d.printed.describe(), d.p_wrong);
-                    if let Some(out) = o.get("payload-out") {
+                    if let Some(out) = o.get("data") {
                         use astrolabel_core::payload::Content;
                         let b = match &d.content {
                             Content::Url(s) | Content::Text(s) => s.as_bytes(),
