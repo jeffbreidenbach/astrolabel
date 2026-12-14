@@ -42,7 +42,7 @@ USAGE
       --screen              optimize for computer display instead of printer
       --puzzle <c>x<r>      cut into c x r jigsaw pieces
       --url <url>           embed a optional data payload: a link,
-      --text <text>         text,
+      --text <text>         UTF-8 text,
       --data <file>         or a file's bytes
 
   astrolabel decode <chart image> [options]
