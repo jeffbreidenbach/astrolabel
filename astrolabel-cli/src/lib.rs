@@ -41,8 +41,7 @@ USAGE
                             (default: <picture stem>.caption.txt)
       --screen              optimize for computer display instead of printer
       --puzzle <c>x<r>      cut into c x r jigsaw pieces
-      --url <url>           experimental: print a data payload into the
-                            chart, readable from any part of it: a link,
+      --url <url>           embed a optional data payload: a link,
       --text <text>         text,
       --data <file>         or a file's bytes
 
