@@ -98,19 +98,19 @@ which carry the message; the decoder reads the data cells against the code.
   as far apart as on a random quarter of the cells.
 
   ```
-0 · · · · · · 1 0 · · ·
-· · 1 1 · · · · · · 1 0
-· · · · · 0 1 · · · · ·
-1 0 · · · · · · 0 1 · ·
-· · · 0 0 · · · · · · 1
-· · · · · · 1 0 · · · ·
-· 0 0 · · · · · · 0 0 ·
-· · · · 1 1 · · · · · ·
-1 · · · · · · 1 1 · · ·
-· · 1 0 · · · · · · 0 0
-· · · · · 1 0 · · · · ·
-0 1 · · · · · · 0 0 · ·
-```
+  0 · · · · · · 1 0 · · ·
+  · · 1 1 · · · · · · 1 0
+  · · · · · 0 1 · · · · ·
+  1 0 · · · · · · 0 1 · ·
+  · · · 0 0 · · · · · · 1
+  · · · · · · 1 0 · · · ·
+  · 0 0 · · · · · · 0 0 ·
+  · · · · 1 1 · · · · · ·
+  1 · · · · · · 1 1 · · ·
+  · · 1 0 · · · · · · 0 0
+  · · · · · 1 0 · · · · ·
+  0 1 · · · · · · 0 0 · ·
+  ```
   
 * **Data cells.** The other three quarters each hold the position bit XOR
   the parity of a few message bits, which the cell's address chooses (a
