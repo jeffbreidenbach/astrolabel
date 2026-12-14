@@ -41,7 +41,7 @@ USAGE
                             (default: <picture stem>.caption.txt)
       --screen              optimize for computer display instead of printer
       --puzzle <c>x<r>      cut into c x r jigsaw pieces
-      --url <url>           embed a optional data payload: a link,
+      --url <url>           embed an optional data payload: an https link,
       --text <text>         UTF-8 text,
       --data <file>         or a file's bytes
 

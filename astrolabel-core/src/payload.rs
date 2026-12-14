@@ -20,21 +20,23 @@
 //! could hold (see [`Reader::decode`]).
 //!
 //! Message bits, in order: type, then by type (as NFC records are typed)
-//! - 0, URL: 1 if it starts with [`HTTPS`] (then left out), symbols;
+//! - 0, link: an https link, without its [`HTTPS`], as characters;
 //! - 1, binary: bytes with no stated meaning;
 //! - 2, text: UTF-8 bytes;
 //!
 //! then CRC-16 of all of the above. Bytes state no type: common formats
 //! (PNG, JPEG, PDF, ...) say what they are in their first bytes, and text
 //! formats (vCard, iCalendar) are text. Numbers (the type, and every count)
-//! are Elias gamma codes of n + 1, 2⌊log2(n + 1)⌋ + 1 bits: a URL's type
+//! are Elias gamma codes of n + 1, 2⌊log2(n + 1)⌋ + 1 bits: a link's type
 //! takes 1 bit, binary's and text's 3, any later ones 5 or more, and no
-//! count is out of range. Symbols are a count, then 6 bits each (see
-//! [`ALPHABET`]); bytes a count, then 8 bits each.
+//! count is out of range. Characters are a count, then base 85
+//! ([`ALPHABET`]): 13 bits a pair, 7 for an odd last one; bytes a count,
+//! then 8 bits each.
 //!
-//! A link holds only the characters RFC 3986 allows ([`check_url`]), when
-//! written and when read: no control, space, non-ASCII or look-alike
-//! character can make a link show one thing and open another.
+//! A link is https only, and holds only the characters RFC 3986 allows
+//! ([`check_url`]), when written and when read: no other scheme, and no
+//! control, space, non-ASCII or look-alike character, can make a link show
+//! one thing and open another. Other links (mailto:, tel:, ...) are text.
 
 use crate::codes::CodeSet;
 use crate::decode::Fix;
@@ -86,14 +88,14 @@ const MIN_EVIDENCE: f64 = 10.0;
 /// whatever the read's apparent confidence), which this keeps from
 /// swamping the other frames' reads.
 const MAX_CELL_LLR: f64 = 6.0;
-/// The scheme a link's first bit stands for. Any other link (mailto:,
-/// tel:, geo:, otpauth://, http://) is spelled out in full.
+/// Every link's scheme, left out of the message.
 pub const HTTPS: &str = "https://";
-/// The 6-bit URL symbols, exactly RFC 3986's characters (letters lower
-/// case); 62 shifts the next letter to upper case. 59–61 and 63 are unused:
-/// a link holding one is malformed.
-pub const ALPHABET: &str = "abcdefghijklmnopqrstuvwxyz0123456789-._~/?=&#%:@+!$,;*()'[]";
-const SHIFT: u8 = 62;
+/// A link's characters, exactly RFC 3986's, as base-85 digits 0–84. A pair
+/// is 85·first + second, in 13 bits; an odd last character, 7 bits. Pairs
+/// 7225–8191 and last characters 85–127 are unused: a link holding one is
+/// malformed.
+pub const ALPHABET: &str = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~/?=&#%:@+!$,;*()'[]";
+const BASE: usize = 85;
 const TYPE_URL: usize = 0;
 const TYPE_BINARY: usize = 1;
 const TYPE_TEXT: usize = 2;
@@ -161,19 +163,18 @@ impl Writer {
         }
     }
 
-    /// A count, then 6-bit symbols: [`ALPHABET`], shifted to upper case.
-    /// `s` has passed [`check_url`].
-    fn symbols(&mut self, s: &str) {
-        let mut syms: Vec<u8> = Vec::new();
-        for &byte in s.as_bytes() {
-            let c = ALPHABET.bytes().position(|a| a == byte.to_ascii_lowercase()).expect("checked link") as u8;
-            if byte.is_ascii_uppercase() {
-                syms.push(SHIFT);
+    /// A count, then base-85 characters ([`ALPHABET`]): 13 bits a pair, 7
+    /// for an odd last one. `s` has passed [`check_url`].
+    fn chars(&mut self, s: &str) {
+        let d: Vec<u64> = s.bytes().map(|b| ALPHABET.bytes().position(|a| a == b).expect("checked link") as u64).collect();
+        self.num(d.len());
+        for p in d.chunks(2) {
+            match *p {
+                [a, b] => self.put(a * BASE as u64 + b, 13),
+                [a] => self.put(a, 7),
+                _ => unreachable!(),
             }
-            syms.push(c);
         }
-        self.num(syms.len());
-        syms.iter().for_each(|&c| self.put(c as u64, 6));
     }
 
     /// A count, then bytes.
@@ -215,25 +216,27 @@ impl Cursor<'_> {
         Some(v as usize - 1)
     }
 
-    fn symbols(&mut self) -> Option<String> {
+    /// [`Writer::chars`]'s characters; none if a pair or last character
+    /// is out of range.
+    fn chars(&mut self) -> Option<String> {
         let n = self.num()?;
-        if self.t + 6 * n > self.max {
+        if self.t + 13 * (n / 2) + 7 * (n % 2) > self.max {
             return None;
         }
-        let mut bytes = Vec::new();
-        let mut next = || self.read(6).map(|c| c as u8);
-        let mut left = n;
-        while left > 0 {
-            left -= 1;
-            match next()? {
-                SHIFT => {
-                    left = left.checked_sub(1)?;
-                    bytes.push(ALPHABET.as_bytes().get(next()? as usize)?.to_ascii_uppercase())
-                }
-                c => bytes.push(*ALPHABET.as_bytes().get(c as usize)?),
+        let a = ALPHABET.as_bytes();
+        let mut s = String::with_capacity(n);
+        for _ in 0..n / 2 {
+            let v = self.read(13)? as usize;
+            if v >= BASE * BASE {
+                return None;
             }
+            s.push(a[v / BASE] as char);
+            s.push(a[v % BASE] as char);
         }
-        String::from_utf8(bytes).ok()
+        if n % 2 == 1 {
+            s.push(*a.get(self.read(7)? as usize)? as char);
+        }
+        Some(s)
     }
 
     fn bytes(&mut self) -> Option<Vec<u8>> {
@@ -270,11 +273,11 @@ pub fn check_url(url: &str) -> Result<(), String> {
             if !(b.get(i + 1).is_some_and(u8::is_ascii_hexdigit) && b.get(i + 2).is_some_and(u8::is_ascii_hexdigit)) {
                 return Err(format!("link has '%' not followed by two hex digits at byte {i}"));
             }
-        } else if !ALPHABET.as_bytes().contains(&c.to_ascii_lowercase()) {
+        } else if !ALPHABET.as_bytes().contains(&c) {
             // Every earlier byte is ASCII, so `i` starts a character.
             let ch = url[i..].chars().next().map_or_else(String::new, |ch| format!("{ch:?}"));
             return Err(format!(
-                "link has {ch} at byte {i}: links take RFC 3986 characters only; percent-encode others (lower-case hex is shorter: %c3%bc), and write a non-ASCII host name in its xn-- form"
+                "link has {ch} at byte {i}: links take RFC 3986 characters only; percent-encode others, and write a non-ASCII host name in its xn-- form"
             ));
         }
     }
@@ -282,17 +285,18 @@ pub fn check_url(url: &str) -> Result<(), String> {
 }
 
 impl Payload {
-    /// The payload of `content`, or why a link cannot be one
-    /// ([`check_url`]).
+    /// The payload of `content`, or why a link cannot be one: not https,
+    /// or not RFC 3986 ([`check_url`]).
     pub fn new(content: &Content) -> Result<Self, String> {
         let mut w = Writer::default();
         match content {
             Content::Url(url) => {
                 check_url(url)?;
-                let https = url.get(..HTTPS.len()).is_some_and(|p| p.eq_ignore_ascii_case(HTTPS));
+                if !url.get(..HTTPS.len()).is_some_and(|p| p.eq_ignore_ascii_case(HTTPS)) {
+                    return Err(format!("links start with {HTTPS}; other links go in as text"));
+                }
                 w.num(TYPE_URL);
-                w.put(https as u64, 1);
-                w.symbols(if https { &url[HTTPS.len()..] } else { url });
+                w.chars(&url[HTTPS.len()..]);
             }
             Content::Text(text) => {
                 w.num(TYPE_TEXT);
@@ -1472,8 +1476,7 @@ fn parse(m: &[u64], max_bits: usize) -> Option<(Content, usize)> {
     let mut c = Cursor { m, t: 0, max: max_bits };
     let content = match c.num()? {
         TYPE_URL => {
-            let prefix = if c.read(1)? == 1 { HTTPS } else { "" };
-            let url = format!("{prefix}{}", c.symbols()?);
+            let url = format!("{HTTPS}{}", c.chars()?);
             check_url(&url).ok()?;
             Content::Url(url)
         }
@@ -1655,10 +1658,11 @@ mod tests {
     fn round_trip() {
         let contents = [
             Content::Url("https://example.com/moon".into()),
-            Content::Url("mailto:moon@example.com".into()),
-            Content::Url("http://www.Example.org/a?b=1&c=%20".into()),
-            Content::Url("ftp://x.y/%C3%9Cn%c3%af".into()),
-            Content::Url("".into()),
+            Content::Url("https://example.com/Moon".into()),
+            Content::Url("https://www.Example.org/a?b=1&c=%20".into()),
+            Content::Url("https://x.y/%C3%9Cn%c3%af~[]".into()),
+            Content::Url("https://".into()),
+            Content::Url("https://Z".into()),
             Content::Text("Ad Astra Per Astrolabel ✶".into()),
             Content::Text("".into()),
             Content::Text("BEGIN:VCARD".into()),
@@ -1680,26 +1684,26 @@ mod tests {
         }
         // Space, control, non-ASCII, right-to-left override, look-alike
         // letters, and a broken percent escape.
-        for bad in ["https://a b", "https://a\x1b]8;;", "https://münchen.de", "https://a\u{202e}gpj.exe", "https://pаypal.com", "https://a/%", "https://a/%g1", "https://a/%4", "a\"b", "a<b", "a{b}", "a|b", "a^b", "a`b"] {
+        for bad in ["mailto:moon@example.com", "http://example.com", "example.com", "", "https:/", "https://a b", "https://a\x1b]8;;", "https://münchen.de", "https://a\u{202e}gpj.exe", "https://pаypal.com", "https://a/%", "https://a/%g1", "https://a/%4", "a\"b", "a<b", "a{b}", "a|b", "a^b", "a`b"] {
             assert!(Payload::new(&Content::Url(bad.into())).is_err(), "{bad:?}");
         }
     }
 
     #[test]
-    fn link_symbols_59_to_61_and_63_are_malformed() {
-        // "x" (23), an unused symbol, "a", "a": well formed but for that
-        // symbol (63 was once an escape, which made this "x\0").
-        for sym in [59u64, 60, 61, 63] {
+    fn link_values_past_85_are_malformed() {
+        assert_eq!(ALPHABET.len(), BASE);
+        // "https://" then 3 characters: a pair and a last one, each at its
+        // largest good value, then one past it.
+        for (pair, last, ok) in [(7224, 84, true), (7225, 0, false), (0, 85, false), (8191, 127, false)] {
             let mut w = Writer::default();
             w.num(TYPE_URL);
-            w.put(0, 1);
-            w.num(4);
-            for v in [23, sym, 0, 0] {
-                w.put(v, 6);
-            }
+            w.num(3);
+            w.put(pair, 13);
+            w.put(last, 7);
             let c = crc16(&w.bits, w.n);
             w.put(c, CRC);
-            assert_eq!(parse(&w.bits, w.n), None, "symbol {sym}");
+            let r = parse(&w.bits, w.n).map(|r| r.0);
+            assert_eq!(r, ok.then(|| Content::Url("https://]]]".into())), "pair {pair}, last {last}");
         }
     }
 
@@ -1714,11 +1718,11 @@ mod tests {
     }
 
     #[test]
-    fn https_takes_one_bit() {
-        // "https://x.y" costs no more than "x.y", spelled out.
-        let (https, bare) = (link("https://x.y"), link("x.y"));
-        assert_eq!(https.k, bare.k);
-        assert_eq!(parse(&bare.bits, bare.k).map(|r| r.0), Some(Content::Url("x.y".into())));
+    fn link_bits() {
+        // Type 1, count 7, 7 pairs of 13, CRC 16.
+        assert_eq!(link("https://bit.ly/4AhJ2S1").k, 115);
+        // Odd: type 1, count 7, 6 pairs, a last 7, CRC 16.
+        assert_eq!(link("https://bit.ly/4AhJ2S").k, 109);
         // The scheme in any case reads back as https://.
         let p = link("HTTPS://example.com/Moon");
         assert_eq!(parse(&p.bits, p.k).map(|r| r.0), Some(Content::Url("https://example.com/Moon".into())));
@@ -1726,8 +1730,8 @@ mod tests {
 
     #[test]
     fn view_follows_message() {
-        // 123 bits: 210 equations, 279 cells, a 17-cell view.
-        assert_eq!((link("https://example.com/moon").cells(), link("https://example.com/moon").view()), (279, 17));
+        // 130 bits: 221 equations, 295 cells, an 18-cell view.
+        assert_eq!((link("https://example.com/moon").cells(), link("https://example.com/moon").view()), (295, 18));
     }
 
     #[test]
@@ -2216,14 +2220,14 @@ mod tests {
             }
             p += sz * n;
         }
-        // The link's symbols: after type (1), https (1) and the count.
+        // The link's characters: after type (1) and the count.
         let syms = match &content {
             Content::Url(u) => u.len() - HTTPS.len(),
             _ => unreachable!(),
         };
         let count_bits = 2 * (usize::BITS - (syms + 1).leading_zeros()) as usize - 1;
-        let (lo, hi) = (2 + count_bits, k - CRC);
-        eprintln!("{} paints read the link alone; {k}-bit message, symbol bits {lo}..{hi}", readers.len());
+        let (lo, hi) = (1 + count_bits, k - CRC);
+        eprintln!("{} paints read the link alone; {k}-bit message, character bits {lo}..{hi}", readers.len());
         let ws: Vec<usize> = std::env::var("W").unwrap_or("1,2,4,8".into()).split(',').map(|t| t.parse().unwrap()).collect();
         let qs: Vec<f64> = std::env::var("Q").unwrap_or("0,0.25,0.5,0.75,1".into()).split(',').map(|t| t.parse().unwrap()).collect();
         let mut rng = crate::codes::Rng::new(11);

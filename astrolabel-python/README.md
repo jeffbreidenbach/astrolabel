@@ -4,7 +4,7 @@ Astrolabel is a self-locating halftone: a printed chart whose hatching encodes,
 in every small patch, its own position. A camera that sees a few dozen cells
 of a chart knows where on the chart it is looking, its angle and its scale.
 
-**Symbology 0.1 is not final.** Charts printed now may need reprinting for a
+**Symbology 0.2 is not final.** Charts printed now may need reprinting for a
 later version.
 
 ```bash

@@ -143,8 +143,8 @@ chart, the payload message can be similarly obtained if sufficiently small.
 * **Capacity.** One equation per data cell. The decoder reads a k-bit
   message from about 1.25k equations of the cells it keeps; a frame keeps
   about three quarters of a view, so a message is planned for 1.7k
-  equations over the view that must read it. A 129-bit link needs an
-  18-cell view, a 245-bit link a 24-cell view. A US Letter sheet, some
+  equations over the view that must read it. A 115-bit link needs a
+  17-cell view, a 245-bit link a 24-cell view. A US Letter sheet, some
   29,000 cells, holds about 1.6 kB.
 
 
@@ -162,31 +162,38 @@ chart, the payload message can be similarly obtained if sufficiently small.
 
   | Type | Field | Bits | Value |
   |---|---|---|---|
-  | link | https | 1 | 0: do not prepend anything to link 1: prepend `https://` to the link |
-  | | count | gamma | number of symbols |
-  | | symbols | 6 each | 0–25 `a`–`z`, 26–35 `0`–`9`, 36–58 `-._~/?=&#%:@+!$,;*()'[]`; 62 shifts the next letter to upper case; 59–61 and 63 unused (a link holding one is malformed) |
+  | link | count | gamma | number of characters after `https://` |
+  | | pairs | 13 each | two characters, 85 × first + second; 7225–8191 unused |
+  | | last | 7 | when the count is odd, the last character; 85–127 unused |
   | bytes | count | gamma | number of bytes |
   | | bytes | 8 each | no stated meaning; common formats (PNG, JPEG, PDF) name themselves in their first bytes |
   | text | count | gamma | number of bytes |
   | | bytes | 8 each | UTF-8, which also carries vCards and calendar events |
 
-  A link holds only the characters RFC 3986 allows, which are exactly
-  the symbols above: the encoder refuses any other, and the decoder
-  rejects a link with any other. Percent-encode the rest (lower-case hex
-  is shorter, `%c3%bc`) and write a non-ASCII host name in its `xn--`
-  form. So no space, control, non-ASCII or look-alike character can make
-  a link show one thing and open another.
+  | Characters | Values |
+  |---|---|
+  | `a`–`z` | 0–25 |
+  | `A`–`Z` | 26–51 |
+  | `0`–`9` | 52–61 |
+  | `-._~/?=&#%:@+!$,;*()'[]` | 62–84 |
 
-  Example: the link `https://bit.ly/4AhJ2S1` takes 129 bits.
+  A link is https only, and holds only the characters RFC 3986 allows,
+  which are exactly the 85 above. The encoder refuses any other link, and
+  the decoder rejects a message holding an unused value. Percent-encode
+  other characters and write a non-ASCII host name in its `xn--` form. So
+  no other scheme, and no space, control, non-ASCII or look-alike
+  character, can make a link show one thing and open another. Other
+  links (`mailto:`, `tel:`) go in as text.
+
+  Example: the link `https://bit.ly/4AhJ2S1` takes 115 bits.
 
   | Field | Bits | Value |
   |---|---|---|
   | type | 1 | `1`: link |
-  | https | 1 | `1`: `https://` left out |
-  | count | 9 | 17: `bit.ly/4AhJ2S1` is 14 characters, plus a shift for each of `A`, `J`, `S` |
-  | symbols | 102 | 17 × 6 |
+  | count | 7 | 14: `bit.ly/4AhJ2S1` |
+  | pairs | 91 | 7 × 13 |
   | CRC | 16 | |
-  | total | 129 | |
+  | total | 115 | |
 
 ## Encoding
 
@@ -205,7 +212,7 @@ The output format is typically PDF for printing. The encoder also supports
 TIFF, containing CMYK color separations for commercial printing. There are
 also options for optimizing for RGB computer screens and monochrome printers.
 The encoder includes a mechanism to label the Astrolabel chart with a caption.
-Optional data payloads may be provided, as either URL, UTF-8 text, or binary
+Optional data payloads may be provided, as either an https link, UTF-8 text, or binary
 data supplied from a file.
 
 ## Printing
