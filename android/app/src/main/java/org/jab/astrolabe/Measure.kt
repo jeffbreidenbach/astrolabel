@@ -19,7 +19,7 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
- * Deviation → color, as `astrolabe decode --measure`'s HTML plot: hue by direction
+ * Deviation → color, as `astrolabel decode --measure`'s HTML plot: hue by direction
  * (screen up is up), from gray at zero to full color at [full] px; the
  * color comes in as the square of the size, so small deviations stay near
  * gray and large ones stand out.

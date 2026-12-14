@@ -166,7 +166,7 @@ class MainActivity : ComponentActivity() {
         Telemetry.enabled = (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
         // Every accepted fix's cell reads, for measuring the payload channel:
         // `adb exec-out run-as org.jab.astrolabe.debug cat files/cells.bin`.
-        if (Telemetry.enabled) AstrolabeDecoder.recordCells(java.io.File(filesDir, "cells.bin").path)
+        if (Telemetry.enabled) AstrolabelDecoder.recordCells(java.io.File(filesDir, "cells.bin").path)
         // The whole 4:3 frame, as a photo takes it (the decoder and the overlays map
         // frames to the view the same way).
         previewView = PreviewView(this).apply { scaleType = PreviewView.ScaleType.FIT_CENTER }
@@ -413,7 +413,7 @@ class MainActivity : ComponentActivity() {
             setPadding((24 * dp).toInt(), (16 * dp).toInt(), (24 * dp).toInt(), 0)
         }
         android.app.AlertDialog.Builder(this)
-            .setTitle("Astrolabe")
+            .setTitle("Astrolabel")
             .setView(body)
             .setPositiveButton("OK", null)
             .show()
@@ -454,7 +454,7 @@ class MainActivity : ComponentActivity() {
     /**
      * Fix View: the camera. Chart View and Photo: the chart or the measured
      * photo covers the screen, and the camera is off (see [bindCamera]); the
-     * astrolabe tile or Back returns to Fix View.
+     * astrolabel tile or Back returns to Fix View.
      */
     private fun show(to: Screen) {
         val from = screen
@@ -550,7 +550,7 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 val m0 = SystemClock.elapsedRealtimeNanos()
-                val result = AstrolabeDecoder.measure(luma, w, h)
+                val result = AstrolabelDecoder.measure(luma, w, h)
                 val ms = (SystemClock.elapsedRealtimeNanos() - m0) / 1e6
                 if (Telemetry.enabled) Telemetry.line(filesDir, String.format(Locale.US,
                     "measure photo %dx%d jpeg %d shot %.0f ms cells %d cellpx %.2f rms %.4f ms %.1f",
@@ -701,7 +701,7 @@ class MainActivity : ComponentActivity() {
                 var paintMs = 0.0
                 val (code, fix) = try {
                     // pitchMm = 1: the pose's distances come out in cells (only tilt is shown).
-                    val result = AstrolabeDecoder.decode(image, crop = crop, cx = center.first, cy = center.second, outSide = outSide, fPx = fPx, pitchMm = 1.0, prior = prior)
+                    val result = AstrolabelDecoder.decode(image, crop = crop, cx = center.first, cy = center.second, outSide = outSide, fPx = fPx, pitchMm = 1.0, prior = prior)
                     val f = result.second
                     // Only accepted fixes paint: rejected ones are nearly all
                     // garbage and would hold the paint thread from good frames.
@@ -755,7 +755,7 @@ class MainActivity : ComponentActivity() {
                     guessCellPx = fix.cellPx; guessLeft = guessFrames
                 }
                 val ms = (SystemClock.elapsedRealtimeNanos() - t0) / 1e6
-                // One line per frame for offline analysis (adb logcat -s AstrolabeFrame).
+                // One line per frame for offline analysis (adb logcat -s AstrolabelFrame).
                 if (Telemetry.enabled) Telemetry.line(filesDir, String.format(Locale.US,
                     "code %d crop %d prior %d cellpx %.2f conf %.2f acc %d trk %d tilt %.0f x %.1f y %.1f ms %.1f paint %.1f bgpaint %.1f px %d rings %s at %.0f,%.0f exp %d iso %d zoom %.2f",
                     code, crop, if (hadPrior) 1 else 0, fix?.cellPx ?: 0.0, fix?.confidence ?: 0.0,
@@ -921,7 +921,7 @@ class MainActivity : ComponentActivity() {
             try {
                 payloadExecutor.execute {
                     val t0 = SystemClock.elapsedRealtimeNanos()
-                    val found = AstrolabeDecoder.payload()
+                    val found = AstrolabelDecoder.payload()
                     val ms = (SystemClock.elapsedRealtimeNanos() - t0) / 1e6
                     if (Telemetry.enabled) Telemetry.line(filesDir, String.format(Locale.US, "payload %s ms %.1f", found ?: "-", ms))
                     runOnUiThread {
@@ -975,7 +975,7 @@ class MainActivity : ComponentActivity() {
 
     private fun copyPayload(text: String) {
         val clip = getSystemService(android.content.ClipboardManager::class.java)
-        clip.setPrimaryClip(android.content.ClipData.newPlainText("Astrolabe payload", text))
+        clip.setPrimaryClip(android.content.ClipData.newPlainText("Astrolabel payload", text))
         // Android 13 and later confirm a copy themselves.
         if (android.os.Build.VERSION.SDK_INT < 33) {
             android.widget.Toast.makeText(this, "Copied", android.widget.Toast.LENGTH_SHORT).show()
@@ -1131,7 +1131,7 @@ class MainActivity : ComponentActivity() {
 }
 
 /**
- * One line per frame to logcat (tag AstrolabeFrame) and to files/telemetry.log
+ * One line per frame to logcat (tag AstrolabelFrame) and to files/telemetry.log
  * (logcat's buffer is too small to hold a session), in debug builds only;
  * release builds write nothing. Read it with
  * `adb shell run-as org.jab.astrolabe.debug cat files/telemetry.log`.
@@ -1147,7 +1147,7 @@ object Telemetry {
 
     @Synchronized fun line(dir: java.io.File, text: String) {
         if (!enabled) return
-        android.util.Log.d("AstrolabeFrame", text)
+        android.util.Log.d("AstrolabelFrame", text)
         val w = out ?: run {
             val f = java.io.File(dir, "telemetry.log")
             if (f.length() > MAX_BYTES) f.renameTo(java.io.File(dir, "telemetry.old.log"))

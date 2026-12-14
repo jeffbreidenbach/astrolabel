@@ -16,7 +16,7 @@ import kotlin.math.min
 
 /**
  * The chart as the camera has seen it, rebuilt in chart coordinates. The map
- * itself lives in Rust (astrolabe-android/src/map.rs): each accepted fix
+ * itself lives in Rust (astrolabel-android/src/map.rs): each accepted fix
  * paints what the camera sees through the fix's homography, and each map
  * pixel keeps how far from the decode center it was painted, so only a
  * closer view replaces it. This object is the Kotlin side of that.
@@ -26,7 +26,7 @@ object ChartPainter {
     const val TILE = 240
     const val TILE_CELLS = TILE / PPC
 
-    init { System.loadLibrary("astrolabe_android") }
+    init { System.loadLibrary("astrolabel_android") }
 
     /** A copy of a YUV_420_888 frame's planes, so painting can outlive the ImageProxy. */
     class Planes(val w: Int, val h: Int, val buf: Array<java.nio.ByteBuffer>, val row: IntArray, val pix: IntArray)
@@ -420,7 +420,7 @@ object TileCache {
 
     /**
      * How far the map is shown turned, clockwise, degrees: charts are
-     * printed turned 22.5° (astrolabe_core::chart::TILT_DEG) with the picture
+     * printed turned 22.5° (astrolabel_core::chart::TILT_DEG) with the picture
      * square to the sheet, so turning the map back by as much shows the
      * picture upright, and the chart's grid turned, like a map's graticule.
      */
@@ -669,7 +669,7 @@ class ChartThumb(ctx: Context) : View(ctx) {
 }
 
 /**
- * The way back to Sight from the chart: the app's astrolabe on a tile the
+ * The way back to Sight from the chart: the app's astrolabel on a tile the
  * size of the chart thumbnail (which leads the other way), so the two
  * corners read as a pair.
  */
@@ -702,7 +702,7 @@ class SightTile(ctx: Context) : View(ctx) {
         bg.setBounds(0, 0, width, height)
         bg.draw(canvas)
         // The icon's art fills the middle ~55% of its 108-unit canvas: enlarge
-        // it so the astrolabe fills the tile.
+        // it so the astrolabel fills the tile.
         // Art spans y 21–83 (center 52) and x 28–80 of the 108 units: fit
         // its height into the tile, with a small margin.
         val free = height - 12 * dp

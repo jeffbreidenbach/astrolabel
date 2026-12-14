@@ -1,0 +1,25 @@
+[package]
+name = "astrolabel-cli"
+version.workspace = true
+edition = "2021"
+license = "Apache-2.0"
+description = "Self-locating halftone charts: encode, decode, simulate"
+repository = "https://github.com/jeffbreidenbach/astrolabe"
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "astrolabel"
+path = "src/main.rs"
+
+[dependencies]
+astrolabel-core = { path = "../astrolabel-core" }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "tiff", "pnm", "bmp", "webp"] }
+tiff = "0.11.3"
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
+png = "0.18"
+
+[package.metadata.dist]
+formula = "astrolabel"
+include = ["../NOTICE"]

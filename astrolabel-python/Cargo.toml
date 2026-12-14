@@ -1,0 +1,22 @@
+[package]
+name = "astrolabel-python"
+version.workspace = true
+edition = "2021"
+license = "Apache-2.0"
+description = "Python bindings for Astrolabel self-locating halftone charts"
+repository = "https://github.com/jeffbreidenbach/astrolabe"
+publish = false
+
+[lib]
+name = "_astrolabel"
+crate-type = ["cdylib"]
+# An extension module links against the interpreter that loads it, so it has
+# no Rust tests of its own; see tests/ (pytest).
+test = false
+doctest = false
+
+[dependencies]
+astrolabel-core = { path = "../astrolabel-core" }
+astrolabel-cli = { path = "../astrolabel-cli" }
+pyo3 = { version = "0.30", features = ["abi3-py39", "extension-module"] }
+numpy = "0.30"

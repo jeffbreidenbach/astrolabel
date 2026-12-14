@@ -1,19 +1,19 @@
-# Astrolabe: Google Play store listing
+# Astrolabel: Google Play store listing
 
 As saved in Play Console. Graphics are in `store/`; the icon and feature
 graphic are labeled as AI-generated/edited there, the screenshots are not.
 
 ## App name (30 max)
 
-Astrolabe
+Astrolabel
 
 ## Short description (80 max)
 
-Astrolabe self locating halftone decoder
+Astrolabel self locating halftone decoder
 
 ## Full description (4000 max)
 
-Astrolabe reads Astrolabe charts: printed pictures whose halftone is also a position code. Show the camera a few millimeters of a chart and Astrolabe knows exactly where on the picture it is looking.
+Astrolabel reads Astrolabel charts: printed pictures whose halftone is also a position code. Show the camera a few millimeters of a chart and Astrolabel knows exactly where on the picture it is looking.
 
 FIX VIEW
 Aim the crosshair at a chart. Once the app has a fix, the status line says Locked and shows the cell under the crosshair, live, as you move.
@@ -27,6 +27,6 @@ WORKS WITH
 • Puzzles cut from a chart: each piece knows where it belongs
 
 PRIVATE BY DESIGN
-Astrolabe has no internet access, no ads, no analytics and no account. The camera is used only to read charts; images are processed on the phone and never leave it.
+Astrolabel has no internet access, no ads, no analytics and no account. The camera is used only to read charts; images are processed on the phone and never leave it.
 
 Feature graphic: Pillars of Creation, NASA, ESA, CSA, STScI; J. DePasquale, A. Koekemoer, A. Pagan (STScI), CC BY 4.0.

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Prints an Astrolabe PDF straight to a driverless (IPP Everywhere) printer
+# Prints an Astrolabel PDF straight to a driverless (IPP Everywhere) printer
 # as 600 dpi PWG raster of just the printable area, bypassing the CUPS queue.
 #
 # Why: a printer given a full-page raster may shrink it to fit inside its

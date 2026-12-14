@@ -1,4 +1,4 @@
-# The `astrolabe-chart` Python package (crate astrolabe-python), built with
+# The `astrolabel-chart` Python package (crate astrolabel-python), built with
 # maturin. Here at the root so the wheel and sdist carry LICENSE and NOTICE.
 
 [build-system]
@@ -6,10 +6,10 @@ requires = ["maturin>=1.9,<2"]
 build-backend = "maturin"
 
 [project]
-name = "astrolabe-chart"
+name = "astrolabel-chart"
 dynamic = ["version"]  # from the workspace Cargo.toml
 description = "Self-locating halftone charts: encode, decode, locate every cell. Symbology 0.1 is not final."
-readme = "astrolabe-python/README.md"
+readme = "astrolabel-python/README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
 requires-python = ">=3.9"
@@ -27,17 +27,17 @@ classifiers = [
 Repository = "https://github.com/jeffbreidenbach/astrolabe"
 
 [project.scripts]
-astrolabe = "astrolabe_chart:main"
+astrolabel = "astrolabel_chart:main"
 
 [project.optional-dependencies]
 test = ["pytest"]
 
 [tool.maturin]
-manifest-path = "astrolabe-python/Cargo.toml"
-python-source = "astrolabe-python/python"
-module-name = "astrolabe_chart._astrolabe"
+manifest-path = "astrolabel-python/Cargo.toml"
+python-source = "astrolabel-python/python"
+module-name = "astrolabel_chart._astrolabel"
 profile = "release"
 strip = true
 
 [tool.pytest.ini_options]
-testpaths = ["astrolabe-python/tests"]
+testpaths = ["astrolabel-python/tests"]

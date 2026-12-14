@@ -1,0 +1,12 @@
+[package]
+name = "astrolabel-android"
+version.workspace = true
+edition = "2021"
+license = "Apache-2.0"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+astrolabel-core = { path = "../astrolabel-core" }
+jni = "0.21"

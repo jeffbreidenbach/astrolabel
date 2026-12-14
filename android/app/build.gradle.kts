@@ -76,7 +76,7 @@ kotlin {
     }
 }
 
-// Builds the Rust decoder (../astrolabe-android) into src/main/jniLibs.
+// Builds the Rust decoder (../astrolabel-android) into src/main/jniLibs.
 // Needs: rustup targets for Android, `cargo install cargo-ndk`, and the NDK
 // (ANDROID_NDK_HOME, or installed through the SDK manager).
 val cargoNdk = tasks.register<Exec>("cargoNdk") {
@@ -93,7 +93,7 @@ val cargoNdk = tasks.register<Exec>("cargoNdk") {
         cargo, "ndk",
         "-t", "arm64-v8a", "-t", "armeabi-v7a", "-t", "x86_64",
         "-o", project.file("src/main/jniLibs").absolutePath,
-        "build", "--release", "-p", "astrolabe-android",
+        "build", "--release", "-p", "astrolabel-android",
     )
 }
 tasks.named("preBuild") { dependsOn(cargoNdk) }

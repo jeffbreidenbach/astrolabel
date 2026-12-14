@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "Astrolabe"
+rootProject.name = "Astrolabel"
 include(":app")

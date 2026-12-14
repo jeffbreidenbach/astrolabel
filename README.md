@@ -1,4 +1,4 @@
-# <img src="docs/logo.svg" alt="" width="40" align="top"> Astrolabe: a self-locating halftone
+# <img src="docs/logo.svg" alt="" width="40" align="top"> Astrolabel: a self-locating halftone
 
 A halftone that is also a 2-D position code. The picture is printed as fine
 hatching; each small cell is hatched one way or the other, and that direction
@@ -13,7 +13,7 @@ A. Koekemoer, A. Pagan (STScI), [CC BY 4.0](https://creativecommons.org/licenses
 
 ## Sample charts
 
-**[Download the sample charts](https://github.com/jeffbreidenbach/astrolabe/releases/download/sample-charts/astrolabe-sample-charts.pdf)**: one PDF (9 MB), a chart on each
+**[Download the sample charts](https://github.com/jeffbreidenbach/astrolabe/releases/download/sample-charts/astrolabel-sample-charts.pdf)**: one PDF (9 MB), a chart on each
 US Letter page, and a sheet to calibrate your printer. Print the pages you want **at Actual size (100 %)**, not
 "Fit to page", on a laser printer.
 
@@ -27,10 +27,10 @@ To make charts of your own pictures, see Printing below and
 
 ## Version
 
-This is **Astrolabe symbology 0.1**: the cells, hatching and position code
+This is **Astrolabel symbology 0.1**: the cells, hatching and position code
 together. It is not final: until 1.0, a new version may not read charts
 printed under an older one. While each chart records its version in electronic
-metadata, `astrolabe --version` shows the software and symbology versions.
+metadata, `astrolabel --version` shows the software and symbology versions.
 
 ## Hatches
 
@@ -46,7 +46,7 @@ metadata, `astrolabe --version` shows the software and symbology versions.
   yellow may fill the gaps between black hatch strokes; black hatch strokes
   stay darker than any two colored toners, so the camera still reads them.
 * **Tone curves.** Hatching looks lighter than its coverage. For example
-  a 50 % black Astrolabe chart looks like a native halftone of 44 %. So each
+  a 50 % black Astrolabel chart looks like a native halftone of 44 %. So each
   toner color goes through a curve calibrated for the printer.
 * **Turn.** By default, the hatching runs at 22.5° and 112.5° and the picture
   stays square to it. At other angles a Brother HL-3170CDW draws one
@@ -126,13 +126,13 @@ which carry the message; the decoder reads the data cells against the code.
 
 ## Encoding
 
-Encoding creates an Astrolabe chart.
+Encoding creates an Astrolabel chart.
 
 ```bash
-astrolabe encode examples/pillars-of-creation-sheet.jpg --out out/pillars.pdf --origin 0,512
+astrolabel encode examples/pillars-of-creation-sheet.jpg --out out/pillars.pdf --origin 0,512
 ```
 
-In this example, the Astrolabe chart will have the cosmetic appearance
+In this example, the Astrolabel chart will have the cosmetic appearance
 of an astronomy photograph. If no input picture is supplied, the chart
 will print as a smooth gray pattern. Origin refers to the starting position
 in the position code, and is optional.
@@ -162,17 +162,17 @@ UTF-8 text, or binary data supplied from a file.
    Use `gray` for `--mono` charts. It finds the printer with `ippfind`; with
    more than one on the network, give its address after the PDF
    (`ippfind` lists them).
-2. **Set up the printer.** Astrolabe charts look best with a well tuned
+2. **Set up the printer.** Astrolabel charts look best with a well tuned
    printer. Look for and run any built in color registration and calibration
    routines, usually in the printer's menu or maintenance tool. Turn off
    color management in the printer driver, if available.
-3. **Calibrate a new printer.** For best results, Astrolabe charts can
+3. **Calibrate a new printer.** For best results, Astrolabel charts can
    be calibrated to a particular brand of printer. Print the calibration
    sheet. The calibration sheet can be found in the sample charts, or can
    be generated from the command line.
 
    ```bash
-   astrolabe calibrate --out out/calibrate.pdf
+   astrolabel calibrate --out out/calibrate.pdf
    ```
 
    Scan it at 300 dpi or more, or photograph it flat, evenly lit and
@@ -180,13 +180,13 @@ UTF-8 text, or binary data supplied from a file.
    with them:
 
    ```bash
-   astrolabe calibrate --image photo.jpg --tones out/my-printer.json
-   astrolabe encode picture.jpg --tones out/my-printer.json --out out/chart.pdf
+   astrolabel calibrate --image photo.jpg --tones out/my-printer.json
+   astrolabel encode picture.jpg --tones out/my-printer.json --out out/chart.pdf
    ```
 
-   If no custom calibration is provided, Astrolabe will default to
+   If no custom calibration is provided, Astrolabel will default to
    settings appropriate for a Brother HL-3170CDW. If you see cell
-   size splotches in an Astrolabe chart, this is likely from poor
+   size splotches in an Astrolabel chart, this is likely from poor
    color registration within the printer itself, which can only partly
    be compensated in software.
    
@@ -196,7 +196,7 @@ UTF-8 text, or binary data supplied from a file.
    cells. For best results, calibrate with the same cell size you print with.
 
    ```bash
-   astrolabe encode picture.jpg --cell-mm 0.677 --out out/chart.pdf
+   astrolabel encode picture.jpg --cell-mm 0.677 --out out/chart.pdf
    ```
 
 5. **Commercial printing.** A print shop's offset or digital press normally
@@ -210,11 +210,11 @@ UTF-8 text, or binary data supplied from a file.
 ## Screens
 
 Unlike printing, a color computer display has precise control of color for every pixel.
-An Astrolabe Chart optimized for displays is the picture in continuous tone with soft 
+An Astrolabel Chart optimized for displays is the picture in continuous tone with soft 
 hatching darkening it.
 
 ```bash
-astrolabe encode examples/pillars-of-creation.jpg --screen --out screen/pillars.png --size-px 1236x2160 --origin 700,0
+astrolabel encode examples/pillars-of-creation.jpg --screen --out screen/pillars.png --size-px 1236x2160 --origin 700,0
 ```
 
 Display the image on the screen without rescaling; rescaling blurs the
@@ -223,39 +223,39 @@ hatching and may stop it from decoding. `screen/view.html` does this: open
 
 ## Puzzles
 
-<img src="docs/puzzle.png" alt="Astrolabe chart cut into nine jigsaw pieces">
+<img src="docs/puzzle.png" alt="Astrolabel chart cut into nine jigsaw pieces">
 
-Astrolabe jigsaw puzzles help demonstrate self-location. A square chart is 
+Astrolabel jigsaw puzzles help demonstrate self-location. A square chart is 
 cut into 3 x 3 jigsaw pieces, and scattered. One can decode them a single
 piece at a time, effectively reassembling the chart and identifying where
 each piece belongs in context of the whole.
 
 ```bash
-astrolabe encode examples/pillars-of-creation-square.jpg --screen --puzzle 3x3 --out screen/puzzle.png --origin 700,300
-astrolabe encode examples/pillars-of-creation-square.jpg --puzzle 3x3 --out out/pillars-puzzle.pdf --origin 540,300
+astrolabel encode examples/pillars-of-creation-square.jpg --screen --puzzle 3x3 --out screen/puzzle.png --origin 700,300
+astrolabel encode examples/pillars-of-creation-square.jpg --puzzle 3x3 --out out/pillars-puzzle.pdf --origin 540,300
 ```
 
 Puzzles can also demonstrate data payloads. One carries a short hyperlink, to illustrate
-message extraction from any small piece of an Astrolabe Chart. The other
+message extraction from any small piece of an Astrolabel Chart. The other
 carries as much as it can hold, the opening of Chaucer's *Treatise on the Astrolabe*
 (2,700 bits). Like the apocryphal treasure map split between pirates, the information
 can only be extracted once all nine pieces are combined. The sample charts carry both.
 
 ```bash
-astrolabe encode examples/full-moon-square.jpg --puzzle 3x3 --mono-deep --origin 1100,300 --url https://bit.ly/4AhJ2S1 --out out/moon-puzzle-url.pdf
-astrolabe encode examples/pillars-of-creation-square.jpg --puzzle 3x3 --origin 540,300 --out out/pillars-puzzle-text.pdf --text "$(cat examples/astrolabe-treatise.txt)"
+astrolabel encode examples/full-moon-square.jpg --puzzle 3x3 --mono-deep --origin 1100,300 --url https://bit.ly/4AhJ2S1 --out out/moon-puzzle-url.pdf
+astrolabel encode examples/pillars-of-creation-square.jpg --puzzle 3x3 --origin 540,300 --out out/pillars-puzzle-text.pdf --text "$(cat examples/astrolabe-treatise.txt)"
 ```
 
 ## Decoding
 
-The decoder (`astrolabe-core/src/chart.rs`) finds the two hatch directions in
+The decoder (`astrolabel-core/src/chart.rs`) finds the two hatch directions in
 the spectrum, fits a projective map to their phases, reads each cell's
 direction, screens the mask phases and rotations, and aligns the cells
 against the code by maximum likelihood. It needs about 9 decoder pixels per
 cell and reads a chart in any orientation.
 
 ```bash
-astrolabe decode photo.jpg
+astrolabel decode photo.jpg
 ```
 
 prints the chart cell at the photo's center, the chart's angle and scale,
@@ -278,13 +278,13 @@ homography
 
 ## Smartphone App
 
-**Astrolabe** for Android decodes in real time: point the phone at a chart
+**Astrolabel** for Android decodes in real time: point the phone at a chart
 and it shows where you are, then paints what it sees into a picture of the
 whole chart as you move.
 
 The app decodes and paints with the same Rust code as the command line,
-built into it through a small JNI bridge (`astrolabe-android`); Kotlin only
-runs the camera and the screen. One decoder means the app and `astrolabe`
+built into it through a small JNI bridge (`astrolabel-android`); Kotlin only
+runs the camera and the screen. One decoder means the app and `astrolabel`
 always read the same symbology.
 
 <img src="docs/fix-view.jpg" alt="Fix View locked on one screen puzzle piece" width="350"> &nbsp; <img src="docs/chart-view.jpg" alt="Chart View zoomed in where pieces meet" width="350">
@@ -306,7 +306,7 @@ zoomed in where the pieces meet.*
   cell's deviation from the projective lattice that best fits all the
   cells in it, plotted over the photo (darkened) with hue as the
   direction and color strength as the size, as in the plot of
-  `astrolabe decode --measure`. The color wheel shows the deviation at
+  `astrolabel decode --measure`. The color wheel shows the deviation at
   full color, set with the slider under it. The status line gives the
   cell count and the RMS deviation, in px and as a fraction of a cell.
   Lens distortion shows as a smooth radial pattern: the lattice absorbs
@@ -342,10 +342,10 @@ cd android && ./gradlew assembleDebug     # runs cargo ndk first
 Measuring finds the position of every cell of a chart in an image.
 
 ```bash
-astrolabe decode scan.png --measure measure.html
+astrolabel decode scan.png --measure measure.html
 ```
 
-measures every cell of a scanned flat gray chart (`encode --out out/gray.pdf`) and writes **Astrolabe Measure**, a plot of how far, and
+measures every cell of a scanned flat gray chart (`encode --out out/gray.pdf`) and writes **Astrolabel Measure**, a plot of how far, and
 which way, each cell sits from a perfect lattice fitted to them all: hue for
 direction, color strength for size, a cell's numbers on hover. Name the
 output `.csv` for a table instead: each cell's position `x,y` and deviation
@@ -365,7 +365,7 @@ from center to edge.*
 
 ## API
 
-`astrolabe-core` is a Rust library with no dependencies.
+`astrolabel-core` is a Rust library with no dependencies.
 
 One call encodes a chart, as four binary bitmaps, one each for cyan,
 magenta, yellow and black toner, marking every printer pixel that gets that
@@ -373,7 +373,7 @@ toner. You give it each pixel's coverage per
 toner, from 0 to 1:
 
 ```rust
-use astrolabe_core::{chart::{encode_chart_cmyk_tilted, TILT_DEG}, codes::CodeSet};
+use astrolabel_core::{chart::{encode_chart_cmyk_tilted, TILT_DEG}, codes::CodeSet};
 
 // A US Letter sheet at 600 dpi, 25 % black, turned 22.5°, origin (540, 512).
 let codes = CodeSet::chart();
@@ -386,7 +386,7 @@ hatch coverages and apply the tone curves, as `encode` does.
 One call decodes a frame:
 
 ```rust
-use astrolabe_core::{codes::CodeSet, decode::{DecodeParams, Image}, chart::decode_chart};
+use astrolabel_core::{codes::CodeSet, decode::{DecodeParams, Image}, chart::decode_chart};
 
 let codes = CodeSet::chart();
 let img = Image::darkness_from_rgb8(width, height, &rgb_bytes);
@@ -404,7 +404,7 @@ other pixel; `decode_chart_tracked` decodes faster near a previous fix.
 To find every cell in an image, with its position:
 
 ```rust
-use astrolabe_core::{codes::CodeSet, region::{locate_cells, Pixels}};
+use astrolabel_core::{codes::CodeSet, region::{locate_cells, Pixels}};
 
 let (fix, cells) = locate_cells(width, height, Pixels::Rgb(&rgb_bytes), &CodeSet::chart())?;
 for c in &cells {
@@ -424,23 +424,23 @@ faster than `Pixels::Rgb`; color charts read best in RGB.
 ## Software
 
 ```
-astrolabe-core/     Rust library: code, chart encoder and decoder, region check, simulator (no dependencies)
-astrolabe-cli/      `astrolabe` command: charts for paper and screens, puzzles, decode, printer check
-astrolabe-android/  JNI bridge (cdylib) and the store behind the app's Chart View
-astrolabe-python/   Python package astrolabe-chart (PyO3, built with maturin from pyproject.toml)
+astrolabel-core/     Rust library: code, chart encoder and decoder, region check, simulator (no dependencies)
+astrolabel-cli/      `astrolabel` command: charts for paper and screens, puzzles, decode, printer check
+astrolabel-android/  JNI bridge (cdylib) and the store behind the app's Chart View
+astrolabel-python/   Python package astrolabel-chart (PyO3, built with maturin from pyproject.toml)
 android/            Kotlin + CameraX app
 examples/           example pictures and their captions
 screen/view.html    shows a screen chart one image pixel per screen pixel
 tools/              printing (ipp-print.sh), the sample charts (make-charts.sh)
 ```
 
-Install the `astrolabe` command with `cargo install --path astrolabe-cli`.
+Install the `astrolabel` command with `cargo install --path astrolabel-cli`.
 `pip install .` installs the Python package, with the same command;
-`astrolabe-python/README.md` shows its API (`encode`, `decode`,
+`astrolabel-python/README.md` shows its API (`encode`, `decode`,
 `locate_cells`, `lattice_residuals`, over numpy arrays). Its tests:
 `maturin develop --release && pytest`.
 
-A version tag (`v0.1.0`) builds the `astrolabe` command for Linux, macOS
+A version tag (`v0.1.0`) builds the `astrolabel` command for Linux, macOS
 and Windows on GitHub Releases, with install scripts and a Homebrew formula
 (`dist-workspace.toml`, made with `cargo-dist`), and builds the Python
 package, publishing it to PyPI once the repository variable `PYPI_PUBLISH`
@@ -449,7 +449,7 @@ Homebrew. The version is set in one place, `[workspace.package]` in the root
 `Cargo.toml`, and the tag must match it. The sample charts don't wait for a version: the
 **charts** workflow, run by hand from GitHub's Actions tab, makes them
 (`tools/make-charts.sh`) and publishes the PDF as the release **Sample
-Astrolabe Charts**, replacing the last one at the same link. The previews
+Astrolabel Charts**, replacing the last one at the same link. The previews
 in `docs/charts/` come from the same script; copy them in when the charts
 change.
 
@@ -461,8 +461,8 @@ cargo clippy --workspace --all-targets
 cargo fmt --all --check     # rustfmt.toml: 160 columns
 ```
 
-Benchmarks in `astrolabe-core/examples/`, run with
-`cargo run --release -p astrolabe-core --example <name>`:
+Benchmarks in `astrolabel-core/examples/`, run with
+`cargo run --release -p astrolabel-core --example <name>`:
 
 * `codebench`: code lengths on simulated camera frames: fixes, confidence,
   speed, false fixes.

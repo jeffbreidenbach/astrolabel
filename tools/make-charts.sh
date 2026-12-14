@@ -1,11 +1,11 @@
 #!/bin/sh
 # Makes the sample charts: the example charts of examples/README.md and
-# the calibration sheet as one multi-page PDF, astrolabe-sample-charts.pdf;
+# the calibration sheet as one multi-page PDF, astrolabel-sample-charts.pdf;
 # a small preview of each page (previews/page-<n>.jpg, the README's
 # docs/charts/ images); and NOTES.md for the release. The charts workflow (.github/workflows/charts.yml) runs
 # it; it runs the same anywhere, given poppler-utils (pdfunite, pdftoppm).
 #
-# Usage: tools/make-charts.sh <astrolabe binary> <out dir>
+# Usage: tools/make-charts.sh <astrolabel binary> <out dir>
 set -eu
 bin=$1
 out=$2
@@ -13,7 +13,7 @@ mkdir -p "$out"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
-ver=$(sed -n 's/^pub const SYMBOLOGY_VERSION: &str = "\(.*\)";$/\1/p' astrolabe-core/src/chart.rs)
+ver=$(sed -n 's/^pub const SYMBOLOGY_VERSION: &str = "\(.*\)";$/\1/p' astrolabel-core/src/chart.rs)
 [ -n "$ver" ] || { echo "no SYMBOLOGY_VERSION" >&2; exit 1; }
 
 # Each chart at its own origin (see examples/README.md), in page order.
@@ -26,7 +26,7 @@ ver=$(sed -n 's/^pub const SYMBOLOGY_VERSION: &str = "\(.*\)";$/\1/p' astrolabe-
 "$bin" encode --out "$tmp/5.pdf" --origin 1100,900
 "$bin" calibrate --out "$tmp/6.pdf"
 
-pdf="$out/astrolabe-sample-charts.pdf"
+pdf="$out/astrolabel-sample-charts.pdf"
 pdfunite "$tmp/1.pdf" "$tmp/2.pdf" "$tmp/3.pdf" "$tmp/4.pdf" "$tmp/5.pdf" "$tmp/6.pdf" "$pdf"
 
 mkdir -p "$out/previews"

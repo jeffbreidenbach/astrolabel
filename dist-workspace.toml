@@ -17,10 +17,10 @@ install-path = "~/.local/bin"
 install-updater = false
 # Homebrew formula, pushed to this tap repository on each release
 # (needs the tap repo and a HOMEBREW_TAP_TOKEN secret; see README)
-tap = "jeffbreidenbach/homebrew-astrolabe"
+tap = "jeffbreidenbach/homebrew-astrolabel"
 publish-jobs = ["homebrew"]
 # No CI on pull requests while the repository is private (Actions minutes
 # are metered there); "plan" is the usual setting once it is public.
 pr-run-mode = "skip"
-# Build only the astrolabe command, not the Python extension in the workspace
+# Build only the astrolabel command, not the Python extension in the workspace
 precise-builds = true

@@ -1,8 +1,8 @@
 # The sample charts (tools/make-charts.sh): one multi-page PDF, as the
-# GitHub release "Sample Astrolabe Charts", tag sample-charts. Run by hand
+# GitHub release "Sample Astrolabel Charts", tag sample-charts. Run by hand
 # from the Actions tab; nothing else starts it. A later run replaces the
 # release and moves its tag to the current commit, so the download link
-# stays the same. It doesn't take Latest from the `astrolabe` command's
+# stays the same. It doesn't take Latest from the `astrolabel` command's
 # releases (until the first of those, GitHub shows it as Latest anyway).
 # The tag matches neither the PyPI workflow (v*) nor cargo-dist (x.y.z),
 # so neither runs.
@@ -22,16 +22,16 @@ jobs:
       - uses: actions/checkout@v4
       - name: Tools
         run: sudo apt-get update -q && sudo apt-get install -y -q poppler-utils
-      - name: Build astrolabe
-        run: cargo build --release -p astrolabe-cli
+      - name: Build astrolabel
+        run: cargo build --release -p astrolabel-cli
       - name: Make the charts
-        run: tools/make-charts.sh target/release/astrolabe charts
+        run: tools/make-charts.sh target/release/astrolabel charts
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release delete sample-charts --cleanup-tag --yes || true
-          gh release create sample-charts charts/astrolabe-sample-charts.pdf \
+          gh release create sample-charts charts/astrolabel-sample-charts.pdf \
             --latest=false --target "$GITHUB_SHA" \
-            --title "Sample Astrolabe Charts" \
+            --title "Sample Astrolabel Charts" \
             --notes-file charts/NOTES.md

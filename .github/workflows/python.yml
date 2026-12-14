@@ -1,4 +1,4 @@
-# Wheels and sdist for the astrolabe-chart Python package (pyproject.toml).
+# Wheels and sdist for the astrolabel-chart Python package (pyproject.toml).
 # abi3: one wheel per platform serves Python 3.9 and later. A tag v* also
 # publishes to PyPI by trusted publishing (no tokens; see README), once the
 # repository variable PYPI_PUBLISH is true; until then it only builds.
@@ -43,9 +43,9 @@ jobs:
         if: matrix.test
         shell: bash
         run: |
-          python -m pip install --find-links dist --only-binary :all: astrolabe-chart pytest
-          python -m pytest -q astrolabe-python/tests
-          astrolabe --version
+          python -m pip install --find-links dist --only-binary :all: astrolabel-chart pytest
+          python -m pytest -q astrolabel-python/tests
+          astrolabel --version
       - uses: actions/upload-artifact@v4
         with:
           name: wheel-${{ matrix.os }}-${{ matrix.target }}
@@ -70,7 +70,7 @@ jobs:
     runs-on: ubuntu-latest
     environment:
       name: pypi
-      url: https://pypi.org/p/astrolabe-chart
+      url: https://pypi.org/p/astrolabel-chart
     permissions:
       id-token: write
     steps:
