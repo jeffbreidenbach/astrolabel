@@ -237,6 +237,16 @@ class ColorKey(ctx: Context, private val onFull: (Double) -> Unit) : LinearLayou
 
     /** Sets the scale (cells at full color, at the nearest stop); returns it. */
     fun set(v: Double): Double = bar.set(v)
+
+    /** As wide as a phone held upright, at most: wider looks stretched. */
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val cap = (MAX_WIDTH_DP * dp).toInt()
+        val w = MeasureSpec.getSize(widthMeasureSpec)
+        val spec = if (w > cap) MeasureSpec.makeMeasureSpec(cap, MeasureSpec.EXACTLY) else widthMeasureSpec
+        super.onMeasure(spec, heightMeasureSpec)
+    }
+
+    private companion object { const val MAX_WIDTH_DP = 400 }
 }
 
 /**

@@ -323,9 +323,10 @@ class MainActivity : ComponentActivity() {
             FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END).apply {
             setMargins(m, m + top, m + right, m)
         }
-        // The color key spans the screen, for its scale slider.
+        // The color key spans the screen in portrait, for its scale slider
+        // (it caps its own width in landscape).
         colorKey.layoutParams = FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM).apply {
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.START).apply {
             setMargins(m + left, m, m + right, m + bottom)
         }
         chartView.topInset = top + (54 * dp).toInt()
