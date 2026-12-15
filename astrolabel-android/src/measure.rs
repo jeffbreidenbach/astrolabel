@@ -12,12 +12,13 @@ use jni::JNIEnv;
 use std::sync::Arc;
 
 /// One image measured: the fix's cell pitch (image px), the RMS deviation
-/// (image px) and, per cell, its position x, y (image px) and its deviation
+/// (image px), the chart's +x axis in the image (radians, image y down) and,
+/// per cell, its position x, y (image px) and its deviation
 /// dx, dy from the projective lattice that best fits all of them: as long
 /// as its offset in chart cells ([`lattice_residuals_cells`]), pointing the
 /// way it lies in the image. None without an accepted fix or with fewer
 /// than 8 cells.
-pub fn measure_luma(width: usize, height: usize, row_stride: usize, luma: &[u8]) -> Option<(f64, f64, Vec<[f64; 4]>)> {
+pub fn measure_luma(width: usize, height: usize, row_stride: usize, luma: &[u8]) -> Option<(f64, f64, f64, Vec<[f64; 4]>)> {
     if width < 32 || height < 32 || row_stride < width || luma.len() < (height - 1) * row_stride + width {
         return None;
     }
@@ -41,11 +42,11 @@ pub fn measure_luma(width: usize, height: usize, row_stride: usize, luma: &[u8])
         let k = if lp > 0.0 && lc.is_finite() { lc / lp } else { 0.0 };
         (p.0 * k, p.1 * k)
     });
-    Some((fix.cell_px, rms_px, cells.iter().zip(dev).map(|(c, d)| [c.x, c.y, d.0, d.1]).collect()))
+    Some((fix.cell_px, rms_px, fix.angle, cells.iter().zip(dev).map(|(c, d)| [c.x, c.y, d.0, d.1]).collect()))
 }
 
 /// Measures a `width × height` luma image (`row_stride` bytes a row; 0 is
-/// black). Returns [cell pitch px, RMS px, then x, y, dx, dy per cell] (see
+/// black). Returns [cell pitch px, RMS px, angle, then x, y, dx, dy per cell] (see
 /// [`measure_luma`]), or null when nothing is measured.
 #[no_mangle]
 pub extern "system" fn Java_org_jab_astrolabe_AstrolabelDecoder_nativeMeasure<'l>(
@@ -61,8 +62,8 @@ pub extern "system" fn Java_org_jab_astrolabe_AstrolabelDecoder_nativeMeasure<'l
             return None;
         }
         let bytes = env.convert_byte_array(&luma).ok()?;
-        let (pitch, rms_px, cells) = measure_luma(width as usize, height as usize, row_stride as usize, &bytes)?;
-        Some([pitch, rms_px].into_iter().chain(cells.into_iter().flatten()).collect::<Vec<f64>>())
+        let (pitch, rms_px, angle, cells) = measure_luma(width as usize, height as usize, row_stride as usize, &bytes)?;
+        Some([pitch, rms_px, angle].into_iter().chain(cells.into_iter().flatten()).collect::<Vec<f64>>())
     }));
     let Some(vals) = res.ok().flatten() else { return std::ptr::null_mut() };
     match env.new_double_array(vals.len() as i32) {
@@ -91,7 +92,7 @@ mod tests {
         let cam = CameraModel { width: 400, height: 300, px_per_cell: 9.0, ..Default::default() };
         let s = shoot_chart(super::super::codes(), &|_, _| 0.5, (900.4, 600.7), &PrintModel::default(), &cam, &mut rng);
         let gray: Vec<u8> = s.rgb.chunks(3).map(|p| ((299 * p[0] as u32 + 587 * p[1] as u32 + 114 * p[2] as u32 + 500) / 1000) as u8).collect();
-        let (pitch, rms_px, cells) = measure_luma(s.width, s.height, s.width, &gray).expect("measured");
+        let (pitch, rms_px, _, cells) = measure_luma(s.width, s.height, s.width, &gray).expect("measured");
         assert!(rms_px < 0.5 * pitch, "RMS {rms_px} px");
         assert!((pitch - 9.0).abs() < 1.0, "pitch {pitch}");
         assert!(cells.len() > 400, "{} cells", cells.len());
@@ -105,7 +106,7 @@ mod tests {
         for (r, row) in gray.chunks(s.width).enumerate() {
             padded[r * stride..r * stride + s.width].copy_from_slice(row);
         }
-        assert_eq!(measure_luma(s.width, s.height, stride, &padded).expect("padded").2, cells);
+        assert_eq!(measure_luma(s.width, s.height, stride, &padded).expect("padded").3, cells);
         // No chart: nothing.
         assert!(measure_luma(s.width, s.height, s.width, &vec![200u8; s.width * s.height]).is_none());
     }

@@ -56,9 +56,17 @@ class MeasureView(ctx: Context) : View(ctx) {
     /** The user's pan, zoom and turn, in view px. */
     private val user = android.graphics.Matrix()
     /** The user's turn (two-finger twist), degrees clockwise; a double-tap clears it. */
-    var userTurn = 0f
-        private set(v) { field = v; onTurn(v) }
-    /** Called when [userTurn] changes (the Sight tile turns its hand, as in Chart View). */
+    private var userTurn = 0f
+        set(v) { field = v; onTurn(turn) }
+    /**
+     * How far the photo's picture shows turned, degrees clockwise: as taken
+     * (the chart's +x axis, less the 22.5° it is printed at, [TileCache.turn])
+     * plus the user's turn. 0 when nothing is measured.
+     */
+    var turn = 0f
+        private set
+        get() = field + userTurn
+    /** Called when [turn] changes (the Sight tile turns its hand, as in Chart View). */
     var onTurn: (Float) -> Unit = {}
     /** Deviation (chart cells) drawn at full color. */
     var full = 1.0
@@ -93,6 +101,17 @@ class MeasureView(ctx: Context) : View(ctx) {
             }
         }
         image = m?.image
+        // The chart's +x axis on screen, turned as the frame is.
+        turn = if (r == null || fr == null) 0f else {
+            val (cx, sy) = kotlin.math.cos(r.angle) to kotlin.math.sin(r.angle)
+            val (ux, uy) = when (fr.rotation) {
+                90 -> -sy to cx
+                180 -> -cx to -sy
+                270 -> sy to -cx
+                else -> cx to sy
+            }
+            Math.toDegrees(atan2(uy, ux)).toFloat() - TileCache.turn
+        }
         user.reset(); userTurn = 0f
         invalidate()
     }
@@ -228,7 +247,7 @@ class ColorKey(ctx: Context, private val vertical: Boolean, private val onFull: 
 
     init {
         // Vertical (landscape, short on height): a column at the right edge,
-        // the wheel above the slider, small scales at the bottom.
+        // the slider above the wheel, small scales at the bottom.
         orientation = if (vertical) VERTICAL else HORIZONTAL
         gravity = if (vertical) Gravity.CENTER_HORIZONTAL else Gravity.CENTER_VERTICAL
         val pad = (8 * dp).toInt()
@@ -238,9 +257,13 @@ class ColorKey(ctx: Context, private val vertical: Boolean, private val onFull: 
             setColor(Color.argb(184, 0, 0, 0))
         }
         val wheel = ((if (vertical) 48 else 56) * dp).toInt()
-        addView(Wheel(ctx), LayoutParams(wheel, wheel))
-        if (vertical) addView(bar, LayoutParams((112 * dp).toInt(), 0, 1f).apply { topMargin = (8 * dp).toInt() })
-        else addView(bar, LayoutParams(0, (64 * dp).toInt(), 1f).apply { leftMargin = (8 * dp).toInt() })
+        if (vertical) {
+            addView(bar, LayoutParams((112 * dp).toInt(), 0, 1f).apply { bottomMargin = (8 * dp).toInt() })
+            addView(Wheel(ctx), LayoutParams(wheel, wheel))
+        } else {
+            addView(Wheel(ctx), LayoutParams(wheel, wheel))
+            addView(bar, LayoutParams(0, (64 * dp).toInt(), 1f).apply { leftMargin = (8 * dp).toInt() })
+        }
     }
 
     /** Sets the scale (cells at full color, at the nearest stop); returns it. */

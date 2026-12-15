@@ -499,7 +499,7 @@ class MainActivity : ComponentActivity() {
         colorKey.visibility = if (photo && measured?.result != null) View.VISIBLE else View.GONE
         // The astrolabe tile's hand shows the turn of the view it returns from.
         if (map) sightButton.turn = chartView.userTurn
-        if (photo) sightButton.turn = measureView.userTurn
+        if (photo) sightButton.turn = measureView.turn
         if (fix && from != Screen.FIX) {
             lastLock = null
             hud.searching("Point at a chart", versionLine)

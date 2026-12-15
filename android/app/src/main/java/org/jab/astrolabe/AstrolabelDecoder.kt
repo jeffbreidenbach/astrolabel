@@ -57,7 +57,8 @@ sealed class Payload {
  * (px) and dx, dy: the deviation as long as it is in chart cells, pointing
  * the way it lies in the image.
  */
-class Measured(val cellPx: Double, val rmsPx: Double, val cells: DoubleArray) {
+/** [angle]: the chart's +x axis in the image, radians (image y down). */
+class Measured(val cellPx: Double, val rmsPx: Double, val angle: Double, val cells: DoubleArray) {
     val count get() = cells.size / 4
     /** RMS deviation from the lattice, chart cells. */
     val rms: Double get() {
@@ -106,7 +107,7 @@ object AstrolabelDecoder {
      * Takes as long as a full search or longer: call it off the UI thread.
      */
     fun measure(luma: ByteArray, width: Int, height: Int, rowStride: Int = width): Measured? =
-        nativeMeasure(width, height, rowStride, luma)?.let { Measured(it[0], it[1], it.copyOfRange(2, it.size)) }
+        nativeMeasure(width, height, rowStride, luma)?.let { Measured(it[0], it[1], it[2], it.copyOfRange(3, it.size)) }
 
     @JvmStatic
     private external fun nativeRecordCells(path: String?)
