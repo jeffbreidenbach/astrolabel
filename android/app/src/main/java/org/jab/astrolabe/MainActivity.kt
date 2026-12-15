@@ -275,8 +275,13 @@ class MainActivity : ComponentActivity() {
         onBackPressedDispatcher.addCallback(this, backToSight)
         // Every launch starts with the overlay off; it is not remembered.
         setOverlay(false)
-        // A measured photo is not kept: back to the camera.
-        show(savedInstanceState?.getString("screen")?.let { n -> Screen.values().find { it.name == n } }?.takeIf { it != Screen.PHOTO } ?: Screen.FIX)
+        // A measured photo outlasts a rotation, not a relaunch.
+        val kept = keptPhoto.also { keptPhoto = null }
+        if (kept != null) { measureFull = kept.full; measureFullSet = kept.fullSet }
+        val saved = savedInstanceState?.getString("screen")?.let { n -> Screen.values().find { it.name == n } }
+        val photo = kept?.photo
+        if (saved == Screen.PHOTO && photo != null) showMeasured(photo)
+        else show(saved?.takeIf { it != Screen.PHOTO } ?: Screen.FIX)
         hud.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> hudBottomWatch?.invoke() }
         installGestures()
 
@@ -295,6 +300,7 @@ class MainActivity : ComponentActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString("screen", screen.name)
+        if (isChangingConfigurations) keptPhoto = Kept(measured, measureFull, measureFullSet)
     }
 
     /**
@@ -525,7 +531,7 @@ class MainActivity : ComponentActivity() {
         if (measuring || screen != Screen.FIX) return
         measuring = true
         shutter.visibility = View.GONE
-        hud.plain("Measuring…", versionLine)
+        hud.plain("Measuring…", "")
         val seq = measureSeq
         val t0 = SystemClock.elapsedRealtimeNanos()
         capture.takePicture(measureExecutor, object : androidx.camera.core.ImageCapture.OnImageCapturedCallback() {
@@ -580,11 +586,17 @@ class MainActivity : ComponentActivity() {
         if (seq != measureSeq || screen != Screen.FIX) return
         measuring = false
         val r = m.result
-        if (r != null && !measureFullSet) measureFull = colorKey.set(2 * r.rms)
-        if (!measureFull.isNaN()) measureView.full = measureFull
+        if (r != null && !measureFullSet) measureFull = 2 * r.rms
+        showMeasured(m)
+    }
+
+    /** Photo: measured photo [m], its color scale and its stats. */
+    private fun showMeasured(m: MeasuredFrame) {
+        val r = m.result
+        if (!measureFull.isNaN()) { measureFull = colorKey.set(measureFull); measureView.full = measureFull }
         measured = m
         show(Screen.PHOTO)
-        val diagnostics = String.format(Locale.US, "%d×%d · %.1f s · %s", m.frame.w, m.frame.h, m.ms / 1000, versionLine)
+        val diagnostics = String.format(Locale.US, "%d×%d · %.1f s", m.frame.w, m.frame.h, m.ms / 1000)
         if (r == null) hud.plain("No fix in this photo", diagnostics)
         else hud.plain(String.format(Locale.US, "%,d cells · RMS %.3g cell · %.3g px", r.count, r.rms, r.rmsPx), diagnostics)
     }
@@ -1059,7 +1071,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** What a rotation (which recreates the activity) carries over: the measured photo and its color scale. */
+    private class Kept(val photo: MeasuredFrame?, val full: Double, val fullSet: Boolean)
+
     companion object {
+        /** Set while the activity is recreated for a rotation; taken by the new one. */
+        private var keptPhoto: Kept? = null
         const val SAMPLE_CHARTS_URL = "https://github.com/jeffbreidenbach/astrolabel/releases/tag/sample-charts"
     }
 
