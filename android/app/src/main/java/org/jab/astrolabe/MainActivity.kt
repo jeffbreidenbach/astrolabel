@@ -200,7 +200,8 @@ class MainActivity : ComponentActivity() {
             onEmptyChanged = { showClear() }
         }
         sightButton = SightTile(this).apply { setOnClickListener { show(Screen.FIX) } }
-        chartView.onTurn = { sightButton.turn = it }
+        chartView.onTurn = { if (screen == Screen.CHART) sightButton.turn = it }
+        measureView.onTurn = { if (screen == Screen.PHOTO) sightButton.turn = it }
         // The rest is rarely needed: a small menu in Fix View's free corner.
         menuButton = pill("⋮") { openMenu() }.apply {
             textSize = 20f
@@ -324,8 +325,11 @@ class MainActivity : ComponentActivity() {
             setMargins(m, m + top, m + right, m)
         }
         // The color key spans the screen in portrait, for its scale slider
-        // (it caps its own width in landscape).
-        colorKey.layoutParams = FrameLayout.LayoutParams(
+        // (it caps its own width); in landscape it is a column at the right edge.
+        colorKey.layoutParams = if (landscape) FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.MATCH_PARENT, Gravity.END).apply {
+            setMargins(m, m + top, m + right, m + bottom)
+        } else FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.START).apply {
             setMargins(m + left, m, m + right, m + bottom)
         }
@@ -335,8 +339,7 @@ class MainActivity : ComponentActivity() {
         hudBottomWatch = {
             chartView.bottomInset = if (hud.visibility == View.VISIBLE) (hud.parent as View).height - hud.top else bottom
             // The link chip, the shutter and the color key sit just above the
-            // HUD pill; in landscape the color key sits beside it instead
-            // (the photo screen moves the pill to the right: see [show]).
+            // HUD pill; in landscape the color key is a column at the right edge.
             val above = (hud.parent as View).height - hud.top + (8 * dp).toInt()
             for (v in arrayOf<View>(linkChip, colorKey, shutter)) (v.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
                 val want = if (v === colorKey && landscape) m + bottom else above
@@ -494,11 +497,9 @@ class MainActivity : ComponentActivity() {
         reticle.visibility = if (photo) View.GONE else View.VISIBLE
         chartOverlay.visibility = if (photo) View.GONE else View.VISIBLE
         colorKey.visibility = if (photo && measured?.result != null) View.VISIBLE else View.GONE
-        // Landscape photo: the pill moves right, beside the color key.
-        (hud.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
-            val g = Gravity.BOTTOM or if (photo && landscape) Gravity.END else Gravity.CENTER_HORIZONTAL
-            if (lp.gravity != g) { lp.gravity = g; hud.layoutParams = lp }
-        }
+        // The astrolabe tile's hand shows the turn of the view it returns from.
+        if (map) sightButton.turn = chartView.userTurn
+        if (photo) sightButton.turn = measureView.userTurn
         if (fix && from != Screen.FIX) {
             lastLock = null
             hud.searching("Point at a chart", versionLine)

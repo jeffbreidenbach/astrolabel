@@ -55,7 +55,11 @@ class MeasureView(ctx: Context) : View(ctx) {
     private companion object { const val TWIST_START = 12f }
     /** The user's pan, zoom and turn, in view px. */
     private val user = android.graphics.Matrix()
-    private var userTurn = 0f
+    /** The user's turn (two-finger twist), degrees clockwise; a double-tap clears it. */
+    var userTurn = 0f
+        private set(v) { field = v; onTurn(v) }
+    /** Called when [userTurn] changes (the Sight tile turns its hand, as in Chart View). */
+    var onTurn: (Float) -> Unit = {}
     /** Deviation (chart cells) drawn at full color. */
     var full = 1.0
         set(v) { field = v; invalidate() }
@@ -202,9 +206,9 @@ class MeasureView(ctx: Context) : View(ctx) {
  * (direction and size) and, across the rest of the screen, the scale: the
  * deviation in chart cells at full color, on a discrete slider ([ScaleBar]).
  */
-class ColorKey(ctx: Context, compact: Boolean, private val onFull: (Double) -> Unit) : LinearLayout(ctx) {
+class ColorKey(ctx: Context, private val vertical: Boolean, private val onFull: (Double) -> Unit) : LinearLayout(ctx) {
     private val dp = ctx.resources.displayMetrics.density
-    private val bar = ScaleBar(ctx) { onFull(it) }
+    private val bar = ScaleBar(ctx, vertical) { onFull(it) }
 
     /** The color wheel: its colors are the same at any scale. */
     private class Wheel(ctx: Context) : View(ctx) {
@@ -223,18 +227,20 @@ class ColorKey(ctx: Context, compact: Boolean, private val onFull: (Double) -> U
     }
 
     init {
-        orientation = HORIZONTAL
-        gravity = Gravity.CENTER_VERTICAL
-        // Compact (landscape, short on height): a smaller wheel, a lower bar.
-        val pad = ((if (compact) 4 else 8) * dp).toInt()
-        setPadding(2 * pad, pad, 2 * pad, pad)
+        // Vertical (landscape, short on height): a column at the right edge,
+        // the wheel above the slider, small scales at the bottom.
+        orientation = if (vertical) VERTICAL else HORIZONTAL
+        gravity = if (vertical) Gravity.CENTER_HORIZONTAL else Gravity.CENTER_VERTICAL
+        val pad = (8 * dp).toInt()
+        setPadding(if (vertical) pad else 2 * pad, pad, if (vertical) pad else 2 * pad, pad)
         background = android.graphics.drawable.GradientDrawable().apply {
             cornerRadius = 10 * dp
             setColor(Color.argb(184, 0, 0, 0))
         }
-        val wheel = ((if (compact) 40 else 56) * dp).toInt()
+        val wheel = ((if (vertical) 48 else 56) * dp).toInt()
         addView(Wheel(ctx), LayoutParams(wheel, wheel))
-        addView(bar, LayoutParams(0, ((if (compact) 52 else 64) * dp).toInt(), 1f).apply { leftMargin = (8 * dp).toInt() })
+        if (vertical) addView(bar, LayoutParams((112 * dp).toInt(), 0, 1f).apply { topMargin = (8 * dp).toInt() })
+        else addView(bar, LayoutParams(0, (64 * dp).toInt(), 1f).apply { leftMargin = (8 * dp).toInt() })
     }
 
     /** Sets the scale (cells at full color, at the nearest stop); returns it. */
@@ -242,6 +248,7 @@ class ColorKey(ctx: Context, compact: Boolean, private val onFull: (Double) -> U
 
     /** As wide as a phone held upright, at most: wider looks stretched. */
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        if (vertical) return super.onMeasure(widthMeasureSpec, heightMeasureSpec)
         val cap = (MAX_WIDTH_DP * dp).toInt()
         val w = MeasureSpec.getSize(widthMeasureSpec)
         val spec = if (w > cap) MeasureSpec.makeMeasureSpec(cap, MeasureSpec.EXACTLY) else widthMeasureSpec
@@ -252,13 +259,14 @@ class ColorKey(ctx: Context, compact: Boolean, private val onFull: (Double) -> U
 }
 
 /**
- * A discrete slider across the screen: [STOPS] scales, 2× apart, from
+ * A discrete slider across the screen (or, [vertical], up it: small scales
+ * at the bottom, the value left of the thumb): [STOPS] scales, 2× apart, from
  * 2^[LOG_MIN] (a thousandth of a cell: a flat scan) to 2^[LOG_MAX] cells (a
  * curved sheet strays far from one flat lattice). Tick marks at the stops;
  * the value above the thumb, larger while dragging. A touch anywhere on it
  * moves the thumb to the nearest stop.
  */
-class ScaleBar(ctx: Context, private val onChange: (Double) -> Unit) : View(ctx) {
+class ScaleBar(ctx: Context, private val vertical: Boolean, private val onChange: (Double) -> Unit) : View(ctx) {
     private val dp = ctx.resources.displayMetrics.density
     private var k = 0
     private var dragging = false
@@ -279,7 +287,10 @@ class ScaleBar(ctx: Context, private val onChange: (Double) -> Unit) : View(ctx)
     }
 
     private val inset get() = 14 * dp
-    private fun xOf(stop: Int) = inset + (width - 2 * inset) * stop / (STOPS - 1f)
+    /** Length of the slider's axis. */
+    private val span get() = (if (vertical) height else width) - 2 * inset
+    /** Position of `stop` along the axis: x, or y (upward) when vertical. */
+    private fun at(stop: Int) = if (vertical) height - inset - span * stop / (STOPS - 1f) else inset + span * stop / (STOPS - 1f)
     private fun value(stop: Int) = Math.pow(2.0, LOG_MIN + stop)
 
     /** Sets the stop nearest `v` (cells); returns its scale. */
@@ -294,7 +305,8 @@ class ScaleBar(ctx: Context, private val onChange: (Double) -> Unit) : View(ctx)
             android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_MOVE -> {
                 parent?.requestDisallowInterceptTouchEvent(true)
                 dragging = true
-                val stop = Math.round((e.x - inset) / (width - 2 * inset) * (STOPS - 1)).coerceIn(0, STOPS - 1)
+                val along = if (vertical) height - inset - e.y else e.x - inset
+                val stop = Math.round(along / span * (STOPS - 1)).coerceIn(0, STOPS - 1)
                 if (stop != k) {
                     k = stop
                     performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
@@ -311,14 +323,29 @@ class ScaleBar(ctx: Context, private val onChange: (Double) -> Unit) : View(ctx)
     }
 
     override fun onDraw(canvas: Canvas) {
-        val y = height - 16 * dp
-        canvas.drawLine(xOf(0), y, xOf(STOPS - 1), y, track)
-        canvas.drawLine(xOf(0), y, xOf(k), y, done)
-        for (s in 0 until STOPS) canvas.drawCircle(xOf(s), y, 2 * dp, tick)
-        val x = xOf(k)
-        canvas.drawCircle(x, y, (if (dragging) 11 else 9) * dp, thumb)
         text.textSize = (if (dragging) 18 else 14) * dp
         val label = label(value(k))
+        val r = (if (dragging) 11 else 9) * dp
+        if (vertical) {
+            val x = width - 16 * dp
+            canvas.drawLine(x, at(0), x, at(STOPS - 1), track)
+            canvas.drawLine(x, at(0), x, at(k), done)
+            for (s in 0 until STOPS) canvas.drawCircle(x, at(s), 2 * dp, tick)
+            val y = at(k)
+            canvas.drawCircle(x, y, r, thumb)
+            // Left of the thumb, kept inside the bar at either end.
+            text.textAlign = Paint.Align.RIGHT
+            val half = text.textSize / 2
+            canvas.drawText(label, x - 18 * dp, y.coerceIn(half, height - half) + text.textSize / 3, text)
+            return
+        }
+        val y = height - 16 * dp
+        canvas.drawLine(at(0), y, at(STOPS - 1), y, track)
+        canvas.drawLine(at(0), y, at(k), y, done)
+        for (s in 0 until STOPS) canvas.drawCircle(at(s), y, 2 * dp, tick)
+        val x = at(k)
+        canvas.drawCircle(x, y, r, thumb)
+        text.textAlign = Paint.Align.CENTER
         // Kept inside the bar at either end.
         val half = text.measureText(label) / 2
         canvas.drawText(label, x.coerceIn(half, width - half), y - 18 * dp, text)
