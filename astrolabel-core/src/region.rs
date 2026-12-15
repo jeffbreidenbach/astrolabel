@@ -1109,6 +1109,24 @@ pub fn lattice_residuals(cells: &[LocatedCell]) -> Vec<(f64, f64)> {
         .collect()
 }
 
+/// Each cell's offset in chart cells from the same lattice as
+/// [`lattice_residuals`]: where the lattice maps the cell's image position,
+/// less its address. Unlike image px, it does not depend on the camera's
+/// resolution or distance, or on where perspective puts the cell.
+pub fn lattice_residuals_cells(cells: &[LocatedCell]) -> Vec<(f64, f64)> {
+    if cells.len() < 8 {
+        return vec![(f64::NAN, f64::NAN); cells.len()];
+    }
+    let lat = LatticeFit::new(cells);
+    cells
+        .iter()
+        .map(|c| {
+            let (i, j) = lat.cell_at(c.x, c.y);
+            (i - c.i as f64, j - c.j as f64)
+        })
+        .collect()
+}
+
 /// Each located cell measured on its own (see [`locate_cells`]).
 fn measure(width: usize, height: usize, pixels: Pixels, codes: &CodeSet, cells: Vec<LocatedCell>) -> Vec<LocatedCell> {
     use std::f64::consts::TAU;
@@ -1352,6 +1370,22 @@ impl LatticeFit {
         let (x, y) = ((p[0] * u + p[1] * v + p[2]) / den, (p[3] * u + p[4] * v + p[5]) / den);
         (x * self.nxy.2 + self.nxy.0, y * self.nxy.2 + self.nxy.1)
     }
+
+    /// The inverse of [`LatticeFit::at`]: the chart cell (i, j) at image
+    /// point (x, y); NaN where the lattice has none (its horizon).
+    fn cell_at(&self, x: f64, y: f64) -> (f64, f64) {
+        let (x, y) = ((x - self.nxy.0) / self.nxy.2, (y - self.nxy.1) / self.nxy.2);
+        let p = &self.p;
+        // x (g u + h v + 1) = a u + b v + c, and likewise y: linear in u, v.
+        let (a11, a12, b1) = (p[0] - x * p[6], p[1] - x * p[7], x - p[2]);
+        let (a21, a22, b2) = (p[3] - y * p[6], p[4] - y * p[7], y - p[5]);
+        let det = a11 * a22 - a12 * a21;
+        if det.abs() < 1e-12 {
+            return (f64::NAN, f64::NAN);
+        }
+        let (u, v) = ((b1 * a22 - a12 * b2) / det, (a11 * b2 - a21 * b1) / det);
+        (u * self.nij.2 + self.nij.0, v * self.nij.2 + self.nij.1)
+    }
 }
 
 /// Solves an 8 × 8 linear system by Gaussian elimination with partial pivoting.
@@ -1382,6 +1416,35 @@ fn solve8(mut a: [[f64; 8]; 8], mut b: [f64; 8]) -> Option<[f64; 8]> {
 mod tests {
     use super::*;
     use crate::chart::{hatch_at, CELL, PERIOD};
+
+    /// Under strong perspective, the lattice maps image points back to the
+    /// cells they came from, and a cell moved by a known amount in chart
+    /// cells shows that amount, wherever perspective puts it.
+    #[test]
+    fn residuals_in_cells() {
+        // Chart cell (i, j) → image px: near cells 3× the size of far ones.
+        let h = |i: f64, j: f64| {
+            let w = 1.0 + 0.02 * j;
+            ((40.0 * i + 5.0 * j + 100.0) / w, (8.0 * i + 30.0 * j + 50.0) / w)
+        };
+        let moved = [((10, 3), (0.3, -0.2)), ((2, 90), (-0.25, 0.4))];
+        let mut cells = Vec::new();
+        for j in 0..100 {
+            for i in 0..20 {
+                let d = moved.iter().find(|m| m.0 == (i, j)).map_or((0.0, 0.0), |m| m.1);
+                let (x, y) = h(i as f64 + d.0, j as f64 + d.1);
+                cells.push(LocatedCell { i, j, x, y });
+            }
+        }
+        let lat = LatticeFit::new(&cells);
+        let (i, j) = lat.cell_at(lat.at(7.25, 61.5).0, lat.at(7.25, 61.5).1);
+        assert!((i - 7.25).abs() < 1e-9 && (j - 61.5).abs() < 1e-9, "{i} {j}");
+        let r = lattice_residuals_cells(&cells);
+        for (c, d) in cells.iter().zip(&r) {
+            let want = moved.iter().find(|m| m.0 == (c.i, c.j)).map_or((0.0, 0.0), |m| m.1);
+            assert!((d.0 - want.0).abs() < 0.01 && (d.1 - want.1).abs() < 0.01, "cell {} {}: {d:?}, want {want:?}", c.i, c.j);
+        }
+    }
 
     /// A screen chart as the phone sees one jigsaw piece: chart cells 0..60
     /// square, with a round socket (radius 6 cells, center (54, 30)) cut out of

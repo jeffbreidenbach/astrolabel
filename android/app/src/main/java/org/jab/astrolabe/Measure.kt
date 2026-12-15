@@ -20,7 +20,7 @@ import kotlin.math.min
 
 /**
  * Deviation → color, as `astrolabel decode --measure`'s HTML plot: hue by direction
- * (screen up is up), from gray at zero to full color at [full] px; the
+ * (screen up is up), from gray at zero to full color at [full] cells; the
  * color comes in as the square of the size, so small deviations stay near
  * gray and large ones stand out.
  */
@@ -59,7 +59,7 @@ class MeasureView(ctx: Context) : View(ctx) {
     /** The user's pan, zoom and turn, in view px. */
     private val user = android.graphics.Matrix()
     private var userTurn = 0f
-    /** Deviation (px) drawn at full color. */
+    /** Deviation (chart cells) drawn at full color. */
     var full = 1.0
         set(v) { field = v; invalidate() }
     private var shown: MeasuredFrame? = null
@@ -202,8 +202,8 @@ class MeasureView(ctx: Context) : View(ctx) {
 
 /**
  * The measured photo's color key, as the HTML plot's: a color wheel (direction and
- * size), the deviation in px at full color, and a slider for it, log
- * scale from 2^-3 to 2^1.5 px.
+ * size), the deviation in chart cells at full color, and a slider for
+ * it, log scale from 2^-10 to 2^5 cells.
  */
 class ColorKey(ctx: Context, private val onFull: (Double) -> Unit) : LinearLayout(ctx) {
     private val dp = ctx.resources.displayMetrics.density
@@ -256,10 +256,11 @@ class ColorKey(ctx: Context, private val onFull: (Double) -> Unit) : LinearLayou
     }
 
     private fun show(v: Double) {
-        label.text = if (v < 10) String.format(Locale.US, "%.2g px", v) else String.format(Locale.US, "%.0f px", v)
+        val unit = if (v <= 1.0) "cell" else "cells"
+        label.text = String.format(Locale.US, if (v < 10) "%.2g %s" else "%.0f %s", v, unit)
     }
 
-    /** Sets the scale (px at full color, kept within the slider's range); returns it. */
+    /** Sets the scale (cells at full color, kept within the slider's range); returns it. */
     fun set(v: Double): Double {
         val c = v.coerceIn(Math.pow(2.0, LOG_MIN), Math.pow(2.0, LOG_MAX))
         slider.progress = Math.round((Math.log(c) / Math.log(2.0) - LOG_MIN) * 100).toInt()
@@ -268,9 +269,10 @@ class ColorKey(ctx: Context, private val onFull: (Double) -> Unit) : LinearLayou
     }
 
     companion object {
-        const val LOG_MIN = -3.0
-        // Up to 1024 px: a curved sheet strays far from one flat lattice.
-        const val LOG_MAX = 10.0
+        // From a thousandth of a cell (a flat scan) to 32 cells (a curved
+        // sheet strays far from one flat lattice).
+        const val LOG_MIN = -10.0
+        const val LOG_MAX = 5.0
         const val STEPS = ((LOG_MAX - LOG_MIN) * 100).toInt()
     }
 }

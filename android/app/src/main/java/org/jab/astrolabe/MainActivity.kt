@@ -513,7 +513,7 @@ class MainActivity : ComponentActivity() {
     @Volatile private var measuring = false
     /** Counts photos dropped, so a late one is not shown. */
     private var measureSeq = 0
-    /** Deviation (px) at full color: 2 × RMS of each photo measured, until the slider sets it. */
+    /** Deviation (chart cells) at full color: 2 × RMS of each photo measured, until the slider sets it. */
     private var measureFull = Double.NaN
     /** The slider has set [measureFull]; photos keep it from then on. */
     private var measureFullSet = false
@@ -557,8 +557,8 @@ class MainActivity : ComponentActivity() {
                 val result = AstrolabelDecoder.measure(luma, w, h)
                 val ms = (SystemClock.elapsedRealtimeNanos() - m0) / 1e6
                 if (Telemetry.enabled) Telemetry.line(filesDir, String.format(Locale.US,
-                    "measure photo %dx%d jpeg %d shot %.0f ms cells %d cellpx %.2f rms %.4f ms %.1f",
-                    w, h, jpeg.size, shot, result?.count ?: 0, result?.cellPx ?: 0.0, result?.rms ?: 0.0, ms))
+                    "measure photo %dx%d jpeg %d shot %.0f ms cells %d cellpx %.2f rms %.4f cell %.4f px ms %.1f",
+                    w, h, jpeg.size, shot, result?.count ?: 0, result?.cellPx ?: 0.0, result?.rms ?: 0.0, result?.rmsPx ?: 0.0, ms))
                 val m = MeasuredFrame(Frame(w, h, rotation), bmp, result, ms)
                 runOnUiThread { onMeasured(seq, m) }
             }
@@ -586,7 +586,7 @@ class MainActivity : ComponentActivity() {
         show(Screen.PHOTO)
         val diagnostics = String.format(Locale.US, "%d×%d · %.1f s · %s", m.frame.w, m.frame.h, m.ms / 1000, versionLine)
         if (r == null) hud.plain("No fix in this photo", diagnostics)
-        else hud.plain(String.format(Locale.US, "%,d cells · RMS %.3f px · %.3f cell", r.count, r.rms, r.rms / r.cellPx), diagnostics)
+        else hud.plain(String.format(Locale.US, "%,d cells · RMS %.3g cell · %.3g px", r.count, r.rms, r.rmsPx), diagnostics)
     }
 
     /** Pinch zooms the camera (so the decoder sees the zoomed frames too); a tap refocuses there. */
