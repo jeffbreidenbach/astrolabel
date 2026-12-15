@@ -323,9 +323,10 @@ class MainActivity : ComponentActivity() {
             FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END).apply {
             setMargins(m, m + top, m + right, m)
         }
+        // The color key spans the screen, for its scale slider.
         colorKey.layoutParams = FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.START).apply {
-            setMargins(m + left, m, m, m + bottom)
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM).apply {
+            setMargins(m + left, m, m + right, m + bottom)
         }
         chartView.topInset = top + (54 * dp).toInt()
         chartView.leftInset = left
@@ -596,9 +597,8 @@ class MainActivity : ComponentActivity() {
         if (!measureFull.isNaN()) { measureFull = colorKey.set(measureFull); measureView.full = measureFull }
         measured = m
         show(Screen.PHOTO)
-        val diagnostics = String.format(Locale.US, "%.1f s", m.ms / 1000)
-        if (r == null) hud.plain("No fix in this photo", diagnostics)
-        else hud.plain(String.format(Locale.US, "%,d cells · RMS %.3g cell · %.3g px", r.count, r.rms, r.rmsPx), diagnostics)
+        if (r == null) hud.plain("No fix in this photo", "")
+        else hud.plain(String.format(Locale.US, "%,d cells · RMS %.3g cell · %.3g px", r.count, r.rms, r.rmsPx), "")
     }
 
     /** Pinch zooms the camera (so the decoder sees the zoomed frames too); a tap refocuses there. */

@@ -54,6 +54,12 @@ class Hud(ctx: Context) : LinearLayout(ctx) {
         gap(diag, 12f)
     }
 
+    /** The diagnostics row; none (and no gap) when empty. */
+    private fun setDiag(t: String) {
+        diag.text = t
+        diag.visibility = if (t.isEmpty()) GONE else VISIBLE
+    }
+
     private fun state(label: String, color: Int) {
         stateText.visibility = VISIBLE
         stateText.setTextColor(color)
@@ -67,7 +73,7 @@ class Hud(ctx: Context) : LinearLayout(ctx) {
         main.text = position
         bars.text = signalBars(confidence)
         bars.visibility = VISIBLE
-        diag.text = diagnostics
+        setDiag(diagnostics)
     }
 
     fun searching(hint: String, diagnostics: String) {
@@ -76,7 +82,7 @@ class Hud(ctx: Context) : LinearLayout(ctx) {
         main.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
         main.text = hint
         bars.visibility = GONE
-        diag.text = diagnostics
+        setDiag(diagnostics)
     }
 
     /** A plain line, no state (a measured photo's cell count and RMS). */
@@ -86,7 +92,7 @@ class Hud(ctx: Context) : LinearLayout(ctx) {
         main.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
         main.text = body
         bars.visibility = GONE
-        diag.text = diagnostics
+        setDiag(diagnostics)
     }
 
     fun message(title: String, body: String) {
@@ -95,7 +101,7 @@ class Hud(ctx: Context) : LinearLayout(ctx) {
         main.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
         main.text = body
         bars.visibility = GONE
-        diag.text = ""
+        setDiag("")
     }
 
     companion object {

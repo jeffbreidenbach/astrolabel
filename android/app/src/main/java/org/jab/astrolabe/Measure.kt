@@ -6,12 +6,9 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
-import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.widget.LinearLayout
-import android.widget.SeekBar
-import android.widget.TextView
 import java.util.Locale
 import kotlin.math.atan2
 import kotlin.math.hypot
@@ -201,19 +198,13 @@ class MeasureView(ctx: Context) : View(ctx) {
 }
 
 /**
- * The measured photo's color key, as the HTML plot's: a color wheel (direction and
- * size), the deviation in chart cells at full color, and a slider for
- * it, log scale from 2^-10 to 2^5 cells.
+ * The measured photo's color key, as the HTML plot's: a color wheel
+ * (direction and size) and, across the rest of the screen, the scale: the
+ * deviation in chart cells at full color, on a discrete slider ([ScaleBar]).
  */
 class ColorKey(ctx: Context, private val onFull: (Double) -> Unit) : LinearLayout(ctx) {
     private val dp = ctx.resources.displayMetrics.density
-    private val label = TextView(ctx).apply {
-        setTextColor(Color.rgb(220, 220, 220))
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-        fontFeatureSettings = "tnum"
-        gravity = Gravity.CENTER
-    }
-    private val slider = SeekBar(ctx).apply { max = STEPS }
+    private val bar = ScaleBar(ctx) { onFull(it) }
 
     /** The color wheel: its colors are the same at any scale. */
     private class Wheel(ctx: Context) : View(ctx) {
@@ -232,48 +223,104 @@ class ColorKey(ctx: Context, private val onFull: (Double) -> Unit) : LinearLayou
     }
 
     init {
-        orientation = VERTICAL
-        gravity = Gravity.CENTER_HORIZONTAL
+        orientation = HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
         val pad = (8 * dp).toInt()
-        setPadding(pad, pad, pad, pad / 2)
+        setPadding(pad, pad, pad, pad)
         background = android.graphics.drawable.GradientDrawable().apply {
             cornerRadius = 10 * dp
             setColor(Color.argb(184, 0, 0, 0))
         }
-        addView(Wheel(ctx), LayoutParams((72 * dp).toInt(), (72 * dp).toInt()))
-        addView(label, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { topMargin = (4 * dp).toInt() })
-        addView(slider, LayoutParams((120 * dp).toInt(), LayoutParams.WRAP_CONTENT))
-        slider.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(bar: SeekBar, p: Int, fromUser: Boolean) {
-                if (!fromUser) return
-                val v = Math.pow(2.0, LOG_MIN + p / 100.0)
-                show(v)
-                onFull(v)
-            }
-            override fun onStartTrackingTouch(bar: SeekBar) {}
-            override fun onStopTrackingTouch(bar: SeekBar) {}
-        })
+        addView(Wheel(ctx), LayoutParams((56 * dp).toInt(), (56 * dp).toInt()))
+        addView(bar, LayoutParams(0, (64 * dp).toInt(), 1f).apply { leftMargin = (8 * dp).toInt() })
     }
 
-    private fun show(v: Double) {
-        val unit = if (v <= 1.0) "cell" else "cells"
-        label.text = String.format(Locale.US, if (v < 10) "%.2g %s" else "%.0f %s", v, unit)
+    /** Sets the scale (cells at full color, at the nearest stop); returns it. */
+    fun set(v: Double): Double = bar.set(v)
+}
+
+/**
+ * A discrete slider across the screen: [STOPS] scales, 2× apart, from
+ * 2^[LOG_MIN] (a thousandth of a cell: a flat scan) to 2^[LOG_MAX] cells (a
+ * curved sheet strays far from one flat lattice). Tick marks at the stops;
+ * the value above the thumb, larger while dragging. A touch anywhere on it
+ * moves the thumb to the nearest stop.
+ */
+class ScaleBar(ctx: Context, private val onChange: (Double) -> Unit) : View(ctx) {
+    private val dp = ctx.resources.displayMetrics.density
+    private var k = 0
+    private var dragging = false
+    private val track = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(120, 255, 255, 255); strokeWidth = 3 * dp; strokeCap = Paint.Cap.ROUND }
+    private val done = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; strokeWidth = 3 * dp; strokeCap = Paint.Cap.ROUND }
+    private val tick = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(200, 255, 255, 255) }
+    private val thumb = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+    private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.rgb(230, 230, 230)
+        textAlign = Paint.Align.CENTER
+        typeface = android.graphics.Typeface.DEFAULT_BOLD
+        fontFeatureSettings = "tnum"
     }
 
-    /** Sets the scale (cells at full color, kept within the slider's range); returns it. */
+    init {
+        isClickable = true
+        contentDescription = "Color scale"
+    }
+
+    private val inset get() = 14 * dp
+    private fun xOf(stop: Int) = inset + (width - 2 * inset) * stop / (STOPS - 1f)
+    private fun value(stop: Int) = Math.pow(2.0, LOG_MIN + stop)
+
+    /** Sets the stop nearest `v` (cells); returns its scale. */
     fun set(v: Double): Double {
-        val c = v.coerceIn(Math.pow(2.0, LOG_MIN), Math.pow(2.0, LOG_MAX))
-        slider.progress = Math.round((Math.log(c) / Math.log(2.0) - LOG_MIN) * 100).toInt()
-        show(c)
-        return c
+        k = (Math.round(Math.log(v) / Math.log(2.0) - LOG_MIN).toInt()).coerceIn(0, STOPS - 1)
+        invalidate()
+        return value(k)
+    }
+
+    override fun onTouchEvent(e: android.view.MotionEvent): Boolean {
+        when (e.actionMasked) {
+            android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_MOVE -> {
+                parent?.requestDisallowInterceptTouchEvent(true)
+                dragging = true
+                val stop = Math.round((e.x - inset) / (width - 2 * inset) * (STOPS - 1)).coerceIn(0, STOPS - 1)
+                if (stop != k) {
+                    k = stop
+                    performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                    onChange(value(k))
+                }
+                invalidate()
+            }
+            android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
+                dragging = false
+                invalidate()
+            }
+        }
+        return true
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val y = height - 16 * dp
+        canvas.drawLine(xOf(0), y, xOf(STOPS - 1), y, track)
+        canvas.drawLine(xOf(0), y, xOf(k), y, done)
+        for (s in 0 until STOPS) canvas.drawCircle(xOf(s), y, 2 * dp, tick)
+        val x = xOf(k)
+        canvas.drawCircle(x, y, (if (dragging) 11 else 9) * dp, thumb)
+        text.textSize = (if (dragging) 18 else 14) * dp
+        val label = label(value(k))
+        // Kept inside the bar at either end.
+        val half = text.measureText(label) / 2
+        canvas.drawText(label, x.coerceIn(half, width - half), y - 18 * dp, text)
     }
 
     companion object {
-        // From a thousandth of a cell (a flat scan) to 32 cells (a curved
-        // sheet strays far from one flat lattice).
         const val LOG_MIN = -10.0
         const val LOG_MAX = 5.0
-        const val STEPS = ((LOG_MAX - LOG_MIN) * 100).toInt()
+        val STOPS = (LOG_MAX - LOG_MIN).toInt() + 1
+
+        fun label(v: Double): String {
+            val unit = if (v <= 1.0) "cell" else "cells"
+            return String.format(Locale.US, if (v < 1) "%.2g %s" else "%.0f %s", v, unit)
+        }
     }
 }
 

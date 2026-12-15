@@ -371,7 +371,8 @@ zoomed in where the pieces meet.*
   `astrolabel decode --measure`. Deviations are in chart cells, so they
   do not depend on the camera's resolution, distance or perspective. The
   color wheel shows the deviation at full color: twice the photo's RMS
-  (0.001 to 32 cells), until the slider under it sets it. The status line
+  (0.001 to 32 cells), until the slider beside it, 16 stops 2× apart,
+  sets it. The status line
   gives the cell count and the RMS deviation, in cells and in photo px.
   Lens distortion shows as a smooth radial pattern: the lattice absorbs
   tilt, not distortion.
