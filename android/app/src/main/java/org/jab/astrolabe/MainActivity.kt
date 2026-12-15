@@ -415,13 +415,22 @@ class MainActivity : ComponentActivity() {
         chartOverlay.wanted = on
     }
 
-    /** The version, and a link to the sample charts' release page (which says how to print them). */
+    /** What the app is, its version, and its privacy policy and open source notices. */
     private fun showAbout() {
         val dp = resources.displayMetrics.density
-        val text = android.text.SpannableStringBuilder(versionLine + "\n\n")
-        val start = text.length
-        text.append("Sample charts to print")
-        text.setSpan(android.text.style.URLSpan(SAMPLE_CHARTS_URL), start, text.length, android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+        val text = android.text.SpannableStringBuilder()
+        text.append("A self-locating halftone\n\n")
+        text.append("Version ${versionLine.removePrefix("v")}\n\n")
+        fun link(label: String, onClick: () -> Unit) {
+            val start = text.length
+            text.append(label)
+            text.setSpan(object : android.text.style.ClickableSpan() {
+                override fun onClick(widget: View) = onClick()
+            }, start, text.length, android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        link("Privacy") { showAsset("Privacy", "privacy.txt") }
+        text.append("      ")
+        link("Open Source") { showAsset("Open Source", "open_source.txt") }
         val body = android.widget.TextView(this).apply {
             this.text = text
             textSize = 16f
@@ -435,13 +444,40 @@ class MainActivity : ComponentActivity() {
             .show()
     }
 
+    /** A text bundled in the app (assets/[name]), scrollable: it works offline, as the app always is. */
+    private fun showAsset(title: String, name: String) {
+        val dp = resources.displayMetrics.density
+        val body = android.widget.TextView(this).apply {
+            text = assets.open(name).bufferedReader().use { it.readText() }
+            textSize = 13f
+            setTextIsSelectable(true)
+            setPadding((24 * dp).toInt(), (12 * dp).toInt(), (24 * dp).toInt(), (12 * dp).toInt())
+        }
+        android.app.AlertDialog.Builder(this)
+            .setTitle(title)
+            .setView(android.widget.ScrollView(this).apply { addView(body) })
+            .setPositiveButton("OK", null)
+            .show()
+    }
+
+    /** The sample charts' release page, in the browser: it says to print at actual size before the download. */
+    private fun openSampleCharts() {
+        try {
+            startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(SAMPLE_CHARTS_URL)))
+        } catch (e: android.content.ActivityNotFoundException) {
+            android.widget.Toast.makeText(this, SAMPLE_CHARTS_URL, android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
+
     private fun openMenu() {
         val menu = android.widget.PopupMenu(this, menuButton)
         menu.menu.add(0, 1, 0, "Overlay").apply { isCheckable = true; isChecked = chartOverlay.wanted }
+        menu.menu.add(0, 2, 1, "Sample charts")
         menu.menu.add(0, 3, 2, "About")
         menu.setOnMenuItemClickListener { item ->
             when (item.itemId) {
                 1 -> setOverlay(!chartOverlay.wanted)
+                2 -> openSampleCharts()
                 3 -> showAbout()
             }
             true
@@ -588,18 +624,24 @@ class MainActivity : ComponentActivity() {
         })
     }
 
+    /** Until then the status line keeps a message (as why a photo failed) instead of the frames' status. */
+    private var hudHoldUntil = 0L
+
     private fun photoFailed(seq: Int, why: String) {
         if (seq != measureSeq) return
         measuring = false
         show(Screen.FIX)
         hud.message(why, "")
+        hudHoldUntil = SystemClock.elapsedRealtime() + 2500
     }
 
     private fun onMeasured(seq: Int, m: MeasuredFrame) {
         if (seq != measureSeq || screen != Screen.FIX) return
         measuring = false
         val r = m.result
-        if (r != null && !measureFullSet) measureFull = 2 * r.rms
+        // Nothing to measure: stay on the camera, where the next try is.
+        if (r == null) return photoFailed(seq, "No fix in this photo")
+        if (!measureFullSet) measureFull = 2 * r.rms
         showMeasured(m)
     }
 
@@ -909,7 +951,7 @@ class MainActivity : ComponentActivity() {
         val diagnostics = String.format(Locale.US, "%.0f ms · %s", msAvg, versionLine)
         if (screen == Screen.FIX) askPayload(now, held != null)
         if (held != null) {
-            hud.locked(String.format(Locale.US, "(%.1f, %.1f)", held.x, held.y), held.confidence, diagnostics)
+            if (now >= hudHoldUntil) hud.locked(String.format(Locale.US, "(%.1f, %.1f)", held.x, held.y), held.confidence, diagnostics)
             hintVotes.clear()
             lastSearchTextAt = 0L
             return
@@ -922,7 +964,7 @@ class MainActivity : ComponentActivity() {
             val best = hintVotes.maxByOrNull { it.value }?.key ?: hint
             hintVotes.clear()
             lastSearchTextAt = now
-            hud.searching(best, diagnostics)
+            if (now >= hudHoldUntil) hud.searching(best, diagnostics)
         }
     }
 
