@@ -60,7 +60,8 @@ USAGE
       --image <file>        calculate tone curves from a photo or scan of
                             the sheet, and write them to any --tones file
       --caption <text>      add caption to calibration sheet
-      --turn <deg>          rotation of cells, in half degrees
+      --turn <deg>          how far the chart is turned, a multiple of 0.5
+                            (default 22.5)
       --cell-mm <mm>        cell size (default 1.355)
 ";
 
