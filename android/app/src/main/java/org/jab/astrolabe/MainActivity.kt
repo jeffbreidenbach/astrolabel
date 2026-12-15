@@ -956,14 +956,17 @@ class MainActivity : ComponentActivity() {
         linkChip.visibility = if (show) View.VISIBLE else View.GONE
     }
 
-    /** A web link's host, or null for any other link (or none). */
+    /**
+     * An https link's host, or null for anything else. The decoder only
+     * makes https links; this guards whatever else might reach the chip.
+     */
     private fun webHost(url: String): String? {
         val uri = android.net.Uri.parse(url)
-        if (uri.scheme?.lowercase(Locale.US) !in setOf("http", "https")) return null
+        if (uri.scheme?.lowercase(Locale.US) != "https") return null
         return uri.host?.takeIf { it.isNotEmpty() }
     }
 
-    /** Opens the chip's link in the browser (web links only), copies its text, or saves its bytes. */
+    /** Opens the chip's link in the browser (https only), copies its text, or saves its bytes. */
     private fun openPayload() {
         val url = when (val p = payload) {
             is Payload.Url -> p.url
