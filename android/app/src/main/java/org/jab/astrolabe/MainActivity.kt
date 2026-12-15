@@ -596,7 +596,7 @@ class MainActivity : ComponentActivity() {
         if (!measureFull.isNaN()) { measureFull = colorKey.set(measureFull); measureView.full = measureFull }
         measured = m
         show(Screen.PHOTO)
-        val diagnostics = String.format(Locale.US, "%d×%d · %.1f s", m.frame.w, m.frame.h, m.ms / 1000)
+        val diagnostics = String.format(Locale.US, "%.1f s", m.ms / 1000)
         if (r == null) hud.plain("No fix in this photo", diagnostics)
         else hud.plain(String.format(Locale.US, "%,d cells · RMS %.3g cell · %.3g px", r.count, r.rms, r.rmsPx), diagnostics)
     }
