@@ -269,8 +269,8 @@ astrolabel encode pictures/pillars-of-creation.jpg --screen --out screen/pillars
 ```
 
 Display the image on the screen without rescaling; rescaling blurs the
-hatching and may stop it from decoding. `screen/view.html` does this: open
-`screen/view.html?img=pillars.png` in a browser and click for fullscreen.
+hatching and may stop it from decoding. `screen/index.html` does this: open
+`screen/index.html?img=pillars.png` in a browser and click for fullscreen.
 
 To test the app on paper and on a screen side by side,
 
@@ -493,8 +493,7 @@ astrolabel-android/  JNI bridge (cdylib) and the store behind the app's Chart Vi
 astrolabel-python/   Python package astrolabel-chart (PyO3, built with maturin from pyproject.toml)
 android/            Kotlin + CameraX app
 pictures/           source pictures for the sample charts, and their captions
-screen/view.html    shows a screen chart one image pixel per screen pixel
-screen/index.html   the same for the sample charts' screen copies, as a gallery
+screen/index.html   shows screen charts one image pixel per screen pixel
 tools/              printing (ipp-print.sh), the sample charts (make-charts.sh)
 ```
 

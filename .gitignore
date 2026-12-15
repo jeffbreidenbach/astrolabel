@@ -6,9 +6,8 @@ android/app/build
 android/build
 android/app/src/main/jniLibs
 
-# Generated charts and phone captures; keep only the viewer and gallery.
+# Generated charts and phone captures; keep only the viewer.
 /screen/*
-!/screen/view.html
 !/screen/index.html
 # Third-party test image (download separately).
 /ref
