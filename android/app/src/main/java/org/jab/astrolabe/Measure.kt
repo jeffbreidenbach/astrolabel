@@ -202,7 +202,7 @@ class MeasureView(ctx: Context) : View(ctx) {
  * (direction and size) and, across the rest of the screen, the scale: the
  * deviation in chart cells at full color, on a discrete slider ([ScaleBar]).
  */
-class ColorKey(ctx: Context, private val onFull: (Double) -> Unit) : LinearLayout(ctx) {
+class ColorKey(ctx: Context, compact: Boolean, private val onFull: (Double) -> Unit) : LinearLayout(ctx) {
     private val dp = ctx.resources.displayMetrics.density
     private val bar = ScaleBar(ctx) { onFull(it) }
 
@@ -225,14 +225,16 @@ class ColorKey(ctx: Context, private val onFull: (Double) -> Unit) : LinearLayou
     init {
         orientation = HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
-        val pad = (8 * dp).toInt()
-        setPadding(pad, pad, pad, pad)
+        // Compact (landscape, short on height): a smaller wheel, a lower bar.
+        val pad = ((if (compact) 4 else 8) * dp).toInt()
+        setPadding(2 * pad, pad, 2 * pad, pad)
         background = android.graphics.drawable.GradientDrawable().apply {
             cornerRadius = 10 * dp
             setColor(Color.argb(184, 0, 0, 0))
         }
-        addView(Wheel(ctx), LayoutParams((56 * dp).toInt(), (56 * dp).toInt()))
-        addView(bar, LayoutParams(0, (64 * dp).toInt(), 1f).apply { leftMargin = (8 * dp).toInt() })
+        val wheel = ((if (compact) 40 else 56) * dp).toInt()
+        addView(Wheel(ctx), LayoutParams(wheel, wheel))
+        addView(bar, LayoutParams(0, ((if (compact) 52 else 64) * dp).toInt(), 1f).apply { leftMargin = (8 * dp).toInt() })
     }
 
     /** Sets the scale (cells at full color, at the nearest stop); returns it. */

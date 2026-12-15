@@ -208,7 +208,7 @@ class MainActivity : ComponentActivity() {
             contentDescription = "Menu"
             setPadding((12 * dp).toInt(), (2 * dp).toInt(), (12 * dp).toInt(), (4 * dp).toInt())
         }
-        colorKey = ColorKey(this) { measureFull = it; measureFullSet = true; measureView.full = it }
+        colorKey = ColorKey(this, landscape) { measureFull = it; measureFullSet = true; measureView.full = it }
         linkChip = pill("") { openPayload() }.apply {
             // As the camera app shows a QR code's link: one line, tap to open.
             // A web link shows its host alone and, when too long, loses its
@@ -334,11 +334,14 @@ class MainActivity : ComponentActivity() {
         chartView.rightInset = right
         hudBottomWatch = {
             chartView.bottomInset = if (hud.visibility == View.VISIBLE) (hud.parent as View).height - hud.top else bottom
-            // The link chip, the shutter and the color key sit just above the HUD pill.
+            // The link chip, the shutter and the color key sit just above the
+            // HUD pill; in landscape the color key sits beside it instead
+            // (the photo screen moves the pill to the right: see [show]).
             val above = (hud.parent as View).height - hud.top + (8 * dp).toInt()
             for (v in arrayOf<View>(linkChip, colorKey, shutter)) (v.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
-                if (lp.bottomMargin != above) {
-                    lp.bottomMargin = above
+                val want = if (v === colorKey && landscape) m + bottom else above
+                if (lp.bottomMargin != want) {
+                    lp.bottomMargin = want
                     v.layoutParams = lp
                 }
             }
@@ -491,6 +494,11 @@ class MainActivity : ComponentActivity() {
         reticle.visibility = if (photo) View.GONE else View.VISIBLE
         chartOverlay.visibility = if (photo) View.GONE else View.VISIBLE
         colorKey.visibility = if (photo && measured?.result != null) View.VISIBLE else View.GONE
+        // Landscape photo: the pill moves right, beside the color key.
+        (hud.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
+            val g = Gravity.BOTTOM or if (photo && landscape) Gravity.END else Gravity.CENTER_HORIZONTAL
+            if (lp.gravity != g) { lp.gravity = g; hud.layoutParams = lp }
+        }
         if (fix && from != Screen.FIX) {
             lastLock = null
             hud.searching("Point at a chart", versionLine)
@@ -521,6 +529,8 @@ class MainActivity : ComponentActivity() {
     @Volatile private var measuring = false
     /** Counts photos dropped, so a late one is not shown. */
     private var measureSeq = 0
+    /** The screen is wider than tall (the activity is recreated when that changes). */
+    private val landscape get() = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
     /** Deviation (chart cells) at full color: 2 × RMS of each photo measured, until the slider sets it. */
     private var measureFull = Double.NaN
     /** The slider has set [measureFull]; photos keep it from then on. */
