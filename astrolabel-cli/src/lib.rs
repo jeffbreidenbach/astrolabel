@@ -49,7 +49,6 @@ USAGE
       --homography          print the homography from chart cells to
                             image pixels (3 x 3, row-major, last entry 1;
                             pixel centers at integers)
-      --mask <file>         write a PNG mask: white where the fix holds
       --measure <file>      write every cell's position and how far each
                             sits from a perfect lattice: .html, a plot;
                             .csv, a table (x,y,dx,dy,i,j)
@@ -117,7 +116,7 @@ fn parse(cmd: &str, args: &[String]) -> (Vec<String>, Opts) {
             &["mono", "mono-deep", "linear", "screen"],
             &["size-mm", "size-px", "gray", "dpi", "cell-mm", "cell-px", "origin", "turn", "caption", "puzzle", "tones", "url", "text", "data"],
         ),
-        "decode" => (&["homography"], &["mask", "measure", "data"]),
+        "decode" => (&["homography"], &["measure", "data"]),
         "calibrate" => (&[], &["caption", "turn", "cell-mm", "image", "tones"]),
         _ => (&[], &[]),
     };
@@ -1214,9 +1213,6 @@ fn cmd_decode(pos: &[String], o: &Opts) -> Result<(), String> {
                     println!("{:>13.5e} {:>13.5e} {:>13.5e}", r[0], r[1], r[2]);
                 }
             }
-            if let Some(out) = o.get("mask") {
-                write_mask(&src, &region, &f, out)?;
-            }
             if let Some(out) = o.get("measure") {
                 write_cell_plot(input, &src, &codes, out)?;
             }
@@ -1242,40 +1238,6 @@ fn fix_region(src: &image::RgbImage, codes: &CodeSet, f: &astrolabel_core::decod
         std::array::from_fn(|k| (a[k] as f64 * (1.0 - tx) + b[k] as f64 * tx) * (1.0 - ty) + (c[k] as f64 * (1.0 - tx) + d[k] as f64 * tx) * ty)
     };
     verified_region(w as usize, h as usize, sample, &f.h, codes, f.x, f.y, &RegionParams::default())
-}
-
-/// Writes `out`, a 1-bit PNG the size of `src`: white where the fix holds
-/// ([`fix_region`]), black elsewhere.
-fn write_mask(src: &image::RgbImage, reg: &astrolabel_core::region::Region, f: &astrolabel_core::decode::Fix, out: &str) -> Result<(), String> {
-    use astrolabel_core::region::invert;
-    let (w, h) = (src.width(), src.height());
-    let inv = invert(&f.h).ok_or("singular homography")?;
-    let mask = image::GrayImage::from_fn(w, h, |px, py| {
-        let (x, y) = (px as f64, py as f64);
-        let ww = inv[6] * x + inv[7] * y + inv[8];
-        let on = ww > 0.0 && {
-            let (ci, cj) = (((inv[0] * x + inv[1] * y + inv[2]) / ww).round() as i64, ((inv[3] * x + inv[4] * y + inv[5]) / ww).round() as i64);
-            reg.contains(ci, cj)
-        };
-        image::Luma([if on { 255 } else { 0 }])
-    });
-    let fl = std::fs::File::create(out).map_err(|e| format!("{out}: {e}"))?;
-    let mut enc = png::Encoder::new(std::io::BufWriter::new(fl), w, h);
-    enc.set_color(png::ColorType::Grayscale);
-    enc.set_depth(png::BitDepth::One);
-    let row = (w as usize).div_ceil(8);
-    let mut data = vec![0u8; row * h as usize];
-    for (px, py, v) in mask.enumerate_pixels() {
-        if v.0[0] != 0 {
-            data[py as usize * row + px as usize / 8] |= 0x80 >> (px % 8);
-        }
-    }
-    let mut wr = enc.write_header().map_err(|e| e.to_string())?;
-    wr.write_image_data(&data).map_err(|e| e.to_string())?;
-    wr.finish().map_err(|e| e.to_string())?;
-    let n = mask.pixels().filter(|v| v.0[0] != 0).count();
-    println!("fix holds on {:.1}% of the image\nwrote {out}", 100.0 * n as f64 / (w as f64 * h as f64));
-    Ok(())
 }
 
 /// Finds every cell in `src` and writes `out`, a zoomable HTML plot of each

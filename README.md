@@ -323,8 +323,7 @@ astrolabel decode photo.jpg
 prints the chart cell at the photo's center, the chart's angle and scale,
 and the confidence. The chart must cover the center of the photo.
 `--homography` also prints the map from chart cells to photo pixels (pixel
-centers at integers), and
-`--mask mask.png` writes a mask, white where the fix holds. A payload
+centers at integers). A payload
 prints as `payload: …`; `--data <file>` writes its link, text or bytes.
 
 ```
