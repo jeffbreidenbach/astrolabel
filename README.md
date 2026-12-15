@@ -169,15 +169,15 @@ chart, the payload message can be similarly obtained if sufficiently small.
   letters, digits and `-._~:/?#[]@!$&'()*+,;=%`.  Percent-encode other
   characters and write a non-ASCII host name in its `xn--` form.
 
-  Example: the link `https://bit.ly/4AhJ2S1` takes 107 bits.
+  Example: the link `https://bit.ly/4AP1D99` takes 108 bits.
 
   | Field | Bits | Value |
   |---|---|---|
   | type | 1 | `1`: link |
-  | count | 7 | 14: `bit.ly/4AhJ2S1` |
-  | characters | 83 | `i` `t` `2` `1`: 5 each; `b` `.` `l` `/` `4` `A` `h`: 6 each; `y` `J` `S`: 7 each |
+  | count | 7 | 14: `bit.ly/4AP1D99` |
+  | characters | 84 | `i` `t` `1`: 5 each; `b` `.` `l` `/` `4` `A` `9` `9`: 6 each; `y` `P` `D`: 7 each |
   | CRC | 16 | |
-  | total | 107 | |
+  | total | 108 | |
 
 ## Encoding
 
@@ -304,7 +304,7 @@ carries as much as it can hold, the opening of Chaucer's *Treatise on the Astrol
 can only be extracted once all nine pieces are combined. The sample charts carry both.
 
 ```bash
-astrolabel encode pictures/full-moon-square.jpg --puzzle 3x3 --mono-deep --origin 1100,300 --url https://bit.ly/4AhJ2S1 --out out/moon-puzzle-url.pdf
+astrolabel encode pictures/full-moon-square.jpg --puzzle 3x3 --mono-deep --origin 1100,300 --url https://bit.ly/4AP1D99 --out out/moon-puzzle-url.pdf
 astrolabel encode pictures/pillars-of-creation-square.jpg --puzzle 3x3 --origin 540,300 --out out/pillars-puzzle-text.pdf --text "$(cat pictures/astrolabe-treatise.txt)"
 ```
 

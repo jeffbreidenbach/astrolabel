@@ -48,7 +48,7 @@ astrolabel encode pictures/full-moon-sheet.jpg --out out/moon.pdf --mono-deep --
 astrolabel encode pictures/pillars-of-creation-sheet.jpg --out out/pillars.pdf --origin 0,512
 astrolabel encode pictures/pillars-of-creation-sheet.jpg --cell-mm 0.677 --out out/pillars-0.677mm.pdf --origin 0,1100
 astrolabel encode pictures/pillars-of-creation-square.jpg --puzzle 3x3 --out out/pillars-puzzle.pdf --origin 540,300 --text "$(cat pictures/astrolabe-treatise.txt)"
-astrolabel encode pictures/full-moon-square.jpg --puzzle 3x3 --out out/moon-puzzle.pdf --mono-deep --origin 1100,300 --url https://bit.ly/4AhJ2S1
+astrolabel encode pictures/full-moon-square.jpg --puzzle 3x3 --out out/moon-puzzle.pdf --mono-deep --origin 1100,300 --url https://bit.ly/4AP1D99
 astrolabel encode --out out/gray.pdf --origin 1100,900
 astrolabel calibrate --out out/calibrate.pdf
 

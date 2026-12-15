@@ -27,7 +27,7 @@ charts() {
     "$bin" encode pictures/pillars-of-creation-square.jpg --puzzle 3x3 --out "$d/3.$x" --origin 540,300 \
         --text "$(cat pictures/astrolabe-treatise.txt)" "$@"
     "$bin" encode pictures/full-moon-square.jpg --puzzle 3x3 --out "$d/4.$x" --mono-deep --origin 1100,300 \
-        --url https://bit.ly/4AhJ2S1 "$@"
+        --url https://bit.ly/4AP1D99 "$@"
     "$bin" encode --out "$d/5.$x" --origin 1100,900 "$@"
 }
 charts "$tmp" pdf

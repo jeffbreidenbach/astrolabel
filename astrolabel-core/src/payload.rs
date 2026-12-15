@@ -1756,8 +1756,8 @@ mod tests {
 
     #[test]
     fn link_bits() {
-        // Type 1, count 7, codes 83, CRC 16.
-        assert_eq!(link("https://bit.ly/4AhJ2S1").k, 107);
+        // Type 1, count 7, codes 84, CRC 16.
+        assert_eq!(link("https://bit.ly/4AP1D99").k, 108);
         // Type 1, count 11, codes 207, CRC 16.
         assert_eq!(link("https://github.com/jeffbreidenbach/astrolabel").k, 235);
         // The scheme in any case reads back as https://.
@@ -2073,7 +2073,7 @@ mod tests {
         let content = match (std::env::var("URL"), std::env::var("TEXT")) {
             (Ok(u), _) => Content::Url(u),
             (_, Ok(t)) => Content::Text(t),
-            _ => Content::Url("https://bit.ly/4AhJ2S1".into()),
+            _ => Content::Url("https://bit.ly/4AP1D99".into()),
         };
         let payload = Payload::new(&content).unwrap();
         let k = payload.len_bits();
@@ -2184,7 +2184,7 @@ mod tests {
             st.3 += kept;
             let t = std::time::Instant::now();
             match one.decode() {
-                Some(d) if d.content == Content::Url("https://bit.ly/4AhJ2S1".into()) => st.1 += 1,
+                Some(d) if d.content == Content::Url("https://bit.ly/4AP1D99".into()) => st.1 += 1,
                 Some(_) => wrong += 1,
                 None => {}
             }
@@ -2222,7 +2222,7 @@ mod tests {
         let b = std::fs::read(std::env::var("LOG").unwrap()).unwrap();
         let after: u64 = std::env::var("AFTER").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
         let codes = CodeSet::chart();
-        let content = Content::Url("https://bit.ly/4AhJ2S1".into());
+        let content = Content::Url("https://bit.ly/4AP1D99".into());
         let truth = Payload::new(&content).unwrap();
         let k = truth.len_bits();
         let mut readers: Vec<Reader> = Vec::new();
