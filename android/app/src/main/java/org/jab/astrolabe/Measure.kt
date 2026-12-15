@@ -256,7 +256,7 @@ class ColorKey(ctx: Context, private val onFull: (Double) -> Unit) : LinearLayou
     }
 
     private fun show(v: Double) {
-        label.text = String.format(Locale.US, "%.2g px", v)
+        label.text = if (v < 10) String.format(Locale.US, "%.2g px", v) else String.format(Locale.US, "%.0f px", v)
     }
 
     /** Sets the scale (px at full color, kept within the slider's range); returns it. */
@@ -269,7 +269,8 @@ class ColorKey(ctx: Context, private val onFull: (Double) -> Unit) : LinearLayou
 
     companion object {
         const val LOG_MIN = -3.0
-        const val LOG_MAX = 1.5
+        // Up to 1024 px: a curved sheet strays far from one flat lattice.
+        const val LOG_MAX = 10.0
         const val STEPS = ((LOG_MAX - LOG_MIN) * 100).toInt()
     }
 }

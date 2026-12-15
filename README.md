@@ -369,7 +369,8 @@ zoomed in where the pieces meet.*
   cells in it, plotted over the photo (darkened) with hue as the
   direction and color strength as the size, as in the plot of
   `astrolabel decode --measure`. The color wheel shows the deviation at
-  full color, set with the slider under it. The status line gives the
+  full color: twice the photo's RMS (0.125 to 1024 px), until the slider
+  under it sets it. The status line gives the
   cell count and the RMS deviation, in px and as a fraction of a cell.
   Lens distortion shows as a smooth radial pattern: the lattice absorbs
   tilt, not distortion.

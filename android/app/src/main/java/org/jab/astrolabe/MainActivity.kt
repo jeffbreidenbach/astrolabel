@@ -208,7 +208,7 @@ class MainActivity : ComponentActivity() {
             contentDescription = "Menu"
             setPadding((12 * dp).toInt(), (2 * dp).toInt(), (12 * dp).toInt(), (4 * dp).toInt())
         }
-        colorKey = ColorKey(this) { measureFull = it; measureView.full = it }
+        colorKey = ColorKey(this) { measureFull = it; measureFullSet = true; measureView.full = it }
         linkChip = pill("") { openPayload() }.apply {
             // As the camera app shows a QR code's link: one line, tap to open.
             // A web link shows its host alone and, when too long, loses its
@@ -513,8 +513,10 @@ class MainActivity : ComponentActivity() {
     @Volatile private var measuring = false
     /** Counts photos dropped, so a late one is not shown. */
     private var measureSeq = 0
-    /** Deviation (px) at full color: 2 × RMS of the first photo measured, then the slider's. */
+    /** Deviation (px) at full color: 2 × RMS of each photo measured, until the slider sets it. */
     private var measureFull = Double.NaN
+    /** The slider has set [measureFull]; photos keep it from then on. */
+    private var measureFullSet = false
     private val measureExecutor = Executors.newSingleThreadExecutor()
     private var imageCapture: androidx.camera.core.ImageCapture? = null
 
@@ -578,7 +580,7 @@ class MainActivity : ComponentActivity() {
         if (seq != measureSeq || screen != Screen.FIX) return
         measuring = false
         val r = m.result
-        if (r != null && measureFull.isNaN()) measureFull = colorKey.set(2 * r.rms)
+        if (r != null && !measureFullSet) measureFull = colorKey.set(2 * r.rms)
         if (!measureFull.isNaN()) measureView.full = measureFull
         measured = m
         show(Screen.PHOTO)
