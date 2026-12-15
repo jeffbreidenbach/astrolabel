@@ -1,4 +1,4 @@
-//! EXPERIMENT. The whole-chart search: a window of cell reads scored at
+//! The whole-chart search: a window of cell reads scored at
 //! every address and turn against the chart as printed, by FFT
 //! correlation over the code's whole period. Exact (every cell counts,
 //! every address is tried), so a chart's payload bits, once known, help
