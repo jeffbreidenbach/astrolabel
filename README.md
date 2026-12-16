@@ -132,9 +132,6 @@ chart, the payload message can be similarly obtained if sufficiently small.
   add up: scan more of the chart, and a longer message comes together.
   Short messages are solved by elimination, long ones by belief propagation,
   in linear time with cell count.
-* **Nothing else is printed.** No header, length or marker: the decoder
-  decides by likelihood whether the data cells carry a payload, and finds
-  the span by search.
 
 * **Capacity.** One equation per data cell. The decoder reads a k-bit
   message from about 1.25k equations of the cells it keeps; a frame keeps
