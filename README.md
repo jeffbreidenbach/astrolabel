@@ -140,42 +140,6 @@ chart, the payload message can be similarly obtained if sufficiently small.
   17-cell view, a 245-bit link a 24-cell view. A US Letter sheet, some
   29,000 cells, holds about 1.6 kB.
 
-
-* **Message.** 
-  A message is these fields in order, then zeros to its span. A number is
-  the Elias gamma code of n + 1, most significant bit first:
-  2⌊log2(n + 1)⌋ + 1 bits, so no count has an upper limit. Other fields are
-  written least significant bit first.
-
-  | Field | Bits | Value |
-  |---|---|---|
-  | type | gamma | 0 link (`1`), 1 bytes (`010`), 2 text (`011`) |
-  | body | | by type, below |
-  | CRC | 16 | CRC-16/CCITT-FALSE (polynomial 0x1021, initial 0xFFFF) of all bits before it |
-
-  | Type | Field | Bits | Value |
-  |---|---|---|---|
-  | link | count | gamma | number of characters after `https://` |
-  | | characters | 5–13 each | each one's HPACK Huffman code ([RFC 7541, Appendix B](https://www.rfc-editor.org/rfc/rfc7541#appendix-B)), first bit first |
-  | bytes | count | gamma | number of bytes |
-  | | bytes | 8 each | no stated meaning |
-  | text | count | gamma | number of bytes |
-  | | bytes | 8 each | UTF-8, which also carries vCards and calendar events |
-
-  A link is https only, and holds only the 85 characters RFC 3986 allows:
-  letters, digits and `-._~:/?#[]@!$&'()*+,;=%`.  Percent-encode other
-  characters and write a non-ASCII host name in its `xn--` form.
-
-  Example: the link `https://bit.ly/4AP1D99` takes 108 bits.
-
-  | Field | Bits | Value |
-  |---|---|---|
-  | type | 1 | `1`: link |
-  | count | 7 | 14: `bit.ly/4AP1D99` |
-  | characters | 84 | `i` `t` `1`: 5 each; `b` `.` `l` `/` `4` `A` `9` `9`: 6 each; `y` `P` `D`: 7 each |
-  | CRC | 16 | |
-  | total | 108 | |
-
 ## Encoding
 
 Encoding creates an Astrolabel chart.
