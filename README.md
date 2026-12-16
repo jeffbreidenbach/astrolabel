@@ -133,13 +133,6 @@ chart, the payload message can be similarly obtained if sufficiently small.
   Short messages are solved by elimination, long ones by belief propagation,
   in linear time with cell count.
 
-* **Capacity.** One equation per data cell. The decoder reads a k-bit
-  message from about 1.25k equations of the cells it keeps; a frame keeps
-  about three quarters of a view, so a message is planned for 1.7k
-  equations over the view that must read it. A 107-bit link needs a
-  17-cell view, a 245-bit link a 24-cell view. A US Letter sheet, some
-  29,000 cells, holds about 1.6 kB.
-
 ## Encoding
 
 Encoding creates an Astrolabel chart.
