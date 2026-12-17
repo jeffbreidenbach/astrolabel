@@ -1,5 +1,8 @@
 # The sample charts (tools/make-charts.sh): one multi-page PDF, as the
-# GitHub release "Sample Astrolabel Charts", tag sample-charts. Run by hand
+# GitHub release "Sample Astrolabel Charts", tag sample-charts; and the
+# same charts for screens, with their 1:1 viewer, as the GitHub Pages site
+# (https://jeffbreidenbach.github.io/astrolabel/; Settings > Pages >
+# Source: GitHub Actions). Run by hand
 # from the Actions tab; nothing else starts it. A later run replaces the
 # release and moves its tag to the current commit, so the download link
 # stays the same. It doesn't take Latest from the `astrolabel` command's
@@ -14,10 +17,19 @@ on:
 
 permissions:
   contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: charts
+  cancel-in-progress: false
 
 jobs:
   charts:
     runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
       - name: Tools
@@ -25,7 +37,9 @@ jobs:
       - name: Build astrolabel
         run: cargo build --release -p astrolabel-cli
       - name: Make the charts
-        run: tools/make-charts.sh target/release/astrolabel charts
+        # Screen charts the size of a 4K display: smaller screens show a
+        # part (drag to pan), which decodes the same.
+        run: SCREEN_PX=3840x2160 tools/make-charts.sh target/release/astrolabel charts
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
@@ -35,3 +49,8 @@ jobs:
             --latest=false --target "$GITHUB_SHA" \
             --title "Sample Astrolabel Charts" \
             --notes-file charts/NOTES.md
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: charts/screen
+      - id: pages
+        uses: actions/deploy-pages@v4

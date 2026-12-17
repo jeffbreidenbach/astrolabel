@@ -222,6 +222,10 @@ hatching darkening it.
 astrolabel encode pictures/pillars-of-creation.jpg --screen --out screen/pillars.png --size-px 1236x2160 --origin 700,0
 ```
 
+The sample charts for screens are online at
+https://jeffbreidenbach.github.io/astrolabel/: open it on a computer, click
+for fullscreen, and point the app at it.
+
 Display the image on the screen without rescaling; rescaling blurs the
 hatching and may stop it from decoding. `screen/index.html` does this: open
 `screen/index.html?img=pillars.png` in a browser and click for fullscreen.
@@ -235,7 +239,7 @@ tools/make-charts.sh target/release/astrolabel out/sample
 writes the sample charts' PDF and the same five charts for screens, at the
 same addresses, with a gallery: open `out/sample/screen/index.html`. Left and
 Right switch charts, a drag pans, a click goes fullscreen. `SCREEN_PX`
-sets the image size (default 2560x1440).
+sets the image size (default 2560x1440; the online charts use 3840x2160).
 
 ## Puzzles
 
