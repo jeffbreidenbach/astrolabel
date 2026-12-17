@@ -54,8 +54,9 @@ pub const SPLIT_DATA: f64 = 0.75;
 /// and one on an odd row per period, so it reads both bits of its
 /// interleaved symbol (as each row does), and the pattern is the same along
 /// (1, 3), so a fix's phase leaves only 8 placements of it. Of the 25%
-/// patterns, it keeps windows furthest apart (as far as a random choice of
-/// cells would).
+/// patterns, it keeps windows furthest apart: read on address cells alone,
+/// as far as in a random code of that length (minimum distance 63 in a
+/// 28 x 28 window, against about 62).
 pub fn is_address(i: i64, j: i64) -> bool {
     matches!((j - 3 * i).rem_euclid(SPLIT_PERIOD), 0 | 3)
 }

@@ -39,8 +39,9 @@ metadata, and `astrolabel --version` shows the supported version.
 * **Tone.** Hatch stroke width carries the tone, from 12.5 % (one pixel per
   row, the thinnest unbroken hatch stroke) to 75 % (two white pixels per row
   between hatch strokes). With color, every toner hatches in the same
-  places, each as wide as its own coverage; where no toner reaches the
-  floor, yellow hatching lifts it there. In dark colors cyan, magenta and
+  places, each as wide as its own coverage; where every toner is under
+  12.5 %, yellow hatches at 12.5 %, so each cell still shows its
+  direction. In dark colors cyan, magenta and
   yellow may fill the gaps between black hatch strokes; black hatch strokes
   stay darker than any two colored toners, so the camera still reads them.
 * **Tone curves.** Hatching can look lighter than its coverage. For example
@@ -107,8 +108,8 @@ chart, the payload message can be similarly obtained if sufficiently small.
   all cells, hold the position code alone. Each row and each column has
   address cells of both parities, so each reads both bits of its
   interleaved symbol, and the pattern repeats along (1, 3), so a fix's
-  mask phase leaves only 8 placements of it. Windows of address cells stay
-  as far apart as on a random quarter of the cells.
+  mask phase leaves only 8 placements of it. Read on address cells alone,
+  windows stay as far apart as in a random code of that length.
 
   ```
   0 · · · · · · 1 0 · · ·
@@ -126,10 +127,10 @@ chart, the payload message can be similarly obtained if sufficiently small.
   ```
   
 * **Data cells.** The other three quarters each hold the position bit XOR
-  the parity of a few message bits, which the cell's address chooses (a
-  sparse code, as in Raptor codes), then scrambled. The message is padded
-  with zeros to a span, one of 32 lengths per octave, and followed by a
-  few parities of its own bits. Every part of the chart carries equations
+  the parity of a few message bits, which the cell's address chooses, then
+  scrambled: a Raptor code. The message is padded with zeros to a span, one
+  of 32 lengths per octave, and followed by a sparse precode's parities (3 %
+  of the span, plus 16). Every part of the chart carries equations
   about the whole message, so any large enough view reads it, and views
   add up: scan more of the chart, and a longer message comes together.
   Short messages are solved by elimination, long ones by belief propagation,
