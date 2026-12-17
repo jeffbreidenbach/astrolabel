@@ -374,6 +374,11 @@ maximum accuracy is about 0.015 px RMS at 600 dpi (0.6 µm, 1/1000 cell) and
 measurement is only as good as the weakest link, e.g. measuring print requires
 high quality imaging, and measuring imaging requires high quality print.
 
+<img src="docs/measure-sim.jpg" alt="Astrolabel Measure: bands of cells shifted up and down" width="400">
+
+*A simulated print with 4 µm banding down the sheet (an 11 mm sine),
+scanned at 600 dpi.*
+
 ## API
 
 `astrolabel-core` is a Rust library with no dependencies.
