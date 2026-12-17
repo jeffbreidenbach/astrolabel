@@ -305,6 +305,14 @@ runs the camera and the screen.
 *Left: Fix View locked on one piece of the screen puzzle. Right: Chart View,
 zoomed in where the pieces meet.*
 
+<img src="docs/measure-phone.jpg" alt="A measured photo in the app: smooth bands of color across 16,537 cells" width="600">
+
+*A flat gray chart drawn on a color computer display, photographed with a
+smartphone (Pixel 8a, 4032 × 3024) and measured on the phone: 16,537 cells,
+RMS 4.2 px (0.159 cell). The lens distortion is clearly visible: the lattice fitted to
+the whole photo absorbs tilt, not the lens, so the colors sweep smoothly
+from center to edge.*
+
 * **Fix View** shows the camera with a small crosshair. Once a fix
   is accepted the status line says *Locked* with the cell under the
   crosshair, and the view is painted into Chart View. Tap the Chart View
@@ -364,14 +372,6 @@ maximum accuracy is about 0.015 px RMS at 600 dpi (0.6 µm, 1/1000 cell) and
 0.02 px at 300 dpi (1.5 µm), as per `jitterbench` simulation. Remember that
 measurement is only as good as the weakest link, e.g. measuring print requires
 high quality imaging, and measuring imaging requires high quality print.
-
-  <img src="docs/measure-phone.jpg" alt="A measured photo in the app: smooth bands of color across 16,537 cells" width="600">
-
-*A flat gray chart drawn on a color computer display, photographed with a
-smartphone (Pixel 8a, 4032 × 3024) and measured on the phone: 16,537 cells,
-RMS 4.2 px (0.159 cell). The lens distortion is clearly visible: the lattice fitted to
-the whole photo absorbs tilt, not the lens, so the colors sweep smoothly
-from center to edge.*
 
 ## API
 
