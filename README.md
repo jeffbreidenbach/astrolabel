@@ -368,7 +368,7 @@ and writes **Astrolabel Measure**, a plot of how far, and
 which way, each cell sits from a perfect lattice fitted to them all: hue for
 direction, color strength for size, a cell's numbers on hover. Name the
 output `.csv` for a table instead: each cell's position `x,y` and deviation
-`dx,dy` in image pixels, and its address `i,j`. In simulation, the measurement's
+`dx,dy` in image pixels, and its address `i,j`. The measurement's
 maximum accuracy is about 0.015 px RMS at 600 dpi (0.6 µm, 1/1000 cell) and
 0.02 px at 300 dpi (1.5 µm), as per `jitterbench` simulation. Remember that
 measurement is only as good as the weakest link, e.g. measuring print requires
