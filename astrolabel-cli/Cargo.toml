@@ -5,6 +5,7 @@ edition = "2021"
 license = "Apache-2.0"
 description = "Self-locating halftone charts: encode, decode, simulate"
 repository = "https://github.com/jeffbreidenbach/astrolabel"
+homepage = "https://github.com/jeffbreidenbach/astrolabel"
 
 [lib]
 path = "src/lib.rs"

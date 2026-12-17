@@ -19,8 +19,7 @@ install-updater = false
 # (needs the tap repo and a HOMEBREW_TAP_TOKEN secret; see README)
 tap = "jeffbreidenbach/homebrew-astrolabel"
 publish-jobs = ["homebrew"]
-# No CI on pull requests while the repository is private (Actions minutes
-# are metered there); "plan" is the usual setting once it is public.
-pr-run-mode = "skip"
+# On pull requests, check the release plan without building
+pr-run-mode = "plan"
 # Build only the astrolabel command, not the Python extension in the workspace
 precise-builds = true

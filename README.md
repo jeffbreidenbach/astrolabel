@@ -459,7 +459,7 @@ cargo install --path astrolabel-cli
 
 Python developers may utilize the Python bindings published through PyPi.
 The language bindings include API calls for encode, decode, and cell
-location measurements. See `astolabel-python/README.md` for more details.
+location measurements. See `astrolabel-python/README.md` for more details.
 Where applicable, numpy is used for representing arrays of numbers. The
 Python to Rust bindings are implemented using `maturin`
 
