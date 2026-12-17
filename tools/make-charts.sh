@@ -53,6 +53,8 @@ cat > "$out/NOTES.md" <<EOF
 | 5 | flat 25 % gray, black toner only: easiest to print and decode |
 | 6 | printer calibration sheet |
 
+Sample charts for computer displays: https://jeffbreidenbach.github.io/astrolabel/
+
 EOF
 # The same five charts for screens, at the same addresses, and the gallery
 # that shows them 1:1 (screen/index.html): open screen/index.html in a

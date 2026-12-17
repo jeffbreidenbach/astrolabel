@@ -13,9 +13,11 @@ A. Koekemoer, A. Pagan (STScI), [CC BY 4.0](https://creativecommons.org/licenses
 
 ## Sample charts
 
-**[Download the sample charts](https://github.com/jeffbreidenbach/astrolabel/releases/download/sample-charts/astrolabel-sample-charts.pdf)**: one PDF (9 MB), a chart on each
+**[Sample charts for printing](https://github.com/jeffbreidenbach/astrolabel/releases/download/sample-charts/astrolabel-sample-charts.pdf)**: one PDF (9 MB), a chart on each
 US Letter page, and a sheet to calibrate your printer. Print the pages you want **at Actual size (100 %)**, not
 "Fit to page", on a laser printer.
+
+**[Sample charts for computer displays](https://jeffbreidenbach.github.io/astrolabel/)**: the same five charts.
 
 | 1 | 2 | 3 | 4 | 5 | 6 |
 |---|---|---|---|---|---|
