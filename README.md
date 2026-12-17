@@ -68,7 +68,7 @@ private mask. Official decoders should find no fix on such charts, reducing
 the possibility of confusion with Astrolabel charts.
 
 ```bash
-cargo build --release -p astrolabel-cli --features private
+cargo build --release -p astrolabel --features private
 cd android && ./gradlew assembleDebug -Pprivate
 ```
 
@@ -458,7 +458,7 @@ as possible. The implementation language is Rust, and may be installed
 using Rust packages.
 
 ```
-cargo install --path astrolabel-cli
+cargo install astrolabel
 ```
 
 Python developers may utilize the Python bindings published through PyPi.

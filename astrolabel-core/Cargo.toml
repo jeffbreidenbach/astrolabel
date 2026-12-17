@@ -5,6 +5,9 @@ edition = "2021"
 license = "Apache-2.0"
 description = "Self-locating halftone charts: code, encoder, decoder"
 repository = "https://github.com/jeffbreidenbach/astrolabel"
+readme = "README.md"
+keywords = ["halftone", "chart", "localization", "camera", "barcode"]
+categories = ["computer-vision", "encoding"]
 
 [features]
 # Charts with the private mask (src/private-mask.txt) for experiments not

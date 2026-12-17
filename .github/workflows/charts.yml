@@ -35,7 +35,7 @@ jobs:
       - name: Tools
         run: sudo apt-get update -q && sudo apt-get install -y -q poppler-utils
       - name: Build astrolabel
-        run: cargo build --release -p astrolabel-cli
+        run: cargo build --release -p astrolabel
       - name: Make the charts
         # Screen charts the size of a 4K display: smaller screens show a
         # part (drag to pan), which decodes the same.
