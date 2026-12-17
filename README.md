@@ -287,10 +287,6 @@ homography
    4.61883e-8   -7.38479e-7     1.00000e0
 ```
 
-<img src="docs/mask.png" alt="A mask: one puzzle piece in white" width="300">
-
-*The mask for the screen puzzle above: the fix holds on one piece.*
-
 ## Smartphone App
 
 **Astrolabel** for Android decodes in real time: point the phone at a chart
@@ -374,7 +370,7 @@ at 600 dpi (0.6 µm, 1/1000 cell) and 0.02 px at 300 dpi (1.5 µm), as per
 weakest link, e.g. measuring print requires high quality imaging, and 
 measuring imaging requires high quality print.
 
-<img src="docs/measure-phone.jpg" alt="A measured photo in the app: smooth bands of color across 10,495 cells" width="300">
+  <img src="docs/measure-phone.jpg" alt="A measured photo in the app: smooth bands of color across 10,495 cells" width="300">
 
 *A flat gray chart drawn on a color computer display, photographed with a
 smartphone (Pixel 8a, 4032 × 3024) and measured on the phone: 10,495 cells,
