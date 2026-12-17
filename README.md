@@ -27,8 +27,8 @@ US Letter page, and a sheet to calibrate your printer. Print the pages you want 
 
 This is **Astrolabel symbology 0.3**: the cells, hatching and position code
 together. It is not final: until 1.0, a new version may not read charts
-printed under an older one. While each chart records its version in electronic
-metadata, `astrolabel --version` shows the software and symbology versions.
+printed under an older one. Each chart records its version in electronic
+metadata, and `astrolabel --version` shows the supported version.
 
 ## Hatches
 
@@ -43,13 +43,12 @@ metadata, `astrolabel --version` shows the software and symbology versions.
   floor, yellow hatching lifts it there. In dark colors cyan, magenta and
   yellow may fill the gaps between black hatch strokes; black hatch strokes
   stay darker than any two colored toners, so the camera still reads them.
-* **Tone curves.** Hatching looks lighter than its coverage. For example
-  a 50 % black Astrolabel chart looks like a native halftone of 44 %. So each
-  toner color goes through a curve calibrated for the printer.
+* **Tone curves.** Hatching can look lighter than its coverage. For example
+  a 50 % black Astrolabel chart looks like a native halftone of 44 %. Hatch
+  specific tone curves can be calibrated for the printer.
 * **Turn.** By default, the hatching runs at 22.5° and 112.5° and the picture
-  stays square to it. At other angles a Brother HL-3170CDW draws one
-  direction thicker than the other, probably from its laser's alignment,
-  blotching the chart. The turn is not part of the symbology and the
+  stays square to it. The best value for a particular laser printer can depend
+  its laser's alignment. The turn is not part of the symbology and the
   decoder reads any angle.
 
   <img src="docs/hatching.png" alt="One cell of hatching, turned 22.5°, at printer pixels" width="260">
@@ -64,10 +63,10 @@ every 2048 cells (about 2.8 m with 1.355 mm cells) each way, therefore multiple 
 can be spatially separated by using a different origin.
 
 The sequences and the 32 × 32 mask are in `astrolabel-core/src/codes.txt`.
-The mask breaks up the plaid the sequences alone would print, and tells the
-decoder the address modulo 32. Private symbology experiments should use the 
-private mask. Official decoders should find no fix on such charts, reducing 
-the possibility of confusion with Astrolabel charts.
+The mask breaks up the plaid or banding artifacts the sequences alone would
+print, and tells the decoder the address modulo 32. Private symbology
+experiments should use the supplied private mask, to reducing the possibility
+of confusion with Astrolabel charts.
 
 ```bash
 cargo build --release -p astrolabel --features private
@@ -76,9 +75,10 @@ cd android && ./gradlew assembleDebug -Pprivate
 
 Why size 2048? A longer code gives more room, but more places for a misread to
 match by chance. With 1.355 mm cells, size 2048 covers about 140 sheets of
-US Letter paper. In simulation, size 4096 decoded 25 % slower, with lower confidence, and made about
-20 times as many false fixes on frames of a chart made with another code,
-Size 1024 gained nothing over 2048.
+US Letter paper. In simulation, size 4096 decoded 25 % slower, with lower
+confidence, and made about 20 times as many false fixes on frames of a chart
+made with another code.
+
 
 ```
 0 0 1 1 1 1 1 1 0 0 0 1
@@ -150,7 +150,7 @@ in the position code, and is optional.
 
 The output format is typically PDF for printing. The encoder also supports
 TIFF, containing CMYK color separations for commercial printing. There are
-also options for optimizing for RGB computer screens and monochrome printers.
+options for optimizing for RGB computer screens and monochrome printers.
 The encoder includes a mechanism to label the Astrolabel chart with a caption.
 Optional data payloads may be provided, as either an https link, UTF-8 text, or binary
 data supplied from a file.
@@ -158,22 +158,21 @@ data supplied from a file.
 ## Printing
 
 1. **Print every pixel 1:1.** Printers shrink full-sheet rasters to fit
-   their margins, which resamples the hatching. `tools/ipp-print.sh` sends a
-   driverless (IPP Everywhere) printer a 600 dpi raster of just its
-   printable area:
+   their margins, which resamples the hatching. The small included utility
+   `tools/ipp-print.sh` sends a driverless (IPP Everywhere) printer a 600
+   dpi raster of just its printable area:
 
    ```bash
    tools/ipp-print.sh out/pillars.pdf color
    ```
 
-   Use `gray` for `--mono` charts. It finds the printer with `ippfind`; with
-   more than one on the network, give its address after the PDF
-   (`ippfind` lists them).
-2. **Set up the printer.** Astrolabel charts look best with a well tuned
+   Use `gray` instead of `color` for monochrome printing. If more than one
+   printer is on the network, the user will be prompted to select.
+3. **Set up the printer.** Astrolabel charts look best with a well tuned
    printer. Look for and run any built in color registration and calibration
    routines, usually in the printer's menu or maintenance tool. Turn off
    color management in the printer driver, if available.
-3. **Calibrate a new printer.** For best results, Astrolabel charts can
+4. **Calibrate a new printer.** For best results, Astrolabel charts can
    be calibrated to a particular brand of printer. Print the calibration
    sheet. The calibration sheet can be found in the sample charts, or can
    be generated from the command line.
@@ -197,16 +196,16 @@ data supplied from a file.
    color registration within the printer itself, which can only partly
    be compensated in software.
    
-4. **Finer cells.** Charts print with 1.355 mm cells by default, which an
-   ordinary phone decodes even in an unsteady hand. For a finer look, with
-   more of the picture's detail and less visible hatching, print 0.677 mm
-   cells. For best results, calibrate with the same cell size you print with.
+5. **Finer cells.** Charts print with 1.355 mm cells by default. For
+   a finer look, with more of the picture's detail and less visible hatching,
+   print 0.677 mm cells. Tone curves vary with cell size, so best practice is
+   to calibrate with the same cell size you print with.
 
    ```bash
    astrolabel encode picture.jpg --cell-mm 0.677 --out out/chart.pdf
    ```
 
-5. **Commercial printing.** A print shop's offset or digital press normally
+7. **Commercial printing.** A print shop's offset or digital press normally
    re-screens images with its own halftone, which would erase the hatching.
    Make the chart at the press's resolution as a `.tif` (for example
    `--dpi 2400 --out out/chart.tif`; cells keep their size on paper): CMYK separations,
@@ -216,32 +215,27 @@ data supplied from a file.
 
 ## Screens
 
-Unlike printing, a color computer display has precise control of color for every pixel.
-An Astrolabel Chart optimized for displays is the picture in continuous tone with soft 
-hatching darkening it.
+Unlike printing, a color computer display has more precise control of color
+for individual pixels. An Astrolabel chart optimized for computer displays
+utilizes continuous tone with soft hatching darkening it. It should not be
+printed.
 
 ```bash
 astrolabel encode pictures/pillars-of-creation.jpg --screen --out screen/pillars.png --size-px 1236x2160 --origin 700,0
 ```
 
-The sample charts for screens are online at
-https://jeffbreidenbach.github.io/astrolabel/: open it on a computer, click
-for fullscreen, and point the app at it.
-
-Display the image on the screen without rescaling; rescaling blurs the
-hatching and may stop it from decoding. `screen/index.html` does this: open
-`screen/index.html?img=pillars.png` in a browser and click for fullscreen.
-
-To test the app on paper and on a screen side by side,
+Display the chart on the screen without rescaling; rescaling blurs the
+hatching and may stop it from decoding. `screen/index.html` is a small
+utility to assist with this: open `screen/index.html?img=pillars.png` in
+a browser and click for fullscreen.
 
 ```bash
 tools/make-charts.sh target/release/astrolabel out/sample
 ```
 
-writes the sample charts' PDF and the same five charts for screens, at the
-same addresses, with a gallery: open `out/sample/screen/index.html`. Left and
-Right switch charts, a drag pans, a click goes fullscreen. `SCREEN_PX`
-sets the image size (default 2560x1440; the online charts use 3840x2160).
+is a tool for generating sample charts, both optimized for printing and
+computer displays. It will create a gallery at `out/sample/screen/index.html`.
+`SCREEN_PX` sets the image size in pixels (default 2560x1440).
 
 ## Puzzles
 
@@ -257,11 +251,11 @@ astrolabel encode pictures/pillars-of-creation-square.jpg --screen --puzzle 3x3 
 astrolabel encode pictures/pillars-of-creation-square.jpg --puzzle 3x3 --out out/pillars-puzzle.pdf --origin 540,300
 ```
 
-Puzzles can also demonstrate data payloads. One carries a short hyperlink, to illustrate
-message extraction from any small piece of an Astrolabel Chart. The other
-carries as much as it can hold, the opening of Chaucer's *Treatise on the Astrolabe*
-(2,700 bits). Like the apocryphal treasure map split between pirates, the information
-can only be extracted once all nine pieces are combined. The sample charts carry both.
+Puzzles can demonstrate data payloads. One sample chart carries a short hyperlink, to
+illustrate message extraction from any small piece of a chart. The other puzzle
+carries a larger payload, the opening text of Chaucer's *Treatise on the Astrolabe*.
+Like the apocryphal treasure map split between pirates, the information
+can only be extracted once multiple pieces are combined.
 
 ```bash
 astrolabel encode pictures/full-moon-square.jpg --puzzle 3x3 --mono-deep --origin 1100,300 --url https://bit.ly/4AP1D99 --out out/moon-puzzle-url.pdf
@@ -282,9 +276,8 @@ astrolabel decode photo.jpg
 
 prints the chart cell at the photo's center, the chart's angle and scale,
 and the confidence. The chart must cover the center of the photo.
-`--homography` also prints the map from chart cells to photo pixels (pixel
-centers at integers). A payload
-prints as `payload: …`; `--data <file>` writes its link, text or bytes.
+`--homography` prints the map from chart cells to photo pixels. The decoder
+can also extract the chart's payload, if present.
 
 ```
 homography
@@ -296,41 +289,34 @@ homography
 ## Smartphone App
 
 **Astrolabel** for Android decodes in real time: point the phone at a chart
-and it shows where you are, then paints what it sees into a picture of the
-whole chart as you move.
+and it shows where you are, then paints what it sees into a larger picture
+of the whole chart as you move.
 
 The app decodes and paints with the same Rust code as the command line,
-built into it through a small JNI bridge (`astrolabel-android`); Kotlin only
-runs the camera and the screen. One decoder means the app and `astrolabel`
-always read the same symbology.
+using a small JNI bridge (`astrolabel-android`); Kotlin only
+runs the camera and the screen.
 
 <img src="docs/fix-view.jpg" alt="Fix View locked on one screen puzzle piece" width="350"> &nbsp; <img src="docs/chart-view.jpg" alt="Chart View zoomed in where pieces meet" width="350">
 
 *Left: Fix View locked on one piece of the screen puzzle. Right: Chart View,
 zoomed in where the pieces meet.*
 
-* **Fix View** shows the camera with a small crosshair, framed as a
-  photo is (4:3, all of it). Aim at a chart: once a fix is accepted the
-  status line says *Locked* with the cell under the crosshair, and the
-  view is painted into Chart View, whose thumbnail sits in the corner;
-  tap it to open it. Too close, and the view holds too few cells to fix.
-  **Clear**, beside the thumbnail, empties the chart and drops the
-  payload, as when moving to another chart; it turns into **Undo** until
-  the next paint lands. The **⋮** menu holds **Overlay** (the chart drawn
-  over the camera) and **About** (the version, and a link to the sample
-  charts).
+* **Fix View** shows the camera with a small crosshair. Once a fix
+  is accepted the status line says *Locked* with the cell under the
+  crosshair, and the view is painted into Chart View. Tap the Chart View
+  in the corner to open.
+  **Clear** empties the chart and drops the payload. It turns into
+  **Undo** until the next paint lands. The **⋮** menu holds **Overlay**
+  (select to draw that accumulated over the camera view), a link to
+  sample charts, and information about the software.
 * The **shutter** takes a full-resolution photo and measures it: each
   cell's deviation from the projective lattice that best fits all the
   cells in it, plotted over the photo (darkened) with hue as the
-  direction and color strength as the size, as in the plot of
-  `astrolabel decode --measure`. Deviations are in chart cells, so they
-  do not depend on the camera's resolution, distance or perspective. The
-  color wheel shows the deviation at full color: twice the photo's RMS
-  (0.001 to 32 cells), until the slider beside it, 16 stops 2× apart,
-  sets it. The status line gives the cell count and the RMS deviation,
-  in cells and in photo px.
-  Lens distortion shows as a smooth radial pattern: the lattice absorbs
-  tilt, not distortion.
+  direction and color strength as the size. Deviations are in chart
+  cells, so they do not depend on the camera's resolution, distance or
+  perspective. The color wheel shows the deviation at full color
+  saturation and can be adjusted with a slider. The status line provides
+  the detected cell count and the RMS deviation, in cells and in photo px.
 * **Chart View** and the measured photo pan, zoom and turn (two fingers);
   double-tap to fit. The astrolabe tile, or Back, returns to the camera.
 
@@ -343,13 +329,11 @@ Each paint also adds the cells it painted to the payload reader. A payload
 shows as a chip: 🔗 opens a web link (the chip shows its host), 📋 copies
 text, and 💾 saves bytes to a file you choose (never opened by the app).
 Like the paint, the evidence stays until **Clear** (and **Undo** brings it
-back). It is grouped by chart: cells within about 80 cells of
-each other belong together, so a puzzle's pieces join up in any order,
-while other charts, printed at other origins, stay apart.
+back).
 
 Debug builds (`org.jab.astrolabe.debug`, installable beside the release)
-keep a telemetry log (`files/telemetry.log`) and save frames (long-press the
-status line) and the whole chart (long-press Chart View).
+keep a telemetry log (`files/telemetry.log`) and save both frames (long-press
+the status line) and the whole chart (long-press Chart View).
 
 ```bash
 rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
@@ -366,15 +350,16 @@ Measuring finds the position of every cell of a chart in an image.
 astrolabel decode scan.png --measure measure.html
 ```
 
-measures every cell of a scanned flat gray chart (`encode --out out/gray.pdf`) and writes **Astrolabel Measure**, a plot of how far, and
+measures every cell of a scanned flat gray chart (`encode --out out/gray.pdf`)
+and writes **Astrolabel Measure**, a plot of how far, and
 which way, each cell sits from a perfect lattice fitted to them all: hue for
 direction, color strength for size, a cell's numbers on hover. Name the
 output `.csv` for a table instead: each cell's position `x,y` and deviation
-`dx,dy` in image pixels, and its address `i,j`. In simulation the measurement's accuracy is about 0.015 px RMS 
-at 600 dpi (0.6 µm, 1/1000 cell) and 0.02 px at 300 dpi (1.5 µm), as per
-`jitterbench` simulation. Remember that measurement is only as good as the
-weakest link, e.g. measuring print requires high quality imaging, and 
-measuring imaging requires high quality print.
+`dx,dy` in image pixels, and its address `i,j`. In simulation, the measurement's
+maximum accuracy is about 0.015 px RMS at 600 dpi (0.6 µm, 1/1000 cell) and
+0.02 px at 300 dpi (1.5 µm), as per `jitterbench` simulation. Remember that
+measurement is only as good as the weakest link, e.g. measuring print requires
+high quality imaging, and measuring imaging requires high quality print.
 
   <img src="docs/measure-phone.jpg" alt="A measured photo in the app: smooth bands of color across 16,537 cells" width="600">
 
@@ -470,7 +455,7 @@ Where applicable, numpy is used for representing arrays of numbers. The
 Python to Rust bindings are implemented using `maturin`
 
 ```
-pip install astrolabel-chart
+uv add astrolabel-chart
 ```
 
 The release process of this GitHub repository is partially automated.
@@ -478,10 +463,9 @@ Sample charts are generated from a GitHub action triggered by hand.
 Software builds are also produced by a GitHub action, triggered by
 a version tag such as `v0.1.0`. Builds are produced for Linux, MacOS,
 and Windows, along with install scripts and a Homebrew formula. This
-will also kick off publication to PyPI and crates.io. If a prerelease tag is supplied
-such as `v0.1.0-alpha.1`, some of the publication steps are skipped.
-The software version is set in one place, `[workspace.package]` in 
-the root `Cargo.toml`, and the git tag must match it.
+will also kick off publication to PyPI and crates.io. If a prerelease
+The software version is set in `[workspace.package]` in the root
+`Cargo.toml`, and the git tag must match it.
 
 To test and lint the software:
 
