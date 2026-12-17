@@ -1,0 +1,32 @@
+# Publishes astrolabel-core and astrolabel to crates.io on each version tag,
+# like python.yml does for PyPI; the tag must match the workspace version.
+# No token: crates.io Trusted Publishing, set in each crate's crates.io
+# settings for this repository and this workflow (publish-crates.yml).
+
+name: publish-crates
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tag matches version
+        run: |
+          v=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "astrolabel") | .version')
+          test "v$v" = "$GITHUB_REF_NAME" || { echo "tag $GITHUB_REF_NAME, version $v" >&2; exit 1; }
+      - uses: rust-lang/crates-io-auth-action@v1
+        id: auth
+      - name: Publish
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+        run: |
+          cargo publish -p astrolabel-core
+          cargo publish -p astrolabel

@@ -476,7 +476,7 @@ Sample charts are generated from a GitHub action triggered by hand.
 Software builds are also produced by a GitHub action, triggered by
 a version tag such as `v0.1.0`. Builds are produced for Linux, MacOS,
 and Windows, along with install scripts and a Homebrew formula. This
-will also kick of publication to PyPi. If a prerelease tag is supplied
+will also kick off publication to PyPI and crates.io. If a prerelease tag is supplied
 such as `v0.1.0-alpha.1`, some of the publication steps are skipped.
 The software version is set in one place, `[workspace.package]` in 
 the root `Cargo.toml`, and the git tag must match it.
