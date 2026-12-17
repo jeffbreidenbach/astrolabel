@@ -45,10 +45,10 @@ metadata, and `astrolabel --version` shows the supported version.
   yellow may fill the gaps between black hatch strokes; black hatch strokes
   stay darker than any two colored toners, so the camera still reads them.
 * **Tone curves.** Hatching can look lighter than its coverage. For example
-  a 50 % black Astrolabel chart looks like a native halftone of 44 %. Hatch
-  specific tone curves can be calibrated for the printer.
+  a 50 % black Astrolabel chart looks like a native halftone of 44 %.
+  Hatch-specific tone curves can be calibrated for the printer.
 * **Turn.** By default, the hatching runs at 22.5° and 112.5° and the picture
-  stays square to it. The best value for a particular laser printer can depend
+  stays square to it. The best value for a particular laser printer can depend on
   its laser's alignment. The turn is not part of the symbology and the
   decoder reads any angle.
 
@@ -66,7 +66,7 @@ can be spatially separated by using a different origin.
 The sequences and the 32 × 32 mask are in `astrolabel-core/src/codes.txt`.
 The mask breaks up the plaid or banding artifacts the sequences alone would
 print, and tells the decoder the address modulo 32. Private symbology
-experiments should use the supplied private mask, to reducing the possibility
+experiments should use the supplied private mask, to reduce the possibility
 of confusion with Astrolabel charts.
 
 ```bash
@@ -168,12 +168,13 @@ data supplied from a file.
    ```
 
    Use `gray` instead of `color` for monochrome printing. If more than one
-   printer is on the network, the user will be prompted to select.
-3. **Set up the printer.** Astrolabel charts look best with a well tuned
+   printer is on the network, it lists them; give the one you want after
+   the PDF.
+2. **Set up the printer.** Astrolabel charts look best with a well tuned
    printer. Look for and run any built in color registration and calibration
    routines, usually in the printer's menu or maintenance tool. Turn off
    color management in the printer driver, if available.
-4. **Calibrate a new printer.** For best results, Astrolabel charts can
+3. **Calibrate a new printer.** For best results, Astrolabel charts can
    be calibrated to a particular brand of printer. Print the calibration
    sheet. The calibration sheet can be found in the sample charts, or can
    be generated from the command line.
@@ -197,7 +198,7 @@ data supplied from a file.
    color registration within the printer itself, which can only partly
    be compensated in software.
    
-5. **Finer cells.** Charts print with 1.355 mm cells by default. For
+4. **Finer cells.** Charts print with 1.355 mm cells by default. For
    a finer look, with more of the picture's detail and less visible hatching,
    print 0.677 mm cells. Tone curves vary with cell size, so best practice is
    to calibrate with the same cell size you print with.
@@ -206,7 +207,7 @@ data supplied from a file.
    astrolabel encode picture.jpg --cell-mm 0.677 --out out/chart.pdf
    ```
 
-7. **Commercial printing.** A print shop's offset or digital press normally
+5. **Commercial printing.** A print shop's offset or digital press normally
    re-screens images with its own halftone, which would erase the hatching.
    Make the chart at the press's resolution as a `.tif` (for example
    `--dpi 2400 --out out/chart.tif`; cells keep their size on paper): CMYK separations,
@@ -230,12 +231,14 @@ hatching and may stop it from decoding. `screen/index.html` is a small
 utility to assist with this: open `screen/index.html?img=pillars.png` in
 a browser and click for fullscreen.
 
+`tools/make-charts.sh` generates the sample charts, for printing and for
+computer displays:
+
 ```bash
 tools/make-charts.sh target/release/astrolabel out/sample
 ```
 
-is a tool for generating sample charts, both optimized for printing and
-computer displays. It will create a gallery at `out/sample/screen/index.html`.
+It also writes a gallery at `out/sample/screen/index.html`.
 `SCREEN_PX` sets the image size in pixels (default 2560x1440).
 
 ## Puzzles
@@ -308,7 +311,7 @@ zoomed in where the pieces meet.*
   in the corner to open.
   **Clear** empties the chart and drops the payload. It turns into
   **Undo** until the next paint lands. The **⋮** menu holds **Overlay**
-  (select to draw that accumulated over the camera view), a link to
+  (draws the chart seen so far over the camera view), a link to
   sample charts, and information about the software.
 * The **shutter** takes a full-resolution photo and measures it: each
   cell's deviation from the projective lattice that best fits all the
@@ -464,7 +467,8 @@ Sample charts are generated from a GitHub action triggered by hand.
 Software builds are also produced by a GitHub action, triggered by
 a version tag such as `v0.1.0`. Builds are produced for Linux, MacOS,
 and Windows, along with install scripts and a Homebrew formula. This
-will also kick off publication to PyPI and crates.io. If a prerelease
+will also kick off publication to PyPI and crates.io. A prerelease tag,
+such as `v1.1.0-rc.1`, skips the Homebrew formula.
 The software version is set in `[workspace.package]` in the root
 `Cargo.toml`, and the git tag must match it.
 
