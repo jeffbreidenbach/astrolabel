@@ -27,9 +27,6 @@ concurrency:
 jobs:
   charts:
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.pages.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
       - name: Tools
@@ -52,5 +49,15 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: charts/screen
+
+  # The screen charts to GitHub Pages, in a job of its own (GitHub's own
+  # layout; deploying in the job that uploads can miss the upload).
+  pages:
+    needs: charts
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
       - id: pages
         uses: actions/deploy-pages@v4
