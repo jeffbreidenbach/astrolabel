@@ -2,7 +2,8 @@
 <!-- Screen charts, one image pixel per device pixel, so the hatching is
      never resampled by the browser or display scaling: index.html?img=x.png
      shows x.png; plain index.html, the sample charts as tools/make-charts.sh
-     writes them beside this page (charts.js lists them).
+     writes them beside this page (charts.js lists them, each with its
+     picture credit, shown at the bottom).
      Left/Right or 1-9: another chart. Drag: pan a chart bigger than the
      window. Click: fullscreen. -->
 <html><head><meta charset="utf-8"><title>Astrolabel screen charts</title>
@@ -16,9 +17,9 @@
 <div id="note"></div>
 <script src="charts.js"></script>
 <script>
-// ?img=<file>, or CHARTS (charts.js): [[image, title], ...]
+// ?img=<file>, or CHARTS (charts.js): [[image, credit], ...]
 const img = new URLSearchParams(location.search).get('img');
-const charts = img ? [[img, img]] : typeof CHARTS === 'undefined' ? [] : CHARTS;
+const charts = img ? [[img, '']] : typeof CHARTS === 'undefined' ? [] : CHARTS;
 const im = document.getElementById('im');
 const note = document.getElementById('note');
 let k = 0, panX = 0, panY = 0;
@@ -40,10 +41,7 @@ function place() {
   panX = Math.min(ox, Math.max(-ox, panX)); panY = Math.min(oy, Math.max(-oy, panY));
   im.style.left = Math.round(((innerWidth - w) / 2 + panX) * dpr) / dpr + 'px';
   im.style.top = Math.round(((innerHeight - h) / 2 + panY) * dpr) / dpr + 'px';
-  const crop = w > innerWidth + 0.5 || h > innerHeight + 0.5 ? ' · drag to pan' : '';
-  const full = document.fullscreenElement ? '' : ' · click for fullscreen';
-  const others = charts.length > 1 ? ' · ← → for others' : '';
-  note.textContent = `${k + 1}/${charts.length} ${charts[k][1]}${others} · 1 image px = 1 screen px (scale ${dpr})${crop}${full}`;
+  note.textContent = charts[k][1];
 }
 im.onload = place;
 addEventListener('resize', place);
