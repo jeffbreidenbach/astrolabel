@@ -63,14 +63,15 @@ EOF
 mkdir -p "$out/screen"
 charts "$out/screen" png --screen --size-px "${SCREEN_PX:-2560x1440}"
 cp screen/index.html "$out/screen/index.html"
-# Each chart with its picture's credit, as printed under the PDF charts.
+# Each chart with its picture's credit, as printed under the PDF charts;
+# none on the puzzles, where it would cover a piece.
 credit() { head -n 1 "pictures/$1.caption.txt" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
 cat > "$out/screen/charts.js" <<EOF2
 const CHARTS = [
   ["1.png", "$(credit pillars-of-creation-sheet)"],
   ["2.png", "$(credit full-moon-sheet)"],
-  ["3.png", "$(credit pillars-of-creation-square)"],
-  ["4.png", "$(credit full-moon-square)"],
+  ["3.png", ""],
+  ["4.png", ""],
   ["5.png", ""],
 ];
 EOF2
