@@ -359,7 +359,7 @@ pub fn check_url(url: &str) -> Result<(), String> {
 
 impl Payload {
     /// The payload of `content`, or why a link cannot be one: not https,
-    /// or not RFC 3986 ([`check_url`]).
+    /// empty, or not RFC 3986 ([`check_url`]).
     pub fn new(content: &Content) -> Result<Self, String> {
         let mut w = Writer::default();
         match content {
@@ -367,6 +367,11 @@ impl Payload {
                 check_url(url)?;
                 if !url.get(..HTTPS.len()).is_some_and(|p| p.eq_ignore_ascii_case(HTTPS)) {
                     return Err(format!("links start with {HTTPS}; other links go in as text"));
+                }
+                // An empty link (18 bits) would also be shorter than any
+                // message the decoder looks for ([`MIN_BITS`]).
+                if url.len() == HTTPS.len() {
+                    return Err(format!("the link is empty after {HTTPS}"));
                 }
                 w.num(TYPE_URL);
                 w.chars(&url[HTTPS.len()..]);
@@ -1765,6 +1770,17 @@ mod tests {
         Payload::new(&Content::Url(u.into())).unwrap()
     }
 
+    /// Every message the encoder makes is one the decoder looks for: none
+    /// shorter than MIN_BITS, so no empty link.
+    #[test]
+    fn shortest_messages() {
+        assert!(Payload::new(&Content::Url("https://".into())).is_err());
+        assert!(Payload::new(&Content::Url("HTTPS://".into())).is_err());
+        for c in [Content::Url("https://Z".into()), Content::Text("".into()), Content::Binary(vec![])] {
+            assert!(Payload::new(&c).unwrap().k >= MIN_BITS, "{c:?}");
+        }
+    }
+
     fn data(n: usize) -> Vec<u8> {
         (0..n).map(|i| (i * 89 % 251) as u8).collect()
     }
@@ -1776,7 +1792,6 @@ mod tests {
             Content::Url("https://example.com/Moon".into()),
             Content::Url("https://www.Example.org/a?b=1&c=%20".into()),
             Content::Url("https://x.y/%C3%9Cn%c3%af~[]".into()),
-            Content::Url("https://".into()),
             Content::Url("https://Z".into()),
             Content::Text("Ad Astra Per Astrolabel ✶".into()),
             Content::Text("".into()),

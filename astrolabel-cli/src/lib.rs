@@ -453,15 +453,25 @@ fn save_screen<'a>(img: &image::RgbImage, o: &'a Opts, dpi: u32, about: &str, ca
     Ok(wrote)
 }
 
-/// `--origin x,y` (default 0,0).
+/// `--origin x,y` (default 0,0): an address, so within the address space.
+/// One outside it would print the same cells as its address within, and
+/// decode as that one.
 fn parse_origin(o: &Opts) -> Result<(i64, i64), String> {
-    match o.get("origin") {
-        None => Ok((0, 0)),
-        Some(s) => {
-            let (a, b) = s.split_once(',').ok_or("--origin wants x,y")?;
-            Ok((a.trim().parse().map_err(|_| "bad origin")?, b.trim().parse().map_err(|_| "bad origin")?))
-        }
+    let Some(s) = o.get("origin") else { return Ok((0, 0)) };
+    let (a, b) = s.split_once(',').ok_or("--origin wants x,y")?;
+    let (x, y): (i64, i64) = (a.trim().parse().map_err(|_| "bad origin")?, b.trim().parse().map_err(|_| "bad origin")?);
+    let codes = CodeSet::chart();
+    let (px, py) = (codes.period_x() as i64, codes.period_y() as i64);
+    if !(0..px).contains(&x) || !(0..py).contains(&y) {
+        return Err(format!(
+            "--origin {x},{y} is outside the address space (0 to {} by 0 to {}): the same cells are at {},{}",
+            px - 1,
+            py - 1,
+            x.rem_euclid(px),
+            y.rem_euclid(py)
+        ));
     }
+    Ok((x, y))
 }
 
 /// Screen chart: the picture in continuous tone, each cell's
@@ -564,13 +574,7 @@ fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
     let codes = chart_codes(o)?;
     let deep = o.contains_key("mono-deep");
     let dpi = dpi_opt(o, 600)?;
-    let origin = match o.get("origin") {
-        None => (0i64, 0i64),
-        Some(s) => {
-            let (a, b) = s.split_once(',').ok_or("--origin wants x,y")?;
-            (a.trim().parse().map_err(|_| "bad origin")?, b.trim().parse().map_err(|_| "bad origin")?)
-        }
-    };
+    let origin = parse_origin(o)?;
     let caption = caption_opt(input, o)?;
     // Cells keep their size on paper at any --dpi: PRINT_CELL px at 600 dpi
     // (1.355 mm), or --cell-px, --cell-mm or the --tones' (chart_cell). `scale`:
