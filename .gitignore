@@ -30,4 +30,6 @@ android/app/release
 *.pnm
 *.ppm
 *.pgm
+# ...except the real photo the tests read.
+!astrolabel-core/tests/data/*.pgm
 android/.kotlin
