@@ -183,7 +183,24 @@ pub extern "system" fn Java_org_jab_astrolabe_AstrolabelDecoder_nativeDecode<'l>
         let result = match tracked {
             Some(f) => Ok(f),
             None => {
-                let r = decode_chart(&img, cs, &params);
+                let mut r = decode_chart(&img, cs, &params);
+                // A fix from the whole code on a chart with data cells: its
+                // address cells become the active code, or, if they alone do
+                // not confirm the fix, they are searched again.
+                if let (Ok(f), false) = (&r, cs.split || printed) {
+                    use astrolabel_core::payload::{chart_kind, ChartKind};
+                    match chart_kind(f, cs, &params) {
+                        ChartKind::Plain => {}
+                        ChartKind::DataCells => SPLIT_SEEN.store(true, std::sync::atomic::Ordering::Relaxed),
+                        ChartKind::Unconfirmed => {
+                            // Failing that, the fix stands as the whole code found it.
+                            if let Ok(f) = decode_chart(&img, split_codes(), &params) {
+                                SPLIT_SEEN.store(true, std::sync::atomic::Ordering::Relaxed);
+                                r = Ok(f);
+                            }
+                        }
+                    }
+                }
                 // No fix: perhaps the other kind of chart (with data cells, or
                 // without). The one that fixes stays the active one.
                 if r.is_err() && !printed {

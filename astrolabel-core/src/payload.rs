@@ -73,6 +73,61 @@ pub fn is_address_at(placement: i64, c: i64, r: i64) -> bool {
     matches!((placement + r - 3 * c).rem_euclid(SPLIT_PERIOD), 0 | 3)
 }
 
+/// What a fix found against the whole position code says about its chart
+/// ([`chart_kind`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChartKind {
+    /// Every cell follows the position code: a chart without data cells.
+    Plain,
+    /// The address cells follow the position code and the data cells do
+    /// not: a chart with data cells, and the address cells alone confirm
+    /// the fix. Read it, and its payload, against its address cells
+    /// ([`CodeSet::splitting`]).
+    DataCells,
+    /// A chart with data cells, whose address cells alone do not confirm
+    /// the fix: search again on the address cells.
+    Unconfirmed,
+}
+
+/// Whether the chart under `fix`, found against the whole position code
+/// (`codes` neither splitting nor carrying a payload), has data cells.
+///
+/// On a chart with data cells, three in four cells agree with the position
+/// code only by chance, so a fix against the whole code scores about a
+/// quarter of a plain chart's: often too little to accept, but sometimes
+/// enough, and then the fix is right but its reader would judge every
+/// cell against the position code. At the fix's own address its cells
+/// tell the two kinds apart, with no search: on a plain chart data cells
+/// agree with the code as well as address cells do; on a chart with data
+/// cells, not at all. A chart with data cells is then confirmed if its
+/// address cells alone are strong enough to accept the fix (`p`'s least
+/// strength).
+pub fn chart_kind(fix: &Fix, codes: &CodeSet, p: &crate::decode::DecodeParams) -> ChartKind {
+    let (px, py) = (codes.period_x() as i64, codes.period_y() as i64);
+    // Per kind of cell (address, data): agreement with the position code,
+    // read size, and read energy.
+    let mut sums = [[0.0f64; 3]; 2];
+    for &(i, j, v) in &fix.soft {
+        let (i, j, v) = (i.rem_euclid(px), j.rem_euclid(py), v as f64);
+        let s = &mut sums[!is_address(i, j) as usize];
+        s[0] += if codes.position_bit(i, j) == 1 { v } else { -v };
+        s[1] += v.abs();
+        s[2] += v * v;
+    }
+    let [addr, data] = sums;
+    // Mean agreement per unit read: about equal for both kinds on a plain
+    // chart; about 0 for data cells on a chart with them.
+    let (ra, rd) = (addr[0] / addr[1].max(1e-12), data[0] / data[1].max(1e-12));
+    if rd >= 0.5 * ra {
+        return ChartKind::Plain;
+    }
+    if addr[0] / addr[2].sqrt().max(1e-12) >= p.min_strength {
+        ChartKind::DataCells
+    } else {
+        ChartKind::Unconfirmed
+    }
+}
+
 /// Equations per message bit the encoder plans for in a view, counting
 /// every cell of the view. The decoder reads a message from as few as 1.25
 /// per bit of the cells it keeps; a frame keeps about three quarters of a
@@ -1663,6 +1718,48 @@ mod tests {
     use crate::codes::Rng;
     use crate::decode::{DecodeParams, Image};
     use crate::sim::{CameraModel, PrintModel};
+
+    /// A fix's window of `side` cells at (300, 700): reads of strength `a`
+    /// plus unit noise, data cells flipped at random if `data`; and, if
+    /// `wrong`, read at another address.
+    fn window_fix(side: i64, a: f32, data: bool, wrong: bool, rng: &mut Rng) -> Fix {
+        let codes = CodeSet::chart();
+        let mut soft = Vec::new();
+        for j in 700..700 + side {
+            for i in 300..300 + side {
+                let (si, sj) = if wrong { (i + 917, j + 41) } else { (i, j) };
+                let mut s = if codes.position_bit(si, sj) == 1 { a } else { -a };
+                if data && !is_address(si, sj) && rng.bit() == 1 {
+                    s = -s;
+                }
+                soft.push((i, j, s + rng.gauss() as f32));
+            }
+        }
+        Fix {
+            x: 300.0,
+            y: 700.0,
+            angle: 0.0,
+            cell_px: 10.0,
+            confidence: 3.0,
+            strength: 7.0,
+            cells: soft.len(),
+            h: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
+            soft,
+            whole: false,
+        }
+    }
+
+    #[test]
+    fn chart_kind_from_the_fix() {
+        let (codes, p, mut rng) = (CodeSet::chart(), DecodeParams::default(), Rng::new(3));
+        for _ in 0..20 {
+            assert_eq!(chart_kind(&window_fix(28, 1.0, false, false, &mut rng), &codes, &p), ChartKind::Plain);
+            assert_eq!(chart_kind(&window_fix(28, 1.0, true, false, &mut rng), &codes, &p), ChartKind::DataCells);
+            // Too few address cells, or the wrong address, confirm nothing.
+            assert_eq!(chart_kind(&window_fix(12, 0.5, true, false, &mut rng), &codes, &p), ChartKind::Unconfirmed);
+            assert_ne!(chart_kind(&window_fix(28, 1.0, true, true, &mut rng), &codes, &p), ChartKind::DataCells);
+        }
+    }
 
     fn link(u: &str) -> Payload {
         Payload::new(&Content::Url(u.into())).unwrap()
