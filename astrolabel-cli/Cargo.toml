@@ -32,3 +32,8 @@ png = "0.18"
 [package.metadata.dist]
 formula = "astrolabel"
 include = ["../NOTICE"]
+
+# homepage repeats repository on purpose: dist takes the Homebrew formula's
+# homepage from it.
+[lints.cargo]
+redundant_homepage = "allow"
