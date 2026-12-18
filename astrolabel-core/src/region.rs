@@ -206,12 +206,6 @@ impl Region {
         apply(h, x + du, y + dv)
     }
 
-    /// Every cell of the region that was measured: chart address and its
-    /// read (see [`Region::reads`]).
-    pub fn cell_reads(&self) -> Vec<(i64, i64, f32)> {
-        self.cell_carriers().into_iter().map(|c| (c.i, c.j, c.dir)).collect()
-    }
-
     /// Every cell of the region that was measured, with both carriers.
     pub fn cell_carriers(&self) -> Vec<CellRead> {
         let cw = self.cols * self.block as usize;

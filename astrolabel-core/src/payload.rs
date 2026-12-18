@@ -138,11 +138,6 @@ pub const SPARE: f64 = 1.7;
 pub const MAX_P_WRONG: f64 = 1e-6;
 /// Log-likelihood (nats) by which a payload must beat "no payload".
 const MIN_EVIDENCE: f64 = 10.0;
-/// Cap on one cell read's log-likelihood ratio (nats). Real reads have a
-/// floor of confident errors (about 0.3% of cells on phone recordings,
-/// whatever the read's apparent confidence), which this keeps from
-/// swamping the other frames' reads.
-const MAX_CELL_LLR: f64 = 6.0;
 /// Every link's scheme, left out of the message.
 pub const HTTPS: &str = "https://";
 /// A link's characters, exactly RFC 3986's, and their codes: the HPACK
@@ -510,23 +505,12 @@ impl Reader {
         self.acc.iter().map(|(&c, &a)| (c, a))
     }
 
-    /// Adds the cells of an accepted `fix`, which becomes the latest.
-    /// Returns the cells added.
-    pub fn add(&mut self, fix: &Fix, codes: &CodeSet) -> usize {
-        self.add_cells((fix.x, fix.y), &fix.soft, codes, false)
-    }
-
     /// Adds the cells of a region verified around a fix at address `at`
-    /// ([`crate::region::Region::cell_reads`]: every cell where the fix
+    /// ([`crate::region::Region::cell_carriers`]: every cell where the fix
     /// holds, read at the frame's full resolution), which becomes the
-    /// latest. Returns the cells added.
-    pub fn add_region(&mut self, at: (f64, f64), reads: &[(i64, i64, f32)], codes: &CodeSet) -> usize {
-        self.add_cells(at, reads, codes, true)
-    }
-
-    /// As [`Reader::add_region`], but each cell's evidence is weighed from
-    /// both of its carriers ([`carrier_llrs`]) rather than from the
-    /// direction measure alone.
+    /// latest. Each cell's evidence is weighed from both of its carriers
+    /// ([`carrier_llrs`]), cells at the region's edge at their own outlier
+    /// rate. Returns the cells added.
     pub fn add_carriers(&mut self, at: (f64, f64), reads: &[CellRead], codes: &CodeSet) -> usize {
         let (px, py) = (codes.period_x() as i64, codes.period_y() as i64);
         self.period = (px, py);
@@ -535,68 +519,21 @@ impl Reader {
             return 0;
         }
         let Some(m) = carrier_llrs(reads, codes) else { return 0 };
-        let cells: Vec<(i64, i64, bool, f64)> =
-            reads.iter().map(|c| (c.i, c.j, codes.position_bit(c.i.rem_euclid(px), c.j.rem_euclid(py)) == 1, 0.0)).collect();
-        let keep = inner(&cells.iter().map(|c| (c.0, c.1)).collect(), &cells);
         let mut n = 0;
-        for ((&(i, j, bit, _), &l), k) in cells.iter().zip(&m.llr).zip(keep) {
-            if !k || !l.is_finite() {
+        for ((c, &l), &eps) in reads.iter().zip(&m.llr).zip(&m.read_eps) {
+            if !l.is_finite() {
                 continue;
             }
-            let (i, j) = (i.rem_euclid(px), j.rem_euclid(py));
+            let (i, j) = (c.i.rem_euclid(px), c.j.rem_euclid(py));
+            let bit = codes.position_bit(i, j) == 1;
             // > 0: the cell agrees with the position code.
-            let l = with_outliers(l, m.eps);
+            let l = with_outliers(l, eps);
             *self.acc.entry((i, j)).or_insert(0.0) += if bit { l } else { -l };
             self.tiles.insert((i.div_euclid(TILE), j.div_euclid(TILE)));
             n += 1;
         }
         self.frames += 1;
         n
-    }
-
-    /// Adds one frame's cell reads (address, soft h value positive for
-    /// h-bit 1). Unless `verified` (the region check already judged them
-    /// block by block), only cells where the fix holds are kept ([`holding`]);
-    /// either way, cells at the edge are left out.
-    fn add_cells(&mut self, at: (f64, f64), soft: &[(i64, i64, f32)], codes: &CodeSet, verified: bool) -> usize {
-        let (px, py) = (codes.period_x() as i64, codes.period_y() as i64);
-        self.period = (px, py);
-        self.last = Some(((at.0.round() as i64).rem_euclid(px), (at.1.round() as i64).rem_euclid(py)));
-        if soft.len() < 64 {
-            return 0;
-        }
-        // Addresses as the fix has them (not yet wrapped into the period),
-        // so blocks next to each other stay next to each other.
-        let cells: Vec<(i64, i64, bool, f64)> =
-            soft.iter().map(|&(i, j, v)| (i, j, codes.position_bit(i.rem_euclid(px), j.rem_euclid(py)) == 1, v as f64)).collect();
-        // Only the address cells surely follow the position code (the chart
-        // may have data cells): the read channel is calibrated on them, and
-        // only they judge where the fix holds.
-        let known = |c: &(i64, i64, bool, f64)| is_address(c.0.rem_euclid(px), c.1.rem_euclid(py));
-        let addr: Vec<(i64, i64, bool, f64)> = cells.iter().filter(|c| known(c)).copied().collect();
-        let Some(llr) = Calibration::of(&addr) else { return 0 };
-        let keep = if verified {
-            inner(&cells.iter().map(|c| (c.0, c.1)).collect(), &cells)
-        } else {
-            holding(
-                &cells,
-                &cells.iter().map(|c| if known(c) { llr.of_read(c.3) } else { 0.0 }).collect::<Vec<f64>>(),
-                (at.0.round() as i64, at.1.round() as i64),
-            )
-        };
-        // Calibrated again on the cells kept alone.
-        let cells: Vec<(i64, i64, bool, f64)> = cells.into_iter().zip(keep).filter(|c| c.1).map(|c| c.0).collect();
-        let addr: Vec<(i64, i64, bool, f64)> = cells.iter().filter(|c| known(c)).copied().collect();
-        let Some(llr) = Calibration::of(&addr) else { return 0 };
-        for &(i, j, bit, v) in &cells {
-            let (i, j) = (i.rem_euclid(px), j.rem_euclid(py));
-            // > 0: the cell agrees with the position code.
-            let l = llr.of_read(v);
-            *self.acc.entry((i, j)).or_insert(0.0) += if bit { l } else { -l };
-            self.tiles.insert((i.div_euclid(TILE), j.div_euclid(TILE)));
-        }
-        self.frames += 1;
-        cells.len()
     }
 
     /// The tiles of the latest fix's cluster: tiles of seen cells reached
@@ -1259,112 +1196,12 @@ fn decode_long(eqs: &[(i64, i64, f64)], candidates: &[usize], at: (i64, i64)) ->
     }
 }
 
-/// Side (cells) of the blocks [`holding`] judges.
+/// Side (cells) of the blocks whose edge cells share an outlier rate
+/// ([`edge_rates`]).
 const HOLD: i64 = 5;
-/// Fewest cells read for a block to be judged.
-const HOLD_MIN: usize = 10;
-/// Agreement (see [`holding`]) for a block next to the region to join it; a
-/// block reaching only [`HOLD_WEAK`] joins once two of its neighbors are in.
-const HOLD_STRONG: f64 = 0.4;
-const HOLD_WEAK: f64 = 0.25;
-/// Cells kept clear of the region's edge (see [`holding`]). On real scans
-/// of puzzle pieces, 2 removed the most wrong evidence for the cells lost.
+/// Depth (cells) of a region's edge: cells with a neighbor this near
+/// unread, weighed by their own outlier rate ([`edge_rates`]).
 const HOLD_EDGE: i64 = 1;
-
-/// Which of a fix's cells (address, position bit, read) lie where the fix
-/// holds. Past a cut edge, on the table or on a neighboring piece, the
-/// fix's lattice runs on over cells that are not its chart's, and their
-/// reads, the same frame after frame, would add up to confident nonsense.
-/// As [`crate::region`] does from the image, blocks whose reads agree with
-/// the position code are grown into a region from the fix's block through
-/// its neighbors. A block's agreement is Σ l·s / Σ |l| over its cells, `l`
-/// the read's log-likelihood ratio and s = ±1 the position bit: about 0.6
-/// on the chart (address cells alone are judged), about 0 ± 0.2 off it.
-fn holding(cells: &[(i64, i64, bool, f64)], llr: &[f64], at: (i64, i64)) -> Vec<bool> {
-    let block = |i: i64, j: i64| (i.div_euclid(HOLD), j.div_euclid(HOLD));
-    // Per block: Σ l·s, Σ |l|, cells.
-    let mut sum: HashMap<(i64, i64), (f64, f64, usize)> = HashMap::new();
-    for (c, &l) in cells.iter().zip(llr) {
-        let e = sum.entry(block(c.0, c.1)).or_default();
-        e.0 += if c.2 { l } else { -l };
-        e.1 += l.abs();
-        e.2 += 1;
-    }
-    let passes = |b: &(i64, i64), min: f64| sum.get(b).is_some_and(|&(a, m, n)| n >= HOLD_MIN && a >= min * m);
-    let start = block(at.0, at.1);
-    let mut region = HashSet::new();
-    if passes(&start, HOLD_WEAK) {
-        region.insert(start);
-        loop {
-            let join: Vec<(i64, i64)> = sum
-                .keys()
-                .filter(|b| !region.contains(*b))
-                .filter(|b| {
-                    let near = [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().filter(|d| region.contains(&(b.0 + d.0, b.1 + d.1))).count();
-                    (near >= 1 && passes(b, HOLD_STRONG)) || (near >= 2 && passes(b, HOLD_WEAK))
-                })
-                .copied()
-                .collect();
-            if join.is_empty() {
-                break;
-            }
-            region.extend(join);
-        }
-    }
-    // Blocks straddle the region's edge, and the frame's edge reads worst
-    // (the phase map drifts there): keep only cells at least HOLD_EDGE
-    // cells inside both.
-    let kept: HashSet<(i64, i64)> = cells.iter().filter(|c| region.contains(&block(c.0, c.1))).map(|c| (c.0, c.1)).collect();
-    inner(&kept, cells)
-}
-
-/// Per cell: whether every cell within [`HOLD_EDGE`] of it is in `kept`.
-fn inner(kept: &HashSet<(i64, i64)>, cells: &[(i64, i64, bool, f64)]) -> Vec<bool> {
-    let r = HOLD_EDGE;
-    cells.iter().map(|c| (-r..=r).all(|di| (-r..=r).all(|dj| kept.contains(&(c.0 + di, c.1 + dj))))).collect()
-}
-
-/// One frame's read channel. Each h-bit is read from one of two carriers,
-/// and the two fade independently (motion blur along one hatch direction
-/// wipes out that carrier, for one), so a read is v ≈ A1 + noise for h-bit
-/// 1 and v ≈ −A0 + noise for h-bit 0, with A1 ≠ A0. The log-likelihood
-/// ratio of h-bit 1 is then k·(v − t), t = (A1 − A0)/2 and
-/// k = (A1 + A0)/σ²: when one carrier fades, the midpoint moves toward it.
-struct Calibration {
-    t: f64,
-    k: f64,
-}
-
-impl Calibration {
-    /// Estimated from a fix's cells (address, position bit, read): class
-    /// medians and the pooled median absolute deviation, which flipped
-    /// (payload) cells, a small share, barely move. None if the frame
-    /// cannot tell the two classes apart.
-    fn of(cells: &[(i64, i64, bool, f64)]) -> Option<Self> {
-        let median = |mut v: Vec<f64>| {
-            if v.is_empty() {
-                return None;
-            }
-            let m = v.len() / 2;
-            Some(*v.select_nth_unstable_by(m, f64::total_cmp).1)
-        };
-        let class = |b: bool| cells.iter().filter(|c| c.2 == b).map(|c| c.3).collect::<Vec<f64>>();
-        let (m1, m0) = (median(class(true))?, median(class(false))?);
-        let gap = m1 - m0;
-        if gap.is_nan() || gap <= 0.0 {
-            return None;
-        }
-        let mad = median(cells.iter().map(|c| (c.3 - if c.2 { m1 } else { m0 }).abs()).collect())?;
-        let sigma = (1.4826 * mad).max(0.01 * gap);
-        Some(Calibration { t: (m1 + m0) / 2.0, k: gap / (sigma * sigma) })
-    }
-
-    /// Log-likelihood ratio of h-bit 1 for read `v`, at most [`MAX_CELL_LLR`]
-    /// either way.
-    fn of_read(&self, v: f64) -> f64 {
-        (self.k * (v - self.t)).clamp(-MAX_CELL_LLR, MAX_CELL_LLR)
-    }
-}
 
 /// One frame's cells weighed from both carriers ([`carrier_llrs`]).
 #[derive(Clone, Debug)]
@@ -1376,6 +1213,10 @@ pub struct CarrierLlrs {
     /// The frame's outlier rate: the share of reads flipped outright,
     /// whatever the model says.
     pub eps: f64,
+    /// Per read, in order: its outlier rate. [`CarrierLlrs::eps`] inside;
+    /// at the edge, where a neighbor went unread, its 5 × 5 block's own
+    /// rate, from that block's edge address cells.
+    pub read_eps: Vec<f64>,
     /// The frame's channel: per carrier (1 then 2), its mean (in units of
     /// the local carrier strength) where present and where absent, and its
     /// noise scale (variance over the local quadrature variance).
@@ -1452,9 +1293,8 @@ pub fn carrier_llrs(reads: &[CellRead], codes: &CodeSet) -> Option<CarrierLlrs> 
         })
         .collect();
     let bit = |c: &CellRead| codes.position_bit(c.i.rem_euclid(px), c.j.rem_euclid(py)) == 1;
-    // Calibrated on the address cells [`Reader::add_carriers`] keeps (every
-    // neighbor read): the region's edge reads far worse, and its cells
-    // would raise eps for the cells kept.
+    // Calibrated on the inner address cells (every neighbor read): the
+    // region's edge reads worse, and gets its own outlier rates.
     let inside = |c: &CellRead| (-HOLD_EDGE..=HOLD_EDGE).all(|di| (-HOLD_EDGE..=HOLD_EDGE).all(|dj| at.contains_key(&(c.i + di, c.j + dj))));
     let known: Vec<(bool, (f64, f64, f64))> = reads
         .iter()
@@ -1515,18 +1355,55 @@ pub fn carrier_llrs(reads: &[CellRead], codes: &CodeSet) -> Option<CarrierLlrs> 
     // expectation-maximization over the address cells' ratios toward their
     // known bit, l: a read is an outlier with odds eps·e^(−l)/(1 − eps).
     let toward: Vec<f64> = known.iter().map(|(b, n)| if *b { llr_of(n) } else { -llr_of(n) }).collect();
+    let eps = outlier_rate(&toward, 0.5, 1.0);
+    let read_eps = edge_rates(reads, &llr, eps, codes, |c| inside(c));
+    Some(CarrierLlrs { llr, eps, read_eps, channel: [[m1p, m1a, k1], [m2p, m2a, k2]] })
+}
+
+/// Prior strength (in reads) of an edge block's outlier rate, centered on
+/// the frame's edge rate.
+const EDGE_POOL: f64 = 2.0;
+
+/// The outlier rate of reads whose ratios toward their known bit are
+/// `toward`: maximum a posteriori by expectation-maximization, a read
+/// being an outlier with odds eps·e^(−l)/(1 − eps), under a Beta prior of
+/// `a` outliers in `n` reads (pseudo-counts).
+fn outlier_rate(toward: &[f64], a: f64, n: f64) -> f64 {
     let mut eps: f64 = 0.01;
     for _ in 0..50 {
         let odds = ((1.0 - eps) / eps).ln();
         let w: f64 = toward.iter().map(|&l| 1.0 / (1.0 + (odds + l).min(700.0).exp())).sum();
-        let next = (w + 0.5) / (toward.len() as f64 + 1.0);
+        let next = ((w + a) / (toward.len() as f64 + n)).clamp(1e-9, 0.5);
         if (next - eps).abs() < 1e-7 {
-            eps = next;
-            break;
+            return next;
         }
         eps = next;
     }
-    Some(CarrierLlrs { llr, eps: eps.min(0.5), channel: [[m1p, m1a, k1], [m2p, m2a, k2]] })
+    eps
+}
+
+/// Per read, its outlier rate: `eps` inside, and at the edge its
+/// [`HOLD`] block's rate. A read at the edge is less sure than its
+/// neighbors say (it may lie past a cut, on a neighboring piece, or where
+/// the phase map drifts), and how much less varies along the edge: a clean
+/// side reads nearly as well as the inside, a cut one much worse. So the
+/// frame's edge address cells give an edge rate, and each block's own
+/// edge address cells move it from there ([`EDGE_POOL`]); never below
+/// `eps`.
+fn edge_rates(reads: &[CellRead], llr: &[f64], eps: f64, codes: &CodeSet, inside: impl Fn(&CellRead) -> bool) -> Vec<f64> {
+    let (px, py) = (codes.period_x() as i64, codes.period_y() as i64);
+    let block = |c: &CellRead| (c.i.div_euclid(HOLD), c.j.div_euclid(HOLD));
+    let mut edge: HashMap<(i64, i64), Vec<f64>> = HashMap::new();
+    for (c, &l) in reads.iter().zip(llr) {
+        let (i, j) = (c.i.rem_euclid(px), c.j.rem_euclid(py));
+        if l.is_finite() && is_address(i, j) && !inside(c) {
+            edge.entry(block(c)).or_default().push(if codes.position_bit(i, j) == 1 { l } else { -l });
+        }
+    }
+    let all: Vec<f64> = edge.values().flatten().copied().collect();
+    let frame = outlier_rate(&all, 0.5, 1.0).max(eps);
+    let rate: HashMap<(i64, i64), f64> = edge.iter().map(|(&b, v)| (b, outlier_rate(v, EDGE_POOL * frame, EDGE_POOL).max(eps))).collect();
+    reads.iter().map(|c| if inside(c) { eps } else { rate.get(&block(c)).copied().unwrap_or(frame) }).collect()
 }
 
 /// A read's log-likelihood ratio `l` once a share `eps` of reads are
@@ -1917,8 +1794,8 @@ mod tests {
         let c = (rng.f64() * 2048.0, rng.f64() * 2048.0);
         let mut r = Reader::default();
         for at in sweep(c, frames) {
-            if let Some(fix) = shoot(&codes, &plain, at, &mut rng) {
-                r.add(&fix, &plain);
+            if let Some((fix, reads)) = shoot(&codes, &plain, at, &mut rng) {
+                r.add_carriers((fix.x, fix.y), &reads, &plain);
             }
         }
         let t = std::time::Instant::now();
@@ -1940,13 +1817,29 @@ mod tests {
 
     /// A simulated frame centered on chart cell `at` of the chart `codes`
     /// prints, decoded against the position code `plain` (on address cells
-    /// alone, for a chart with data cells).
-    fn shoot(codes: &CodeSet, plain: &CodeSet, at: (f64, f64), rng: &mut Rng) -> Option<Fix> {
+    /// alone, for a chart with data cells): the fix, and the cells of the
+    /// region verified around it, as the app reads them.
+    fn shoot(codes: &CodeSet, plain: &CodeSet, at: (f64, f64), rng: &mut Rng) -> Option<(Fix, Vec<CellRead>)> {
         let cam = CameraModel { width: 288, height: 288, px_per_cell: 10.0, angle: rng.f64() * std::f64::consts::TAU, ..Default::default() };
         let tone = |i: i64, j: i64| 0.45 + 0.25 * ((i as f32 * 0.11).sin() * (j as f32 * 0.07).cos());
         let s = shoot_chart(codes, &tone, at, &PrintModel::default(), &cam, rng);
         let img = Image::darkness_from_rgb8(s.width, s.height, &s.rgb);
-        decode_chart(&img, plain, &DecodeParams::default()).ok()
+        let fix = decode_chart(&img, plain, &DecodeParams::default()).ok()?;
+        let reads = region_reads(s.width, s.height, &s.rgb, &fix, plain);
+        Some((fix, reads))
+    }
+
+    /// The cells of the region verified around `fix` in an RGB frame.
+    fn region_reads(w: usize, h: usize, rgb: &[u8], fix: &Fix, plain: &CodeSet) -> Vec<CellRead> {
+        use crate::region::{verified_region, RegionParams};
+        let px = |x: usize, y: usize| -> [f64; 3] { std::array::from_fn(|k| rgb[3 * (y.min(h - 1) * w + x.min(w - 1)) + k] as f64) };
+        let sample = |x: f64, y: f64| -> [f64; 3] {
+            let (x0, y0) = (x.max(0.0) as usize, y.max(0.0) as usize);
+            let (tx, ty) = (x.max(0.0) - x0 as f64, y.max(0.0) - y0 as f64);
+            let (a, b, c, d) = (px(x0, y0), px(x0 + 1, y0), px(x0, y0 + 1), px(x0 + 1, y0 + 1));
+            std::array::from_fn(|k| (a[k] * (1.0 - tx) + b[k] * tx) * (1.0 - ty) + (c[k] * (1.0 - tx) + d[k] * tx) * ty)
+        };
+        verified_region(w, h, sample, &fix.h, plain, fix.x, fix.y, &RegionParams::default()).cell_carriers()
     }
 
     /// Once its payload is known, a chart with data cells still fixes by
@@ -1958,7 +1851,7 @@ mod tests {
         let mut ok = 0;
         for k in 0..6 {
             let at = (300.0 + 37.0 * k as f64, 500.0 + 23.0 * k as f64);
-            if let Some(f) = shoot(&codes, &codes, at, &mut rng) {
+            if let Some((f, _)) = shoot(&codes, &codes, at, &mut rng) {
                 assert!((f.x - at.0).abs() < 2.0 && (f.y - at.1).abs() < 2.0, "{k}: {:?} for {at:?}", (f.x, f.y));
                 ok += 1;
             }
@@ -1979,23 +1872,24 @@ mod tests {
         let mut r = Reader::default();
         let mut last_linked = None;
         for (k, at) in sweep((300.0, 300.0), 6).into_iter().enumerate() {
-            if let Some(fix) = shoot(&linked, &split, at, &mut rng) {
-                r.add(&fix, &split);
-                last_linked = Some(fix);
+            if let Some((fix, reads)) = shoot(&linked, &split, at, &mut rng) {
+                r.add_carriers((fix.x, fix.y), &reads, &split);
+                last_linked = Some((fix, reads));
             }
-            if let Some(fix) = shoot(&plain, &plain, (900.0 + 20.0 * k as f64, 900.0), &mut rng) {
-                r.add(&fix, &plain);
+            if let Some((fix, reads)) = shoot(&plain, &plain, (900.0 + 20.0 * k as f64, 900.0), &mut rng) {
+                r.add_carriers((fix.x, fix.y), &reads, &plain);
             }
         }
         // The latest fix is on the plain chart.
         assert!(r.decode().is_none());
-        r.add(last_linked.as_ref().unwrap(), &split);
+        let (fix, reads) = last_linked.as_ref().unwrap();
+        r.add_carriers((fix.x, fix.y), reads, &split);
         let d = r.decode().expect("the linked chart's frames, read together");
         assert_eq!(d.content, Content::Url(url.into()));
         r.keep(d);
         assert!(r.found().is_some());
-        let fix = shoot(&plain, &plain, (950.0, 950.0), &mut rng).unwrap();
-        r.add(&fix, &plain);
+        let (fix, reads) = shoot(&plain, &plain, (950.0, 950.0), &mut rng).unwrap();
+        r.add_carriers((fix.x, fix.y), &reads, &plain);
         assert!(r.found().is_none());
     }
 
@@ -2004,7 +1898,6 @@ mod tests {
     /// paints them), not from the window alone.
     #[test]
     fn reads_whole_frame() {
-        use crate::region::{verified_region, RegionParams};
         let url = "https://example.com/jeffbreidenbach/astrolabe/data/cells/read/from/every/cell/where/the/fix/holds/not/the/window";
         let plain = CodeSet::chart().splitting();
         let codes = CodeSet::chart().with_payload(link(url));
@@ -2016,20 +1909,15 @@ mod tests {
             let s = shoot_chart(&codes, &|_, _| 0.45, at, &PrintModel::default(), &cam, &mut rng);
             let img = Image::darkness_from_rgb8(s.width, s.height, &s.rgb);
             let Ok(fix) = decode_chart(&img, &plain, &DecodeParams::default()) else { continue };
+            let reads = region_reads(s.width, s.height, &s.rgb, &fix, &plain);
+            // The window alone: the region's cells the fix read.
+            let seen: HashSet<(i64, i64)> = fix.soft.iter().map(|c| (c.0, c.1)).collect();
+            let window_reads: Vec<CellRead> = reads.iter().filter(|c| seen.contains(&(c.i, c.j))).cloned().collect();
             let mut window = Reader::default();
-            window.add(&fix, &plain);
+            window.add_carriers((fix.x, fix.y), &window_reads, &plain);
             assert!(window.decode().is_none(), "seed {seed}: the window alone holds too few cells");
-            let (w, h) = (s.width, s.height);
-            let px = |x: usize, y: usize| -> [f64; 3] { std::array::from_fn(|k| s.rgb[3 * (y.min(h - 1) * w + x.min(w - 1)) + k] as f64) };
-            let sample = |x: f64, y: f64| -> [f64; 3] {
-                let (x0, y0) = (x.max(0.0) as usize, y.max(0.0) as usize);
-                let (tx, ty) = (x.max(0.0) - x0 as f64, y.max(0.0) - y0 as f64);
-                let (a, b, c, d) = (px(x0, y0), px(x0 + 1, y0), px(x0, y0 + 1), px(x0 + 1, y0 + 1));
-                std::array::from_fn(|k| (a[k] * (1.0 - tx) + b[k] * tx) * (1.0 - ty) + (c[k] * (1.0 - tx) + d[k] * tx) * ty)
-            };
-            let region = verified_region(w, h, sample, &fix.h, &plain, fix.x, fix.y, &RegionParams::default());
             let mut r = Reader::default();
-            let added = r.add_carriers((fix.x, fix.y), &region.cell_carriers(), &plain);
+            let added = r.add_carriers((fix.x, fix.y), &reads, &plain);
             let d = r.decode();
             eprintln!("seed {seed}: window {} cells, region {added} cells, {:?}", fix.soft.len(), d.as_ref().map(|d| d.p_wrong));
             if let Some(d) = d {
