@@ -1261,11 +1261,12 @@ fn fix_region(src: &image::RgbImage, codes: &CodeSet, f: &astrolabel_core::decod
 }
 
 /// Finds every cell in `src` and writes `out`, a zoomable HTML plot of each
-/// cell's deviation from the projective lattice that best fits them all; or,
+/// cell's deviation from the projective lattice that best fits them all, in
+/// chart cells, over the dimmed image (as the app's Measure); or,
 /// for a `.csv` `out`, a table: each cell's position (x, y), deviation
 /// (dx, dy), both image px, and address (i, j).
 fn write_cell_plot(name: &str, src: &image::RgbImage, codes: &CodeSet, out: &str) -> Result<(), String> {
-    use astrolabel_core::region::{lattice_residuals, locate_cells, Pixels};
+    use astrolabel_core::region::{lattice_residuals, lattice_residuals_cells, locate_cells, Pixels};
     let (w, h) = (src.width() as usize, src.height() as usize);
     let gray: Vec<u8> = src.pixels().map(|p| ((299 * p[0] as u32 + 587 * p[1] as u32 + 114 * p[2] as u32 + 500) / 1000) as u8).collect();
     let t = std::time::Instant::now();
@@ -1290,22 +1291,53 @@ fn write_cell_plot(name: &str, src: &image::RgbImage, codes: &CodeSet, out: &str
         println!("{} cells in {secs:.1} s; off the lattice: RMS {rms:.3} px, 95% under {p95:.3} px\nwrote {out}", cells.len());
         return Ok(());
     }
-    let mut data = String::with_capacity(cells.len() * 48);
-    for (c, d) in cells.iter().zip(&dev) {
-        data += &format!("{:.2},{:.2},{:.4},{:.4},{},{},", c.x, c.y, d.0, d.1, c.i, c.j);
+    // As the app's Measure: each deviation also in chart cells, pointing the
+    // way it lies in the image, and the photo itself under the plot.
+    let cl = lattice_residuals_cells(&cells);
+    let in_cells: Vec<(f64, f64)> = dev
+        .iter()
+        .zip(&cl)
+        .map(|(p, c)| {
+            let (lp, lc) = (p.0.hypot(p.1), c.0.hypot(c.1));
+            let k = if lp > 0.0 && lc.is_finite() { lc / lp } else { 0.0 };
+            (p.0 * k, p.1 * k)
+        })
+        .collect();
+    let mut cmags: Vec<f64> = in_cells.iter().map(|d| d.0.hypot(d.1)).collect();
+    let rms_cells = (cmags.iter().map(|m| m * m).sum::<f64>() / cmags.len() as f64).sqrt();
+    cmags.sort_by(f64::total_cmp);
+    let p95_cells = cmags[(cmags.len() - 1) * 95 / 100];
+    let mut jpeg = Vec::new();
+    let photo = match image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 85).encode_image(src) {
+        Ok(()) => js_string(&format!("data:image/jpeg;base64,{}", base64(&jpeg))),
+        Err(_) => "null".into(),
+    };
+    let mut data = String::with_capacity(cells.len() * 64);
+    for ((c, d), e) in cells.iter().zip(&dev).zip(&in_cells) {
+        data += &format!("{:.2},{:.2},{:.4},{:.4},{},{},{:.5},{:.5},", c.x, c.y, d.0, d.1, c.i, c.j, e.0, e.1);
     }
     data.pop();
     let json = format!(
-        "{{\"name\":{},\"width\":{w},\"height\":{h},\"cell_px\":{:.3},\"fix_x\":{:.2},\"fix_y\":{:.2},\"rms\":{rms:.4},\"p95\":{p95:.4},\"full\":{:.4},\"cells\":[{data}]}}",
+        "{{\"name\":{},\"width\":{w},\"height\":{h},\"cell_px\":{:.3},\"rms\":{rms:.4},\"p95\":{p95:.4},\"rms_cells\":{rms_cells:.5},\"p95_cells\":{p95_cells:.5},\"photo\":{photo},\"cells\":[{data}]}}",
         js_string(&std::path::Path::new(name).file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default()),
         fix.cell_px,
-        fix.x,
-        fix.y,
-        (2.0 * rms).max(0.002),
     );
     std::fs::write(out, include_str!("cells.html").replacen("/*DATA*/", &json, 1)).map_err(|e| format!("{out}: {e}"))?;
     println!("{} cells in {secs:.1} s; off the lattice: RMS {rms:.3} px, 95% under {p95:.3} px\nwrote {out}", cells.len());
     Ok(())
+}
+
+/// `bytes` in standard base64, padded.
+fn base64(bytes: &[u8]) -> String {
+    const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for c in bytes.chunks(3) {
+        let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
+        for k in 0..4 {
+            out.push(if k <= c.len() { A[(n >> (18 - 6 * k) & 63) as usize] as char } else { '=' });
+        }
+    }
+    out
 }
 
 /// `v` as a JSON string literal that is also safe inside an HTML
