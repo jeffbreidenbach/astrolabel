@@ -375,7 +375,7 @@ pub const HATCH_GCR: f32 = 0.4;
 /// and 112.5°. The turn is a parameter of the encoder; this is its default. On a
 /// Brother HL-3170CDW, black hatch lines at 45° and 135° print unequally (the
 /// hatch lines running down to the right are thicker, which blotches a chart by
-/// its cells' directions), and the 45° staircases need [`START`] fringes for
+/// its cells' directions), and the 45° staircases need dithered edge fringes for
 /// fractional widths, which line up from line to line into a visible
 /// texture. At 22.5° and 112.5° black hatch lines of every width printed evenly
 /// in both directions, their widths coming from rasterizing alone. The

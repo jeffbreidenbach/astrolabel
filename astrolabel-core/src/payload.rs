@@ -4,7 +4,7 @@
 //! A quarter of the cells, the address cells ([`is_address`]), hold the
 //! position code alone. Every other cell, a data cell, holds its position
 //! bit XOR the parity of a few bits of the message, which the cell's
-//! address chooses (a sparse code: [`SparseCode`]), XORed with a
+//! address chooses (a sparse code), XORed with a
 //! scrambling bit keyed the same way. Every region of the chart carries
 //! equations about the whole message, so any large enough view (one puzzle
 //! piece, say) reads it, and views add up.
@@ -144,6 +144,7 @@ pub const HTTPS: &str = "https://";
 /// Huffman code (RFC 7541, Appendix B) for each, written first bit first,
 /// 5–13 bits. A code for any other character makes a link malformed.
 /// (character, code, bits), shortest first.
+#[rustfmt::skip]
 pub const LINK_CODES: [(u8, u32, u8); 85] = [
     (b'0', 0x0, 5), (b'1', 0x1, 5), (b'2', 0x2, 5), (b'a', 0x3, 5), (b'c', 0x4, 5), (b'e', 0x5, 5),
     (b'i', 0x6, 5), (b'o', 0x7, 5), (b's', 0x8, 5), (b't', 0x9, 5), (b'%', 0x15, 6), (b'-', 0x16, 6),
@@ -468,7 +469,7 @@ const TILE: i64 = 16;
 /// the chart under the latest fix.
 ///
 /// Evidence is kept until [`Reader::clear`], wherever the camera goes.
-/// Cells fall into clusters (see [`LINK`]), and only the latest fix's
+/// Cells fall into clusters (joined by steps of at most 80 cells), and only the latest fix's
 /// cluster is decoded: a chart's parts join up as they are scanned, in any
 /// order, and other charts stay apart.
 #[derive(Clone, Default)]
@@ -1691,7 +1692,27 @@ mod tests {
         }
         // Space, control, non-ASCII, right-to-left override, look-alike
         // letters, and a broken percent escape.
-        for bad in ["mailto:moon@example.com", "http://example.com", "example.com", "", "https:/", "https://a b", "https://a\x1b]8;;", "https://münchen.de", "https://a\u{202e}gpj.exe", "https://pаypal.com", "https://a/%", "https://a/%g1", "https://a/%4", "a\"b", "a<b", "a{b}", "a|b", "a^b", "a`b"] {
+        for bad in [
+            "mailto:moon@example.com",
+            "http://example.com",
+            "example.com",
+            "",
+            "https:/",
+            "https://a b",
+            "https://a\x1b]8;;",
+            "https://münchen.de",
+            "https://a\u{202e}gpj.exe",
+            "https://pаypal.com",
+            "https://a/%",
+            "https://a/%g1",
+            "https://a/%4",
+            "a\"b",
+            "a<b",
+            "a{b}",
+            "a|b",
+            "a^b",
+            "a`b",
+        ] {
             assert!(Payload::new(&Content::Url(bad.into())).is_err(), "{bad:?}");
         }
     }

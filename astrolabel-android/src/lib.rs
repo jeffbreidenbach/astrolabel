@@ -409,7 +409,7 @@ fn payload_bytes(c: astrolabel_core::payload::Content) -> Vec<u8> {
     std::iter::once(kind).chain(body).collect()
 }
 
-/// The payload ([`payload_bytes`]) of the chart under the latest fix, or
+/// The payload (as `payload_bytes` encodes it) of the chart under the latest fix, or
 /// null: one found before, or else, if frames arrived since the last try, a
 /// decode of everything seen of that chart. The decode runs on a copy of the
 /// reader, so frames keep adding meanwhile. Takes up to about a second for

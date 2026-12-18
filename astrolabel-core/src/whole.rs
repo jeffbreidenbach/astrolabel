@@ -15,7 +15,7 @@ use rustfft::{Fft, FftPlanner};
 use std::sync::{Arc, Mutex};
 
 /// The chart as printed, as the spectrum of its ±1 bits over one period
-/// (n × n), in the transposed layout [`fft2`] leaves: rows 0 to n/2 (the
+/// (n × n), in the transposed layout of the 2-D FFT: rows 0 to n/2 (the
 /// rest is their mirror, conjugated).
 pub struct WholeChart {
     pub n: usize,
@@ -173,7 +173,7 @@ impl WholeChart {
 
     /// Scores every address of the window at turn 0 (`g0`) and turn 1
     /// (`g1`), each (cells row-major, cols, rows) with its corner at (i0, j0):
-    /// Σ s[r][c]·(±1 of the bit at (i0 + c, j0 + r)); turns 2 and 3 are
+    /// `Σ s[r][c]·(±1 of the bit at (i0 + c, j0 + r))`; turns 2 and 3 are
     /// their half turns. Returns the best and the best of every other
     /// (turn, address).
     pub fn search(&self, g0: Option<(&[f64], usize, usize)>, g1: Option<(&[f64], usize, usize)>) -> Option<Found> {
