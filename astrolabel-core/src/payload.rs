@@ -40,7 +40,7 @@
 use crate::codes::CodeSet;
 use crate::decode::Fix;
 use crate::region::CellRead;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 /// EXPERIMENT. Seed of the data cells' parity vectors and scrambling bits.
 const SEED: u64 = 5;
@@ -449,36 +449,26 @@ pub struct Decoded {
     pub p_wrong: f64,
     /// Message length, bits.
     pub bits: usize,
-    /// Address of the fix whose chart (cluster of cells) was decoded.
+    /// Address of the latest fix when it was decoded.
     pub at: (i64, i64),
     /// The payload as printed: with it, the decoder expects every data
     /// cell ([`CodeSet::with_payload`]) and the fix gets every cell back.
     pub printed: Payload,
 }
 
-/// Cells linked by a chain of seen cells at most this far apart (cells,
-/// about) belong to one chart. A puzzle's pieces lie side by side in
-/// address space, wherever they lie on the table, so a skipped piece
-/// leaves a gap of about 50 cells; separate charts are printed at origins
-/// hundreds of cells apart.
-const LINK: i64 = 80;
-/// Side (cells) of the tiles clusters are found on.
-const TILE: i64 = 16;
-
 /// Accumulates soft cell evidence over frames and decodes the payload of
-/// the chart under the latest fix.
+/// the chart being read.
 ///
-/// Evidence is kept until [`Reader::clear`], wherever the camera goes.
-/// Cells fall into clusters (joined by steps of at most 80 cells), and only the latest fix's
-/// cluster is decoded: a chart's parts join up as they are scanned, in any
-/// order, and other charts stay apart.
+/// Evidence is kept until [`Reader::clear`], wherever the camera goes, and
+/// all of it is decoded together: a chart's parts (a puzzle's pieces) add
+/// up in any order, however far apart. Clear between payload charts:
+/// evidence from two of them decodes to nothing (the CRC rejects the mix)
+/// until cleared.
 #[derive(Clone, Default)]
 pub struct Reader {
     /// Per cell (address within the code's period): summed log-likelihood
     /// ratio that it agrees with the position code rather than is flipped.
     acc: HashMap<(i64, i64), f64>,
-    /// Tiles holding seen cells.
-    tiles: HashSet<(i64, i64)>,
     /// The code's period, cells.
     period: (i64, i64),
     /// Address of the latest fix.
@@ -530,42 +520,15 @@ impl Reader {
             // > 0: the cell agrees with the position code.
             let l = with_outliers(l, eps);
             *self.acc.entry((i, j)).or_insert(0.0) += if bit { l } else { -l };
-            self.tiles.insert((i.div_euclid(TILE), j.div_euclid(TILE)));
             n += 1;
         }
         self.frames += 1;
         n
     }
 
-    /// The tiles of the latest fix's cluster: tiles of seen cells reached
-    /// from the fix's tile through steps of at most [`LINK`] cells.
-    fn cluster(&self) -> HashSet<(i64, i64)> {
-        let Some((x, y)) = self.last else { return HashSet::new() };
-        let (tx, ty) = ((self.period.0 + TILE - 1) / TILE, (self.period.1 + TILE - 1) / TILE);
-        let r = LINK / TILE;
-        let start = (x.div_euclid(TILE), y.div_euclid(TILE));
-        let mut seen = HashSet::from([start]);
-        let mut todo = vec![start];
-        while let Some((a, b)) = todo.pop() {
-            for da in -r..=r {
-                for db in -r..=r {
-                    let t = ((a + da).rem_euclid(tx), (b + db).rem_euclid(ty));
-                    if self.tiles.contains(&t) && seen.insert(t) {
-                        todo.push(t);
-                    }
-                }
-            }
-        }
-        seen
-    }
-
-    /// A payload kept from the latest fix's chart, if any.
+    /// The latest payload kept since the last [`Reader::clear`], if any.
     pub fn found(&self) -> Option<&Decoded> {
-        if self.found.is_empty() {
-            return None;
-        }
-        let c = self.cluster();
-        self.found.iter().rev().find(|d| c.contains(&(d.at.0.div_euclid(TILE), d.at.1.div_euclid(TILE))))
+        self.found.last()
     }
 
     /// Keeps a payload that [`Reader::decode`] found (on this reader or a
@@ -574,28 +537,28 @@ impl Reader {
         self.found.push(d);
     }
 
-    /// Whether the cluster's data cells carry a payload: each as likely the
+    /// Whether the data cells seen carry a payload: each as likely the
     /// position bit as its opposite, P(cell | payload)/P(cell | none) =
     /// (1 + e^(−a))/2, beats the position code by [`MIN_EVIDENCE`].
-    fn carries_payload(&self, cluster: &HashSet<(i64, i64)>) -> bool {
-        let ll: f64 = self.data_cells(cluster).map(|(_, a)| log_sum_exp(&[0.0, -a]) - std::f64::consts::LN_2).sum();
+    fn carries_payload(&self) -> bool {
+        let ll: f64 = self.data_cells().map(|(_, a)| log_sum_exp(&[0.0, -a]) - std::f64::consts::LN_2).sum();
         ll > MIN_EVIDENCE
     }
 
-    /// The cluster's data cells, with their evidence.
-    fn data_cells<'a>(&'a self, cluster: &'a HashSet<(i64, i64)>) -> impl Iterator<Item = ((i64, i64), f64)> + 'a {
-        self.acc.iter().filter(move |(&(i, j), _)| !is_address(i, j) && cluster.contains(&(i.div_euclid(TILE), j.div_euclid(TILE)))).map(|(&c, &a)| (c, a))
+    /// The data cells seen, with their evidence.
+    fn data_cells(&self) -> impl Iterator<Item = ((i64, i64), f64)> + '_ {
+        self.acc.iter().filter(|(&(i, j), _)| !is_address(i, j)).map(|(&c, &a)| (c, a))
     }
 
     /// Soft equations, one per data cell: (cell, log-likelihood ratio of
     /// parity 0), its agreement with the position bit signed by its
     /// scrambling bit.
-    fn equations(&self, cluster: &HashSet<(i64, i64)>) -> Vec<(i64, i64, f64)> {
-        self.data_cells(cluster).map(|((i, j), a)| (i, j, if scramble(i, j) == 1 { -a } else { a })).collect()
+    fn equations(&self) -> Vec<(i64, i64, f64)> {
+        self.data_cells().map(|((i, j), a)| (i, j, if scramble(i, j) == 1 { -a } else { a })).collect()
     }
 
-    /// Tries to decode the payload of the latest fix's chart from all its
-    /// cells seen so far. Spans long enough for belief propagation are
+    /// Tries to decode the payload from every cell seen since the last
+    /// [`Reader::clear`]. Spans long enough for belief propagation are
     /// looked for first, by their cycles and peeling; failing those, every
     /// shorter span the cells could hold is solved, shortest first: below
     /// the message's span, the equations are inconsistent; at any other
@@ -603,11 +566,10 @@ impl Reader {
     /// message's header and CRC check.
     pub fn decode(&self) -> Option<Decoded> {
         let at = self.last?;
-        let cluster = self.cluster();
-        if !self.carries_payload(&cluster) {
+        if !self.carries_payload() {
             return None;
         }
-        let mut eqs = self.equations(&cluster);
+        let mut eqs = self.equations();
         eqs.sort_by(|a, b| b.2.abs().total_cmp(&a.2.abs()));
         // Every span tried keeps a fifth of its equations spare (the
         // precode's checks, exact, count apart).
@@ -1601,6 +1563,7 @@ mod tests {
     use crate::codes::Rng;
     use crate::decode::{DecodeParams, Image};
     use crate::sim::{CameraModel, PrintModel};
+    use std::collections::HashSet;
 
     /// A fix's window of `side` cells at (300, 700): reads of strength `a`
     /// plus unit noise, data cells flipped at random if `data`; and, if
@@ -1880,43 +1843,6 @@ mod tests {
         assert!(ok >= 5, "{ok} of 6");
     }
 
-    /// Two charts scanned by turns, a plain one and, hundreds of cells away,
-    /// one with a link: evidence stays, each chart reads as its own, and a
-    /// payload found is kept for its chart.
-    #[test]
-    fn reads_each_chart_apart() {
-        let url = "https://example.com/moon";
-        let plain = CodeSet::chart();
-        let split = CodeSet::chart().splitting();
-        let linked = CodeSet::chart().with_payload(link(url));
-        let mut rng = Rng::new(901);
-        let mut r = Reader::default();
-        let mut last_linked = None;
-        for (k, at) in sweep((300.0, 300.0), 6).into_iter().enumerate() {
-            if let Some((fix, reads)) = shoot(&linked, &split, at, &mut rng) {
-                r.add_carriers((fix.x, fix.y), &reads, &split);
-                last_linked = Some((fix, reads));
-            }
-            if let Some((fix, reads)) = shoot(&plain, &plain, (900.0 + 20.0 * k as f64, 900.0), &mut rng) {
-                r.add_carriers((fix.x, fix.y), &reads, &plain);
-            }
-        }
-        // The latest fix is on the plain chart.
-        assert!(r.decode().is_none());
-        let (fix, reads) = last_linked.as_ref().unwrap();
-        r.add_carriers((fix.x, fix.y), reads, &split);
-        let d = r.decode().expect("the linked chart's frames, read together");
-        assert_eq!(d.content, Content::Url(url.into()));
-        r.keep(d);
-        assert!(r.found().is_some());
-        let (fix, reads) = shoot(&plain, &plain, (950.0, 950.0), &mut rng).unwrap();
-        r.add_carriers((fix.x, fix.y), &reads, &plain);
-        assert!(r.found().is_none());
-    }
-
-    /// A link too big for the decode window, read from one simulated
-    /// 45-cell frame: from every cell where the fix holds (as the app's map
-    /// paints them), not from the window alone.
     #[test]
     fn reads_whole_frame() {
         let url = "https://example.com/jeffbreidenbach/astrolabe/data/cells/read/from/every/cell/where/the/fix/holds/not/the/window";
@@ -2122,7 +2048,6 @@ mod tests {
                 let mut r = Reader { period: (2048, 2048), last: Some((near[0].2, near[0].3)), ..Default::default() };
                 for &(_, _, i, j, a) in &near {
                     r.acc.insert((i, j), if payload.flip(i, j) == 1 { -a } else { a });
-                    r.tiles.insert((i.div_euclid(TILE), j.div_euclid(TILE)));
                 }
                 tried += 1;
                 let t = std::time::Instant::now();
