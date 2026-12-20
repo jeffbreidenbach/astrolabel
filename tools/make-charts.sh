@@ -49,7 +49,7 @@ cat > "$out/NOTES.md" <<EOF
 | 1 | the Pillars of Creation, color |
 | 2 | the full Moon, gray with deep blacks |
 | 3 | the Moon, cut into nine puzzle pieces; each piece carries a link |
-| 4 | the Pillars, cut into nine puzzle pieces; all nine together carry Chaucer's text |
+| 4 | the Pillars, cut into nine puzzle pieces; together they carry Chaucer's text |
 | 5 | flat 25 % gray, black toner only: easiest to print and decode |
 | 6 | printer calibration sheet |
 

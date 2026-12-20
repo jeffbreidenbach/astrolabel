@@ -41,7 +41,7 @@ Chaucer's *Treatise on the Astrolabe* in W. W. Skeat's edition (public domain,
 Charts have 1.355 mm cells. The second Pillars has 0.677 mm cells, to compare:
 finer to look at, but it decodes best with a good phone held steady. The
 Moon puzzle carries a link, readable from any one piece; the Pillars puzzle
-carries text, readable once all nine pieces are seen.
+carries text, readable once several pieces are seen.
 
 ```bash
 astrolabel encode pictures/full-moon-sheet.jpg --out out/moon.pdf --mono-deep --origin 0,0
