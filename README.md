@@ -29,9 +29,7 @@ This is **Astrolabel v0.4**: the cells, hatching and position code
 together. This digital visual language is not final: until 1.0, a new version
 may not read charts printed under an older one. Each chart records its
 version in electronic metadata, and `astrolabel --version` shows the
-supported version.
-
-Last breaking change: 2026-12-20
+supported version. Most recent breaking change was 2026-12-20.
 
 ## Hatches
 
