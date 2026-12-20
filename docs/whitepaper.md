@@ -100,7 +100,7 @@ column.
 
 A finite window has edges, and edges leak energy into every frequency.
 Multiplying by a smooth *Hann window*,
-$`w[n] = \tfrac12 - \tfrac12\cos(2\pi n/N)`$, first tapers the edges and
+$`w[n] = (1 - \cos(2\pi n/N))/2`$, first tapers the edges and
 keeps peaks sharp.
 
 ### Correlation, matched filters and z-scores
@@ -130,7 +130,7 @@ position code separable and its search fast.
 ### Log-likelihood ratios
 
 For a bit, the log-likelihood ratio of a reading $`y`$ is
-$`L = \ln\frac{P(y\mid b=0)}{P(y\mid b=1)}`$. Its sign is the best guess
+$`L = \ln\big(P(y\mid b=0)/P(y\mid b=1)\big)`$. Its sign is the best guess
 and its size is the confidence. For independent readings LLRs add, which is
 how evidence from several camera frames combines. For a Gaussian reading
 $`y = \pm A + \text{noise}(\sigma)`$, $`L = 2Ay/\sigma^2`$: linear in the
@@ -216,7 +216,7 @@ $`(1,1)\times(1,-1)`$), so the decoder never reads a mirror image.
 The cell size in image pixels follows at once:
 
 ```math
-\text{cell}_\text{px} = \frac{2\sqrt2}{\tfrac12(|\mathbf g_1|+|\mathbf g_2|)}.
+\text{cell}_\text{px} = \frac{4\sqrt2}{|\mathbf g_1|+|\mathbf g_2|}.
 ```
 
 The directions give the rotation up to a quarter turn: turning the page 90°
@@ -303,7 +303,7 @@ each, the decoder sums the blocks into 16 × 16 px cells and computes each
 cell's
 
 ```math
-s = \frac{\operatorname{Re} z_1 - \operatorname{Re} z_2}{n_\text{px}}.
+s = \frac{\mathrm{Re}\, z_1 - \mathrm{Re}\, z_2}{n_\text{px}}.
 ```
 
 On the right grid every cell lies wholly on one grating, so $`|s|`$ is
@@ -522,10 +522,10 @@ factor of 2 to spare either way, and the fix says which it found. The 2
 comes from the strength's form, signal over
 $`\sqrt{\text{noise energy}}`$: address cells are a quarter of the cells,
 so on a plain chart they carry a quarter of the signal against a quarter of
-the noise energy, $`\tfrac14/\sqrt{\tfrac14}=\tfrac12`$ as strong as every
+the noise energy, $`(1/4)/\sqrt{1/4}=1/2`$ as strong as every
 cell; on a chart with data cells, every cell carries the same signal as the
 address cells against four times their noise energy,
-$`1/\sqrt4=\tfrac12`$.
+$`1/\sqrt4=1/2`$.
 
 The app keeps the kind the last full search found. The tracked frames
 between full searches (below) use it: on a chart with data cells they score
@@ -582,10 +582,10 @@ recordings. If a share $`\varepsilon`$ of reads are flipped outright, a
 read's LLR becomes
 
 ```math
-L' = \ln\frac{(1-\varepsilon)e^{L}+\varepsilon}{(1-\varepsilon)+\varepsilon e^{L}},
+\tilde L = \ln\frac{(1-\varepsilon)e^{L}+\varepsilon}{(1-\varepsilon)+\varepsilon e^{L}},
 ```
 
-which never exceeds $`\ln\frac{1-\varepsilon}{\varepsilon}`$ either way.
+which never exceeds $`\ln\big((1-\varepsilon)/\varepsilon\big)`$ either way.
 Each frame estimates its own $`\varepsilon`$ from its address cells by
 expectation–maximization, with a Jeffreys prior so a clean frame doesn't
 claim $`\varepsilon=0`$. The upshot: no single read can outvote many
