@@ -29,7 +29,7 @@ data cells, which can also carry a payload.*
 
 ## 1. The problem and the plan
 
-A phone sees a few square centimeters of a printed sheet, at an unknown
+A camera sees a few square centimeters of a printed sheet, at an unknown
 distance, angle, rotation and perspective, under uneven light. From that
 view alone it must say which cells of a 2048 × 2048 address space it is
 looking at, to a fraction of a cell, and how the page sits relative to the
@@ -179,7 +179,7 @@ Printed, the whole chart is turned 22.5° on the paper, so the lines print
 at 22.5° and 112.5°. Some laser printers print 45° and 135° lines
 unequally, and 45° staircases leave a visible texture. The decoder doesn't
 care: it measures the carriers' directions from the image. The default
-printed cell is 32 px at 600 dpi, 1.355 mm, which an ordinary phone held by
+printed cell is 32 px at 600 dpi, 1.355 mm, which an ordinary camera held by
 hand reads.
 
 ## 4. Finding the carriers with an FFT
@@ -321,7 +321,7 @@ Last, the reads are *centered*: their mean is subtracted. A bias toward one
 carrier over the whole window (lines of one direction printed wider, a
 camera or lens that favors one) adds the same to every cell and only blurs
 the scores. The code's bits are balanced, so the true mean is near zero. On
-logged phone windows centering never lowered acceptance, and raised it most
+logged camera frames centering never lowered acceptance, and raised it most
 where few cells count: on address cells alone, from 74 to 86% at 16 cells.
 
 The result is a window of about 28 × 28 soft bits around the image center,
@@ -540,8 +540,8 @@ best score left out, rescaled to every cell's noise, bounds the rest.
 
 ### Tracking
 
-Between video frames the phone barely moves. Given the last fix moved by
-the phone's motion, the tracked decoder skips the FFT and the first phase
+Between video frames the camera barely moves. Given the last fix moved by
+the camera's motion, the tracked decoder skips the FFT and the first phase
 fits, takes the turn from the prior, and scores only addresses within a
 small radius of the predicted one. The same acceptance thresholds apply; if
 it fails, the full decoder runs.
@@ -577,7 +577,7 @@ counts for less.
 ### Confident mistakes
 
 Some reads are simply wrong whatever their apparent confidence: a cell read
-from its neighbor, a speck of glare. About 0.3% of cells on phone
+from its neighbor, a speck of glare. About 0.3% of cells on camera
 recordings. If a share $`\varepsilon`$ of reads are flipped outright, a
 read's LLR becomes
 
@@ -597,7 +597,7 @@ neighbors say. They are kept, since most carry real evidence, but each
 5 × 5 block at the edge gets its own rate from its own edge address cells,
 pooled toward the frame's edge rate and never below the inside rate.
 Dropping them instead cost a third of each frame's cells; keeping them
-carries 27–33% more usable information per frame on phone recordings.
+carries 27–33% more usable information per frame on camera recordings.
 
 ### Adding frames
 
@@ -719,13 +719,13 @@ The ceiling on single camera frames is not the code. Frames plateau at
 about 84% success whatever the cell count, because some frames have two or
 more confidently wrong reads among the cells the decoder trusts most.
 Adding frames fixes it: three frames summed read about 93% of the time, and
-on a phone scan of a printed puzzle, 95% of single frames read the link.
+on a handheld scan of a printed puzzle, 95% of single frames read the link.
 
 ## 10. Why these choices
 
 Everything in this section is printed into charts, so changing any of it
 means a new symbology version (0.4 now). The decoder can keep improving
-within it. Each choice was settled by simulation or by replaying real phone
+within it. Each choice was settled by simulation or by replaying real camera
 reads, except the two judgment calls marked as such.
 
 ### One bit per cell, in hatch direction
@@ -753,13 +753,13 @@ needs cells 1.5 times as large, so fewer cells per view; a 16 px cell with
 lines 12–16 px apart holds only one or two line segments. 16 px cells hold
 two periods along a row, about 2.8 across the lines.
 
-The printer sets the line geometry; the phone sets the cell size. The
+The printer sets the line geometry; imaging sets the cell size. The
 default printed cell is twice the device cell, 32 px at 600 dpi
-(1.355 mm), and what gates it is imaging, not printing: a laser prints
-16 px cells (0.677 mm) cleanly, but the phone must resolve them at a
+(1.355 mm), because a laser prints
+16 px cells (0.677 mm) cleanly, but the camera must resolve them at a
 distance it can focus, through blur and an unsteady hand. At 16 px only a
-good phone held steady reads them; at 32 px an ordinary phone held by hand
-does.
+good camera held steady reads them; at 32 px an ordinary phone camera held
+by hand does.
 
 ### Interleave 2
 
@@ -777,7 +777,7 @@ right one in more cells.
 
 Fixes in simulation. Interleave 4 gained about half a cell more, with fewer
 cells per bit; 3 doesn't divide the mask. The gain is all in small views
-(puzzle pieces, close-ups): the phone usually decodes about 30 cells
+(puzzle pieces, close-ups): a handheld view usually decodes about 30 cells
 across, where any of these codes works.
 
 ### Windows of 10 symbols, distance 2
@@ -840,7 +840,7 @@ most $`d/4`$ bits per column, whatever the interleave.
 
 The blocks also let one fast search serve every chart (section 7). An
 exact search of all 17 million candidates, by 2048 × 2048 FFTs, would take
-about 200 ms a frame on the phone and 112 MB of memory; the blocks take
+about 200 ms a frame on a phone's CPU and 112 MB of memory; the blocks take
 25–38 ms and fix within 5 points of it.
 
 ### Judgment calls: the 28-cell window and the 1.5 confidence floor
@@ -848,9 +848,9 @@ about 200 ms a frame on the phone and 112 MB of memory; the blocks take
 Two numbers were set early and kept because the data never argued against
 them, rather than derived. The window of 28 × 28 cells read around the
 image center is plenty for $`k=10`$, and the search's cost grows with the
-rows read; the phone usually decodes about 30 cells across. The confidence
+rows read; a handheld view usually decodes about 30 cells across. The confidence
 floor of 1.5 rejects close second places; strength 6 does most of the
-guarding. In phone telemetry (32,094 accepted fixes) real full decodes had
+guarding. In field telemetry (32,094 accepted fixes) real full decodes had
 confidence 2.2–3.4 at the 1st percentile, and rejected ones under 1.42 at
 the 99th; a floor of 2.5 would have rejected about 1% of real fixes. A
 simulated wrong fix at extreme tilt has scored 1.76, so the floor alone is
@@ -863,7 +863,7 @@ address. Any region gives equations and regions add up, so one view reads a
 short message, and a long one comes together from several views or puzzle
 pieces, in any order. Long messages decode by belief propagation, in time
 linear in the cells: 1.05–1.17 data cells per message bit on clean reads,
-1.2–1.45 on phone reads, close to the 1.15–1.3 the channel's capacity
+1.2–1.45 on camera reads, close to the 1.15–1.3 the channel's capacity
 allows. A better code could save only a few percent. Short messages are
 solved exactly, by OSD, at about 5% more cells than a code built only for
 them: the price of one code for every length.
@@ -919,5 +919,5 @@ the hero from the chart's own code.
   ordered statistics", IEEE Trans. Inf. Theory 41(5), 1995.
 - RFC 7541, Appendix B: the HPACK Huffman table used for link characters.
 
-Numbers given as measured come from phone recordings and replays; the rest
+Numbers given as measured come from camera recordings and replays; the rest
 follow from the code.
