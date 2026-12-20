@@ -338,11 +338,18 @@ class MainActivity : ComponentActivity() {
         chartView.rightInset = right
         hudBottomWatch = {
             chartView.bottomInset = if (hud.visibility == View.VISIBLE) (hud.parent as View).height - hud.top else bottom
-            // The link chip, the shutter and the color key sit just above the
-            // HUD pill; in landscape the color key is a column at the right edge.
+            // The shutter and the color key sit just above the HUD pill; in
+            // landscape the color key is a column at the right edge. The link
+            // chip floats higher, clear of the shutter, as the camera app's
+            // QR chip sits in the viewfinder above its controls.
             val above = (hud.parent as View).height - hud.top + (8 * dp).toInt()
+            val chip = above + ((68 + 24) * dp).toInt()
             for (v in arrayOf<View>(linkChip, colorKey, shutter)) (v.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
-                val want = if (v === colorKey && landscape) m + bottom else above
+                val want = when {
+                    v === colorKey && landscape -> m + bottom
+                    v === linkChip -> chip
+                    else -> above
+                }
                 if (lp.bottomMargin != want) {
                     lp.bottomMargin = want
                     v.layoutParams = lp
