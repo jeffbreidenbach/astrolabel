@@ -65,7 +65,7 @@ Every window of 10 symbols and every window's complement differ in at least
 every 2048 cells (about 2.8 m with 1.355 mm cells) each way, therefore 
 multiple charts can be spatially separated by using a different origin.
 With 1.355 mm cells, size 2048 covers about 7.7 square meters or approximately
-140 sheets of US Letter paper.
+124 sheets of US Letter paper.
 
 The sequences and the 32 × 32 mask are in `astrolabel-core/src/codes.txt`.
 The mask breaks up the plaid or banding artifacts the sequences alone would
