@@ -109,9 +109,10 @@ chart, the payload message can be similarly obtained if sufficiently small.
   2 × 2 blocks every 4 cells, a quarter of all cells, hold the position
   code alone. Address rows and columns have both parities, so each reads
   both bits of its interleaved symbol. Cells 4 apart along a row or column
-  are both address cells or both data cells, so the decoder finds a chart
-  whose payload it has not read with the same search as a plain chart,
-  pairing cells 4 apart instead of 2: no other search.
+  are both address cells or both data cells, so one search finds a chart
+  with or without data cells, and says which: it pairs cells 4 apart to
+  find the mask phase, then scores each address on every cell and on the
+  address cells alone.
 
   ```
   0 0 · · 1 1 · · 0 0 · ·

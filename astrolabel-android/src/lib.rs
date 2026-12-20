@@ -43,11 +43,11 @@ fn plain_codes() -> &'static Arc<CodeSet> {
 }
 
 /// Whether the latest full search found a chart with data cells (until
-/// Clear): decoding, painting and the payload reader then use its address
+/// Clear): tracking, painting and the payload reader then use its address
 /// cells alone, until its payload is read.
 static SPLIT_SEEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// The code to decode, paint and read against: as printed once a payload
+/// The code to track, paint and read against: as printed once a payload
 /// is known; else the address cells of a chart with data cells, if the last
 /// full search found one; else the position code.
 fn active_codes() -> Arc<CodeSet> {
@@ -170,38 +170,13 @@ pub extern "system" fn Java_org_jab_astrolabe_AstrolabelDecoder_nativeDecode<'l>
         let result = match tracked {
             Some(f) => Ok(f),
             None => {
-                let mut r = decode_chart(&img, cs, &params);
-                // A fix from the whole code on a chart with data cells: its
-                // address cells become the active code, or, if they alone do
-                // not confirm the fix, they are searched again.
-                if let (Ok(f), false) = (&r, cs.split || printed) {
-                    use astrolabel_core::payload::{chart_kind, ChartKind};
-                    match chart_kind(f, cs, &params) {
-                        ChartKind::Plain => {}
-                        ChartKind::DataCells => SPLIT_SEEN.store(true, std::sync::atomic::Ordering::Relaxed),
-                        ChartKind::Unconfirmed => {
-                            // Failing that, the fix stands as the whole code found it.
-                            if let Ok(f) = decode_chart(&img, split_codes(), &params) {
-                                SPLIT_SEEN.store(true, std::sync::atomic::Ordering::Relaxed);
-                                r = Ok(f);
-                            }
-                        }
-                    }
+                // One search finds either kind of chart, and says which;
+                // once a payload is known, the printed code.
+                let r = decode_chart(&img, if printed { cs } else { plain_codes() }, &params);
+                if let (Ok(f), false) = (&r, printed) {
+                    SPLIT_SEEN.store(f.data_cells, std::sync::atomic::Ordering::Relaxed);
                 }
-                // No fix: perhaps the other kind of chart (with data cells, or
-                // without). The one that fixes stays the active one.
-                if r.is_err() && !printed {
-                    let other = if cs.split { plain_codes() } else { split_codes() };
-                    match decode_chart(&img, other, &params) {
-                        Ok(f) => {
-                            SPLIT_SEEN.store(other.split, std::sync::atomic::Ordering::Relaxed);
-                            Ok(f)
-                        }
-                        Err(_) => r,
-                    }
-                } else {
-                    r
-                }
+                r
             }
         };
         let to_frame = [scale, 0.0, x0 as f64 + off, 0.0, scale, y0 as f64 + off, 0.0, 0.0, 1.0];

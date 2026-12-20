@@ -158,6 +158,9 @@ pub struct Fix {
     /// (h-bit 1). Cells that disagree with the position code carry a
     /// payload, if the chart has one (see [`crate::payload`]).
     pub soft: Vec<(i64, i64, f32)>,
+    /// The chart has data cells (see [`crate::payload`]): only its address
+    /// cells follow the position code, until its payload is known.
+    pub data_cells: bool,
 }
 
 impl Fix {
@@ -384,30 +387,23 @@ pub(crate) fn pair_agreement(d: &[f64], cols: usize, rows: usize, mask: &[u8], m
         }
     }
     let mut g = vec![0.0f32; m];
-    let mut gr = vec![0.0f32; m];
     let mut s = vec![0.0f32; m];
-    // For one pair of lines (folded mod m into g) and one kernel row k, the
-    // agreement at every phase a is the circular correlation
-    // s[a] = Σ_t g[t]·k[a+t], computed as m contiguous multiply-adds over a so
-    // that the compiler vectorises it. Accumulate s² into acc via `put`.
-    let corr = |g: &[f32], k: &[f32], s: &mut [f32]| match m {
-        32 => corr_fixed::<32>(g, k, s),
-        16 => corr_fixed::<16>(g, k, s),
-        8 => corr_fixed::<8>(g, k, s),
+    // For one pair of lines (folded mod m into g), one residue class ρ of its
+    // folded index (m is a multiple of il, so the class of t is t mod il) and
+    // one kernel row k, the agreement at every phase a is the circular
+    // correlation s[a] = Σ_{t ≡ ρ} g[t]·k[a+t], computed as m contiguous
+    // multiply-adds over a so that the compiler vectorises it.
+    let corr = |g: &[f32], k: &[f32], s: &mut [f32], rho: usize| match m {
+        32 => corr_fixed::<32>(g, k, s, rho, il),
+        16 => corr_fixed::<16>(g, k, s, rho, il),
+        8 => corr_fixed::<8>(g, k, s, rho, il),
         _ => {
             s.iter_mut().for_each(|x| *x = 0.0);
-            for (t, &gt) in g.iter().enumerate() {
+            for t in (rho..m).step_by(il) {
                 for (sv, &kv) in s.iter_mut().zip(&k[t..t + m]) {
-                    *sv += gt * kv;
+                    *sv += g[t] * kv;
                 }
             }
-        }
-    };
-    // One residue class of the folded line: m is a multiple of il, so the
-    // class of folded index t is t mod il.
-    let class = |g: &[f32], gr: &mut [f32], rho: usize| {
-        for (t, (o, &x)) in gr.iter_mut().zip(g).enumerate() {
-            *o = if il == 1 || t % il == rho { x } else { 0.0 };
         }
     };
     for rr in 0..rows.saturating_sub(il) {
@@ -416,9 +412,8 @@ pub(crate) fn pair_agreement(d: &[f64], cols: usize, rows: usize, mask: &[u8], m
             g[cc % m] += (d[rr * cols + cc] * d[(rr + il) * cols + cc]) as f32;
         }
         for rho in 0..il {
-            class(&g, &mut gr, rho);
             for b in 0..m {
-                corr(&gr, &krow[((b + rr) % m) * 2 * m..], &mut s);
+                corr(&g, &krow[((b + rr) % m) * 2 * m..], &mut s, rho);
                 for (o, &x) in acc[b * m..(b + 1) * m].iter_mut().zip(&s) {
                     *o += (x * x) as f64;
                 }
@@ -431,9 +426,8 @@ pub(crate) fn pair_agreement(d: &[f64], cols: usize, rows: usize, mask: &[u8], m
             g[rr % m] += (d[rr * cols + cc] * d[rr * cols + cc + il]) as f32;
         }
         for rho in 0..il {
-            class(&g, &mut gr, rho);
             for a in 0..m {
-                corr(&gr, &kcol[((a + cc) % m) * 2 * m..], &mut s);
+                corr(&g, &kcol[((a + cc) % m) * 2 * m..], &mut s, rho);
                 for (b, &x) in s.iter().enumerate() {
                     acc[b * m + a] += (x * x) as f64;
                 }
@@ -458,12 +452,13 @@ pub(crate) fn unmask_into(out: &mut Vec<f64>, src: &[f64], cols: usize, rows: us
     }
 }
 
-/// s[a] = Σ_t g[t]·k[a+t] for a fixed mask size, so the loops unroll.
+/// s[a] = Σ_{t ≡ rho (mod step)} g[t]·k[a+t] for a fixed mask size, so the
+/// loops unroll.
 #[inline(always)]
-fn corr_fixed<const M: usize>(g: &[f32], k: &[f32], s: &mut [f32]) {
+fn corr_fixed<const M: usize>(g: &[f32], k: &[f32], s: &mut [f32], rho: usize, step: usize) {
     let g: &[f32; M] = g[..M].try_into().unwrap();
     let mut acc = [0.0f32; M];
-    for t in 0..M {
+    for t in (rho..M).step_by(step) {
         let kt: &[f32; M] = k[t..t + M].try_into().unwrap();
         let gt = g[t];
         for a in 0..M {

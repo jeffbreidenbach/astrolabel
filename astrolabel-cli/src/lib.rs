@@ -1161,35 +1161,15 @@ fn payload_text(c: &astrolabel_core::payload::Content) -> String {
 
 fn cmd_decode(pos: &[String], o: &Opts) -> Result<(), String> {
     let [input] = pos else { return Err(USAGE.into()) };
-    let mut codes = CodeSet::chart();
     let src = image::open(input).map_err(|e| format!("{input}: {e}"))?.to_rgb8();
     let img = Image::darkness_from_rgb8(src.width() as usize, src.height() as usize, src.as_raw());
     let p = DecodeParams::default();
     let t = std::time::Instant::now();
-    let mut r = decode_chart(&img, &codes, &p);
-    // A fix from the whole code on a chart with data cells: read it on its
-    // address cells, searching again if they alone do not confirm it.
-    let mut search_split = r.is_err();
-    if let Ok(f) = &r {
-        use astrolabel_core::payload::{chart_kind, ChartKind};
-        match chart_kind(f, &codes, &p) {
-            ChartKind::Plain => {}
-            ChartKind::DataCells => {
-                codes = codes.clone().splitting();
-                println!("data cells: fix confirmed by the address cells");
-            }
-            ChartKind::Unconfirmed => search_split = true,
-        }
-    }
-    // No fix from the whole code: perhaps a chart with data cells, whose
-    // address cells alone carry it. (An unconfirmed fix stands if they do
-    // not.)
-    if search_split {
-        let split = codes.clone().splitting();
-        if let Ok(f) = decode_chart(&img, &split, &p) {
-            (r, codes) = (Ok(f), split);
-            println!("data cells: fix from the address cells");
-        }
+    // Either kind of chart: the fix says which.
+    let r = decode_chart(&img, &CodeSet::chart(), &p);
+    let codes = CodeSet::chart().found(r.as_ref().is_ok_and(|f| f.data_cells));
+    if codes.split {
+        println!("data cells: fix from the address cells");
     }
     let ms = t.elapsed().as_secs_f64() * 1e3;
     match r {

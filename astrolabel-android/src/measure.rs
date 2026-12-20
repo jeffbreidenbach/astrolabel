@@ -4,12 +4,10 @@
 //! It takes a plain luma buffer, not a camera frame, so any image (an
 //! analysis frame, a full-resolution still) can be measured.
 
-use astrolabel_core::codes::CodeSet;
 use astrolabel_core::region::{lattice_residuals, lattice_residuals_cells, locate_cells, Pixels};
 use jni::objects::{JByteArray, JClass};
 use jni::sys::{jdoubleArray, jint};
 use jni::JNIEnv;
-use std::sync::Arc;
 
 /// One image measured: the fix's cell pitch (image px), the RMS deviation
 /// (image px), the chart's +x axis in the image (radians, image y down) and,
@@ -27,11 +25,10 @@ pub fn measure_luma(width: usize, height: usize, row_stride: usize, luma: &[u8])
     } else {
         luma.chunks(row_stride).take(height).flat_map(|r| &r[..width]).copied().collect::<Vec<u8>>().into()
     };
-    // The code decoding uses now; if that finds no fix, the other kind of
-    // chart (with data cells, or without). Measuring changes neither.
-    let first = super::active_codes();
-    let other: &Arc<CodeSet> = if first.split { super::plain_codes() } else { super::split_codes() };
-    let (fix, cells) = [&first, other].into_iter().find_map(|cs| locate_cells(width, height, Pixels::Gray(&packed), cs).ok())?;
+    // Either kind of chart (the fix says which); the printed code once a
+    // payload is known.
+    let cs = super::printed_codes().unwrap_or_else(|| super::plain_codes().clone());
+    let (fix, cells) = locate_cells(width, height, Pixels::Gray(&packed), &cs).ok()?;
     if cells.len() < 8 {
         return None;
     }

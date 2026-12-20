@@ -352,7 +352,10 @@ pub fn rank1_fraction_il(a: &[f64], cols: usize, rows: usize, il: usize, iters: 
                 }
             }
             let e: f64 = sub.iter().map(|v| v * v).sum();
-            captured += e * rank1_fraction(&sub, sc, sr, iters);
+            // (A block of zeros, as cells left out leave, captures nothing.)
+            if e > 0.0 {
+                captured += e * rank1_fraction(&sub, sc, sr, iters);
+            }
         }
     }
     captured / fro
@@ -408,6 +411,17 @@ impl CodeSet {
     pub fn splitting(mut self) -> Self {
         self.split = true;
         self
+    }
+
+    /// This code set for a chart found with data cells, if `data_cells`
+    /// ([`crate::decode::Fix::data_cells`]): its address cells alone, until
+    /// its payload is known.
+    pub fn found(&self, data_cells: bool) -> CodeSet {
+        if data_cells && !self.split {
+            self.clone().splitting()
+        } else {
+            self.clone()
+        }
     }
 
     /// Whether cell (i, j)'s bit is known: everywhere unless the chart has

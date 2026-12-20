@@ -28,9 +28,9 @@ use crate::fft::{fft2, C32};
 /// printed under an older one. Built with the `private` feature (the private
 /// mask), "-private" follows it.
 #[cfg(not(feature = "private"))]
-pub const SYMBOLOGY_VERSION: &str = "0.3";
+pub const SYMBOLOGY_VERSION: &str = "0.4";
 #[cfg(feature = "private")]
-pub const SYMBOLOGY_VERSION: &str = "0.3-private";
+pub const SYMBOLOGY_VERSION: &str = "0.4-private";
 
 /// Device px between hatch lines, along a row.
 pub const PERIOD: usize = 8;
@@ -1383,6 +1383,7 @@ pub fn decode_chart_tracked(img: &Image, codes: &CodeSet, p: &DecodeParams, prio
         strength: best / noise,
         cells: lc.cells,
         soft: cells.iter().map(|&(i, j, v)| (i + ti, j + tj, v as f32)).collect(),
+        data_cells: codes.split,
     };
     let fix = fix.wrapped(codes);
     if fix.confidence < p.min_confidence || fix.strength < p.min_strength {
@@ -1399,24 +1400,29 @@ pub fn decode_chart_tracked(img: &Image, codes: &CodeSet, p: &DecodeParams, prio
 /// printed (see [`align_cells`]).
 const RESCORE: usize = 16;
 
+/// A scored address: (score, rotation, i0, j0, imin, jmin).
+type Scored = (f64, usize, usize, usize, i64, i64);
+
 fn align_cells(lc: &HatchCells, img: &Image, codes: &CodeSet) -> Result<Fix, DecodeError> {
     let lh = codes.len_of(&codes.hx);
     assert!(lh.is_multiple_of(codes.m) && codes.len_of(&codes.hy) == lh);
     let mut extent_err = None;
     let qc = lc.lat.to_lattice([img.width as f64 / 2.0, img.height as f64 / 2.0]);
-    // Best and runner-up over everything scored: (score, rot, i0, j0, imin, jmin).
-    let mut best: Option<(f64, usize, usize, usize, i64, i64)> = None;
-    let mut second = f64::NEG_INFINITY;
+    // Two hypotheses: h = 0, every cell follows the code (a chart without
+    // data cells); h = 1, only the address cells do (a chart with them: the
+    // other three in four are as likely to agree with the code as not). Per
+    // hypothesis, best and runner-up: (score, rot, i0, j0, imin, jmin).
+    // Both are searched unless the code set says the chart has data cells.
+    let mut best: [Option<Scored>; 2] = [None, None];
+    let mut second = [f64::NEG_INFINITY; 2];
+    let hyps: &[usize] = if codes.split { &[1] } else { &[0, 1] };
     let mut screened = Vec::new();
-    // A chart with data cells is searched on its address cells alone, even
-    // once its payload is known: three in four of its cells are data cells,
-    // as likely to agree with the position code as not. Its pair screen
-    // pairs cells SPLIT_PERIOD apart, both address cells or both data cells
-    // (see crate::payload::is_address); the data cells' pairs only add
-    // noise. Each phase's exact scores then leave its data cells out.
-    // Tracking ([`decode_chart_tracked`]) uses the code as printed.
-    let address_only = codes.split;
-    let pil = if address_only { crate::payload::SPLIT_PERIOD as usize } else { codes.il };
+    // The pair screen pairs cells SPLIT_PERIOD apart: both address cells or
+    // both data cells (see crate::payload::is_address), so on a chart with
+    // data cells the address cells' pairs line up and the data cells' only
+    // add noise; on a chart without, every pair lines up. Each phase is then
+    // scored on every cell, and on its address cells alone.
+    let pil = crate::payload::SPLIT_PERIOD as usize;
     // With a payload known, the RESCORE best addresses (rotation, corner)
     // are scored again against the code as printed, and the best score left
     // out bounds the rest.
@@ -1475,13 +1481,13 @@ fn align_cells(lc: &HatchCells, img: &Image, codes: &CodeSet) -> Result<Fix, Dec
         }
         let m = codes.m;
         let hm = &grids.iter().find(|g| g.0 == rot).unwrap().1;
-        // The cells a phase (a, b) reads: on a chart with data cells, its
-        // address cells (their pattern's period divides m).
+        // The cells a phase (a, b) reads under hypothesis h: every cell, or
+        // its address cells (their pattern's period divides m).
         let mut hs = Vec::with_capacity(hm.len());
-        let mut keep = |a: usize, b: usize, out: &mut Vec<f64>| {
+        let mut keep = |a: usize, b: usize, h: usize, out: &mut Vec<f64>| {
             hs.clear();
             hs.extend_from_slice(hm);
-            if address_only {
+            if h == 1 {
                 for r in 0..rows {
                     for c in 0..cols {
                         if !crate::payload::is_address((a + c) as i64, (b + r) as i64) {
@@ -1492,59 +1498,68 @@ fn align_cells(lc: &HatchCells, img: &Image, codes: &CodeSet) -> Result<Fix, Dec
             }
             unmask_into(out, &hs, cols, rows, &codes.mh, m, a, b);
         };
-        // Rank the screened phases by how separable they leave the cells.
+        // Per hypothesis, rank the screened phases by how separable they
+        // leave its cells, and score the best few.
         let mut bh = Vec::with_capacity(hm.len());
-        let mut phases: Vec<(f64, usize, usize)> = order
-            .iter()
-            .take(16)
-            .map(|&(_, a, b)| {
-                keep(a, b, &mut bh);
-                (rank1_fraction_il(&bh, cols, rows, pil, 6), a, b)
-            })
-            .collect();
-        phases.sort_by(|x, y| y.0.total_cmp(&x.0));
-        for &(_, a, b) in phases.iter().take(4) {
-            keep(a, b, &mut bh);
-            scores(&bh, cols, rows, codes, a, b, |sc, i0, j0| {
-                if printed && (cands.len() < RESCORE || sc > cands[cands.len() - 1].0) {
-                    match cands.iter().position(|t| (t.1, t.2, t.3) == (rot, i0, j0)) {
-                        Some(q) => cands[q].0 = cands[q].0.max(sc),
-                        None => {
-                            cands.push((sc, rot, i0, j0, imin, jmin));
-                            if cands.len() > RESCORE {
-                                cands.sort_by(|x, y| y.0.total_cmp(&x.0));
-                                left_out = left_out.max(cands.pop().unwrap().0);
+        for &h in hyps {
+            let mut ranked: Vec<(f64, usize, usize)> = order
+                .iter()
+                .take(16)
+                .map(|&(_, a, b)| {
+                    keep(a, b, h, &mut bh);
+                    (rank1_fraction_il(&bh, cols, rows, pil, 6), a, b)
+                })
+                .collect();
+            ranked.sort_by(|x, y| y.0.total_cmp(&x.0));
+            for &(_, a, b) in ranked.iter().take(4) {
+                keep(a, b, h, &mut bh);
+                let (best, second) = (&mut best[h], &mut second[h]);
+                scores(&bh, cols, rows, codes, a, b, |sc, i0, j0| {
+                    if printed && (cands.len() < RESCORE || sc > cands[cands.len() - 1].0) {
+                        match cands.iter().position(|t| (t.1, t.2, t.3) == (rot, i0, j0)) {
+                            Some(q) => cands[q].0 = cands[q].0.max(sc),
+                            None => {
+                                cands.push((sc, rot, i0, j0, imin, jmin));
+                                if cands.len() > RESCORE {
+                                    cands.sort_by(|x, y| y.0.total_cmp(&x.0));
+                                    left_out = left_out.max(cands.pop().unwrap().0);
+                                }
                             }
                         }
+                        cands.sort_by(|x, y| y.0.total_cmp(&x.0));
+                    } else if printed {
+                        left_out = left_out.max(sc);
                     }
-                    cands.sort_by(|x, y| y.0.total_cmp(&x.0));
-                } else if printed {
-                    left_out = left_out.max(sc);
-                }
-                if best.is_none_or(|bb| sc > bb.0) {
-                    if let Some(bb) = best {
-                        // A different address, not the same one under another phase.
-                        if (bb.1, bb.2, bb.3) != (rot, i0, j0) {
-                            second = second.max(bb.0);
+                    if best.is_none_or(|bb| sc > bb.0) {
+                        if let Some(bb) = *best {
+                            // A different address, not the same one under another phase.
+                            if (bb.1, bb.2, bb.3) != (rot, i0, j0) {
+                                *second = second.max(bb.0);
+                            }
                         }
+                        *best = Some((sc, rot, i0, j0, imin, jmin));
+                    } else if sc > *second {
+                        *second = sc;
                     }
-                    best = Some((sc, rot, i0, j0, imin, jmin));
-                } else if sc > second {
-                    second = sc;
-                }
-            });
+                });
+            }
         }
     }
-    let Some((mut hb, mut rot, mut hi, mut hj, mut imin, mut jmin)) = best else {
-        return Err(extent_err.unwrap_or(DecodeError::NoLattice));
-    };
     // The noise: the read energy of the cells scored, at the best address.
     let energy = |rot: usize, i0: usize, j0: usize, all: bool| -> f64 {
         let Some((_, hm, cols, _)) = grids.iter().find(|g| g.0 == rot) else { return 1e-12 };
         let e: f64 = (0..hm.len()).filter(|&k| all || crate::payload::is_address((i0 + k % cols) as i64, (j0 + k / cols) as i64)).map(|k| hm[k] * hm[k]).sum();
         e.sqrt().max(1e-12)
     };
-    let mut noise = energy(rot, hi, hj, !address_only);
+    // The hypothesis that explains the reads better: the stronger best.
+    let strength_of = |h: usize| best[h].map_or(f64::NEG_INFINITY, |b| b.0 / energy(b.1, b.2, b.3, h == 0));
+    let data_cells = hyps.iter().copied().max_by(|&x, &y| strength_of(x).total_cmp(&strength_of(y))) == Some(1);
+    let h = data_cells as usize;
+    let mut second = second[h];
+    let Some((mut hb, mut rot, mut hi, mut hj, mut imin, mut jmin)) = best[h] else {
+        return Err(extent_err.unwrap_or(DecodeError::NoLattice));
+    };
+    let mut noise = energy(rot, hi, hj, !data_cells);
     if printed {
         // Each candidate's score as printed: Σ read · (±1 of the cell's bit).
         let exact = |t: &(f64, usize, usize, usize, i64, i64)| -> f64 {
@@ -1569,7 +1584,7 @@ fn align_cells(lc: &HatchCells, img: &Image, codes: &CodeSet) -> Result<Fix, Dec
             // scored on address cells alone: in units of their noise, it
             // bounds the rest.
             let all = energy(rot, hi, hj, true);
-            let lo = if address_only { left_out / noise * all } else { left_out };
+            let lo = left_out / noise * all;
             noise = all;
             second = rescored.get(1).map_or(f64::NEG_INFINITY, |t| t.0).max(lo);
         }
@@ -1606,6 +1621,7 @@ fn align_cells(lc: &HatchCells, img: &Image, codes: &CodeSet) -> Result<Fix, Dec
         strength,
         cells: lc.cells,
         soft,
+        data_cells,
     })
 }
 

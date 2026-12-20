@@ -1038,7 +1038,7 @@ pub fn locate_cells(width: usize, height: usize, pixels: Pixels, codes: &CodeSet
             locate::<1>(width, height, &img, |x, y, _| gray[y * width + x], codes)?
         }
     };
-    let cells = measure(width, height, pixels, codes, cells);
+    let cells = measure(width, height, pixels, &codes.found(fix.data_cells), cells);
     Ok((fix, cells))
 }
 
@@ -1053,6 +1053,8 @@ fn locate<const C: usize>(
     codes: &CodeSet,
 ) -> Result<(Fix, Vec<LocatedCell>), DecodeError> {
     let fix = decode_chart(img, codes, &DecodeParams::default())?;
+    // A chart found with data cells: its address cells alone follow the code.
+    let codes = &codes.found(fix.data_cells);
     let sample = |x: f64, y: f64| -> [f64; C] {
         let (x, y) = (x.clamp(0.0, width as f64 - 1.0), y.clamp(0.0, height as f64 - 1.0));
         // Not negative, so truncating is flooring (and much cheaper than
