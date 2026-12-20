@@ -12,23 +12,10 @@ choice was made. Symbology 0.4.
 bit. Yellow cells are address cells, in 2 × 2 blocks every 4; the rest are
 data cells, which can also carry a payload.*
 
-**The page is a radio signal.** Each cell is a patch of one of two diagonal
-gratings. To a camera, those are two carriers at the same frequency,
-perpendicular, each switched on in about half the cells.
-
-**An FFT finds the carriers; demodulation reads the bits.** Two peaks in
-the spectrum give scale and angle. Following each carrier's phase gives a
-projective map of the page and one soft bit per cell.
-
-**Correlation finds the address.** The bits are a separable cyclic code
-over a 2048 × 2048 address space. A screen of cell pairs, then a separable
-search, finds the address and turn that best match the window of cells, on
-every kind of chart.
-
 ## Contents
 
 1. [The problem and the plan](#1-the-problem-and-the-plan)
-2. [Refresher: the six tools](#2-refresher-the-six-tools)
+2. [Refresher: the five tools](#2-refresher-the-five-tools)
 3. [The printed signal](#3-the-printed-signal)
 4. [Finding the carriers with an FFT](#4-finding-the-carriers-with-an-fft)
 5. [Following the phase](#5-following-the-phase)
@@ -37,9 +24,8 @@ every kind of chart.
 8. [Soft reads: from carriers to confidence](#8-soft-reads-from-carriers-to-confidence)
 9. [The payload](#9-the-payload)
 10. [Why these choices](#10-why-these-choices)
-11. [How close to the limits](#11-how-close-to-the-limits)
-12. [Code map](#12-code-map)
-13. [Further reading](#13-further-reading)
+11. [Code map](#11-code-map)
+12. [Further reading](#12-further-reading)
 
 ## 1. The problem and the plan
 
@@ -79,7 +65,7 @@ correlation (stages 3 and 4). Correlation is just "multiply and add". Done
 by brute force, stage 4 alone would take billions of them a frame; the
 code's structure (section 7) brings that down to a few million.
 
-## 2. Refresher: the six tools
+## 2. Refresher: the five tools
 
 If these are fresh, skip ahead. Everything later uses only these.
 
@@ -117,22 +103,13 @@ Multiplying by a smooth *Hann window*,
 $`w[n] = \tfrac12 - \tfrac12\cos(2\pi n/N)`$, first tapers the edges and
 keeps peaks sharp.
 
-### Correlation
-
-The (circular) cross-correlation of a short pattern $`w`$ against a long
-signal $`p`$ scores every shift $`\tau`$:
-
-```math
-(w \star p)[\tau] = \sum_n w[n]\, p[n+\tau].
-```
-
-Done directly, that is one multiply-add per pattern sample per shift.
-Section 7 shows how the code's structure avoids most of that work.
-
-### Matched filters and z-scores
+### Correlation, matched filters and z-scores
 
 If a known pattern $`x`$ is buried in noise and we see $`y`$, the best
 linear detector is the correlation $`S=\sum y\,x`$: the *matched filter*.
+Scoring a pattern at every shift this way costs one multiply-add per
+pattern sample per shift; section 7 shows how the code's structure avoids
+most of that work.
 When the candidate $`x`$ is wrong (a random $`\pm1`$ pattern unrelated to
 $`y`$), $`S`$ has mean 0 and variance $`\sum y^2`$. So $`S/\lVert y\rVert`$
 is approximately standard normal for wrong candidates: a z-score. A true
@@ -205,14 +182,6 @@ care: it measures the carriers' directions from the image. The default
 printed cell is 32 px at 600 dpi, 1.355 mm, which an ordinary phone held by
 hand reads.
 
-### Why two directions and not dots or bars
-
-Because the information is in *which* carrier is present, not how dark a
-cell is, a reading compares two energies in the same cell. Light falloff,
-toner density and paper tint scale both carriers alike and cancel in the
-comparison. And because both carriers have the same frequency, one
-measurement of frequency gives scale for both.
-
 ## 4. Finding the carriers with an FFT
 
 The decoder takes the central $`N\times N`$ square of the image, with
@@ -235,20 +204,14 @@ and 0.47 (just under the Nyquist limit of 0.5) are considered. Since a cell
 spans $`2\sqrt2`$ carrier periods, the upper limit means a cell must cover
 at least $`2\sqrt2/0.47\approx6`$ pixels for the decoder to work at all.
 
-1. The strongest bin in the ring is carrier 1.
-2. Carrier 2 is the strongest bin whose radius is within a factor of about
-   1.67 of carrier 1's and whose direction is far from it
-   ($`|\cos\theta|<0.6`$). Perspective can make the two unequal and not
-   quite perpendicular, so the test is loose.
-3. The weaker peak must stand at least 40 times above the median power in
-   the ring, or there is no chart in view.
-4. Each peak is refined below one bin by fitting a parabola through the log
-   power at the peak and its two neighbors on each axis. A windowed peak is
-   close to Gaussian, and a Gaussian's log is exactly a parabola, so this is
-   accurate to a small fraction of a bin.
-5. The pair is labeled so the map they define keeps handedness
-   ($`g_1\times g_2<0`$, as for $`(1,1)\times(1,-1)`$); otherwise the
-   decoder would read a mirror image.
+The strongest peak in the ring is carrier 1; carrier 2 is the strongest
+of similar radius in a clearly different direction (loosely, since
+perspective makes the two unequal and not quite perpendicular). Both must
+stand well above the ring's median power, or there is no chart in view.
+Each is refined below one bin by a parabola through the log power: a
+windowed peak is close to Gaussian, whose log is exactly a parabola. The
+pair is labeled to keep handedness ($`g_1\times g_2<0`$, as for
+$`(1,1)\times(1,-1)`$), so the decoder never reads a mirror image.
 
 The cell size in image pixels follows at once:
 
@@ -315,13 +278,10 @@ M_{k1}q_x + M_{k2}q_y + M_{k3} - t\,(M_{31}q_x + M_{32}q_y) = t.
 Every usable cell gives one such equation, weighted by its carrier's
 squared amplitude, and an 8 × 8 normal-equation solve updates $`M`$.
 
-A residual phase is known only modulo one cycle. Near the center the map is
-good and residuals are small, but farther out the error can exceed half a
-cycle, and a wrapped residual would pull the fit the wrong way. So
-residuals are *unwrapped* from the center outward: each one is shifted by
-whole cycles to agree with the weighted mean of its already-unwrapped
-neighbors within two cells. Phase changes little from cell to cell, so this
-works even under strong perspective.
+A residual phase is known only modulo one cycle, and far from the center
+the error can exceed half a cycle. So residuals are *unwrapped* from the
+center outward, each shifted by whole cycles to agree with its
+already-unwrapped neighbors: phase changes little from cell to cell.
 
 The fit grows in rings: radius 4 cells (affine), then 7, 12, 20 and 40
 cells (projective). A camera tilted 30° bends phases beyond what an affine
@@ -500,12 +460,6 @@ kinds of chart. A wrong quarter turn leaves no phase that lines the pairs
 up, so turns whose best screen value is under half the best of all are
 dropped here.
 
-The fast form folds the data modulo 32 first: products in columns that
-share $`i \bmod 32`$ see the same mask factor, so they can be added before
-any phase is tried. What's left is a 32-point circular correlation per row
-pair and phase row, $`O((\text{rows}+\text{cols})\cdot 32^3)`$ in all, a
-few million multiply-adds for a 28-cell window.
-
 ### Step 2: which phases leave a rank-1 pattern
 
 The 16 best phases from the screen are checked a second way, under two
@@ -652,21 +606,10 @@ saw it, signed so that positive means "agrees with the position code".
 Independent frames add, so a cell seen in three frames counts about three
 times. Evidence is kept from every frame since Clear, wherever the camera
 goes, and decoded together, so the pieces of a puzzle add up in any order,
-however far apart.
-
-### Moving to another chart
-
-Evidence from two payload charts decodes to nothing: the CRC rejects the
-mix. So once a payload is read, each full-search fix is checked against
-it: are its data cells' reads closer to the bits printed with this payload
-than the address cells' are to theirs? That costs one look-up per cell, no
-decoding. A fix with at least 64 data cells that clearly disagrees means
-another chart is in view: the payload and its evidence are set aside (up to
-four, most recent first), and a new one starts. A later fix, or a paint of
-hundreds of cells, that agrees with one set aside brings it back at once.
-So a frame misjudged as another chart costs nothing, and going back to an
-earlier chart shows its payload with no rescan. Clear empties all of it;
-Undo brings it all back.
+however far apart. Evidence from two payload charts doesn't mix (the CRC
+rejects it), so once a payload is read, a fix whose data cells disagree with
+it starts a new one, and the old one is set aside until its chart is seen
+again.
 
 ## 9. The payload
 
@@ -732,9 +675,8 @@ elimination over GF(2) picks the most reliable set of equations that
 determine every intermediate bit (the precode's checks count as certain).
 Solve, then try flipping each of those equations singly, and in pairs among
 the 40 least reliable, keeping the candidate whose violated equations have
-the smallest total $`|L|`$. The result is accepted only if that cost is
-under a quarter of the total of the spare equations, and the other
-candidates together are less than $`10^{-6}`$ as likely.
+the smallest total $`|L|`$. The result is accepted only if it is far
+likelier than every other candidate.
 
 **BP.** Messages pass between equations and bits on the code's graph. A bit
 sends each equation the sum of LLRs from its other equations; an equation
@@ -744,9 +686,7 @@ sends each bit, by the tanh rule, what its other bits imply:
 \tanh\frac{m_{c\to v}}{2} = \tanh\frac{L_c}{2}\prod_{v'\ne v}\tanh\frac{m_{v'\to c}}{2}.
 ```
 
-The decoder updates one equation at a time with the latest beliefs (layered
-BP), which converges in about half the sweeps. After each sweep it checks
-whether the hard decisions parse as a message with a good CRC.
+After each sweep the decoder checks whether the hard decisions parse as a message with a good CRC.
 
 ### Finding the span without a header
 
@@ -754,19 +694,12 @@ Nothing on the chart says how long the message is: a header would cost
 cells and could itself be misread. The decoder tries each span the cells
 could hold. Under the wrong span, every cell's equation names the wrong
 bits, so the equations contradict each other about half the time. For long
-spans two cheap tests find the right one before any full decode:
-
-- **Cycles.** Cells of degree 1 and 2 join bits in pairs. A union-find
-  structure with parities tracks what each joined group implies; a cell
-  that closes a cycle either agrees or not. Under the right span almost all
-  agree, weighted by reliability; under a wrong one, half. The agreement
-  z-score, $`\sum w_k s_k/\sqrt{\sum w_k^2}`$ with $`s_k=\pm1`$, is about
-  normal for wrong spans.
-- **Peeling.** An equation with one unresolved bit resolves it; repeat.
-  Equations whose bits all resolve through others agree or not, scored the
-  same way.
-
-A z of 6 (about one false span in $`10^9`$) decodes at once. Short spans
+spans, cheap consistency checks find the right one before any full decode:
+cells of degree 1 and 2 chain bits together, and wherever a chain closes on
+itself (or peeling resolves a bit two ways) the equations either agree or
+not. Under the right span almost all agree; under a wrong one, half. The
+agreement, weighted by reliability, is a z-score, and a z of 6 (about one
+false span in $`10^9`$) decodes at once. Short spans
 are found by solving each in turn, shortest first: only at the true span
 are the equations consistent and the header and CRC valid.
 
@@ -782,6 +715,12 @@ about 1.25 per bit of the cells it keeps.
 | Letter sheet, full | about 1.6 kB | every cell of the sheet |
 | Whole address space | about 230 kB | $`2048^2\times0.75/1.7/8`$ |
 
+The ceiling on single camera frames is not the code. Frames plateau at
+about 84% success whatever the cell count, because some frames have two or
+more confidently wrong reads among the cells the decoder trusts most.
+Adding frames fixes it: three frames summed read about 93% of the time, and
+on a phone scan of a printed puzzle, 95% of single frames read the link.
+
 ## 10. Why these choices
 
 Everything in this section is printed into charts, so changing any of it
@@ -793,7 +732,10 @@ reads, except the two judgment calls marked as such.
 
 A camera sees hatching as two strong spatial frequencies at right angles.
 They give the cell lattice and, cell by cell, which direction is there.
-Tone changes only stroke width, so the bit survives any picture. Data in
+Tone changes only stroke width, so the bit survives any picture. And
+because the bit is *which* carrier is present, not how dark a cell is, a
+read compares two energies in the same cell: light falloff, toner density
+and paper tint scale both alike and cancel. Data in
 the hatch *phase* as well (strokes shifted by a fraction of their period)
 was simulated and dropped: a shift $`\theta`$ keeps only $`\cos^2\theta`$
 of the coherent carrier power that finding the lattice depends on, −3 dB at
@@ -936,23 +878,7 @@ being wrong. The CRC is the real guard, and it also rejects evidence pooled
 from two different charts. It costs 16 bits: 15% of a short link, under 1%
 of Chaucer's text.
 
-## 11. How close to the limits
-
-For long messages the design is near textbook practice: on phone reads the
-decoder needs 1.2–1.45 data cells per message bit, against the 1.15–1.3 the
-channel's capacity allows. For short messages, a code built only for them (every
-cell covering about half the message bits) reads links with about 5% fewer
-cells, because the Raptor degree distribution is tuned for very long
-messages; a span-dependent distribution could close that gap, at the cost
-of a format change.
-
-The real ceiling on single camera frames is not the code. Frames plateau at
-about 84% success whatever the cell count, because some frames have two or
-more confidently wrong reads among the cells the decoder trusts most.
-Adding frames fixes it: three frames summed read about 93% of the time, and
-on a phone scan of a printed puzzle, 95% of single frames read the link.
-
-## 12. Code map
+## 11. Code map
 
 Every stage, and where to read it in
 [`astrolabel-core/src`](../astrolabel-core/src).
@@ -973,13 +899,12 @@ Every stage, and where to read it in
 | Soft reads | payload.rs | `carrier_llrs`, `with_outliers` |
 | Payload format | payload.rs | `Payload::new`, `parse`, `LINK_CODES` |
 | Payload code | payload.rs | `SparseCode`, `DEGREES` |
-| Another chart in view | payload.rs; astrolabel-android/src/lib.rs | `prints_payload_cells`; `new_payload_chart`, `restore` |
 | Payload decoders | payload.rs | `decode_span` and `osd`; `decode_long`, `Graph::propagate`, `span_score`, `Graph::peel_score` |
 
 The figures are drawn by [`tools/whitepaper-figures.py`](../tools/whitepaper-figures.py),
 the hero from the chart's own code.
 
-## 13. Further reading
+## 12. Further reading
 
 - Oppenheim and Schafer, *Discrete-Time Signal Processing*: the DFT,
   windowing (chapters 8–10).
