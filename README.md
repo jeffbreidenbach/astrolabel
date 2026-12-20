@@ -105,26 +105,27 @@ which carry the message; the decoder reads the data cells against the code.
 Just like we can fix a position from examining a small portion of an Astrolabel
 chart, the payload message can be similarly obtained if sufficiently small.
 
-* **Address cells.** Cells where (j − 3i) mod 8 is 0 or 3, a quarter of
-  all cells, hold the position code alone. Each row and each column has
-  address cells of both parities, so each reads both bits of its
-  interleaved symbol, and the pattern repeats along (1, 3), so a fix's
-  mask phase leaves only 8 placements of it. Read on address cells alone,
-  windows stay as far apart as in a random code of that length.
+* **Address cells.** Cells where i mod 4 and j mod 4 are both 0 or 1,
+  2 × 2 blocks every 4 cells, a quarter of all cells, hold the position
+  code alone. Address rows and columns have both parities, so each reads
+  both bits of its interleaved symbol. Cells 4 apart along a row or column
+  are both address cells or both data cells, so the decoder finds a chart
+  whose payload it has not read with the same search as a plain chart,
+  pairing cells 4 apart instead of 2: no other search.
 
   ```
-  0 · · · · · · 1 0 · · ·
-  · · 1 1 · · · · · · 1 0
-  · · · · · 0 1 · · · · ·
-  1 0 · · · · · · 0 1 · ·
-  · · · 0 0 · · · · · · 1
-  · · · · · · 1 0 · · · ·
-  · 0 0 · · · · · · 0 0 ·
-  · · · · 1 1 · · · · · ·
-  1 · · · · · · 1 1 · · ·
-  · · 1 0 · · · · · · 0 0
-  · · · · · 1 0 · · · · ·
-  0 1 · · · · · · 0 0 · ·
+  0 0 · · 1 1 · · 0 0 · ·
+  0 0 · · 0 1 · · 1 1 · ·
+  · · · · · · · · · · · ·
+  · · · · · · · · · · · ·
+  1 1 · · 0 1 · · 1 1 · ·
+  0 1 · · 1 0 · · 0 0 · ·
+  · · · · · · · · · · · ·
+  · · · · · · · · · · · ·
+  1 1 · · 1 0 · · 1 1 · ·
+  0 0 · · 1 0 · · 1 1 · ·
+  · · · · · · · · · · · ·
+  · · · · · · · · · · · ·
   ```
   
 * **Data cells.** The other three quarters each hold the position bit XOR

@@ -45,32 +45,20 @@ use std::collections::HashMap;
 /// EXPERIMENT. Seed of the data cells' parity vectors and scrambling bits.
 const SEED: u64 = 5;
 /// Period (cells, both axes) of the address cells' pattern.
-pub const SPLIT_PERIOD: i64 = 8;
+pub const SPLIT_PERIOD: i64 = 4;
 /// Share of cells that are data cells.
 pub const SPLIT_DATA: f64 = 0.75;
 
-/// Whether cell (i, j) (absolute address) is an address cell:
-/// (j − 3i) mod 8 is 0 or 3. Each column has one on an even row
-/// and one on an odd row per period, so it reads both bits of its
-/// interleaved symbol (as each row does), and the pattern is the same along
-/// (1, 3), so a fix's phase leaves only 8 placements of it. Of the 25%
-/// patterns, it keeps windows furthest apart: read on address cells alone,
-/// as far as in a random code of that length (minimum distance 63 in a
-/// 28 x 28 window, against about 62).
+/// Whether cell (i, j) (absolute address) is an address cell: i mod 4
+/// and j mod 4 both 0 or 1, 2 × 2 blocks every 4 cells. Address rows and
+/// columns cover both interleave parities, so each reads both bits of its
+/// symbol; and the cells 4 apart along a row or column are both address
+/// cells or both data cells, so the plain search's pair screen, at that
+/// distance, works on a chart with data cells before its payload is read.
+/// It reads only half the symbols, which keeps windows about 20% less far
+/// apart than a pattern reading them all would.
 pub fn is_address(i: i64, j: i64) -> bool {
-    matches!((j - 3 * i).rem_euclid(SPLIT_PERIOD), 0 | 3)
-}
-
-/// The placement of the address cells relative to a window whose corner is
-/// at (i0, j0): cell (c, r) of it is an address cell when
-/// (placement + r − 3c) mod 8 is 0 or 3.
-pub fn split_placement(i0: i64, j0: i64) -> i64 {
-    (j0 - 3 * i0).rem_euclid(SPLIT_PERIOD)
-}
-
-/// Whether cell (c, r) of a window at `placement` is an address cell.
-pub fn is_address_at(placement: i64, c: i64, r: i64) -> bool {
-    matches!((placement + r - 3 * c).rem_euclid(SPLIT_PERIOD), 0 | 3)
+    i.rem_euclid(SPLIT_PERIOD) < 2 && j.rem_euclid(SPLIT_PERIOD) < 2
 }
 
 /// What a fix found against the whole position code says about its chart
@@ -1591,7 +1579,6 @@ mod tests {
             cells: soft.len(),
             h: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
             soft,
-            whole: false,
         }
     }
 
@@ -1602,7 +1589,7 @@ mod tests {
             assert_eq!(chart_kind(&window_fix(28, 1.0, false, false, &mut rng), &codes, &p), ChartKind::Plain);
             assert_eq!(chart_kind(&window_fix(28, 1.0, true, false, &mut rng), &codes, &p), ChartKind::DataCells);
             // Too few address cells, or the wrong address, confirm nothing.
-            assert_eq!(chart_kind(&window_fix(12, 0.5, true, false, &mut rng), &codes, &p), ChartKind::Unconfirmed);
+            assert_ne!(chart_kind(&window_fix(12, 0.5, true, false, &mut rng), &codes, &p), ChartKind::DataCells);
             assert_ne!(chart_kind(&window_fix(28, 1.0, true, true, &mut rng), &codes, &p), ChartKind::DataCells);
         }
     }

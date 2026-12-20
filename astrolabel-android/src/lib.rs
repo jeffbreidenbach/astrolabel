@@ -61,18 +61,6 @@ fn active_codes() -> Arc<CodeSet> {
     }
 }
 
-/// Builds, once and off the camera thread, the whole chart the full search
-/// scores every address of a chart with data cells against (its address
-/// cells, until its payload is read). Until built, the fast search alone.
-fn prepare_whole_charts() {
-    static ONCE: std::sync::Once = std::sync::Once::new();
-    ONCE.call_once(|| {
-        std::thread::spawn(|| {
-            astrolabel_core::chart::prepare_whole(split_codes());
-        });
-    });
-}
-
 /// Status codes returned to Kotlin.
 pub const OK: jint = 0;
 pub const LOW_CONFIDENCE: jint = 1;
@@ -124,7 +112,6 @@ pub extern "system" fn Java_org_jab_astrolabe_AstrolabelDecoder_nativeDecode<'l>
     radius: jint,
     out: JDoubleArray<'l>,
 ) -> jint {
-    prepare_whole_charts();
     let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<(jint, [f64; OUT_LEN]), jint> {
         let buf = |env: &JNIEnv, b: &JByteBuffer| -> Result<&[u8], jint> {
             let ptr = env.get_direct_buffer_address(b).map_err(|_| BAD_INPUT)?;
@@ -231,13 +218,7 @@ pub extern "system" fn Java_org_jab_astrolabe_AstrolabelDecoder_nativeDecode<'l>
                     o[15..20].copy_from_slice(&[p.distance_mm, p.height_mm, p.tilt_deg, p.tilt_dir_deg, p.roll_deg]);
                 }
             }
-            o[20] = if is_tracked {
-                1.0
-            } else if f.whole {
-                2.0
-            } else {
-                0.0
-            };
+            o[20] = if is_tracked { 1.0 } else { 0.0 };
             o
         };
         match result {
@@ -387,14 +368,6 @@ fn set_printed(p: Option<&astrolabel_core::payload::Payload>) {
         return;
     }
     *s = p.map(|p| (p.clone(), Arc::new(codes().clone().with_payload(p.clone()))));
-    // The full search scores the whole printed chart once it is built
-    // (meanwhile, its address cells alone): build it off this thread.
-    if let Some((_, c)) = s.as_ref() {
-        let c = c.clone();
-        std::thread::spawn(move || {
-            astrolabel_core::chart::prepare_whole(&c);
-        });
-    }
 }
 
 /// A payload for Kotlin: its kind (b'U' link, b'T' text, b'B' bytes),

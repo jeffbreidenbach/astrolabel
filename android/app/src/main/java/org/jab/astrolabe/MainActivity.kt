@@ -829,7 +829,7 @@ class MainActivity : ComponentActivity() {
                 if (Telemetry.enabled) Telemetry.line(filesDir, String.format(Locale.US,
                     "code %d crop %d prior %d cellpx %.2f conf %.2f acc %d trk %d tilt %.0f x %.1f y %.1f ms %.1f paint %.1f bgpaint %.1f px %d rings %s at %.0f,%.0f exp %d iso %d zoom %.2f",
                     code, crop, if (hadPrior) 1 else 0, fix?.cellPx ?: 0.0, fix?.confidence ?: 0.0,
-                    if (fix?.accepted == true) 1 else 0, if (fix?.tracked == true) 1 else if (fix?.whole == true) 2 else 0,
+                    if (fix?.accepted == true) 1 else 0, if (fix?.tracked == true) 1 else 0,
                     fix?.pose?.tiltDeg ?: -1.0, fix?.x ?: 0.0, fix?.y ?: 0.0, ms, paintMs, lastPaintMs, lastPaintPx, lastRings, center.first, center.second, frameExposureNs, frameIso, zoom))
                 runOnUiThread { onFrame(code, fix, ms, crop, Frame(sw, sh, rotation), zoom) }
             }

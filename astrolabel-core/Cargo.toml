@@ -15,4 +15,3 @@ categories = ["computer-vision", "encoding"]
 private = []
 
 [dependencies]
-rustfft = "6"

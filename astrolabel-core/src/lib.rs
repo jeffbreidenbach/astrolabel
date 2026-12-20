@@ -41,4 +41,3 @@ pub mod fft;
 pub mod payload;
 pub mod region;
 pub mod sim;
-pub mod whole;
