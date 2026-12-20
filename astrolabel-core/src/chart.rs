@@ -582,8 +582,8 @@ pub fn shoot_chart(
 /// down to near the sampling limit.
 const MIN_FREQ: f64 = 2.0 * std::f64::consts::SQRT_2 / 64.0;
 const MAX_FREQ: f64 = 0.47;
-/// The weaker carrier's spectral peak must exceed the median power in the
-/// search ring by this factor.
+/// The weaker carrier's spectral peak must exceed the median power at its
+/// own radius in the search ring by this factor.
 const MIN_PEAK_POWER: f64 = 40.0;
 
 /// The two carriers (cycles per image px), labeled so that the image → chart
@@ -632,21 +632,77 @@ fn find_carriers(img: &Image, p: &DecodeParams) -> Option<([f64; 2], [f64; 2])> 
     if ring.is_empty() {
         return None;
     }
-    let mut ps: Vec<f64> = ring.iter().map(|r| pw[r.0]).collect();
-    ps.sort_by(|a, b| a.total_cmp(b));
-    let median = ps[ps.len() / 2].max(1e-12);
-    let &(k1, f1x, f1y) = ring.iter().max_by(|a, b| pw[a.0].total_cmp(&pw[b.0]))?;
+    // Peaks are judged against the spectrum's typical power at their own
+    // radius: a picture's power falls steeply with frequency, so by raw
+    // power its coarse structure (a window grid, tree trunks) outshines the
+    // hatching's sharp peaks far out in the ring.
+    let bin = |fx: f64, fy: f64| (fx.hypot(fy) * n as f64).round() as usize;
+    let mut by_r: Vec<Vec<f64>> = vec![Vec::new(); n];
+    for &(k, fx, fy) in &ring {
+        by_r[bin(fx, fy)].push(pw[k]);
+    }
+    let med_r: Vec<f64> = by_r
+        .iter_mut()
+        .map(|v| {
+            if v.is_empty() {
+                return 1e-12;
+            }
+            v.sort_by(|a, b| a.total_cmp(b));
+            v[v.len() / 2].max(1e-12)
+        })
+        .collect();
+    let mut sc = vec![0.0; n * n];
+    for &(k, fx, fy) in &ring {
+        sc[k] = pw[k] / med_r[bin(fx, fy)];
+    }
+    let &(k1, f1x, f1y) = ring.iter().max_by(|a, b| sc[a.0].total_cmp(&sc[b.0]))?;
     let r1 = f1x.hypot(f1y);
-    let &(k2, _, _) = ring
+    let &(k2, f2x, f2y) = ring
         .iter()
         .filter(|&&(_, fx, fy)| {
             let r = fx.hypot(fy);
             (0.6..1.67).contains(&(r / r1)) && ((fx * f1x + fy * f1y) / (r * r1)).abs() < 0.6
         })
-        .max_by(|a, b| pw[a.0].total_cmp(&pw[b.0]))?;
-    if pw[k2] < MIN_PEAK_POWER * median {
+        .max_by(|a, b| sc[a.0].total_cmp(&sc[b.0]))?;
+    if sc[k2] < MIN_PEAK_POWER {
         return None;
     }
+    // The pair found may be another of the chart's own peaks: the carriers'
+    // sums and differences (the 8 px hatch grid, √2 farther out), their
+    // halves (the cell grid) or their doubles. Every one of those stands out
+    // at its radius, but the carriers carry the most power. So of the pairs
+    // related to this one, the one with the most power whose peaks both
+    // stand out is the pair of carriers.
+    let ring_bin = |f: [f64; 2]| -> Option<usize> {
+        let r = f[0].hypot(f[1]);
+        if !(MIN_FREQ..=MAX_FREQ).contains(&r) {
+            return None;
+        }
+        // The half plane the ring holds; the strongest bin nearby.
+        let f = if f[1] < 0.0 || (f[1] == 0.0 && f[0] < 0.0) { [-f[0], -f[1]] } else { f };
+        let (cx, cy) = ((f[0] * n as f64).round() as isize, (f[1] * n as f64).round() as isize);
+        (-1..=1)
+            .flat_map(|dy| (-1..=1).map(move |dx| (cx + dx, cy + dy)))
+            .filter(|&(_, y)| (0..=(n / 2) as isize).contains(&y))
+            .map(|(x, y)| y as usize * n + x.rem_euclid(n as isize) as usize)
+            .filter(|&k| sc[k] > 0.0)
+            .max_by(|&a, &b| pw[a].total_cmp(&pw[b]))
+    };
+    let (p1, p2) = ([f1x, f1y], [f2x, f2y]);
+    let related = [
+        (p1, p2),
+        ([(p1[0] + p2[0]) / 2.0, (p1[1] + p2[1]) / 2.0], [(p1[0] - p2[0]) / 2.0, (p1[1] - p2[1]) / 2.0]),
+        ([p1[0] / 2.0, p1[1] / 2.0], [p2[0] / 2.0, p2[1] / 2.0]),
+        ([p1[0] * 2.0, p1[1] * 2.0], [p2[0] * 2.0, p2[1] * 2.0]),
+    ];
+    let (k1, k2) = related
+        .iter()
+        .filter_map(|&(a, b)| {
+            let (ka, kb) = (ring_bin(a)?, ring_bin(b)?);
+            (sc[ka] >= MIN_PEAK_POWER && sc[kb] >= MIN_PEAK_POWER && ka != kb).then_some((ka, kb))
+        })
+        .max_by(|&(a1, b1), &(a2, b2)| pw[a1].min(pw[b1]).total_cmp(&pw[a2].min(pw[b2])))
+        .unwrap_or((k1, k2));
     // Sub-bin peak: a parabola through the log power on each axis.
     let refine = |k: usize| -> [f64; 2] {
         let (kx, ky) = (k % n, k / n);
