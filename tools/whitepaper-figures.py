@@ -1,0 +1,90 @@
+#!/usr/bin/env python3
+"""Draws the white paper's figures (docs/whitepaper/*.svg). The hero is
+drawn from the chart's own code (astrolabel-core/src/codes.txt), so it
+can't drift from it.
+
+    python3 tools/whitepaper-figures.py
+"""
+import math
+import os
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+OUT = os.path.join(ROOT, "docs", "whitepaper")
+
+
+def load_code():
+    d = {}
+    for line in open(os.path.join(ROOT, "astrolabel-core", "src", "codes.txt")):
+        if line[0] != "#" and " " in line:
+            k, v = line.split(None, 1)
+            d[k] = v.strip()
+    hx, hy, mh = d["hx"], d["hy"], d["mh"]
+    il, m = int(d["il"]), int(d["m"])
+    n = len(hx) // il
+
+    def bit(i, j):
+        """The position bit of cell (i, j), as CodeSet::position_bit."""
+        return int(hx[(i % n) * il + (j % n) % il]) ^ int(hy[(j % n) * il + (i % n) % il]) ^ int(mh[(j % m) * m + i % m])
+
+    return bit
+
+
+def is_address(i, j):
+    """As payload::is_address: 2 x 2 blocks every 4 cells."""
+    return i % 4 < 2 and j % 4 < 2
+
+
+def hero(bit):
+    """Cells around (708, 304), 40 px each, turned 22.5 degrees as printed."""
+    w, h, s, turn = 640, 360, 40, 22.5
+    i0, j0 = 700, 300  # the cell at the unturned origin
+    # The cells the turned frame can show.
+    t = math.radians(-turn)
+    pts = [(w / 2 + (x - w / 2) * math.cos(t) - (y - h / 2) * math.sin(t), h / 2 + (x - w / 2) * math.sin(t) + (y - h / 2) * math.cos(t)) for x, y in [(0, 0), (w, 0), (0, h), (w, h)]]
+    c0, c1 = math.floor(min(p[0] for p in pts) / s), math.ceil(max(p[0] for p in pts) / s)
+    r0, r1 = math.floor(min(p[1] for p in pts) / s), math.ceil(max(p[1] for p in pts) / s)
+    lines = lambda y0, y1: " ".join(f"M{x} {y0} L{x + s} {y1}" for x in range(-s, s + 1, s // 2))
+    out = [
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" width="{w}" height="{h}">',
+        "<title>Chart cells turned 22.5 degrees as printed; yellow cells are address cells</title>",
+        "<defs>",
+        # Bit 0: lines along x - y = const; bit 1: along x + y = const.
+        f'<pattern id="h0" width="{s}" height="{s}" patternUnits="userSpaceOnUse"><path d="{lines(0, s)}" stroke="#111" stroke-width="4.5"/></pattern>',
+        f'<pattern id="h1" width="{s}" height="{s}" patternUnits="userSpaceOnUse"><path d="{lines(s, 0)}" stroke="#111" stroke-width="4.5"/></pattern>',
+        "</defs>",
+        f'<g transform="rotate({turn} {w / 2} {h / 2})">',
+    ]
+    for r in range(r0, r1):
+        for c in range(c0, c1):
+            i, j = i0 + c, j0 + r
+            fill = "#ffe600" if is_address(i, j) else "#fff"
+            out.append(f'<rect x="{c * s}" y="{r * s}" width="{s}" height="{s}" fill="{fill}"/><rect x="{c * s}" y="{r * s}" width="{s}" height="{s}" fill="url(#h{bit(i, j)})"/>')
+    out += ["</g>", "</svg>"]
+    return "\n".join(out) + "\n"
+
+
+SPECTRUM = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 300" width="640" height="300" font-family="sans-serif">
+<title>Sketch of the power spectrum: two strong peaks at right angles inside a search ring, each with a mirror image through the origin</title>
+<rect width="640" height="300" fill="#fff"/>
+<g stroke="#777" stroke-width="1">
+<line x1="40" y1="150" x2="600" y2="150"/><line x1="320" y1="15" x2="320" y2="285"/>
+<line x1="320" y1="150" x2="392" y2="78"/><line x1="320" y1="150" x2="392" y2="222"/>
+</g>
+<g fill="none" stroke="#777" stroke-dasharray="4 4">
+<circle cx="320" cy="150" r="40"/><circle cx="320" cy="150" r="128"/>
+</g>
+<circle cx="392" cy="78" r="9" fill="#111"/><circle cx="392" cy="222" r="9" fill="#111"/>
+<circle cx="248" cy="222" r="9" fill="#999"/><circle cx="248" cy="78" r="9" fill="#999"/>
+<g font-size="14" fill="#111"><text x="404" y="74">carrier 1, g₁</text><text x="404" y="236">carrier 2, g₂</text></g>
+<g font-size="13" fill="#555"><text x="160" y="72">mirror</text><text x="160" y="240">mirror</text>
+<text x="452" y="152">search ring</text><text x="575" y="168">fₓ</text><text x="328" y="28">f_y</text></g>
+</svg>
+"""
+
+if __name__ == "__main__":
+    os.makedirs(OUT, exist_ok=True)
+    bit = load_code()
+    # The drawn bits are the chart's: cells 700 to 715 of row 300, as printed.
+    assert "".join(str(bit(700 + c, 300)) for c in range(16)) == "0000010010011110"
+    open(os.path.join(OUT, "hero.svg"), "w").write(hero(bit))
+    open(os.path.join(OUT, "spectrum.svg"), "w").write(SPECTRUM)
