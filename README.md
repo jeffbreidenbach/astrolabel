@@ -62,26 +62,21 @@ One bit per cell, `h(i, j) = hx[i] ⊕ hy[j] ⊕ mask`, from 2-bit interleaved
 sequences of 2048 symbols and a 32 × 32 mask that breaks up visible plaid.
 Every window of 10 symbols and every window's complement differ in at least
 2 bits, so about 13 cells along each axis fix an address. Addresses repeat
-every 2048 cells (about 2.8 m with 1.355 mm cells) each way, therefore multiple charts
-can be spatially separated by using a different origin.
+every 2048 cells (about 2.8 m with 1.355 mm cells) each way, therefore 
+multiple charts can be spatially separated by using a different origin.
+With 1.355 mm cells, size 2048 covers about 7.7 square meters or approximately
+140 sheets of US Letter paper.
 
 The sequences and the 32 × 32 mask are in `astrolabel-core/src/codes.txt`.
 The mask breaks up the plaid or banding artifacts the sequences alone would
 print, and tells the decoder the address modulo 32. Private symbology
 experiments should use the supplied private mask, to reduce the possibility
-of confusion with Astrolabel charts.
+of confusion with Astrolabel charts. 
 
 ```bash
 cargo build --release -p astrolabel --features private
 cd android && ./gradlew assembleDebug -Pprivate
 ```
-
-Why size 2048? A longer code gives more room, but more places for a misread to
-match by chance. With 1.355 mm cells, size 2048 covers about 140 sheets of
-US Letter paper. In simulation, size 4096 decoded 25 % slower, with lower
-confidence, and made about 20 times as many false fixes on frames of a chart
-made with another code.
-
 
 ```
 0 0 1 1 1 1 1 1 0 0 0 1
