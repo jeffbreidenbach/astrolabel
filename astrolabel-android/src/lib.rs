@@ -387,6 +387,13 @@ fn new_payload_chart(f: &astrolabel_core::decode::Fix) {
     }
 }
 
+/// A payload just read: a copy of it set aside earlier goes, since the
+/// reader in use now holds the freshest evidence for its chart. One entry
+/// per payload, so repeats don't push others out.
+fn forget_aside(p: &mut PayloadState, printed: &astrolabel_core::payload::Payload) {
+    p.aside.retain(|a| a.reader.found().is_none_or(|d| d.printed != *printed));
+}
+
 /// Brings back the payload set aside at `k`: its reader replaces the one
 /// in use, whose evidence (another chart's, or this one's misjudged) goes.
 fn restore(p: &mut PayloadState, k: usize) {
@@ -433,7 +440,9 @@ pub extern "system" fn Java_org_jab_astrolabe_AstrolabelDecoder_nativePayload<'l
         let d = copy.decode()?;
         let s = payload_bytes(d.content.clone());
         set_printed(Some(&d.printed));
-        lock(payload_state()).reader.keep(d);
+        let mut p = lock(payload_state());
+        forget_aside(&mut p, &d.printed);
+        p.reader.keep(d);
         Some(s)
     }))
     .ok()
@@ -630,6 +639,21 @@ pub extern "system" fn Java_org_jab_astrolabe_ChartPainter_nativeRings<'l>(env: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_payload_read_again_is_set_aside_once() {
+        use astrolabel_core::payload::{Content, Decoded, Payload, Reader};
+        let link = |u: &str| Payload::new(&Content::Url(u.into())).unwrap();
+        let aside = |u: &str| {
+            let mut reader = Reader::default();
+            reader.keep(Decoded { content: Content::Url(u.into()), p_wrong: 0.0, bits: 0, at: (0, 0), printed: link(u) });
+            Aside { codes: Arc::new(CodeSet::chart().with_payload(link(u))), reader }
+        };
+        let mut p = PayloadState { aside: vec![aside("https://example.com/a"), aside("https://example.com/b")], ..Default::default() };
+        forget_aside(&mut p, &link("https://example.com/a"));
+        let left: Vec<_> = p.aside.iter().map(|a| a.reader.found().unwrap().content.clone()).collect();
+        assert_eq!(left, vec![Content::Url("https://example.com/b".into())]);
+    }
     use astrolabel_core::chart::shoot_chart;
     use astrolabel_core::codes::Rng;
     use astrolabel_core::sim::{CameraModel, PrintModel};
