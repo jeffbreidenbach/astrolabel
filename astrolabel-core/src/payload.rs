@@ -61,24 +61,41 @@ pub fn is_address(i: i64, j: i64) -> bool {
 }
 
 /// Whether the chart under `fix` prints the payload of `printed` (a code
-/// set carrying one). Its data cells then agree with the payload about as
-/// well as its address cells agree with the position code; on a chart with
-/// another payload, or none, they agree only by chance. A reader that knows
-/// one payload tells this way, with no position, that another chart is in
-/// view.
-pub fn prints_payload(fix: &crate::decode::Fix, printed: &CodeSet) -> bool {
+/// set carrying one): see [`prints_payload_cells`].
+pub fn prints_payload(fix: &crate::decode::Fix, printed: &CodeSet) -> Option<bool> {
+    prints_payload_cells(fix.soft.iter().copied(), printed)
+}
+
+/// Data cells a [`prints_payload_cells`] verdict needs.
+const JUDGE_MIN: usize = 64;
+
+/// Whether the chart these reads come from prints the payload of `printed`.
+/// Reads are (address, soft h value, positive for h-bit 1), as a fix's or a
+/// paint's. On that chart the data cells agree with the payload about as
+/// well as the address cells agree with the position code; on a chart with
+/// another payload, or none, they agree only by chance. None when the reads
+/// cannot tell: too few data cells, or address cells that don't agree. It
+/// takes no decoding, only each cell's printed bit, so it is cheap.
+pub fn prints_payload_cells(reads: impl IntoIterator<Item = (i64, i64, f32)>, printed: &CodeSet) -> Option<bool> {
     let (px, py) = (printed.period_x() as i64, printed.period_y() as i64);
     // Per kind of cell (address, data): agreement with the code as printed,
-    // and read size.
+    // read size, and count.
     let mut sums = [[0.0f64; 2]; 2];
-    for &(i, j, v) in &fix.soft {
+    let mut data = 0;
+    for (i, j, v) in reads {
         let (i, j, v) = (i.rem_euclid(px), j.rem_euclid(py), v as f64);
-        let s = &mut sums[!is_address(i, j) as usize];
+        let d = !is_address(i, j);
+        data += d as usize;
+        let s = &mut sums[d as usize];
         s[0] += if printed.cell_bit(i, j) == 1 { v } else { -v };
         s[1] += v.abs();
     }
-    let [addr, data] = sums;
-    data[0] / data[1].max(1e-12) >= 0.5 * addr[0] / addr[1].max(1e-12)
+    let [addr, dat] = sums;
+    let a = addr[0] / addr[1].max(1e-12);
+    if data < JUDGE_MIN || a <= 0.0 {
+        return None;
+    }
+    Some(dat[0] / dat[1].max(1e-12) >= 0.5 * a)
 }
 
 /// Equations per message bit the encoder plans for in a view, counting
@@ -1520,20 +1537,28 @@ mod tests {
 
     #[test]
     fn prints_payload_tells_charts_apart() {
+        // Read as the app reads a chart with data cells: on its address cells.
         let plain = CodeSet::chart();
+        let split = plain.clone().splitting();
         let a = plain.clone().with_payload(link("https://example.com/a"));
         let b = plain.clone().with_payload(link("https://example.com/b"));
         let mut rng = Rng::new(21);
         let (mut on_a, mut seen) = (0, 0);
+        let cells = |r: &[CellRead]| r.iter().map(|c| (c.i, c.j, c.dir)).collect::<Vec<_>>();
         for k in 0..6 {
             let at = (300.0 + 97.0 * k as f64, 700.0 + 41.0 * k as f64);
-            if let Some((fix, _)) = shoot(&a, &plain, at, &mut rng) {
+            if let Some((fix, reads)) = shoot(&a, &split, at, &mut rng) {
                 seen += 1;
-                on_a += prints_payload(&fix, &a) as usize;
-                assert!(!prints_payload(&fix, &b), "chart a read as b");
+                // The fix, and a paint's reads, say the same.
+                on_a += (prints_payload(&fix, &a) == Some(true)) as usize;
+                assert_eq!(prints_payload(&fix, &b), Some(false), "chart a read as b");
+                assert_eq!(prints_payload_cells(cells(&reads), &a), Some(true), "paint on a not a");
+                assert_eq!(prints_payload_cells(cells(&reads), &b), Some(false), "paint on a read as b");
+                // A few cells can't tell.
+                assert_eq!(prints_payload_cells(cells(&reads).into_iter().take(20), &a), None);
             }
             if let Some((fix, _)) = shoot(&plain, &plain, at, &mut rng) {
-                assert!(!prints_payload(&fix, &a), "plain chart read as a");
+                assert_ne!(prints_payload(&fix, &a), Some(true), "plain chart read as a");
             }
         }
         assert!(seen >= 4 && on_a == seen, "{on_a} of {seen} fixes on a matched a");

@@ -345,7 +345,10 @@ Each paint also adds the cells it painted to the payload reader. A payload
 shows as a chip: 🔗 opens a web link (the chip shows its host), 📋 copies
 text, and 💾 saves bytes to a file you choose (never opened by the app).
 Like the paint, the evidence stays until **Clear** (and **Undo** brings it
-back).
+back). Moving to another payload chart needs no Clear: a fix whose data
+cells don't agree with the payload read starts a new one, and sets the old
+one aside. Back on that chart, a fix or paint that agrees with it brings it
+back at once, so a misjudged frame costs nothing.
 
 Debug builds (`org.jab.astrolabe.debug`, installable beside the release)
 keep a telemetry log (`files/telemetry.log`) and save both frames (long-press

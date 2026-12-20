@@ -174,10 +174,15 @@ pub extern "system" fn Java_org_jab_astrolabe_AstrolabelDecoder_nativeDecode<'l>
                 let r = decode_chart(&img, plain_codes(), &params);
                 if let Ok(f) = &r {
                     SPLIT_SEEN.store(f.data_cells, std::sync::atomic::Ordering::Relaxed);
-                    // A chart that does not print the payload found: another
-                    // chart is in view. Its payload is read from scratch.
-                    if printed && !(f.data_cells && astrolabel_core::payload::prints_payload(f, cs)) {
-                        new_payload_chart();
+                    // A chart that does not print the payload read: another
+                    // chart is in view (or one set aside is back).
+                    if printed && (!f.data_cells || astrolabel_core::payload::prints_payload(f, cs) == Some(false)) {
+                        new_payload_chart(f);
+                    } else if !printed && f.data_cells {
+                        let mut p = lock(payload_state());
+                        if let Some(k) = p.aside.iter().position(|a| astrolabel_core::payload::prints_payload(f, &a.codes) == Some(true)) {
+                            restore(&mut p, k);
+                        }
                     }
                 }
                 r
@@ -317,9 +322,23 @@ struct PayloadState {
     reader: astrolabel_core::payload::Reader,
     /// Reader frames at the last decode attempt.
     tried: usize,
-    /// The reader from before the last clear.
-    undo: Option<astrolabel_core::payload::Reader>,
+    /// Payloads read earlier, most recent first, with their evidence: when
+    /// another chart came into view, the payload read so far was set aside,
+    /// not dropped. Seen again, it comes back at once. So a switch on one
+    /// misjudged frame costs nothing, and charts can be revisited.
+    aside: Vec<Aside>,
+    /// The reader and payloads set aside from before the last clear.
+    undo: Option<(astrolabel_core::payload::Reader, Vec<Aside>)>,
 }
+
+/// A payload set aside: the code as printed, and the reader that read it.
+struct Aside {
+    codes: Arc<CodeSet>,
+    reader: astrolabel_core::payload::Reader,
+}
+
+/// Payloads kept aside at most.
+const ASIDE_MAX: usize = 4;
 
 fn payload_state() -> &'static Mutex<PayloadState> {
     static P: OnceLock<Mutex<PayloadState>> = OnceLock::new();
@@ -349,14 +368,34 @@ fn set_printed(p: Option<&astrolabel_core::payload::Payload>) {
     *s = p.map(|p| (p.clone(), Arc::new(codes().clone().with_payload(p.clone()))));
 }
 
-/// Starts the payload over, as Clear does, but keeps the paint: the
-/// evidence so far belongs to another chart.
-fn new_payload_chart() {
+/// Another chart is in view (the fix `f` does not print the payload read):
+/// the payload read so far goes aside, and the payload starts over, as
+/// Clear does, but keeps the paint. Unless `f` prints a payload set aside
+/// earlier: that one comes back.
+fn new_payload_chart(f: &astrolabel_core::decode::Fix) {
     let mut p = lock(payload_state());
-    p.reader = Default::default();
+    let reader = std::mem::take(&mut p.reader);
     p.tried = 0;
-    drop(p);
-    set_printed(None);
+    if let (Some(_), Some((_, codes))) = (reader.found(), lock(printed_slot()).take()) {
+        p.aside.insert(0, Aside { codes, reader });
+        p.aside.truncate(ASIDE_MAX);
+    }
+    let back = if f.data_cells { p.aside.iter().position(|a| astrolabel_core::payload::prints_payload(f, &a.codes) == Some(true)) } else { None };
+    match back {
+        Some(k) => restore(&mut p, k),
+        None => set_printed(None),
+    }
+}
+
+/// Brings back the payload set aside at `k`: its reader replaces the one
+/// in use, whose evidence (another chart's, or this one's misjudged) goes.
+fn restore(p: &mut PayloadState, k: usize) {
+    let a = p.aside.remove(k);
+    p.reader = a.reader;
+    p.tried = 0;
+    if let Some(d) = p.reader.found() {
+        *lock(printed_slot()) = Some((d.printed.clone(), a.codes));
+    }
 }
 
 /// A payload for Kotlin: its kind (b'U' link, b'T' text, b'B' bytes),
@@ -473,7 +512,17 @@ pub extern "system" fn Java_org_jab_astrolabe_ChartPainter_nativePaint<'l>(
         let blocks = map.last_blocks as f64;
         drop(map);
         if !reads.is_empty() {
-            lock(payload_state()).reader.add_carriers((fx, fy), &reads, &active);
+            let mut p = lock(payload_state());
+            // No payload in use: a paint that prints one set aside brings it
+            // back (cheap: each cell's printed bit, no decoding).
+            if !p.aside.is_empty() && printed_codes().is_none() {
+                let cells = || reads.iter().map(|c| (c.i, c.j, c.dir));
+                if let Some(k) = p.aside.iter().position(|a| astrolabel_core::payload::prints_payload_cells(cells(), &a.codes) == Some(true)) {
+                    restore(&mut p, k);
+                }
+            }
+            p.reader.add_carriers((fx, fy), &reads, &active);
+            drop(p);
             let cells: Vec<(i64, i64, [f32; 5])> =
                 reads.iter().map(|c| (c.i, c.j, [c.dir, c.carriers[0], c.carriers[1], c.carriers[2], c.carriers[3]])).collect();
             record_cells(3, &[fx, fy, blocks], (fx.round() as i64, fy.round() as i64), &cells);
@@ -494,7 +543,7 @@ pub extern "system" fn Java_org_jab_astrolabe_ChartPainter_nativeClear<'l>(_env:
     drop(m);
     // The payload evidence goes (and comes back) with the paint.
     let mut p = lock(payload_state());
-    p.undo = Some(std::mem::take(&mut p.reader));
+    p.undo = Some((std::mem::take(&mut p.reader), std::mem::take(&mut p.aside)));
     p.tried = 0;
     // Back to the position code alone; Undo's reader finds its payload again.
     set_printed(None);
@@ -516,8 +565,9 @@ pub extern "system" fn Java_org_jab_astrolabe_ChartPainter_nativeUndoClear<'l>(_
     *m = old;
     drop(m);
     let mut p = lock(payload_state());
-    if let Some(r) = p.undo.take() {
+    if let Some((r, aside)) = p.undo.take() {
         p.reader = r;
+        p.aside = aside;
         p.tried = 0;
     }
     1
