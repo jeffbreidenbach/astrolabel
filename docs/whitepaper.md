@@ -74,9 +74,10 @@ rest of this paper takes them in order.
    sparse code, decoded by elimination or belief propagation, turns them
    back into a message.
 
-Two fundamental tools carry most of the weight: the FFT (stages 1 and 4)
-and correlation (stages 3 and 4). Correlation is just "multiply and add",
-and the FFT is a fast way to do a great many correlations at once.
+Two fundamental tools carry most of the weight: the FFT (stage 1) and
+correlation (stages 3 and 4). Correlation is just "multiply and add". Done
+by brute force, stage 4 alone would take billions of them a frame; the
+code's structure (section 7) brings that down to a few million.
 
 ## 2. Refresher: the six tools
 
@@ -109,15 +110,14 @@ Each $`X[k]`$ is a correlation of the signal with a phasor at frequency
 $`k/N`$ cycles per sample. Done directly that is $`N^2`$ multiply-adds;
 the FFT does it in about $`N\log_2 N`$ by splitting even and odd samples
 recursively. A 2-D DFT is a 1-D DFT along every row, then along every
-column. The DFT treats its input as one period of a periodic signal: index
-$`n`$ and $`n+N`$ are the same point. That suits a cyclic code perfectly.
+column.
 
 A finite window has edges, and edges leak energy into every frequency.
 Multiplying by a smooth *Hann window*,
 $`w[n] = \tfrac12 - \tfrac12\cos(2\pi n/N)`$, first tapers the edges and
 keeps peaks sharp.
 
-### Correlation and the correlation theorem
+### Correlation
 
 The (circular) cross-correlation of a short pattern $`w`$ against a long
 signal $`p`$ scores every shift $`\tau`$:
@@ -126,17 +126,10 @@ signal $`p`$ scores every shift $`\tau`$:
 (w \star p)[\tau] = \sum_n w[n]\, p[n+\tau].
 ```
 
-Its DFT is a simple product, which you can check by substituting
-$`m = n+\tau`$:
-
-```math
-\mathcal F\{w\star p\}[k] = \overline{W[k]}\;P[k].
-```
-
-So all $`N`$ shifts cost two FFTs, a product and an inverse FFT:
-$`O(N\log N)`$ instead of $`O(N\cdot|w|)`$. Reversing $`w`$ turns
-correlation into convolution, whose DFT is $`W[k]P[k]`$ without the
-conjugate.
+Done directly, that is one multiply-add per pattern sample per shift. The
+correlation theorem would do every shift at once with FFTs, but the
+position search (section 7) needs neither brute force nor the theorem: the code is built so that a
+mask phase and two one-dimensional sums replace most of the shifts.
 
 ### Matched filters and z-scores
 
@@ -992,7 +985,7 @@ the hero from the chart's own code.
 ## 13. Further reading
 
 - Oppenheim and Schafer, *Discrete-Time Signal Processing*: the DFT,
-  windowing and the correlation theorem (chapters 8–10).
+  windowing (chapters 8–10).
 - Hartley and Zisserman, *Multiple View Geometry in Computer Vision*,
   chapter 4: homographies and how to estimate them.
 - MacKay, *Information Theory, Inference, and Learning Algorithms* (free
