@@ -126,10 +126,8 @@ signal $`p`$ scores every shift $`\tau`$:
 (w \star p)[\tau] = \sum_n w[n]\, p[n+\tau].
 ```
 
-Done directly, that is one multiply-add per pattern sample per shift. The
-correlation theorem would do every shift at once with FFTs, but the
-position search (section 7) needs neither brute force nor the theorem: the code is built so that a
-mask phase and two one-dimensional sums replace most of the shifts.
+Done directly, that is one multiply-add per pattern sample per shift.
+Section 7 shows how the code's structure avoids most of that work.
 
 ### Matched filters and z-scores
 
@@ -892,17 +890,16 @@ most $`d/4`$ bits per column, whatever the interleave.
   96% with pairs 4 apart.
 - **Half the cells as address cells** would read every symbol with pairs 4
   apart, at the cost of a third of the payload's capacity.
-- **An eighth as address cells** (an early experiment) reads at most one
+- **An eighth as address cells** reads at most one
   bit of each symbol, and on address cells alone left windows too close
   together: a minimum distance of 25–27 cells between addresses, against 63
   at a quarter. A fix by itself would need only 50–60 clean cells, so the
   code's structure, not the fix, sets the floor at a quarter.
 
-The blocks also let one search serve every chart (section 7). Symbology
-0.3's diagonal layout could not use the pair screen and needed a
-whole-chart FFT search: three 2048 × 2048 FFTs, about 200 ms a frame on the
-phone and 112 MB of memory. The blocks take 25–38 ms and fix within 5
-points of it.
+The blocks also let one fast search serve every chart (section 7). An
+exact search of all 17 million candidates, by 2048 × 2048 FFTs, would take
+about 200 ms a frame on the phone and 112 MB of memory; the blocks take
+25–38 ms and fix within 5 points of it.
 
 ### Judgment calls: the 28-cell window and the 1.5 confidence floor
 
@@ -943,8 +940,8 @@ of Chaucer's text.
 
 For long messages the design is near textbook practice: on phone reads the
 decoder needs 1.2–1.45 data cells per message bit, against the 1.15–1.3 the
-channel's capacity allows. For short messages, the old dense code (every
-cell covering about half the message bits) read links with about 5% fewer
+channel's capacity allows. For short messages, a code built only for them (every
+cell covering about half the message bits) reads links with about 5% fewer
 cells, because the Raptor degree distribution is tuned for very long
 messages; a span-dependent distribution could close that gap, at the cost
 of a format change.
