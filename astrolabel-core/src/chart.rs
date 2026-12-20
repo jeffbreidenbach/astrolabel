@@ -21,7 +21,7 @@
 
 use crate::codes::{rank1_fraction_il, CodeSet};
 use crate::decode::{chart_homography, inv3, mul3, pair_agreement, rotate, solve, unmask_into, DecodeError, DecodeParams, Fix, Image, Lattice};
-use crate::fft::{fft2, C32};
+use crate::fft::fft2_real;
 
 /// Version of the Astrolabel symbology: the cells, hatching and position code
 /// together. Below 1.0 it is not final: a new version may not read charts
@@ -606,13 +606,13 @@ fn find_carriers(img: &Image, p: &DecodeParams) -> Option<([f64; 2], [f64; 2])> 
     }
     let mean = (mean / (n * n) as f64) as f32;
     let hann: Vec<f32> = (0..n).map(|i| 0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / n as f32).cos()).collect();
-    let mut buf = vec![C32::default(); n * n];
+    let mut win = vec![0f32; n * n];
     for y in 0..n {
         for x in 0..n {
-            buf[y * n + x].re = (img.data[(y0 + y) * img.width + x0 + x] - mean) * hann[x] * hann[y];
+            win[y * n + x] = (img.data[(y0 + y) * img.width + x0 + x] - mean) * hann[x] * hann[y];
         }
     }
-    fft2(&mut buf, n);
+    let buf = fft2_real(&win, n);
     let pw: Vec<f64> = buf.iter().map(|c| c.norm_sqr() as f64).collect();
     let freq = |k: usize| if k < n / 2 { k as f64 / n as f64 } else { k as f64 / n as f64 - 1.0 };
     // Half plane (fy > 0, or fy = 0 and fx > 0) within the ring.

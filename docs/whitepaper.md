@@ -886,7 +886,7 @@ Every stage, and where to read it in
 | Stage | File | Function or item |
 |---|---|---|
 | Hatch geometry, tilt | chart.rs | `hatch_at`, `TILT_DEG`, `PERIOD`, `CELL` |
-| FFT | fft.rs | `fft`, `fft2` |
+| FFT | fft.rs | `fft2_real` |
 | Carrier peaks | chart.rs | `find_carriers` |
 | Phase map and fit | chart.rs | `PhaseMap`, `accumulate`, `refit`, `FIT_SCHEDULE` |
 | Grid offset, cell reads | chart.rs | `read_cells`, `OFFSETS` |
