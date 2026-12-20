@@ -31,6 +31,8 @@ may not read charts printed under an older one. Each chart records its
 version in electronic metadata, and `astrolabel --version` shows the
 supported version.
 
+Last breaking change: 2026-12-20
+
 ## Hatches
 
 * **Hatching.** Hatch strokes are drawn 8 px apart in 16 × 16 px cells,
