@@ -25,7 +25,7 @@ US Letter page, and a sheet to calibrate your printer. Print the pages you want 
 
 ## Version
 
-This is **Astrolabel v0.3**: the cells, hatching and position code
+This is **Astrolabel v0.4**: the cells, hatching and position code
 together. The digital visual language not final: until 1.0, a new version
 may not read charts printed under an older one. Each chart records its
 version in electronic metadata, and `astrolabel --version` shows the
