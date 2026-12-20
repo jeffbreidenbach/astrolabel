@@ -170,11 +170,15 @@ pub extern "system" fn Java_org_jab_astrolabe_AstrolabelDecoder_nativeDecode<'l>
         let result = match tracked {
             Some(f) => Ok(f),
             None => {
-                // One search finds either kind of chart, and says which;
-                // once a payload is known, the printed code.
-                let r = decode_chart(&img, if printed { cs } else { plain_codes() }, &params);
-                if let (Ok(f), false) = (&r, printed) {
+                // One search finds either kind of chart, and says which.
+                let r = decode_chart(&img, plain_codes(), &params);
+                if let Ok(f) = &r {
                     SPLIT_SEEN.store(f.data_cells, std::sync::atomic::Ordering::Relaxed);
+                    // A chart that does not print the payload found: another
+                    // chart is in view. Its payload is read from scratch.
+                    if printed && !(f.data_cells && astrolabel_core::payload::prints_payload(f, cs)) {
+                        new_payload_chart();
+                    }
                 }
                 r
             }
@@ -343,6 +347,16 @@ fn set_printed(p: Option<&astrolabel_core::payload::Payload>) {
         return;
     }
     *s = p.map(|p| (p.clone(), Arc::new(codes().clone().with_payload(p.clone()))));
+}
+
+/// Starts the payload over, as Clear does, but keeps the paint: the
+/// evidence so far belongs to another chart.
+fn new_payload_chart() {
+    let mut p = lock(payload_state());
+    p.reader = Default::default();
+    p.tried = 0;
+    drop(p);
+    set_printed(None);
 }
 
 /// A payload for Kotlin: its kind (b'U' link, b'T' text, b'B' bytes),

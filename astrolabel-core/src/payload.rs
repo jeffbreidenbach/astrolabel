@@ -60,6 +60,27 @@ pub fn is_address(i: i64, j: i64) -> bool {
     i.rem_euclid(SPLIT_PERIOD) < 2 && j.rem_euclid(SPLIT_PERIOD) < 2
 }
 
+/// Whether the chart under `fix` prints the payload of `printed` (a code
+/// set carrying one). Its data cells then agree with the payload about as
+/// well as its address cells agree with the position code; on a chart with
+/// another payload, or none, they agree only by chance. A reader that knows
+/// one payload tells this way, with no position, that another chart is in
+/// view.
+pub fn prints_payload(fix: &crate::decode::Fix, printed: &CodeSet) -> bool {
+    let (px, py) = (printed.period_x() as i64, printed.period_y() as i64);
+    // Per kind of cell (address, data): agreement with the code as printed,
+    // and read size.
+    let mut sums = [[0.0f64; 2]; 2];
+    for &(i, j, v) in &fix.soft {
+        let (i, j, v) = (i.rem_euclid(px), j.rem_euclid(py), v as f64);
+        let s = &mut sums[!is_address(i, j) as usize];
+        s[0] += if printed.cell_bit(i, j) == 1 { v } else { -v };
+        s[1] += v.abs();
+    }
+    let [addr, data] = sums;
+    data[0] / data[1].max(1e-12) >= 0.5 * addr[0] / addr[1].max(1e-12)
+}
+
 /// Equations per message bit the encoder plans for in a view, counting
 /// every cell of the view. The decoder reads a message from as few as 1.25
 /// per bit of the cells it keeps; a frame keeps about three quarters of a
@@ -1496,6 +1517,27 @@ mod tests {
     use crate::decode::{DecodeParams, Fix, Image};
     use crate::sim::{CameraModel, PrintModel};
     use std::collections::HashSet;
+
+    #[test]
+    fn prints_payload_tells_charts_apart() {
+        let plain = CodeSet::chart();
+        let a = plain.clone().with_payload(link("https://example.com/a"));
+        let b = plain.clone().with_payload(link("https://example.com/b"));
+        let mut rng = Rng::new(21);
+        let (mut on_a, mut seen) = (0, 0);
+        for k in 0..6 {
+            let at = (300.0 + 97.0 * k as f64, 700.0 + 41.0 * k as f64);
+            if let Some((fix, _)) = shoot(&a, &plain, at, &mut rng) {
+                seen += 1;
+                on_a += prints_payload(&fix, &a) as usize;
+                assert!(!prints_payload(&fix, &b), "chart a read as b");
+            }
+            if let Some((fix, _)) = shoot(&plain, &plain, at, &mut rng) {
+                assert!(!prints_payload(&fix, &a), "plain chart read as a");
+            }
+        }
+        assert!(seen >= 4 && on_a == seen, "{on_a} of {seen} fixes on a matched a");
+    }
 
     fn link(u: &str) -> Payload {
         Payload::new(&Content::Url(u.into())).unwrap()
