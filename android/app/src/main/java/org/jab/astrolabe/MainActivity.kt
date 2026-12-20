@@ -973,11 +973,12 @@ class MainActivity : ComponentActivity() {
      * decoder for the chart's payload every payloadPeriodMs (the decoder
      * gathers evidence from every accepted frame). A found payload shows as
      * a chip above the HUD, like a QR code's link in the camera app, for as
-     * long as the chart stays in view (plus linkHoldMs): a link opens on a
-     * tap, text and other bytes copy.
+     * long as the chart stays in view, plus linkHoldMs (about as long as
+     * the camera app keeps a QR code's chip): a link opens on a tap, text
+     * copies, bytes save.
      */
     private val payloadPeriodMs = 700L
-    private val linkHoldMs = 2500L
+    private val linkHoldMs = 4000L
     private val payloadExecutor = Executors.newSingleThreadExecutor()
     private val payloadBusy = java.util.concurrent.atomic.AtomicBoolean(false)
     private var lastPayloadAskAt = 0L
@@ -1020,6 +1021,9 @@ class MainActivity : ComponentActivity() {
                 is Payload.Bytes -> "💾  " + String.format(Locale.US, "%,d bytes", q.bytes.size)
             }
             if (linkChip.text != label) linkChip.text = label
+            // A link keeps its end (the registered domain); text, its beginning.
+            val cut = if (p is Payload.Url) android.text.TextUtils.TruncateAt.START else android.text.TextUtils.TruncateAt.END
+            if (linkChip.ellipsize != cut) linkChip.ellipsize = cut
         }
         linkChip.visibility = if (show) View.VISIBLE else View.GONE
     }
