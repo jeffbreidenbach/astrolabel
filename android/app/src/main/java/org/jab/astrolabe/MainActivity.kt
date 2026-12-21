@@ -114,6 +114,7 @@ class MainActivity : ComponentActivity() {
 
     private lateinit var previewView: PreviewView
     private lateinit var reticle: Reticle
+    private lateinit var focusRing: FocusRing
     private lateinit var hud: Hud
     private lateinit var cameraBox: FrameLayout
     private lateinit var chartView: ChartView
@@ -171,6 +172,7 @@ class MainActivity : ComponentActivity() {
         // frames to the view the same way).
         previewView = PreviewView(this).apply { scaleType = PreviewView.ScaleType.FIT_CENTER }
         reticle = Reticle(this)
+        focusRing = FocusRing(this)
         hud = Hud(this).apply {
             searching("Point at a chart", versionLine)
             // For tuning (debug builds): a long press saves the next 20 camera frames.
@@ -189,6 +191,7 @@ class MainActivity : ComponentActivity() {
             addView(measureView)
             addView(chartOverlay)
             addView(reticle)
+            addView(focusRing)
         }
         val dp = resources.displayMetrics.density
         // Most of the time is spent in Sight, putting pieces together; the
@@ -676,10 +679,10 @@ class MainActivity : ComponentActivity() {
         })
         val tap = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
             override fun onSingleTapUp(e: MotionEvent): Boolean {
-                focusAt(e.x, e.y)
+                focusAt(e.x, e.y, ring = true)
                 return true
             }
-        })
+        }).apply { setIsLongpressEnabled(false) } // a slow tap still focuses
         previewView.setOnTouchListener { _, event ->
             scale.onTouchEvent(event)
             if (!scale.isInProgress) tap.onTouchEvent(event)
@@ -689,10 +692,18 @@ class MainActivity : ComponentActivity() {
         chartView.onTap = { focusAt(previewView.width / 2f, previewView.height / 2f) }
     }
 
-    private fun focusAt(x: Float, y: Float) {
+    /** Focuses at view point ([x], [y]); with [ring], shows the focus ring there. */
+    private fun focusAt(x: Float, y: Float, ring: Boolean = false) {
         val cam = camera ?: return
         val point = previewView.meteringPointFactory.createPoint(x, y)
-        cam.cameraControl.startFocusAndMetering(FocusMeteringAction.Builder(point).build())
+        val result = cam.cameraControl.startFocusAndMetering(FocusMeteringAction.Builder(point).build())
+        if (!ring) return
+        focusRing.start(x, y)
+        result.addListener({
+            // Failed or superseded by a newer tap: shown as not focused.
+            val ok = try { result.get().isFocusSuccessful } catch (_: Exception) { false }
+            focusRing.done(x, y, ok)
+        }, ContextCompat.getMainExecutor(this))
     }
 
     private fun readCameraFacts(cam: Camera) {
@@ -1150,6 +1161,50 @@ class MainActivity : ComponentActivity() {
      * (it turns and skews with the chart), and the region being charted
      * tinted green.
      */
+    /**
+     * A ring where the preview was tapped: white while the camera focuses,
+     * green once it has, red if it could not; it fades a second later.
+     */
+    private class FocusRing(ctx: android.content.Context) : View(ctx) {
+        private val dp = resources.displayMetrics.density
+        private val ring = Paint().apply { style = Paint.Style.STROKE; strokeWidth = 2.5f * dp; isAntiAlias = true }
+        private val edge = Paint().apply { style = Paint.Style.STROKE; strokeWidth = 4.5f * dp; isAntiAlias = true; color = Color.BLACK }
+        private var x = 0f
+        private var y = 0f
+        private var t0 = 0L
+        private var doneAt = 0L
+        private var ok: Boolean? = null
+
+        fun start(x: Float, y: Float) {
+            this.x = x; this.y = y
+            t0 = SystemClock.uptimeMillis(); doneAt = 0L; ok = null
+            invalidate()
+        }
+
+        /** The focus at ([x], [y]) finished; ignored if a newer tap moved the ring. */
+        fun done(x: Float, y: Float, ok: Boolean) {
+            if (t0 == 0L || x != this.x || y != this.y || this.ok != null) return
+            this.ok = ok; doneAt = SystemClock.uptimeMillis()
+            invalidate()
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            if (t0 == 0L) return
+            val now = SystemClock.uptimeMillis()
+            if (doneAt == 0L && now - t0 > 6000) doneAt = now // no answer: let it fade
+            val fade = if (doneAt == 0L) 1f else 1f - ((now - doneAt - 1000) / 400f).coerceIn(0f, 1f)
+            if (fade <= 0f) { t0 = 0L; return }
+            ring.color = when (ok) { true -> 0xFF4CD964.toInt(); false -> 0xFFFF3B30.toInt(); null -> Color.WHITE }
+            val a = (255 * fade).toInt()
+            ring.alpha = a; edge.alpha = (a * 0.5f).toInt()
+            // Shrinks from 44 to 32 dp while focusing.
+            val r = dp * (32f + 12f * (1f - ((now - t0) / 300f).coerceIn(0f, 1f)))
+            canvas.drawCircle(x, y, r, edge)
+            canvas.drawCircle(x, y, r, ring)
+            postInvalidateOnAnimation()
+        }
+    }
+
     private class Reticle(ctx: android.content.Context) : View(ctx) {
         // Searching: the HUD's amber, outlined in black so it shows on any picture.
         private val cross = Paint().apply {
