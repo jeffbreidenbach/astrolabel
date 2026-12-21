@@ -699,11 +699,7 @@ class MainActivity : ComponentActivity() {
         val result = cam.cameraControl.startFocusAndMetering(FocusMeteringAction.Builder(point).build())
         if (!ring) return
         focusRing.start(x, y)
-        result.addListener({
-            // Failed or superseded by a newer tap: shown as not focused.
-            val ok = try { result.get().isFocusSuccessful } catch (_: Exception) { false }
-            focusRing.done(x, y, ok)
-        }, ContextCompat.getMainExecutor(this))
+        result.addListener({ focusRing.done(x, y) }, ContextCompat.getMainExecutor(this))
     }
 
     private fun readCameraFacts(cam: Camera) {
@@ -1162,29 +1158,29 @@ class MainActivity : ComponentActivity() {
      * tinted green.
      */
     /**
-     * A ring where the preview was tapped: white while the camera focuses,
-     * green once it has, red if it could not; it fades a second later.
+     * A ring where the preview was tapped, while the camera focuses; it fades
+     * a second after. No success color: the camera reports "focused" even
+     * when the chart is too close for the lens.
      */
     private class FocusRing(ctx: android.content.Context) : View(ctx) {
         private val dp = resources.displayMetrics.density
-        private val ring = Paint().apply { style = Paint.Style.STROKE; strokeWidth = 2.5f * dp; isAntiAlias = true }
+        private val ring = Paint().apply { style = Paint.Style.STROKE; strokeWidth = 2.5f * dp; isAntiAlias = true; color = Color.WHITE }
         private val edge = Paint().apply { style = Paint.Style.STROKE; strokeWidth = 4.5f * dp; isAntiAlias = true; color = Color.BLACK }
         private var x = 0f
         private var y = 0f
         private var t0 = 0L
         private var doneAt = 0L
-        private var ok: Boolean? = null
 
         fun start(x: Float, y: Float) {
             this.x = x; this.y = y
-            t0 = SystemClock.uptimeMillis(); doneAt = 0L; ok = null
+            t0 = SystemClock.uptimeMillis(); doneAt = 0L
             invalidate()
         }
 
         /** The focus at ([x], [y]) finished; ignored if a newer tap moved the ring. */
-        fun done(x: Float, y: Float, ok: Boolean) {
-            if (t0 == 0L || x != this.x || y != this.y || this.ok != null) return
-            this.ok = ok; doneAt = SystemClock.uptimeMillis()
+        fun done(x: Float, y: Float) {
+            if (t0 == 0L || x != this.x || y != this.y || doneAt != 0L) return
+            doneAt = SystemClock.uptimeMillis()
             invalidate()
         }
 
@@ -1194,7 +1190,6 @@ class MainActivity : ComponentActivity() {
             if (doneAt == 0L && now - t0 > 6000) doneAt = now // no answer: let it fade
             val fade = if (doneAt == 0L) 1f else 1f - ((now - doneAt - 1000) / 400f).coerceIn(0f, 1f)
             if (fade <= 0f) { t0 = 0L; return }
-            ring.color = when (ok) { true -> 0xFF4CD964.toInt(); false -> 0xFFFF3B30.toInt(); null -> Color.WHITE }
             val a = (255 * fade).toInt()
             ring.alpha = a; edge.alpha = (a * 0.5f).toInt()
             // Shrinks from 44 to 32 dp while focusing.
