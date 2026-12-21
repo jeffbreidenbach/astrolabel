@@ -136,7 +136,7 @@ pub fn fft2(buf: &mut [C32], n: usize) {
 ///
 /// Rows go two at a time, as the real and imaginary parts of one complex
 /// row, and are separated by symmetry afterwards. A real image's spectrum is
-/// conjugate-symmetric, X[−ky][−kx] = conj X[ky][kx], so only the columns
+/// conjugate-symmetric, `X[−ky][−kx] = conj X[ky][kx]`, so only the columns
 /// kx ≤ n/2 are transformed; the rest are filled in by that symmetry.
 pub fn fft2_real(img: &[f32], n: usize) -> Vec<C32> {
     assert!(n >= 2 && n.is_power_of_two());
