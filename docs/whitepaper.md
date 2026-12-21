@@ -204,11 +204,23 @@ and 0.47 (just under the Nyquist limit of 0.5) are considered. Since a cell
 spans $`2\sqrt2`$ carrier periods, the upper limit means a cell must cover
 at least $`2\sqrt2/0.47\approx6`$ pixels for the decoder to work at all.
 
-The strongest peak in the ring is carrier 1; carrier 2 is the strongest
-of similar radius in a clearly different direction (loosely, since
-perspective makes the two unequal and not quite perpendicular). Both must
-stand well above the ring's median power, or there is no chart in view.
-Each is refined below one bin by a parabola through the log power: a
+A picture's power falls steeply with frequency, so by raw power its coarse
+structure (a window grid, a tree trunk, a firework's streaks) can outshine
+the carriers. Each bin is therefore scored against the median power at its
+own radius: the carriers are sharp spikes far above their radius's typical
+level, a picture's power is broad. The best-scoring bin is carrier 1;
+carrier 2 is the best of similar radius in a clearly different direction
+(loosely, since perspective makes the two unequal and not quite
+perpendicular). Both must score at least 40, or there is no chart in view.
+
+The chart has other peaks that score well too: the grid where the hatch
+lines cross, at the carriers' sum and difference ($`\sqrt2`$ farther out),
+the cell grid at half the carriers' frequency, and harmonics at double. So
+the pair found is checked against its relatives (the pair itself, half its
+sum and difference, its halves and its doubles), and of those whose peaks
+both score at least 40, the one with the most raw power is the carriers:
+whatever else is in view, the carriers carry most of the chart's power.
+Each carrier is refined below one bin by a parabola through the log power: a
 windowed peak is close to Gaussian, whose log is exactly a parabola. The
 pair is labeled to keep handedness ($`g_1\times g_2<0`$, as for
 $`(1,1)\times(1,-1)`$), so the decoder never reads a mirror image.
