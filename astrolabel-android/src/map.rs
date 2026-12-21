@@ -193,11 +193,50 @@ impl RgbFrame {
         let mut px = reuse;
         px.clear();
         px.reserve(w * h);
-        for y in 0..h {
+        if w == 0 || h == 0 {
+            return RgbFrame { w, h, px };
+        }
+        // As rgb_f at every pixel center, but row by row: chroma (half
+        // resolution, sample centers at 2c + 0.5) is interpolated along each
+        // chroma row once, then between the two rows a frame row falls
+        // between. The interpolation weights repeat, so they are computed once.
+        let (cw, ch) = (w.div_ceil(2), h.div_ceil(2));
+        let taps = |n: usize, cn: usize| -> Vec<(usize, usize, f32)> {
+            (0..n)
+                .map(|i| {
+                    let f = ((i as f64 - 0.5) / 2.0).max(0.0);
+                    let c = f as usize;
+                    ((c).min(cn - 1), (c + 1).min(cn - 1), (f - c as f64) as f32)
+                })
+                .collect()
+        };
+        let (tx, ty) = (taps(w, cw), taps(h, ch));
+        // One chroma row, interpolated to every frame column.
+        let row = |p: &[u8], stride: usize, pix: usize, r: usize, out: &mut Vec<f32>| {
+            out.clear();
+            let at = |c: usize| p.get(r * stride + c * pix).copied().unwrap_or(128) as f32 - 128.0;
+            out.extend(tx.iter().map(|&(c0, c1, a)| (1.0 - a) * at(c0) + a * at(c1)));
+        };
+        let (mut u0, mut u1, mut v0, mut v1) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        let mut have = (usize::MAX, usize::MAX);
+        for (y, &(r0, r1, ay)) in ty.iter().enumerate() {
+            if have != (r0, r1) {
+                if have.1 == r0 {
+                    std::mem::swap(&mut u0, &mut u1);
+                    std::mem::swap(&mut v0, &mut v1);
+                } else {
+                    row(frame.u, frame.u_row, frame.u_pix, r0, &mut u0);
+                    row(frame.v, frame.v_row, frame.v_pix, r0, &mut v0);
+                }
+                row(frame.u, frame.u_row, frame.u_pix, r1, &mut u1);
+                row(frame.v, frame.v_row, frame.v_pix, r1, &mut v1);
+                have = (r0, r1);
+            }
             for x in 0..w {
-                // Pixel centers: chroma by bilinear interpolation, as rgb_f.
-                let c = frame.rgb_f(x as f64, y as f64);
-                px.push([c[0] as f32, c[1] as f32, c[2] as f32]);
+                let l = frame.y.get(y * frame.y_row + x * frame.y_pix).copied().unwrap_or(0) as f32;
+                let u = (1.0 - ay) * u0[x] + ay * u1[x];
+                let v = (1.0 - ay) * v0[x] + ay * v1[x];
+                px.push([l + 1.402 * v, l - 0.344136 * u - 0.714136 * v, l + 1.772 * u].map(|c| c.clamp(0.0, 255.0)));
             }
         }
         RgbFrame { w, h, px }
@@ -279,17 +318,21 @@ pub struct Frame<'a> {
 
 impl Frame<'_> {
     /// Bilinear luma at (x, y).
+    #[cfg(test)]
     fn luma(&self, x: f64, y: f64) -> f64 {
         let (ix, iy) = (x.max(0.0) as usize, y.max(0.0) as usize);
         let (ax, ay) = (x - ix as f64, y - iy as f64);
         (1.0 - ay) * ((1.0 - ax) * self.lum(ix, iy) + ax * self.lum(ix + 1, iy)) + ay * ((1.0 - ax) * self.lum(ix, iy + 1) + ax * self.lum(ix + 1, iy + 1))
     }
 
+    #[cfg(test)]
     fn lum(&self, x: usize, y: usize) -> f64 {
         self.y.get(y * self.y_row + x * self.y_pix).copied().unwrap_or(0) as f64
     }
 
-    /// Bilinear luma and chroma at (x, y), as red, green, blue (0–255).
+    /// Bilinear luma and chroma at (x, y), as red, green, blue (0–255):
+    /// what [`RgbFrame::from`] computes at every pixel center.
+    #[cfg(test)]
     fn rgb_f(&self, x: f64, y: f64) -> [f64; 3] {
         let yy = self.luma(x, y);
         // Chroma is half resolution: sample centers at (2c + 0.5, 2r + 0.5).
@@ -635,4 +678,31 @@ fn invert3(m: &[f64; 9]) -> Option<[f64; 9]> {
     ];
     let det = m[0] * c[0] + m[1] * c[3] + m[2] * c[6];
     (det.abs() > 1e-300).then(|| c.map(|v| v / det))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rgb_frame_matches_per_pixel_conversion() {
+        let (w, h): (usize, usize) = (37, 23);
+        let (y_row, c_row) = (w + 3, 2 * w.div_ceil(2) + 6);
+        let y: Vec<u8> = (0..y_row * h).map(|i| (i * 37 % 251) as u8).collect();
+        // Interleaved chroma, as Android often gives it: U at even bytes, V at odd.
+        let uv: Vec<u8> = (0..c_row * h.div_ceil(2) + 1).map(|i| (i * 53 % 241) as u8).collect();
+        let frame = Frame { w, h, y: &y, y_row, y_pix: 1, u: &uv, u_row: c_row, u_pix: 2, v: &uv[1..], v_row: c_row, v_pix: 2 };
+        let rgb = RgbFrame::from(&frame, Vec::new());
+        // The last chroma sample's right and lower neighbors are clamped here,
+        // read past the row in rgb_f: compare away from those edges.
+        for yy in 0..h - 2 {
+            for xx in 0..w - 2 {
+                let a = rgb.px[yy * w + xx];
+                let b = frame.rgb_f(xx as f64, yy as f64);
+                for c in 0..3 {
+                    assert!((a[c] as f64 - b[c]).abs() < 0.01, "({xx}, {yy}) channel {c}: {} vs {}", a[c], b[c]);
+                }
+            }
+        }
+    }
 }
