@@ -430,7 +430,9 @@ class MainActivity : ComponentActivity() {
         val dp = resources.displayMetrics.density
         val text = android.text.SpannableStringBuilder()
         text.append("A self-locating halftone\n\n")
-        text.append("Version ${versionLine.removePrefix("v")}\n\n")
+        // A debug build installs beside the Play one (its id ends in .debug): say which this is.
+        val debug = (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        text.append("Version ${versionLine.removePrefix("v")}${if (debug) ", debug build" else ""}\n\n")
         fun link(label: String, onClick: () -> Unit) {
             val start = text.length
             text.append(label)
