@@ -147,14 +147,16 @@ pub extern "system" fn Java_org_jab_astrolabe_AstrolabelDecoder_nativeDecode<'l>
         if y.len() < y_need || u.len() < u_need {
             return Err(BAD_INPUT);
         }
-        let img = if blue_weight > 0.0 {
-            Image::darkness_from_yuv420(side, side, &y[y_off..], ys, &u[u_off..], us, ups, blue_weight as f32)
-        } else {
-            Image::darkness_from_luma8(side, side, ys, &y[y_off..])
-        };
         let params = DecodeParams::default();
         let target = (out_side.max(32) as usize).min(side);
-        let img = img.downsample(target, target);
+        // Darkness straight at the decoder's size: a 1080 crop is cut to
+        // 280 px, and building darkness at full size first cost more than the
+        // rest of a search.
+        let img = if blue_weight > 0.0 {
+            Image::darkness_from_yuv420_scaled(side, side, &y[y_off..], ys, &u[u_off..], us, ups, blue_weight as f32, target, target)
+        } else {
+            Image::darkness_from_luma8(side, side, ys, &y[y_off..]).downsample(target, target)
+        };
         let scale = side as f64 / target as f64;
         // Decoder pixel p (center) sits at frame coordinate x0 + (p + 0.5)·scale − 0.5.
         let off = 0.5 * scale - 0.5;

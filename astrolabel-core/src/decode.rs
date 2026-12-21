@@ -80,35 +80,75 @@ impl Image {
         if w >= self.width && h >= self.height {
             return self.clone();
         }
-        // Per output index: (first source index, weights over the source span).
-        let taps = |src: usize, dst: usize| -> Vec<(usize, Vec<f32>)> {
-            let f = src as f64 / dst as f64;
-            (0..dst)
-                .map(|o| {
-                    let (a, b) = (o as f64 * f, (o + 1) as f64 * f);
-                    let (i0, i1) = (a.floor() as usize, (b.ceil() as usize).min(src));
-                    let ws: Vec<f32> = (i0..i1).map(|i| ((b.min(i as f64 + 1.0) - a.max(i as f64)) / f) as f32).collect();
-                    (i0, ws)
-                })
-                .collect()
-        };
-        let (tx, ty) = (taps(self.width, w), taps(self.height, h));
-        // Horizontal pass, then vertical.
-        let mut tmp = vec![0.0f32; w * self.height];
-        for y in 0..self.height {
-            let row = &self.data[y * self.width..(y + 1) * self.width];
-            for (o, (i0, ws)) in tx.iter().enumerate() {
-                tmp[y * w + o] = ws.iter().enumerate().map(|(k, wt)| wt * row[i0 + k]).sum();
-            }
-        }
-        let mut out = Image::new(w, h);
-        for (o, (j0, ws)) in ty.iter().enumerate() {
-            for x in 0..w {
-                out.data[o * w + x] = ws.iter().enumerate().map(|(k, wt)| wt * tmp[(j0 + k) * w + x]).sum();
-            }
-        }
-        out
+        area_resample(self.width, self.height, |x, y| self.data[y * self.width + x], w, h)
     }
+
+    /// Darkness as [`Image::darkness_from_yuv420`] gives it, area-averaged to
+    /// `w × h` as [`Image::downsample`] would, but computed at the smaller size:
+    /// darkness is linear in Y and Cb, so each plane is averaged down on its
+    /// own and the two are combined there. Cb is averaged from its own half
+    /// resolution rather than interpolated up first, which smooths it a
+    /// little more. Not smaller than the input: the exact path.
+    #[allow(clippy::too_many_arguments)]
+    pub fn darkness_from_yuv420_scaled(
+        width: usize,
+        height: usize,
+        y: &[u8],
+        y_stride: usize,
+        u: &[u8],
+        u_stride: usize,
+        u_pixel_stride: usize,
+        blue_weight: f32,
+        w: usize,
+        h: usize,
+    ) -> Self {
+        if w >= width && h >= height {
+            return Image::darkness_from_yuv420(width, height, y, y_stride, u, u_stride, u_pixel_stride, blue_weight);
+        }
+        assert!(y_stride >= width, "darkness_from_yuv420_scaled: Y stride {y_stride} < width {width}");
+        assert!(height == 0 || y.len() >= (height - 1) * y_stride + width, "darkness_from_yuv420_scaled: Y plane too short");
+        let luma = area_resample(width, height, |c, r| 255.0 - y[r * y_stride + c] as f32, w, h);
+        if blue_weight <= 0.0 {
+            return luma;
+        }
+        let (cw, ch) = (width.div_ceil(2), height.div_ceil(2));
+        assert!(u.len() > (ch - 1) * u_stride + (cw - 1) * u_pixel_stride, "darkness_from_yuv420_scaled: U plane too short");
+        let cb = area_resample(cw, ch, |c, r| u[r * u_stride + c * u_pixel_stride] as f32 - 128.0, w, h);
+        // (255 - Y) + b·(255 - B), B = Y + 1.772·Cb.
+        let data = luma.data.iter().zip(&cb.data).map(|(&l, &c)| (1.0 + blue_weight) * l - blue_weight * 1.772 * c).collect();
+        Image { width: w, height: h, data }
+    }
+}
+
+/// Area-average resample of a `sw × sh` source, read through `get(x, y)`,
+/// to `w × h` (any ratio ≥ 1): a horizontal pass, then a vertical one.
+fn area_resample(sw: usize, sh: usize, get: impl Fn(usize, usize) -> f32, w: usize, h: usize) -> Image {
+    // Per output index: (first source index, weights over the source span).
+    let taps = |src: usize, dst: usize| -> Vec<(usize, Vec<f32>)> {
+        let f = src as f64 / dst as f64;
+        (0..dst)
+            .map(|o| {
+                let (a, b) = (o as f64 * f, (o + 1) as f64 * f);
+                let (i0, i1) = (a.floor() as usize, (b.ceil() as usize).min(src));
+                let ws: Vec<f32> = (i0..i1).map(|i| ((b.min(i as f64 + 1.0) - a.max(i as f64)) / f) as f32).collect();
+                (i0, ws)
+            })
+            .collect()
+    };
+    let (tx, ty) = (taps(sw, w), taps(sh, h));
+    let mut tmp = vec![0.0f32; w * sh];
+    for y in 0..sh {
+        for (o, (i0, ws)) in tx.iter().enumerate() {
+            tmp[y * w + o] = ws.iter().enumerate().map(|(k, wt)| wt * get(i0 + k, y)).sum();
+        }
+    }
+    let mut out = Image::new(w, h);
+    for (o, (j0, ws)) in ty.iter().enumerate() {
+        for x in 0..w {
+            out.data[o * w + x] = ws.iter().enumerate().map(|(k, wt)| wt * tmp[(j0 + k) * w + x]).sum();
+        }
+    }
+    out
 }
 
 #[derive(Clone, Debug)]
@@ -533,6 +573,47 @@ pub(crate) fn chart_homography(lat: &Lattice, rot: usize, ox: f64, oy: f64) -> [
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // A YUV420 crop (strided, interleaved chroma as Android gives it) with a
+    // fine pattern in Y and Cb made by `f`.
+    fn yuv(side: usize, f: impl Fn(usize, usize) -> (u8, u8)) -> (Vec<u8>, Vec<u8>, usize, usize, usize) {
+        let (ys, us, ups) = (side + 8, side + 4, 2);
+        let mut y = vec![0u8; side * ys];
+        let mut u = vec![0u8; (side / 2) * us];
+        for r in 0..side {
+            for c in 0..side {
+                y[r * ys + c] = f(c, r).0;
+            }
+        }
+        for r in 0..side / 2 {
+            for c in 0..side / 2 {
+                u[r * us + c * ups] = f(2 * c, 2 * r).1;
+            }
+        }
+        (y, u, ys, us, ups)
+    }
+
+    #[test]
+    fn scaled_darkness_matches_full_size_then_downsample() {
+        let side = 440;
+        let hatch = |c: usize, r: usize| ((c * 7 + r * 3) % 11) as u8 * 20;
+        // Flat chroma: the fused path is the old path, to rounding.
+        let (y, u, ys, us, ups) = yuv(side, |c, r| (hatch(c, r), 100));
+        let old = Image::darkness_from_yuv420(side, side, &y, ys, &u, us, ups, 1.0).downsample(280, 280);
+        let new = Image::darkness_from_yuv420_scaled(side, side, &y, ys, &u, us, ups, 1.0, 280, 280);
+        let max = old.data.iter().zip(&new.data).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
+        assert!(max < 0.01, "flat chroma: max difference {max}");
+        // Chroma varying cell by cell (yellow hatch): close, Cb a little smoother.
+        let (y, u, ys, us, ups) = yuv(side, |c, r| (hatch(c, r), 128 + (hatch(c / 2 * 2, r / 2 * 2) / 4)));
+        let old = Image::darkness_from_yuv420(side, side, &y, ys, &u, us, ups, 1.0).downsample(280, 280);
+        let new = Image::darkness_from_yuv420_scaled(side, side, &y, ys, &u, us, ups, 1.0, 280, 280);
+        let spread = old.data.iter().map(|v| v * v).sum::<f32>().sqrt();
+        let diff = old.data.iter().zip(&new.data).map(|(a, b)| (a - b) * (a - b)).sum::<f32>().sqrt();
+        assert!(diff < 0.05 * spread, "varying chroma: difference {diff} of {spread}");
+        // No shrinking: exactly the full-size path.
+        let small = Image::darkness_from_yuv420_scaled(side, side, &y, ys, &u, us, ups, 1.0, side, side);
+        assert_eq!(small.data, Image::darkness_from_yuv420(side, side, &y, ys, &u, us, ups, 1.0).data);
+    }
 
     #[test]
     fn fast_pair_agreement_matches_reference() {
