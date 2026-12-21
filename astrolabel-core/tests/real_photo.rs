@@ -24,14 +24,14 @@ fn pgm(bytes: &[u8]) -> Image {
     Image::darkness_from_luma8(w, h, w, &bytes[at + 1..])
 }
 
-/// A Pixel 8a photo of the printed Pillars chart, tilted about 30°, cut to
-/// 385 × 289 px and turned to gray ((R + G + B) / 3). Its phase map's
+/// A whole Pixel 8a photo of a printed chart, held nearly flat, scaled down
+/// 12× to 385 × 289 px and turned to gray ((R + G + B) / 3). Its phase map's
 /// horizon falls inside a block strip, where the decoder once summed no
 /// pixels and failed with NoLattice. Neighboring photos of the same session
 /// decode to x 48 to 267, y 734 to 943.
 #[test]
-fn decodes_tilted_pillars_photo() {
-    let img = pgm(include_bytes!("data/pillars-tilted.pgm"));
+fn decodes_phone_photo() {
+    let img = pgm(include_bytes!("data/phone-photo.pgm"));
     let f = decode_chart(&img, &CodeSet::chart(), &DecodeParams::default()).expect("decodes");
     assert!((f.x - 169.0).abs() < 0.5 && (f.y - 921.7).abs() < 0.5, "at ({:.2}, {:.2}), want (169.0, 921.7)", f.x, f.y);
     assert!(f.confidence > 8.0, "confidence {:.2}", f.confidence);
