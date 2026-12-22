@@ -9,9 +9,12 @@ readme = "README.md"
 keywords = ["halftone", "chart", "localization", "camera", "barcode"]
 categories = ["computer-vision", "encoding"]
 
-[features]
-# Charts with the private mask (src/private-mask.txt) for experiments not
-# compatible with this symbology: official decoders find no fix on them.
-private = []
+# Charts with the private mask (src/private-mask.txt), for experiments not
+# compatible with this symbology (official decoders find no fix on them),
+# come from building with RUSTFLAGS="--cfg astrolabel_private". A cfg flag,
+# not a feature: Cargo unifies features across a build, and tools such as
+# Debian's autopkgtest build with --all-features.
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(astrolabel_private)"] }
 
 [dependencies]

@@ -1,5 +1,7 @@
 //! Decodes real camera photos, which the simulated frames of the unit tests
-//! only approximate.
+//! only approximate. They are official charts, so a build with the private
+//! mask (`--cfg astrolabel_private`) skips them.
+#![cfg(not(astrolabel_private))]
 
 use astrolabel_core::chart::decode_chart;
 use astrolabel_core::codes::CodeSet;
