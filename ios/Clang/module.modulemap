@@ -1,0 +1,4 @@
+module AstrolabelC {
+    header "../../astrolabel-ios/include/astrolabel.h"
+    export *
+}

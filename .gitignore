@@ -33,3 +33,8 @@ android/app/release
 # ...except the real photo the tests read.
 !astrolabel-core/tests/data/*.pgm
 android/.kotlin
+
+# iPhone app: Xcode's per-user state, and the developer's own team.
+ios/Local.xcconfig
+xcuserdata/
+ios/build
