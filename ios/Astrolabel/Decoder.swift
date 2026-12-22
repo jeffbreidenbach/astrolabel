@@ -28,6 +28,11 @@ struct Fix {
     /// Decoded by tracking from the prior (true) or by the full search.
     let tracked: Bool
 
+    /// The homography after the chart point under the center moves at `v` (cells a second) for `s` seconds.
+    func moved(_ v: (x: Double, y: Double), for s: Double) -> Mat3 {
+        mul(h, [1, 0, -v.x * s, 0, 1, -v.y * s, 0, 0, 1])
+    }
+
     /// Chart coordinates (cells) → frame pixels.
     func toFrame(_ x: Double, _ y: Double) -> CGPoint {
         let w = h[6] * x + h[7] * y + h[8]

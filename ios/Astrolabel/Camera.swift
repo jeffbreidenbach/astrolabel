@@ -3,6 +3,8 @@ import UIKit
 
 /// One camera frame's facts besides its pixels.
 struct FrameFacts {
+    /// When it was taken, seconds.
+    let time: Double
     let zoom: Double
     /// Focal length, frame pixels.
     let focalPx: Double
@@ -16,6 +18,9 @@ struct FrameFacts {
 /// (the app is portrait only).
 final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCapturePhotoCaptureDelegate {
     static let rotation = 90
+    /// Decoding takes a few ms, so it keeps up; shorter steps between frames
+    /// make the chart easier to follow.
+    private static let fps = 60.0
     /// Past this, digital zoom only magnifies.
     private static let maxZoom = 10.0
 
@@ -79,6 +84,9 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
         dev.activeFormat = format
         if format.supportedColorSpaces.contains(.sRGB) { dev.activeColorSpace = .sRGB }
         dev.isSubjectAreaChangeMonitoringEnabled = false
+        let fps = min(Self.fps, format.videoSupportedFrameRateRanges.map(\.maxFrameRate).max() ?? 30)
+        dev.activeVideoMinFrameDuration = CMTime(value: 1, timescale: CMTimeScale(fps))
+        dev.activeVideoMaxFrameDuration = CMTime(value: 1, timescale: CMTimeScale(fps))
         dev.unlockForConfiguration()
         // About 12 MP: as many pixels as the measuring needs, in reasonable time.
         if let d = format.supportedMaxPhotoDimensions.filter({ Int($0.width) * Int($0.height) <= 13_000_000 })
@@ -89,7 +97,7 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
         device = dev
         Telemetry.line("""
             camera \(dev.localizedName) format \(format.formatDescription.dimensions.width)x\(format.formatDescription.dimensions.height) \
-            fov \(format.videoFieldOfView) minfocus \(dev.minimumFocusDistance) mm crop zooms \(format.secondaryNativeResolutionZoomFactors) \
+            fps \(fps) fov \(format.videoFieldOfView) minfocus \(dev.minimumFocusDistance) mm crop zooms \(format.secondaryNativeResolutionZoomFactors) \
             photo \(photo.maxPhotoDimensions.width)x\(photo.maxPhotoDimensions.height) \
             of \(format.supportedMaxPhotoDimensions.map { "\($0.width)x\($0.height)" })
             """)
@@ -97,14 +105,15 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
     }
 
     /// The whole sensor's 4:3 at 1920 px wide or the least above, 8-bit full
-    /// range, 30 frames a second; of those, the one with the largest photos.
+    /// range, at `fps` if any can; of those, the one with the largest photos.
     private static func pickFormat(_ dev: AVCaptureDevice) -> AVCaptureDevice.Format? {
-        let ok = dev.formats.filter { f in
+        let all = dev.formats.filter { f in
             let d = f.formatDescription.dimensions
             return f.formatDescription.mediaSubType.rawValue == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
                 && abs(Double(d.width) / Double(d.height) - 4.0 / 3) < 0.01 && d.width >= 1920
-                && f.videoSupportedFrameRateRanges.contains { $0.maxFrameRate >= 30 }
         }
+        let fast = all.filter { $0.videoSupportedFrameRateRanges.contains { $0.maxFrameRate >= fps } }
+        let ok = fast.isEmpty ? all : fast
         guard let w = ok.map({ $0.formatDescription.dimensions.width }).min() else { return nil }
         func photoPx(_ f: AVCaptureDevice.Format) -> Int { f.supportedMaxPhotoDimensions.map { Int($0.width) * Int($0.height) }.max() ?? 0 }
         return ok.filter { $0.formatDescription.dimensions.width == w }
@@ -152,7 +161,7 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AVCa
             let m = CVBufferCopyAttachment(pb, kCVImageBufferYCbCrMatrixKey, nil) as? String ?? "?"
             Telemetry.line("frame \(CVPixelBufferGetWidth(pb))x\(CVPixelBufferGetHeight(pb)) matrix \(m) angle \(connection.videoRotationAngle)")
         }
-        onFrame(pb, FrameFacts(zoom: zoom, focalPx: f, exposureS: d.exposureDuration.seconds, iso: Double(d.iso), lens: Double(d.lensPosition)))
+        onFrame(pb, FrameFacts(time: CMSampleBufferGetPresentationTimeStamp(sample).seconds, zoom: zoom, focalPx: f, exposureS: d.exposureDuration.seconds, iso: Double(d.iso), lens: Double(d.lensPosition)))
     }
 
     /// Takes a photo; `done` gets it in sensor orientation, or nil, on some queue.

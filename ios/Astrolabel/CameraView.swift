@@ -26,6 +26,8 @@ final class CameraBox: UIView {
     /// The overlay's opacity while the phone is steady, and as faded now.
     private let opacity = 0.7
     private var shown = 0.0
+    /// How far the preview runs ahead of the fix drawn, seconds: a guess, to tune on the phone.
+    private static let lead = 1.0 / 30
     private var tileLayers: [TileStore.Key: CALayer] = [:]
 
     init(_ model: Model) {
@@ -69,10 +71,10 @@ final class CameraBox: UIView {
         live = v
         noAnimation {
             drawCross()
-            // Full opacity below 1 cell a frame of motion, gone by 4 (it would trail).
+            // Full opacity below 30 cells a second of motion, gone by 120 (it would trail).
             let speed = hypot(v.velocity.x, v.velocity.y)
-            let target = v.lock == nil || !overlayWanted ? 0 : opacity * (1 - min(max((speed - 1) / 3, 0), 1))
-            shown += 0.5 * (target - shown)
+            let target = v.lock == nil || !overlayWanted ? 0 : opacity * (1 - min(max((speed - 30) / 90, 0), 1))
+            shown += 0.3 * (target - shown)
             drawTiles()
         }
     }
@@ -122,8 +124,8 @@ final class CameraBox: UIView {
         }
         tiles.isHidden = false
         let fit = s.fit(in: bounds.size)
-        // One frame ahead, as the tracker predicts: the preview runs a little ahead of decoding.
-        let ahead = mul(f.h, [1, 0, -live.velocity.x, 0, 1, -live.velocity.y, 0, 0, 1])
+        // The preview runs a little ahead of decoding.
+        let ahead = f.moved(live.velocity, for: Self.lead)
         let toView = mul(mul([fit.scale, 0, fit.dx, 0, fit.scale, fit.dy, 0, 0, 1], s.displayMatrix), ahead)
         let side = Double(TileStore.side)
         syncTiles(TileStore.shared.snapshot, into: tiles, layers: &tileLayers)

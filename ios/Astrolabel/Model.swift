@@ -25,7 +25,7 @@ struct LiveView {
     var shape: FrameShape?
     /// The lock shown: the last one, for a moment after it is lost.
     var lock: Fix?
-    /// Chart motion per frame (cells) under the frame's center.
+    /// Chart motion (cells a second) under the frame's center.
     var velocity = (x: 0.0, y: 0.0)
 }
 
@@ -87,9 +87,14 @@ final class Model: ObservableObject {
     private var guessLeft = 0
     private var searchIdx = 0
     private var altFrame = false
+    /// The last accepted fix, when its frame was taken, and the chart's motion
+    /// since the one before (cells a second). In time, not frames, so it
+    /// holds at any frame rate and over dropped frames.
     private var track: Fix?
+    private var trackAt = 0.0
     private var trackVel = (x: 0.0, y: 0.0)
-    private var trackMisses = 0
+    /// Tracking gives up this long after the last accepted fix.
+    private let trackHold = 0.1
 
     // Shared between queues.
     private struct Shared {
@@ -119,6 +124,11 @@ final class Model: ObservableObject {
     private var lastSearchTextAt = 0.0
     private var hudHoldUntil = 0.0
     private var msAvg = 0.0
+    /// The status line's numbers change at most this often: 60 a second
+    /// can't be read, and would lay the screen out as often.
+    private let hudPeriod = 0.1
+    private var lastHudAt = 0.0
+    private var (mainWorst, mainFrames, mainLogged) = (0.0, 0, 0.0)
     private let payloadPeriod = 0.7
     private let payloadHold = 4.0
     private var payloadBusy = false
@@ -209,11 +219,11 @@ final class Model: ObservableObject {
             searchIdx += 1
         }
         crop = min(max(crop, 64), min(shape.w, shape.h))
-        let prior = track.map(predict)
+        let prior = track.map { predict($0, at: facts.time) }
         let (code, fix) = Decoder.decode(pb, crop: crop, outSide: outSide, focalPx: facts.focalPx, prior: prior)
         // Only accepted fixes paint: rejected ones are nearly all garbage.
         if let fix, fix.accepted, fix.cellPx > 0 { paint(pb, fix) }
-        updateTrack(fix)
+        updateTrack(fix, at: facts.time)
         if let fix, (2...200).contains(fix.cellPx) {
             if fix.accepted {
                 goodCellPx = sinceGood < holdSize ? goodCellPx.map { 0.5 * $0 + 0.5 * fix.cellPx } ?? fix.cellPx : fix.cellPx
@@ -233,27 +243,26 @@ final class Model: ObservableObject {
             code, crop, prior == nil ? 0 : 1, fix?.cellPx ?? 0, fix?.confidence ?? 0, fix?.accepted == true ? 1 : 0, fix?.tracked == true ? 1 : 0,
             fix?.tiltDeg ?? -1, fix?.x ?? 0, fix?.y ?? 0, ms, with { $0.paintMs }, facts.exposureS, facts.iso, facts.zoom, facts.lens))
         let vel = track == nil ? (x: 0.0, y: 0.0) : trackVel
-        DispatchQueue.main.async { self.shown(fix, ms: ms, shape: shape, velocity: vel) }
+        let sent = Self.now()
+        DispatchQueue.main.async {
+            self.shown(fix, ms: ms, shape: shape, velocity: vel)
+            self.timeMain(sent)
+        }
     }
 
-    /// Homography the next frame should show: the last fix moved by the velocity.
-    private func predict(_ t: Fix) -> Mat3 {
-        // After missed frames the chart has kept moving: extrapolate.
-        let k = Double(trackMisses + 1)
-        return mul(t.h, [1, 0, -trackVel.x * k, 0, 1, -trackVel.y * k, 0, 0, 1])
+    /// Homography a frame taken at `time` should show: the last fix moved by the velocity.
+    private func predict(_ t: Fix, at time: Double) -> Mat3 {
+        t.moved(trackVel, for: time - trackAt)
     }
 
-    private func updateTrack(_ fix: Fix?) {
+    private func updateTrack(_ fix: Fix?, at time: Double) {
         if let fix, fix.accepted {
-            if let t = track { trackVel = (fix.x - t.x, fix.y - t.y) }
+            if let t = track, time > trackAt { trackVel = ((fix.x - t.x) / (time - trackAt), (fix.y - t.y) / (time - trackAt)) }
             track = fix
-            trackMisses = 0
-        } else {
-            trackMisses += 1
-            if trackMisses >= 3 {
-                track = nil
-                trackVel = (0, 0)
-            }
+            trackAt = time
+        } else if track != nil, time - trackAt >= trackHold {
+            track = nil
+            trackVel = (0, 0)
         }
     }
 
@@ -290,6 +299,18 @@ final class Model: ObservableObject {
         onTiles.values.forEach { $0() }
     }
 
+    /// Logs, once a second, how long frames waited for the main thread and
+    /// it took to show them (the worst of that second), and the phone's heat.
+    private func timeMain(_ sent: Double) {
+        guard Telemetry.enabled else { return }
+        let now = Self.now()
+        mainWorst = max(mainWorst, now - sent)
+        mainFrames += 1
+        guard now - mainLogged >= 1 else { return }
+        Telemetry.line(String(format: "main worst %.1f ms frames %d heat %d", mainWorst * 1000, mainFrames, ProcessInfo.processInfo.thermalState.rawValue))
+        (mainWorst, mainFrames, mainLogged) = (0, 0, now)
+    }
+
     // MARK: Status (main thread)
 
     private func shown(_ fix: Fix?, ms: Double, shape: FrameShape, velocity: (x: Double, y: Double)) {
@@ -307,7 +328,8 @@ final class Model: ObservableObject {
         askPayload(now, locked: held != nil)
         let note = String(format: "%.0f ms · v%@", msAvg, AppInfo.version)
         if let held {
-            if now >= hudHoldUntil {
+            if now >= hudHoldUntil, hud.kind != .locked || now - lastHudAt >= hudPeriod {
+                lastHudAt = now
                 let bars = [2.0, 3, 5, 8].filter { held.confidence >= $0 }.count + 1
                 hud = HudState(kind: .locked, title: "Locked", body: String(format: "(%.1f, %.1f)", held.x, held.y), bars: bars, note: note)
             }
