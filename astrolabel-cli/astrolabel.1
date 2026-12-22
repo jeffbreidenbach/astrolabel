@@ -1,0 +1,245 @@
+.\" Man page for astrolabel. Keep the options in step with USAGE in
+.\" src/lib.rs.
+.TH ASTROLABEL 1 2026-12-21 astrolabel "User Commands"
+.SH NAME
+astrolabel \- encode and decode self-locating halftone charts
+.SH SYNOPSIS
+.B astrolabel encode
+.RI [ picture ]
+.B \-\-out
+.I file
+.RI [ options ]
+.br
+.B astrolabel decode
+.I image
+.RI [ options ]
+.br
+.B astrolabel calibrate
+.RI [ options ]
+.br
+.B astrolabel
+.BR \-\-help " | " \-\-version
+.SH DESCRIPTION
+An Astrolabel chart is a halftone that is also a 2-D position code.
+The picture is printed as fine hatching; each small cell is hatched one
+way or the other, and that direction is one bit of the code.
+A camera that sees a few millimeters of the print can tell exactly
+where on the chart it is looking, and how the chart is turned and scaled
+in the image.
+A chart can also carry a small payload: a link, text, or bytes.
+.PP
+.B encode
+turns a picture into a chart for a printer or a screen.
+.B decode
+finds where a photo or scan of a chart is looking.
+.B calibrate
+prints a sheet that measures a printer's tones, and reads a photo of it
+back into tone curves for
+.BR encode .
+.SH ENCODE
+.B astrolabel encode
+.RI [ picture ]
+.B \-\-out
+.I file
+.RI [ options ]
+.PP
+Writes a chart of
+.IR picture ,
+or with no picture a plain gray chart.
+.TP
+.BI \-\-out " file"
+Write the chart; the extension picks the format:
+.BR .pdf ,
+.B .png
+or
+.BR .tif .
+Give it once per format to write several.
+.TP
+.BI \-\-size\-mm " w" x h
+Output size in millimeters; the chart fills it as far as it can while
+keeping the picture's aspect ratio (default 207x262).
+.TP
+.BI \-\-size\-px " w" x h
+The same in device pixels (default 3840x2160 with
+.BR \-\-screen ).
+.TP
+.BI \-\-gray " f"
+A plain gray chart's black coverage (default 0.25).
+.TP
+.BI \-\-dpi " n"
+Device resolution (default 600; 96 with
+.BR \-\-screen ).
+.TP
+.BI \-\-cell\-mm " mm"
+Cell size (default 1.355).
+0.677 looks finer, but decodes best with a good phone held steady.
+.TP
+.BI \-\-cell\-px " px"
+Cell size in device pixels (default 12 with
+.BR \-\-screen ).
+.TP
+.BI \-\-origin " x" , y
+Address of the top-left cell (default 0,0).
+.TP
+.BI \-\-turn " deg"
+How far the chart is turned (default 22.5).
+.TP
+.B \-\-mono
+Black toner only (with
+.BR \-\-screen ,
+grayscale).
+.TP
+.B \-\-mono\-deep
+As
+.BR \-\-mono ,
+and when printed, the darkest tones add cyan and magenta between the
+black hatch strokes.
+.TP
+.BI \-\-tones " file"
+The printer's tone curves, from
+.BR calibrate ;
+they also set the default
+.B \-\-turn
+and
+.BR \-\-cell\-mm .
+The default curves are for a Brother HL-3170CDW.
+.TP
+.B \-\-linear
+Printed charts: no tone curves.
+.TP
+.BI \-\-caption " text"
+Caption in the file's metadata, and under PDF charts (default: the
+first line of
+.IB picture-stem .caption.txt
+beside the picture, if present).
+.TP
+.B \-\-screen
+Optimize for a computer display instead of a printer.
+.TP
+.BI \-\-puzzle " c" x r
+Cut the chart into
+.I c
+by
+.I r
+jigsaw pieces.
+.TP
+.BI \-\-url " url"
+Embed a payload: an https link.
+.TP
+.BI \-\-text " text"
+Embed a payload: UTF-8 text.
+.TP
+.BI \-\-data " file"
+Embed a payload: the bytes of
+.IR file .
+.SH DECODE
+.B astrolabel decode
+.I image
+.RI [ options ]
+.PP
+Prints the chart cell at the center of
+.IR image ,
+the chart's angle and scale, and the confidence of the fix.
+The chart must cover the center of the image.
+If the chart carries a payload, it is printed too.
+.TP
+.B \-\-homography
+Also print the homography from chart cells to image pixels: 3 \(mu 3,
+row-major, last entry 1, pixel centers at integers.
+.TP
+.BI \-\-measure " file"
+Write every cell's position and how far each sits from a perfect
+lattice:
+.B .html
+writes a plot,
+.B .csv
+a table with columns x, y, dx, dy, i, j.
+.TP
+.BI \-\-data " file"
+Write the payload to
+.IR file :
+the link, the text or the bytes, exactly as embedded.
+Nothing is written if no payload is found.
+.SH CALIBRATE
+.B astrolabel calibrate
+.RI [ options ]
+.TP
+.BI \-\-out " file"
+Write the calibration sheet, a PDF for printing.
+.TP
+.BI \-\-image " file"
+Calculate tone curves from a photo or scan of the printed sheet, and
+write them to the
+.B \-\-tones
+file if one is given.
+.TP
+.BI \-\-tones " file"
+Tone curves file.
+.TP
+.BI \-\-caption " text"
+Caption on the calibration sheet.
+.TP
+.BI \-\-turn " deg"
+How far the chart is turned, a multiple of 0.5 (default 22.5).
+.TP
+.BI \-\-cell\-mm " mm"
+Cell size (default 1.355).
+.SH OPTIONS
+.TP
+.BR \-h ", " \-\-help
+Print the usage and version, and exit.
+.TP
+.BR \-V ", " \-\-version
+Print the software and symbology versions, and exit.
+.SH EXIT STATUS
+.B 0
+on success,
+.B 1
+on any error, including a chart that does not decode.
+Errors are printed on standard error.
+.SH EXAMPLES
+Print a chart of a picture, starting the code at cell 0,512:
+.PP
+.RS
+.nf
+astrolabel encode picture.jpg \-\-origin 0,512 \-\-out chart.pdf
+.fi
+.RE
+.PP
+Calibrate a printer, then print with its tone curves:
+.PP
+.RS
+.nf
+astrolabel calibrate \-\-out calibrate.pdf
+astrolabel calibrate \-\-image photo.jpg \-\-tones my\-printer.json
+astrolabel encode picture.jpg \-\-tones my\-printer.json \-\-out chart.pdf
+.fi
+.RE
+.PP
+A chart for a screen, cut into a 3 \(mu 3 puzzle, carrying a link:
+.PP
+.RS
+.nf
+astrolabel encode picture.jpg \-\-screen \-\-puzzle 3x3 \e
+    \-\-url https://example.org/ \-\-out puzzle.png
+.fi
+.RE
+.PP
+Find where a photo is looking, and save its payload:
+.PP
+.RS
+.nf
+astrolabel decode photo.jpg \-\-data payload.bin
+.fi
+.RE
+.SH NOTES
+The symbology is not final: charts may need reprinting for a later
+version.
+.B astrolabel \-\-version
+prints the symbology version.
+.SH SEE ALSO
+The README and the white paper, at
+.UR https://github.com/jeffbreidenbach/astrolabel
+.UE .
+.SH AUTHOR
+Jeff Breidenbach.
