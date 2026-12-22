@@ -1,0 +1,20 @@
+[package]
+name = "astrolabel-ios"
+version.workspace = true
+edition = "2021"
+license = "Apache-2.0"
+description = "C bridge from the iPhone app to astrolabel-live"
+publish = false
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[features]
+# The private mask: see astrolabel-core's feature of the same name.
+private = ["astrolabel-live/private"]
+
+[dependencies]
+astrolabel-live = { path = "../astrolabel-live" }
+
+[dev-dependencies]
+astrolabel-core = { path = "../astrolabel-core" }

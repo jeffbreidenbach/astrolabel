@@ -5,12 +5,12 @@ edition = "2021"
 license = "Apache-2.0"
 
 [lib]
-crate-type = ["cdylib", "rlib"]
+crate-type = ["cdylib"]
 
 [features]
 # The private mask: see astrolabel-core's feature of the same name.
-private = ["astrolabel-core/private"]
+private = ["astrolabel-live/private"]
 
 [dependencies]
-astrolabel-core = { path = "../astrolabel-core" }
+astrolabel-live = { path = "../astrolabel-live" }
 jni = "0.21"

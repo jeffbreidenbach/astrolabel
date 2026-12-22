@@ -23,13 +23,28 @@ dependencies = [
 name = "astrolabel-android"
 version = "1.0.3"
 dependencies = [
- "astrolabel-core",
+ "astrolabel-live",
  "jni",
 ]
 
 [[package]]
 name = "astrolabel-core"
 version = "1.0.3"
+
+[[package]]
+name = "astrolabel-ios"
+version = "1.0.3"
+dependencies = [
+ "astrolabel-core",
+ "astrolabel-live",
+]
+
+[[package]]
+name = "astrolabel-live"
+version = "1.0.3"
+dependencies = [
+ "astrolabel-core",
+]
 
 [[package]]
 name = "astrolabel-python"

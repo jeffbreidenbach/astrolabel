@@ -1,13 +1,9 @@
 //! Measure: one image's cells and their deviations from the lattice.
 //!
-//! Kotlin side: `org.jab.astrolabe.AstrolabelDecoder.nativeMeasure(...)`.
 //! It takes a plain luma buffer, not a camera frame, so any image (an
 //! analysis frame, a full-resolution still) can be measured.
 
 use astrolabel_core::region::{lattice_residuals, lattice_residuals_cells, locate_cells, Pixels};
-use jni::objects::{JByteArray, JClass};
-use jni::sys::{jdoubleArray, jint};
-use jni::JNIEnv;
 
 /// One image measured: the fix's cell pitch (image px), the RMS deviation
 /// (image px), the chart's +x axis in the image (radians, image y down) and,
@@ -42,36 +38,11 @@ pub fn measure_luma(width: usize, height: usize, row_stride: usize, luma: &[u8])
     Some((fix.cell_px, rms_px, fix.angle, cells.iter().zip(dev).map(|(c, d)| [c.x, c.y, d.0, d.1]).collect()))
 }
 
-/// Measures a `width × height` luma image (`row_stride` bytes a row; 0 is
-/// black). Returns [cell pitch px, RMS px, angle, then x, y, dx, dy per cell] (see
-/// [`measure_luma`]), or null when nothing is measured.
-#[no_mangle]
-pub extern "system" fn Java_org_jab_astrolabe_AstrolabelDecoder_nativeMeasure<'l>(
-    env: JNIEnv<'l>,
-    _class: JClass<'l>,
-    width: jint,
-    height: jint,
-    row_stride: jint,
-    luma: JByteArray<'l>,
-) -> jdoubleArray {
-    let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        if width <= 0 || height <= 0 || row_stride <= 0 {
-            return None;
-        }
-        let bytes = env.convert_byte_array(&luma).ok()?;
-        let (pitch, rms_px, angle, cells) = measure_luma(width as usize, height as usize, row_stride as usize, &bytes)?;
-        Some([pitch, rms_px, angle].into_iter().chain(cells.into_iter().flatten()).collect::<Vec<f64>>())
-    }));
-    let Some(vals) = res.ok().flatten() else { return std::ptr::null_mut() };
-    match env.new_double_array(vals.len() as i32) {
-        Ok(arr) => {
-            if env.set_double_array_region(&arr, 0, &vals).is_err() {
-                return std::ptr::null_mut();
-            }
-            arr.into_raw()
-        }
-        Err(_) => std::ptr::null_mut(),
-    }
+/// [`measure_luma`] as one flat list for the bridges: cell pitch px, RMS px,
+/// angle, then x, y, dx, dy per cell.
+pub fn measure_values(width: usize, height: usize, row_stride: usize, luma: &[u8]) -> Option<Vec<f64>> {
+    let (pitch, rms_px, angle, cells) = measure_luma(width, height, row_stride, luma)?;
+    Some([pitch, rms_px, angle].into_iter().chain(cells.into_iter().flatten()).collect())
 }
 
 #[cfg(test)]

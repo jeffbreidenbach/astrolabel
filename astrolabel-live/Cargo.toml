@@ -1,0 +1,14 @@
+[package]
+name = "astrolabel-live"
+version.workspace = true
+edition = "2021"
+license = "Apache-2.0"
+description = "What the Astrolabel phone apps share: live decoding, the painted chart, payload tracking, measuring"
+publish = false
+
+[features]
+# The private mask: see astrolabel-core's feature of the same name.
+private = ["astrolabel-core/private"]
+
+[dependencies]
+astrolabel-core = { path = "../astrolabel-core" }

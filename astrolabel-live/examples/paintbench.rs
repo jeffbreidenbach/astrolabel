@@ -2,11 +2,11 @@
 //! camera px per cell), as the app calls it: a fresh view, then the same
 //! view again (an area already painted: the first repeats paint until the
 //! view is solid, then repaints come at most every two seconds).
-use astrolabel_android::map::{Frame, Map};
 use astrolabel_core::chart::{decode_chart, shoot_chart};
 use astrolabel_core::codes::{CodeSet, Rng};
 use astrolabel_core::decode::{DecodeParams, Image};
 use astrolabel_core::sim::{CameraModel, PrintModel};
+use astrolabel_live::map::{Frame, Map};
 
 fn main() {
     let codes = CodeSet::chart();
