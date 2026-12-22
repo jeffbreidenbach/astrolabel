@@ -16,11 +16,8 @@ JSR-305 annotations - FindBugs
 cesu8 - The Rust Project
 cfg-if - Alex Crichton
 jni, jni-sys - Prevoty, Inc. and the jni-rs contributors
-log, num-complex, num-integer, num-traits - The Rust Project Developers
-primal-check - Huon Wilson
-rustfft, strength_reduce - The RustFFT Developers
+log - The Rust Project Developers
 thiserror - David Tolnay
-transpose - The transpose Developers
 (Rust components offered under MIT or Apache 2.0 are used under Apache 2.0.)
 
 MIT LICENSE
