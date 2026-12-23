@@ -25,7 +25,7 @@ charts() {
     "$bin" encode pictures/pillars-of-creation-sheet.jpg --out "$d/1.$x" --origin 0,512 "$@"
     "$bin" encode pictures/full-moon-sheet.jpg --out "$d/2.$x" --mono-deep --origin 0,0 "$@"
     "$bin" encode pictures/full-moon-square.jpg --puzzle 3x3 --out "$d/3.$x" --mono-deep --origin 1100,300 \
-        --url https://bit.ly/4AP1D99 "$@"
+        --url https://is.gd/vdSKsH "$@"
     "$bin" encode pictures/pillars-of-creation-square.jpg --puzzle 3x3 --out "$d/4.$x" --origin 540,300 \
         --text "$(cat pictures/astrolabe-treatise.txt)" "$@"
     "$bin" encode --out "$d/5.$x" --origin 1100,900 "$@"

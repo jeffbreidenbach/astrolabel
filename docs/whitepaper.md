@@ -677,8 +677,7 @@ Elias gamma code of $`n+1`$: a link takes 1 bit, binary bytes 3, UTF-8
 text 3, and new types can be added later. A link is https only, with
 "https://" left out, and each character in its HPACK Huffman code (5–13
 bits; common characters are short). Bytes and text are a gamma-coded count,
-then 8 bits each. The short link `https://bit.ly/4AP1D99` comes to 108
-bits.
+then 8 bits each. The short link `https://is.gd/vdSKsH` comes to 97 bits.
 
 ### The code: LT cells over a precode
 

@@ -262,7 +262,7 @@ Like the apocryphal treasure map split between pirates, the information
 can only be extracted once multiple pieces are combined.
 
 ```bash
-astrolabel encode pictures/full-moon-square.jpg --puzzle 3x3 --mono-deep --origin 1100,300 --url https://bit.ly/4AP1D99 --out out/moon-puzzle-url.pdf
+astrolabel encode pictures/full-moon-square.jpg --puzzle 3x3 --mono-deep --origin 1100,300 --url https://is.gd/vdSKsH --out out/moon-puzzle-url.pdf
 astrolabel encode pictures/pillars-of-creation-square.jpg --puzzle 3x3 --origin 540,300 --out out/pillars-puzzle-text.pdf --text "$(cat pictures/astrolabe-treatise.txt)"
 ```
 
