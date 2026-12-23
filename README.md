@@ -444,12 +444,12 @@ faster than `Pixels::Rgb`; color charts read best in RGB.
 ```
 astrolabel-core/     Rust library: code, chart encoder and decoder, region check, simulator (no dependencies)
 astrolabel-cli/      `astrolabel` command: charts for paper and screens, puzzles, decode, printer check
-astrolabel-live/     what the phone apps share: live decoding, the painted chart, payload tracking, measuring
+astrolabel-live/     what the phone apps share: live decoding, the painted chart, payload tracking, measuring (internal: not published, may change any time)
 astrolabel-android/  JNI bridge (cdylib) from the Android app to astrolabel-live
 astrolabel-ios/      C bridge (static library) from the iPhone app to astrolabel-live
 astrolabel-python/   Python package astrolabel-chart (PyO3, built with maturin from pyproject.toml)
 android/            Kotlin + CameraX app
-ios/                Swift app for iPhone (in progress)
+ios/                Swift app for iPhone
 pictures/           source pictures for the sample charts, and their captions
 screen/index.html   shows screen charts one image pixel per screen pixel
 tools/              printing (ipp-print.sh), the sample charts (make-charts.sh)
