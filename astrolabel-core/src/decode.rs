@@ -81,7 +81,7 @@ impl Image {
         if w >= self.width && h >= self.height {
             return self.clone();
         }
-        area_resample(self.width, self.height, |x, y| self.data[y * self.width + x], w, h)
+        area_resample(self.width, self.height, |y, wt, sum| add(sum, wt, self.data[y * self.width..].iter().copied()), w, h)
     }
 
     /// Darkness as [`Image::darkness_from_yuv420`] gives it, area-averaged to
@@ -108,22 +108,29 @@ impl Image {
         }
         assert!(y_stride >= width, "darkness_from_yuv420_scaled: Y stride {y_stride} < width {width}");
         assert!(height == 0 || y.len() >= (height - 1) * y_stride + width, "darkness_from_yuv420_scaled: Y plane too short");
-        let luma = area_resample(width, height, |c, r| 255.0 - y[r * y_stride + c] as f32, w, h);
+        let luma = area_resample(width, height, |r, wt, sum| add(sum, wt, y[r * y_stride..].iter().map(|&v| 255.0 - v as f32)), w, h);
         if blue_weight <= 0.0 {
             return luma;
         }
         let (cw, ch) = (width.div_ceil(2), height.div_ceil(2));
         assert!(u.len() > (ch - 1) * u_stride + (cw - 1) * u_pixel_stride, "darkness_from_yuv420_scaled: U plane too short");
-        let cb = area_resample(cw, ch, |c, r| u[r * u_stride + c * u_pixel_stride] as f32 - 128.0, w, h);
+        let cb = area_resample(cw, ch, |r, wt, sum| add(sum, wt, u[r * u_stride..].iter().step_by(u_pixel_stride).map(|&v| v as f32 - 128.0)), w, h);
         // (255 - Y) + b·(255 - B), B = Y + 1.772·Cb.
         let data = luma.data.iter().zip(&cb.data).map(|(&l, &c)| (1.0 + blue_weight) * l - blue_weight * 1.772 * c).collect();
         Image { width: w, height: h, data }
     }
 }
 
-/// Area-average resample of a `sw × sh` source, read through `get(x, y)`,
-/// to `w × h` (any ratio ≥ 1): a horizontal pass, then a vertical one.
-fn area_resample(sw: usize, sh: usize, get: impl Fn(usize, usize) -> f32, w: usize, h: usize) -> Image {
+/// Adds `wt` × `row` to `sum`, pixel by pixel.
+fn add(sum: &mut [f32], wt: f32, row: impl Iterator<Item = f32>) {
+    sum.iter_mut().zip(row).for_each(|(s, v)| *s += wt * v);
+}
+
+/// Area-average resample of a `sw × sh` source to `w × h` (any ratio ≥ 1).
+/// `add_row(y, wt, sum)` adds `wt` × source row `y` to `sum`. Rows are
+/// averaged first, whole rows at a time, which compiles to vector code; then
+/// each averaged row is averaged across.
+fn area_resample(sw: usize, sh: usize, add_row: impl Fn(usize, f32, &mut [f32]), w: usize, h: usize) -> Image {
     // Per output index: (first source index, weights over the source span).
     let taps = |src: usize, dst: usize| -> Vec<(usize, Vec<f32>)> {
         let f = src as f64 / dst as f64;
@@ -137,19 +144,16 @@ fn area_resample(sw: usize, sh: usize, get: impl Fn(usize, usize) -> f32, w: usi
             .collect()
     };
     let (tx, ty) = (taps(sw, w), taps(sh, h));
-    let mut tmp = vec![0.0f32; w * sh];
-    for y in 0..sh {
-        for (o, (i0, ws)) in tx.iter().enumerate() {
-            tmp[y * w + o] = ws.iter().enumerate().map(|(k, wt)| wt * get(i0 + k, y)).sum();
+    let mut data = Vec::with_capacity(w * h);
+    let mut row = vec![0.0f32; sw];
+    for (j0, ws) in &ty {
+        row.fill(0.0);
+        for (k, &wt) in ws.iter().enumerate() {
+            add_row(j0 + k, wt, &mut row);
         }
+        data.extend(tx.iter().map(|(i0, ws)| ws.iter().zip(&row[*i0..]).map(|(wt, v)| wt * v).sum::<f32>()));
     }
-    let mut out = Image::new(w, h);
-    for (o, (j0, ws)) in ty.iter().enumerate() {
-        for x in 0..w {
-            out.data[o * w + x] = ws.iter().enumerate().map(|(k, wt)| wt * tmp[(j0 + k) * w + x]).sum();
-        }
-    }
-    out
+    Image { width: w, height: h, data }
 }
 
 #[derive(Clone, Debug)]
