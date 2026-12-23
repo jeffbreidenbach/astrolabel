@@ -139,8 +139,11 @@ gives $`\tanh(L/2) = \prod_k \tanh(L_k/2)`$.
 
 ## 3. The printed signal
 
-In device pixels (before printing scale), a cell is 16 × 16 px. Hatch lines
-run at 45° and repeat every 8 px along a row. A cell with h-bit 1 has lines
+This section uses the chart's own axes, along its rows and columns of cells,
+and its own pixels, before it is scaled and turned for printing. A cell is
+16 × 16 px. Hatch lines run diagonally across it, at 45° to the rows, and
+repeat every 8 px along a row. (On paper the whole chart is turned, so the
+lines come out at 22.5°: see [below](#printing-at-a-tilt).) A cell with h-bit 1 has lines
 along $`x+y = \text{const}`$; with h-bit 0, along $`x-y = \text{const}`$.
 All lines of one direction sit on one global lattice: a line center
 wherever $`(x+y)/8`$ (or $`(x-y)/8`$) is an integer, across the whole
@@ -175,8 +178,9 @@ Section 8 comes back to this.
 
 ### Printing at a tilt
 
-Printed, the whole chart is turned 22.5° on the paper, so the lines print
-at 22.5° and 112.5°. Some laser printers print 45° and 135° lines
+By default the whole chart, cells and lines together, is turned 22.5° on the
+paper. The two line directions, 45° and 135° in the chart's axes, print at
+22.5° and 112.5°. Some laser printers print 45° and 135° lines
 unequally, and 45° staircases leave a visible texture. The decoder doesn't
 care: it measures the carriers' directions from the image. The default
 printed cell is 32 px at 600 dpi, 1.355 mm, which an ordinary camera held by
