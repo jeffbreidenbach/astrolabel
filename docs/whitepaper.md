@@ -812,7 +812,7 @@ default printed cell is twice the device cell, 32 px at 600 dpi
 16 px cells (0.677 mm) cleanly, but the camera must resolve them at a
 distance it can focus, through blur and an unsteady hand. At 16 px only a
 good camera held steady reads them; at 32 px an ordinary phone camera held
-by hand does.
+by hand does fine.
 
 ### Interleave 2
 
