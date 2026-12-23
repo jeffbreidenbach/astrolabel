@@ -150,6 +150,11 @@ wherever $`(x+y)/8`$ (or $`(x-y)/8`$) is an integer, across the whole
 chart. So the hatch is not drawn per cell: it is two endless gratings, and
 each cell is a window that shows one or the other.
 
+![A cell of each bit at three tones, before and after the turn](whitepaper/hatch.svg)
+
+*A cell with h-bit 0 beside one with h-bit 1. The direction carries the bit
+and the width carries the tone. The blue outlines are not printed.*
+
 Written as phases in cycles,
 
 ```math
@@ -355,6 +360,12 @@ h(i,j) = h_x[i]\;\oplus\;h_y[j]\;\oplus\;\text{mask}(i \bmod 32,\; j \bmod 32).
 Both sequences have 2048 symbols, so the address space is 2048 × 2048
 cells, about 2.8 m on a side at the default cell size, and addresses repeat
 beyond that.
+
+![Column bits, row bits and the mask, XORed into the chart's bits](whitepaper/code.svg)
+
+*The 32 × 32 cells from 704 across and 288 down, drawn from the real code;
+black is 1. Neighboring rows of the column bits differ, as do neighboring
+columns of the row bits, because the code is [interleaved](#interleave).*
 
 ### Cyclic windows
 

@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 330" width="640" height="330" font-family="sans-serif">
+<title>A cell of each bit at three tones, in the chart's own axes and turned 22.5 degrees as printed</title>
+<defs>
+<pattern id="t0b0" width="64" height="64" patternUnits="userSpaceOnUse"><path d="M-192 -64 L0 128 M-160 -64 L32 128 M-128 -64 L64 128 M-96 -64 L96 128 M-64 -64 L128 128 M-32 -64 L160 128 M0 -64 L192 128 M32 -64 L224 128 M64 -64 L256 128 M96 -64 L288 128 M128 -64 L320 128" stroke="#111" stroke-width="2.83"/></pattern>
+<pattern id="t0b1" width="64" height="64" patternUnits="userSpaceOnUse"><path d="M-192 128 L0 -64 M-160 128 L32 -64 M-128 128 L64 -64 M-96 128 L96 -64 M-64 128 L128 -64 M-32 128 L160 -64 M0 128 L192 -64 M32 128 L224 -64 M64 128 L256 -64 M96 128 L288 -64 M128 128 L320 -64" stroke="#111" stroke-width="2.83"/></pattern>
+<pattern id="t1b0" width="64" height="64" patternUnits="userSpaceOnUse"><path d="M-192 -64 L0 128 M-160 -64 L32 128 M-128 -64 L64 128 M-96 -64 L96 128 M-64 -64 L128 128 M-32 -64 L160 128 M0 -64 L192 128 M32 -64 L224 128 M64 -64 L256 128 M96 -64 L288 128 M128 -64 L320 128" stroke="#111" stroke-width="8.49"/></pattern>
+<pattern id="t1b1" width="64" height="64" patternUnits="userSpaceOnUse"><path d="M-192 128 L0 -64 M-160 128 L32 -64 M-128 128 L64 -64 M-96 128 L96 -64 M-64 128 L128 -64 M-32 128 L160 -64 M0 128 L192 -64 M32 128 L224 -64 M64 128 L256 -64 M96 128 L288 -64 M128 128 L320 -64" stroke="#111" stroke-width="8.49"/></pattern>
+<pattern id="t2b0" width="64" height="64" patternUnits="userSpaceOnUse"><path d="M-192 -64 L0 128 M-160 -64 L32 128 M-128 -64 L64 128 M-96 -64 L96 128 M-64 -64 L128 128 M-32 -64 L160 128 M0 -64 L192 128 M32 -64 L224 128 M64 -64 L256 128 M96 -64 L288 128 M128 -64 L320 128" stroke="#111" stroke-width="16.97"/></pattern>
+<pattern id="t2b1" width="64" height="64" patternUnits="userSpaceOnUse"><path d="M-192 128 L0 -64 M-160 128 L32 -64 M-128 128 L64 -64 M-96 128 L96 -64 M-64 128 L128 -64 M-32 128 L160 -64 M0 128 L192 -64 M32 128 L224 -64 M64 128 L256 -64 M96 128 L288 -64 M128 128 L320 -64" stroke="#111" stroke-width="16.97"/></pattern>
+</defs>
+<rect width="640" height="330" fill="#fff"/>
+<g font-size="14" fill="#111">
+<text x="16" y="24">In the chart's own axes: lines at 45°</text>
+<text x="16" y="176">As printed, turned 22.5°</text>
+</g>
+<g transform="translate(120 86) rotate(0) translate(-64 -32)">
+<rect x="0" width="64" height="64" fill="url(#t0b0)" stroke="#1a50c8" stroke-width="1.5"/>
+<rect x="64" width="64" height="64" fill="url(#t0b1)" stroke="#1a50c8" stroke-width="1.5"/>
+</g>
+<g transform="translate(120 246) rotate(22.5) translate(-64 -32)">
+<rect x="0" width="64" height="64" fill="url(#t0b0)" stroke="#1a50c8" stroke-width="1.5"/>
+<rect x="64" width="64" height="64" fill="url(#t0b1)" stroke="#1a50c8" stroke-width="1.5"/>
+</g>
+<g font-size="13" fill="#555" text-anchor="middle"><text x="88" y="48">bit 0</text><text x="152" y="48">bit 1</text><text x="120" y="138">light</text></g>
+<g transform="translate(320 86) rotate(0) translate(-64 -32)">
+<rect x="0" width="64" height="64" fill="url(#t1b0)" stroke="#1a50c8" stroke-width="1.5"/>
+<rect x="64" width="64" height="64" fill="url(#t1b1)" stroke="#1a50c8" stroke-width="1.5"/>
+</g>
+<g transform="translate(320 246) rotate(22.5) translate(-64 -32)">
+<rect x="0" width="64" height="64" fill="url(#t1b0)" stroke="#1a50c8" stroke-width="1.5"/>
+<rect x="64" width="64" height="64" fill="url(#t1b1)" stroke="#1a50c8" stroke-width="1.5"/>
+</g>
+<g font-size="13" fill="#555" text-anchor="middle"><text x="288" y="48">bit 0</text><text x="352" y="48">bit 1</text><text x="320" y="138">medium</text></g>
+<g transform="translate(520 86) rotate(0) translate(-64 -32)">
+<rect x="0" width="64" height="64" fill="url(#t2b0)" stroke="#1a50c8" stroke-width="1.5"/>
+<rect x="64" width="64" height="64" fill="url(#t2b1)" stroke="#1a50c8" stroke-width="1.5"/>
+</g>
+<g transform="translate(520 246) rotate(22.5) translate(-64 -32)">
+<rect x="0" width="64" height="64" fill="url(#t2b0)" stroke="#1a50c8" stroke-width="1.5"/>
+<rect x="64" width="64" height="64" fill="url(#t2b1)" stroke="#1a50c8" stroke-width="1.5"/>
+</g>
+<g font-size="13" fill="#555" text-anchor="middle"><text x="488" y="48">bit 0</text><text x="552" y="48">bit 1</text><text x="520" y="138">dark</text></g>
+</svg>

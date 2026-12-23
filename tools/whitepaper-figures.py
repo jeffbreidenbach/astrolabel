@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Draws the white paper's figures (docs/whitepaper/*.svg). The hero is
-drawn from the chart's own code (astrolabel-core/src/codes.txt), so it
-can't drift from it.
+"""Draws the white paper's figures (docs/whitepaper/*.svg). The hero
+and the code figure are drawn from the chart's own code
+(astrolabel-core/src/codes.txt), so they can't drift from it.
 
     python3 tools/whitepaper-figures.py
 """
@@ -22,11 +22,16 @@ def load_code():
     il, m = int(d["il"]), int(d["m"])
     n = len(hx) // il
 
+    def parts(i, j):
+        """What the bit of cell (i, j) is made of: column, row, mask."""
+        return int(hx[(i % n) * il + (j % n) % il]), int(hy[(j % n) * il + (i % n) % il]), int(mh[(j % m) * m + i % m])
+
     def bit(i, j):
         """The position bit of cell (i, j), as CodeSet::position_bit."""
-        return int(hx[(i % n) * il + (j % n) % il]) ^ int(hy[(j % n) * il + (i % n) % il]) ^ int(mh[(j % m) * m + i % m])
+        a, b, c = parts(i, j)
+        return a ^ b ^ c
 
-    return bit
+    return bit, parts
 
 
 def is_address(i, j):
@@ -63,6 +68,60 @@ def hero(bit):
     return "\n".join(out) + "\n"
 
 
+def hatch():
+    """The two bits at three tones, in the chart's axes and as printed."""
+    w, h, s, turn = 640, 330, 64, 22.5
+    tones = [("light", 1 / 8), ("medium", 3 / 8), ("dark", 3 / 4)]  # line width / period
+    out = [
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" width="{w}" height="{h}" font-family="sans-serif">',
+        "<title>A cell of each bit at three tones, in the chart's own axes and turned 22.5 degrees as printed</title>",
+        "<defs>",
+    ]
+    for t, (_, width) in enumerate(tones):
+        for b in (0, 1):
+            # A line center wherever (x - y) or (x + y) is a multiple of the
+            # period, s / 2; drawn past the cell, which clips them.
+            y0, y1 = (-s, 2 * s) if b == 0 else (2 * s, -s)
+            d = " ".join(f"M{x} {y0} L{x + 3 * s} {y1}" for x in range(-3 * s, 2 * s + 1, s // 2))
+            out.append(f'<pattern id="t{t}b{b}" width="{s}" height="{s}" patternUnits="userSpaceOnUse"><path d="{d}" stroke="#111" stroke-width="{width * s / 2 / math.sqrt(2):.2f}"/></pattern>')
+    out += ["</defs>", f'<rect width="{w}" height="{h}" fill="#fff"/>', '<g font-size="14" fill="#111">']
+    out += ['<text x="16" y="24">In the chart\'s own axes: lines at 45°</text>', '<text x="16" y="176">As printed, turned 22.5°</text>', "</g>"]
+    for t, (name, _) in enumerate(tones):
+        cx = 120 + 200 * t
+        for cy, a in ((86, 0), (246, turn)):
+            out.append(f'<g transform="translate({cx} {cy}) rotate({a}) translate({-s} {-s // 2})">')
+            out += [f'<rect x="{b * s}" width="{s}" height="{s}" fill="url(#t{t}b{b})" stroke="#1a50c8" stroke-width="1.5"/>' for b in (0, 1)]
+            out.append("</g>")
+        out.append(f'<g font-size="13" fill="#555" text-anchor="middle"><text x="{cx - s // 2}" y="48">bit 0</text><text x="{cx + s // 2}" y="48">bit 1</text><text x="{cx}" y="138">{name}</text></g>')
+    return "\n".join(out + ["</svg>"]) + "\n"
+
+
+def code(bit, parts):
+    """32 x 32 cells from (704, 288): column, row and mask bits, and their XOR."""
+    w, h, n, s, gap = 640, 196, 32, 4, 36
+    i0, j0 = 704, 288  # multiples of 32: the mask from its corner
+    panels = [
+        ("column bits", lambda i, j: parts(i, j)[0]),
+        ("row bits", lambda i, j: parts(i, j)[1]),
+        ("mask", lambda i, j: parts(i, j)[2]),
+        ("the chart's bits", bit),
+    ]
+    x0 = (w - 4 * n * s - 3 * gap) // 2
+    out = [
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" width="{w}" height="{h}" font-family="sans-serif">',
+        "<title>32 by 32 cells of the position code: column bits, XOR row bits, XOR mask, give the chart's bits</title>",
+        f'<rect width="{w}" height="{h}" fill="#fff"/>',
+    ]
+    for p, (name, f) in enumerate(panels):
+        x, y = x0 + p * (n * s + gap), 20
+        d = "".join(f"M{x + c * s} {y + r * s}h{s}v{s}h-{s}z" for r in range(n) for c in range(n) if f(i0 + c, j0 + r))
+        out.append(f'<path d="{d}" fill="#111" shape-rendering="crispEdges"/><rect x="{x}" y="{y}" width="{n * s}" height="{n * s}" fill="none" stroke="#777"/>')
+        out.append(f'<text x="{x + n * s // 2}" y="{y + n * s + 24}" font-size="14" fill="#111" text-anchor="middle">{name}</text>')
+        if p < 3:
+            out.append(f'<text x="{x + n * s + gap // 2}" y="{y + n * s // 2 + 8}" font-size="24" fill="#111" text-anchor="middle">{"⊕⊕="[p]}</text>')
+    return "\n".join(out + ["</svg>"]) + "\n"
+
+
 SPECTRUM = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 300" width="640" height="300" font-family="sans-serif">
 <title>Sketch of the power spectrum: two strong peaks at right angles inside a search ring, each with a mirror image through the origin</title>
 <rect width="640" height="300" fill="#fff"/>
@@ -83,8 +142,10 @@ SPECTRUM = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 300" widt
 
 if __name__ == "__main__":
     os.makedirs(OUT, exist_ok=True)
-    bit = load_code()
+    bit, parts = load_code()
     # The drawn bits are the chart's: cells 700 to 715 of row 300, as printed.
     assert "".join(str(bit(700 + c, 300)) for c in range(16)) == "1100000101001010"
     open(os.path.join(OUT, "hero.svg"), "w").write(hero(bit))
     open(os.path.join(OUT, "spectrum.svg"), "w").write(SPECTRUM)
+    open(os.path.join(OUT, "hatch.svg"), "w").write(hatch())
+    open(os.path.join(OUT, "code.svg"), "w").write(code(bit, parts))
