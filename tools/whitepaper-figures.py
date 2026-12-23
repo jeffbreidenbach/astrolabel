@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Draws the white paper's figures (docs/whitepaper/*.svg). The hero
-and the code figure are drawn from the chart's own code
+"""Draws the white paper's figures (docs/whitepaper/*.svg). The hero,
+the code figure and the interleave figure are drawn from the chart's own code
 (astrolabel-core/src/codes.txt), so they can't drift from it.
 
     python3 tools/whitepaper-figures.py
@@ -122,6 +122,34 @@ def code(bit, parts):
     return "\n".join(out + ["</svg>"]) + "\n"
 
 
+def interleave(parts):
+    """Column bits at two places whose symbols share every first bit."""
+    w, h, n, rows, s = 640, 350, 12, 6, 20
+    a, b = 120, 1816  # apart by a multiple of 32: the mask is the same
+    ink = [("#111", "#e4e4e4"), ("#1a50c8", "#d3def6")]  # first and second bits: 1, 0
+    out = [
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" width="{w}" height="{h}" font-family="sans-serif">',
+        "<title>Column bits at two places on the chart: the same without interleave, different with it</title>",
+        f'<rect width="{w}" height="{h}" fill="#fff"/>',
+    ]
+    for x, il, name in ((100, 1, "No interleave"), (380, 2, "Interleave 2")):
+        out.append(f'<text x="{x}" y="22" font-size="15" fill="#111">{name}</text>')
+        marks = []
+        for y, i0 in ((34, a), (186, b)):
+            for r in range(rows):
+                for c in range(n):
+                    v = parts(i0 + c, r % il)[0]
+                    out.append(f'<rect x="{x + c * s}" y="{y + r * s}" width="{s}" height="{s}" fill="{ink[r % il][1 - v]}" stroke="#fff"/>')
+                    if v != parts(a + c, r % il)[0]:
+                        marks.append(f'<rect x="{x + c * s + 2}" y="{y + r * s + 2}" width="{s - 4}" height="{s - 4}" fill="none" stroke="#e8590c" stroke-width="3"/>')
+        out += marks
+        text, color = (f"{len(marks)} of {n * rows} cells differ", "#c2410c") if marks else ("No cell differs", "#111")
+        out.append(f'<text x="{x}" y="332" font-size="14" fill="{color}">{text}</text>')
+    for y, name, i in ((90, "Place A", a), (242, "Place B", b)):
+        out.append(f'<text x="14" y="{y}" font-size="14" fill="#111">{name}</text><text x="14" y="{y + 18}" font-size="12" fill="#555">column {i}</text>')
+    return "\n".join(out + ["</svg>"]) + "\n"
+
+
 SPECTRUM = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 300" width="640" height="300" font-family="sans-serif">
 <title>Sketch of the power spectrum: two strong peaks at right angles inside a search ring, each with a mirror image through the origin</title>
 <rect width="640" height="300" fill="#fff"/>
@@ -149,3 +177,4 @@ if __name__ == "__main__":
     open(os.path.join(OUT, "spectrum.svg"), "w").write(SPECTRUM)
     open(os.path.join(OUT, "hatch.svg"), "w").write(hatch())
     open(os.path.join(OUT, "code.svg"), "w").write(code(bit, parts))
+    open(os.path.join(OUT, "interleave.svg"), "w").write(interleave(parts))

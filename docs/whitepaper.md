@@ -405,17 +405,30 @@ sign. A window must therefore not resemble the complement of another.
 
 ### Interleave
 
-The chart's code is interleaved by 2: each sequence position is a 2-bit
-symbol. Column $`i`$ uses bit $`j \bmod 2`$ of its symbol in row $`j`$,
-and row $`j`$ uses bit $`i \bmod 2`$ of its symbol in column $`i`$:
+Each column has two bits of its own, not one: together they are its
+*symbol*. Even rows show the first bit and odd rows the second, so two
+different patterns alternate down the page. For columns 708 to 713:
+
+| Column | 708 | 709 | 710 | 711 | 712 | 713 |
+|---|---|---|---|---|---|---|
+| Symbol | 00 | 01 | 00 | 11 | 00 | 10 |
+| Even rows show | 0 | 0 | 0 | 1 | 0 | 1 |
+| Odd rows show | 0 | 1 | 0 | 1 | 0 | 0 |
+
+Rows work the same way, with symbols of their own: even columns show a
+row's first bit and odd columns its second. Column $`i`$ uses bit
+$`j \bmod 2`$ of its symbol in row $`j`$, and row $`j`$ uses bit
+$`i \bmod 2`$ of its symbol in column $`i`$:
 
 ```math
 x(i,j) = a(i,\, j\bmod 2)\;b(j,\, i\bmod 2)\;\mu(i,j).
 ```
 
-A window of $`k=10`$ symbols is then 20 bits, and alternate rows read
-alternate bits of the column symbols. It doubles the information per column
-without making the window wider. The matrix is no longer rank 1 overall,
+The two patterns are designed as one: the search above judges a window of
+$`k=10`$ symbols by all 20 of its bits, so two places may share every first
+bit as long as their second bits differ. That doubles the information per
+column without making the window wider
+([section 10](#interleave-2) shows what it buys). The matrix is no longer rank 1 overall,
 but each of its four interleave subgrids (even or odd rows by even or odd
 columns) still is.
 
@@ -817,28 +830,37 @@ by hand does fine.
 ### Interleave 2
 
 Without interleave, $`h = h_x[i]\oplus h_y[j]`$ and every row repeats every
-column's bit: a 13-cell view sees about 50 distinct bits, 13 times each.
+column's bit: a view 13 cells across sees 26 distinct bits, 13 times each.
 Repetition averages noise but doesn't make wrong addresses look different.
-With 2-bit symbols, even and odd rows read different bits, so a view sees
-more distinct bits, fewer times each, and wrong addresses differ from the
-right one in more cells.
+With 2-bit symbols, even and odd rows read different bits, so the same view
+sees 52, each 6 or 7 times, and wrong addresses differ from the right one in
+more cells.
 
-| View, cells across | 11 | 12 | 13 |
-|---|---|---|---|
-| Interleave 2 | 72% | 93% | 100% |
-| No interleave | 0% | 13% | 54% |
+![Two places that look the same without interleave and different with it](whitepaper/interleave.svg)
 
-Fixes in simulation. Interleave 4 gained about half a cell more, with fewer
-cells per bit; 3 doesn't divide the mask. The gain is all in small views
+*Column bits at two real places on the chart, six rows of each. Their
+symbols share every first bit (black), so without interleave no number of
+rows tells them apart. The second bits (blue) do: orange marks the cells
+that differ.*
+
+| View, cells across | 9 | 10 | 11 | 12 |
+|---|---|---|---|---|
+| No interleave | 33% | 72% | 90% | 95% |
+| Interleave 2 | 63% | 95% | 99% | 100% |
+| Interleave 4 | 64% | 95% | 99% | 99% |
+
+Fixes in simulation: 600 views of each size at random angles, 9 px per
+cell, none fixed wrong. Interleave 4 does no better than 2, and reads each
+bit half as often; 3 doesn't divide the mask. The gain is all in small views
 (puzzle pieces, close-ups): a handheld view usually decodes about 30 cells
 across, where any of these codes works.
 
 ### Windows of 10 symbols, rivals far apart
 
 The window length $`k`$ is the fewest columns (and rows) a view must span:
-the decoder needs $`k`$ consecutive symbols of each sequence. With the
-interleaved code, lowering $`k`$ from 11 to 10 took 11-cell views from 50
-to 72% fixed in simulation, with no wrong fixes.
+the decoder needs $`k`$ consecutive symbols of each sequence. In the same
+simulation, a decoder that asks for 11 fixes 36% of 9-cell views and 79% of
+10-cell ones; asking for 10 fixes 64% and 95%, again none wrong.
 
 Keeping every pair of windows 2 bits apart, all that a search reaches at
 $`k=10`$ in reasonable time, treats all 2047 alike, though the mask already
