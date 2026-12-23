@@ -411,6 +411,7 @@ final class Model: ObservableObject {
                 Telemetry.line(String(format: "measure photo %dx%d shot %.0f ms cells %d cellpx %.2f rms %.4f cell %.4f px ms %.1f",
                                       image.width, image.height, (shot - t0) * 1000, r?.count ?? 0, r?.cellPx ?? 0, r?.rms ?? 0, r?.rmsPx ?? 0,
                                       (Self.now() - shot) * 1000))
+                if r == nil { Self.keepFailed(image) }
                 guard let r else { return self.photoFailed(seq, "No fix in this photo") }
                 let shape = FrameShape(w: image.width, h: image.height, rotation: Camera.rotation)
                 DispatchQueue.main.async {
@@ -458,6 +459,15 @@ final class Model: ObservableObject {
     }
 
     // MARK: Diagnostics (debug builds)
+
+    /// Saves a photo that did not measure as Documents/failed/*.jpg.
+    private static func keepFailed(_ image: CGImage) {
+        guard Telemetry.enabled else { return }
+        let dir = Telemetry.dir.appendingPathComponent("failed")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let name = "photo-\(Int(Date().timeIntervalSince1970 * 1000)).jpg"
+        try? UIImage(cgImage: image).jpegData(compressionQuality: 0.95)?.write(to: dir.appendingPathComponent(name))
+    }
 
     /// Saves the next 20 camera frames, five a second, as Documents/frames/*.jpg.
     func captureFrames() {
