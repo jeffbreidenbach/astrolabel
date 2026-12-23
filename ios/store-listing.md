@@ -67,7 +67,8 @@ Then press Publish; the answers are not live until then.
 
 ## 6. Pricing and Availability
 
-Free. Availability - **You:** suggested all countries and regions.
+Free. All countries and regions except China mainland, which asks for a
+security assessment and other filings.
 
 ## 7. Version 1.0
 
@@ -102,13 +103,13 @@ No ads, no analytics and no account. The camera is used only to read charts; ima
 
 ### Keywords (100 bytes max)
 
-halftone,chart,position,scanner,print,puzzle,measure,lens,distortion,camera,calibration,code
+halftone,chart,position,scanner,print,measure,lens,distortion,camera,calibration,code
 
 ### Other fields
 
 | Field | Answer |
 |---|---|
-| Support URL | https://github.com/jeffbreidenbach/astrolabel (**You:** the page must show a way to contact you) |
+| Support URL | https://github.com/jeffbreidenbach/astrolabel/issues |
 | Marketing URL | https://jeffbreidenbach.github.io/astrolabel/ |
 | Version | 1.0 |
 | Copyright | 2026 Jeff Breidenbach |
