@@ -1203,7 +1203,7 @@ fn read_cells(b: &Blocks, pm: &PhaseMap, center: [f64; 2]) -> Option<HatchCells>
     // adds the same to every cell and only blurs the scores. The code's bits
     // are balanced, so the true mean is near zero. On logged phone windows
     // this never lowered acceptance and raised it most where few cells count
-    // (address cells only: 74 → 86% at 16 cells).
+    // (address cells only).
     let mean = s.iter().filter(|&&v| v != 0.0).sum::<f64>() / n_used.max(1) as f64;
     s.iter_mut().filter(|v| **v != 0.0).for_each(|v| *v -= mean);
     Some(HatchCells { lat, m0, n0, cols, rows, s, cells: n_used })

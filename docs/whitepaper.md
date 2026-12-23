@@ -143,8 +143,9 @@ This section uses the chart's own axes, along its rows and columns of cells,
 and its own pixels, before it is scaled and turned for printing. A cell is
 16 × 16 px. Hatch lines run diagonally across it, at 45° to the rows, and
 repeat every 8 px along a row. (On paper the whole chart is turned, so the
-lines come out at 22.5°: see [below](#printing-at-a-tilt).) A cell with h-bit 1 has lines
-along $`x+y = \text{const}`$; with h-bit 0, along $`x-y = \text{const}`$.
+lines come out at 22.5°: see [below](#printing-at-a-tilt).) A cell with
+h-bit 1 has lines along $`x+y = \text{const}`$; with h-bit 0, along
+$`x-y = \text{const}`$.
 All lines of one direction sit on one global lattice: a line center
 wherever $`(x+y)/8`$ (or $`(x-y)/8`$) is an integer, across the whole
 chart. So the hatch is not drawn per cell: it is two endless gratings, and
@@ -341,9 +342,8 @@ median $`|s|`$.
 Last, the reads are *centered*: their mean is subtracted. A bias toward one
 carrier over the whole window (lines of one direction printed wider, a
 camera or lens that favors one) adds the same to every cell and only blurs
-the scores. The code's bits are balanced, so the true mean is near zero. On
-logged camera frames centering never lowered acceptance, and raised it most
-where few cells count: on address cells alone, from 74 to 86% at 16 cells.
+the scores. The code's bits are balanced, so the true mean is near zero. Centering helps
+most where few cells count, as when only the address cells do.
 
 The result is a window of about 28 × 28 soft bits around the image center,
 positive for h-bit 1, and a lattice map from cells to pixels.
@@ -428,9 +428,9 @@ The two patterns are designed as one: the search above judges a window of
 $`k=10`$ symbols by all 20 of its bits, so two places may share every first
 bit as long as their second bits differ. That doubles the information per
 column without making the window wider
-([section 10](#interleave-2) shows what it buys). The matrix is no longer rank 1 overall,
-but each of its four interleave subgrids (even or odd rows by even or odd
-columns) still is.
+([section 10](#interleave-2) shows what it buys). The matrix is no longer
+rank 1 overall, but each of its four interleave subgrids (even or odd rows
+by even or odd columns) still is.
 
 ### Why the mask
 
@@ -591,8 +591,8 @@ $`1/\sqrt4=1/2`$.
 The app keeps the kind the last full search found. The tracked frames
 between full searches (below) use it: on a chart with data cells they score
 the address cells alone, or, once its payload is read, every cell as
-printed. Each full search weighs both kinds again, so moving from one
-kind of chart to the other needs no Clear.
+printed. Each full search weighs both kinds again, so the app follows when
+the camera moves from one kind of chart to the other.
 
 Once a payload is known, the data cells follow the code as printed. The 16
 best addresses are then scored again on every cell against the printed
@@ -665,8 +665,8 @@ carries 27–33% more usable information per frame on camera recordings.
 The reader keeps, per cell address, the sum of LLRs from every frame that
 saw it, signed so that positive means "agrees with the position code".
 Independent frames add, so a cell seen in three frames counts about three
-times. Evidence is kept from every frame since Clear, wherever the camera
-goes, and decoded together, so the pieces of a puzzle add up in any order,
+times. Evidence is kept from every frame until the user clears it, wherever
+the camera goes, and decoded together, so the pieces of a puzzle add up in any order,
 however far apart. Evidence from two payload charts doesn't mix (the CRC
 rejects it), so once a payload is read, a fix whose data cells disagree with
 it starts a new one, and the old one is set aside until its chart is seen
@@ -777,7 +777,7 @@ about 1.25 per bit of the cells it keeps.
 
 | Payload | Size | Cells needed |
 |---|---|---|
-| Short link | 108 bits | $`\lceil1.7\times108/0.75\rceil = 245`$: a view 16 cells across |
+| Short link | 97 bits | $`\lceil1.7\times97/0.75\rceil = 220`$: a view 15 cells across |
 | Letter sheet, full | about 1.6 kB | every cell of the sheet |
 | Whole address space | about 230 kB | $`2048^2\times0.75/1.7/8`$ |
 
@@ -801,11 +801,11 @@ They give the cell lattice and, cell by cell, which direction is there.
 Tone changes only stroke width, so the bit survives any picture. And
 because the bit is *which* carrier is present, not how dark a cell is, a
 read compares two energies in the same cell: light falloff, toner density
-and paper tint scale both alike and cancel. Data in
-the hatch *phase* as well (strokes shifted by a fraction of their period)
-was simulated and dropped: a shift $`\theta`$ keeps only $`\cos^2\theta`$
-of the coherent carrier power that finding the lattice depends on, −3 dB at
-a 45° shift, and on real reads it carried no more data than data cells do.
+and paper tint scale both alike and cancel. The hatch *phase* could carry
+data too (strokes shifted by a fraction of their period), but a shift
+$`\theta`$ keeps only $`\cos^2\theta`$ of the coherent carrier power that
+finding the lattice depends on, −3 dB at a 45° shift, and on real reads it
+carries no more data than data cells do.
 
 ### Cells of 16 px, lines 8 px apart
 
@@ -881,7 +881,7 @@ strength floor of 6. Each doubling of the code multiplies the candidates by
 size 4096 accepted about 20 times as many false fixes on frames of a chart
 made with another code; a threshold high enough to stop them would have
 lost 2–5% of real fixes. Larger cells give reach at no cost: 2048 cells of
-1.355 mm span 2.8 m, about 7.7 m², or about 124 sheets of US Letter.
+1.355 mm span 2.8 m, about 7.7 m², or about 128 sheets of US Letter.
 
 ### The 32 × 32 mask
 
@@ -930,8 +930,8 @@ blocks, one search serves both kinds of chart in a small part of that.
 
 ### Judgment calls: the 28-cell window and the 1.5 confidence floor
 
-Two numbers were set early and kept because the data never argued against
-them, rather than derived. The window of 28 × 28 cells read around the
+Two numbers are not derived; the data only shows that they are safe. The
+window of 28 × 28 cells read around the
 image center is plenty for $`k=10`$, and the search's cost grows with the
 rows read; a handheld view usually decodes about 30 cells across. The confidence
 floor of 1.5 rejects close second places; strength 6 does most of the
@@ -960,8 +960,8 @@ too optimistic in the tail. Replaying puzzle-piece reads with the CRC off
 gave 1 wrong link in 386 decodes when 2% of cells were confidently
 misread, each wrong one claiming less than a one-in-a-million chance of
 being wrong. The CRC is the real guard, and it also rejects evidence pooled
-from two different charts. It costs 16 bits: 15% of a short link, under 1%
-of Chaucer's text.
+from two different charts. It costs 16 bits: a sixth of a short link, but
+only about 1% of a 200-character text.
 
 ## 11. Code map
 
@@ -987,7 +987,7 @@ Every stage, and where to read it in
 | Payload decoders | payload.rs | `checks_hold`; `decode_span` and `osd`; `decode_long`, `Graph::propagate`, `span_score`, `Graph::peel_score` |
 
 The figures are drawn by [`tools/whitepaper-figures.py`](../tools/whitepaper-figures.py),
-the hero from the chart's own code.
+those that show the position code from the chart's own sequences and mask.
 
 ## 12. Further reading
 
