@@ -7,10 +7,6 @@ license = "Apache-2.0"
 [lib]
 crate-type = ["cdylib"]
 
-[features]
-# The private mask: see astrolabel-core's feature of the same name.
-private = ["astrolabel-live/private"]
-
 [dependencies]
 astrolabel-live = { path = "../astrolabel-live" }
 jni = "0.21"

@@ -89,8 +89,9 @@ val cargoNdk = tasks.register<Exec>("cargoNdk") {
         environment("ANDROID_NDK_HOME", ndkDir.get().asFile.absolutePath)
         environment("PATH", cargoBin.parent + File.pathSeparator + System.getenv("PATH"))
     }
-    // `./gradlew assembleDebug -Pprivate`: the private mask (see README).
-    val private = if (project.hasProperty("private")) listOf("--features", "private") else emptyList()
+    // `./gradlew assembleDebug -Pprivate`: the private mask (see README), a
+    // cfg flag passed as a Cargo config value so cargo-ndk's own flags stay.
+    val private = if (project.hasProperty("private")) listOf("--config", "build.rustflags=[\"--cfg\", \"astrolabel_private\"]") else emptyList()
     commandLine(
         listOf(
             cargo, "ndk",

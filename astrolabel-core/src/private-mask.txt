@@ -1,7 +1,7 @@
 # astrolabel private mask
 # The mask for private symbology experiments not compatible with this
-# version: build with the "private" feature (see README, Position Code) and
-# charts print with it in place of codes.txt's mh. Official decoders find no
+# version: build with RUSTFLAGS="--cfg astrolabel_private" (see README,
+# Position Code) and charts print with it in place of codes.txt's mh. Official decoders find no
 # fix on them. Made by codes::search_mask(0x7072697661746500, 32); no cyclic
 # shift of it passes for codes.txt's mask (masks_worst_rank1 0.14, as far
 # apart as the official mask's own phases).

@@ -38,13 +38,14 @@ fn works_from_c() {
     let raw = dir.join("frame.nv12");
     std::fs::write(&raw, nv12(&shot.rgb, w, h, row)).unwrap();
 
-    // The static library beside this test's deps/ (or build tree).
+    // Cargo builds the static library for this test but gives no path to it,
+    // so build it where the test knows (a folder of its own, so no lock).
     let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let exe = std::env::current_exe().unwrap();
-    let lib = exe
-        .ancestors()
-        .find_map(|d| [d.join("libastrolabel_ios.a"), d.join("deps/libastrolabel_ios.a")].into_iter().find(|p| p.exists()))
-        .expect("libastrolabel_ios.a: build it first (cargo build -p astrolabel-ios, same profile)");
+    let target = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("c-abi");
+    let made =
+        Command::new(env!("CARGO")).args(["build", "--lib", "--target-dir"]).arg(&target).current_dir(here).env_remove("CARGO_BUILD_TARGET").status().unwrap();
+    assert!(made.success());
+    let lib = target.join("debug/libastrolabel_ios.a");
     let bin = dir.join("c_abi");
     let cc = std::env::var("CC").unwrap_or_else(|_| "cc".into());
     let built = Command::new(cc)

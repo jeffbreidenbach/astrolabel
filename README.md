@@ -74,7 +74,7 @@ experiments should use the supplied private mask, to reduce the possibility
 of confusion with Astrolabel charts. 
 
 ```bash
-cargo build --release -p astrolabel --features private
+RUSTFLAGS="--cfg astrolabel_private" cargo build --release -p astrolabel
 cd android && ./gradlew assembleDebug -Pprivate
 ```
 

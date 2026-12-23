@@ -25,11 +25,11 @@ use crate::fft::fft2_real;
 
 /// Version of the Astrolabel symbology: the cells, hatching and position code
 /// together. Below 1.0 it is not final: a new version may not read charts
-/// printed under an older one. Built with the `private` feature (the private
-/// mask), "-private" follows it.
-#[cfg(not(feature = "private"))]
+/// printed under an older one. Built with `--cfg astrolabel_private` (the
+/// private mask), "-private" follows it.
+#[cfg(not(astrolabel_private))]
 pub const SYMBOLOGY_VERSION: &str = "0.4";
-#[cfg(feature = "private")]
+#[cfg(astrolabel_private)]
 pub const SYMBOLOGY_VERSION: &str = "0.4-private";
 
 /// Device px between hatch lines, along a row.
@@ -58,12 +58,12 @@ impl CodeSet {
     /// symbols, so addresses repeat every 2048 cells (32768 device px, about
     /// 1.39 m at 600 dpi) each way.
     ///
-    /// Built with the `private` feature, its mask is the private mask
+    /// Built with `--cfg astrolabel_private`, its mask is the private mask
     /// ([`CodeSet::private_mask`]).
     pub fn chart() -> Self {
         #[allow(unused_mut)]
         let mut c = Self::from_text(include_str!("codes.txt")).expect("built-in code set is valid");
-        #[cfg(feature = "private")]
+        #[cfg(astrolabel_private)]
         {
             c.mh = Self::private_mask();
         }

@@ -18,10 +18,6 @@ path = "src/lib.rs"
 name = "astrolabel"
 path = "src/main.rs"
 
-[features]
-# The private mask: see astrolabel-core's feature of the same name.
-private = ["astrolabel-core/private"]
-
 [dependencies]
 astrolabel-core = { version = "1.0.3", path = "../astrolabel-core" }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "tiff", "pnm", "bmp", "webp"] }

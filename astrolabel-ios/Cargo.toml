@@ -9,10 +9,6 @@ publish = false
 [lib]
 crate-type = ["staticlib", "rlib"]
 
-[features]
-# The private mask: see astrolabel-core's feature of the same name.
-private = ["astrolabel-live/private"]
-
 [dependencies]
 astrolabel-live = { path = "../astrolabel-live" }
 
