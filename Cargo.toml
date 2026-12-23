@@ -5,7 +5,7 @@ members = ["astrolabel-core", "astrolabel-cli", "astrolabel-live", "astrolabel-a
 # The one software version: every crate, and the Python package (maturin
 # reads it from astrolabel-python, spelling 0.1.0-alpha.1 as 0.1.0a1).
 [workspace.package]
-version = "1.0.3"
+version = "1.0.4"
 
 [profile.release]
 opt-level = 3
