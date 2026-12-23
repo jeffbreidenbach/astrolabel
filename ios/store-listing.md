@@ -69,8 +69,8 @@ Then press Publish; the answers are not live until then.
 
 Free. All countries and regions except China mainland, which asks for a
 security assessment and other filings. Not offered on Macs or Apple Vision Pro
-(untested there; the Mac tool comes from Homebrew). Released automatically once
-approved.
+(untested there; the Mac tool comes from Homebrew). Released by hand after
+approval.
 
 ## 7. Version 1.0
 
