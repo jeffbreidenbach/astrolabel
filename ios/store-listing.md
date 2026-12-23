@@ -68,7 +68,9 @@ Then press Publish; the answers are not live until then.
 ## 6. Pricing and Availability
 
 Free. All countries and regions except China mainland, which asks for a
-security assessment and other filings.
+security assessment and other filings. Not offered on Macs or Apple Vision Pro
+(untested there; the Mac tool comes from Homebrew). Released automatically once
+approved.
 
 ## 7. Version 1.0
 
