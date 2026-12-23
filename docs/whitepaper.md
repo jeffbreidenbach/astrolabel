@@ -3,7 +3,7 @@
 A white paper on the math and algorithms: hatched cells as radio carriers,
 the FFT that finds them, the cyclic position code, the search that finds
 your spot on it, the fountain code that carries a payload, and why each
-choice was made. Symbology 0.4.
+choice was made. Symbology 0.5.
 
 ![Chart cells turned 22.5° as printed](whitepaper/hero.svg)
 
@@ -359,10 +359,22 @@ $`k`$ consecutive symbols, read cyclically, appears only once. Then seeing
 any $`k`$ consecutive columns tells you which columns they are. The chart's
 sequences use $`k=10`$ and a stronger rule: every window and every
 window's *complement* differ from every other window in at least $`d=2`$
-bits. These are not cyclic codes in the algebraic sense (no generator
-polynomial); they are found by a randomized search that grows a sequence,
-blocks every window too close to one already used, and backtracks when
-stuck.
+bits.
+
+Most of those windows never compete, though. The mask (below) gives the
+address modulo 32, which leaves a window only 63 *rivals* on its axis: the
+windows a multiple of 32 away, and their complements. So the sequences
+spend their freedom there. Rivals differ in at least 5 of the 20 bits of a
+10-symbol window. And because a chart with a payload is fixed from its
+address cells alone (section 7), they are also kept apart as those cells
+read them: at least 3 of 16 bits in a view 16 cells across, and 7 of 28 in
+one 28 across.
+
+These are not cyclic codes in the algebraic sense (no generator
+polynomial). They are found by simulated annealing: flip a bit, keep the
+flip if it moves rivals apart, sometimes keep it even if it doesn't, less
+often as the search goes on, and never settle for two windows closer than
+$`d`$.
 
 The complement rule exists because of the XOR-to-product identity. In
 $`\pm1`$ form,
@@ -407,16 +419,17 @@ error that the sequences $`a`$ and $`b`$ could absorb, and the decoder
 couldn't tell the phases apart. The rule is checked by power iteration: the
 largest singular value squared over the total energy,
 $`\sigma_1^2/\lVert D\rVert_F^2`$, must be under 0.5 for every shifted
-difference $`D`$.
+difference $`D`$. The chart's mask stays under 0.14.
 
 ### How much redundancy there really is
 
-The guaranteed distance $`d=2`$ sounds small, but it is a worst-case
-guarantee on a single 10-symbol window. The decoder reads about 28 × 28
-cells: each column's symbol is seen in about 14 rows, and the score sums
-all of them. Two different addresses disagree in about half of nearly 800
-cells. What protects the fix is that large-scale disagreement, and section
-7 shows how it is measured.
+These distances count bits of the sequences, and each bit is read many
+times. The decoder reads about 28 × 28 cells: each bit of a column's symbol
+is seen in about 14 rows, and the score sums all of them. Two addresses
+typically disagree in about half of nearly 800 cells. On address cells
+alone the closest pair of rivals, one that shares its whole row address,
+still disagrees in 49 of 196. What protects the fix is that large-scale
+disagreement, and section 7 shows how it is measured.
 
 ## 7. Finding our spot on the cyclic codes
 
@@ -445,9 +458,9 @@ candidates.
 ### Step 1: the mask phase, from pairs of cells
 
 Without knowing $`a`$ or $`b`$, can we still find the mask phase? Take two
-cells in the same column, 4 rows apart (two interleave periods, and one
+cells in the same column, 4 rows apart: two interleave periods, and one
 period of the address cells' pattern, so the two are both address cells or
-both data cells). They use the same bit of the same column symbol, so
+both data cells. They use the same bit of the same column symbol, so
 $`a`$ cancels ($`a^2=1`$):
 
 ```math
@@ -466,22 +479,30 @@ adds up coherently at the true phase (every term has the same sign) and
 averages out at wrong ones. Squaring removes the unknown sign. Pairs 4
 columns apart in a row cancel $`b`$ the same way. Summing $`G^2`$ over all
 row pairs, column pairs and classes gives a screen value for every one of
-the 1024 phases. On a chart with data cells, the address cells' pairs line
-up and the data cells' pairs only add noise, so the same screen serves both
-kinds of chart. A wrong quarter turn leaves no phase that lines the pairs
-up, so turns whose best screen value is under half the best of all are
-dropped here.
+the 1024 phases.
+
+There are two kinds of chart to look for: one where every cell follows the
+position code, and one with data cells, where only the address cells do
+until the payload is known. Each gets its own screen value. A phase also
+says which cells are address cells, so the second counts their pairs alone:
+the data cells' pairs, three in four, would only add noise. With so few
+pairs left, it takes them 8 and 12 cells apart as well as 4. Both come from
+one pass over the pairs.
+
+This step decides most fixes. In a small or noisy view, what usually fails
+is finding the mask phase; once it is found, the right address nearly
+always wins. A wrong quarter turn leaves no phase that lines the pairs up,
+so turns whose best screen value is under half the best of all are dropped
+here.
 
 ### Step 2: which phases leave a rank-1 pattern
 
-The 16 best phases from the screen are checked a second way, under two
-hypotheses: every cell follows the position code (a plain chart), or only
-the address cells do (a chart with data cells, whose other cells agree with
-the code only half the time until the payload is known). Undo the mask at
-that phase, keeping every cell or only the address cells; if the phase is
-right, what remains is $`a(i)\,b(j)`$ times noise on each interleave
-subgrid: a rank-1 matrix. The share of energy in the best rank-1 fit (six
-power iterations) ranks them, and the top 4 per hypothesis go on.
+For each kind of chart, the 16 best phases from its screen are checked a
+second way. Undo the mask at that phase, keeping every cell or only the
+address cells; if the phase is right, what remains is $`a(i)\,b(j)`$ times
+noise on each interleave subgrid: a rank-1 matrix. The share of energy in
+the best rank-1 fit (six power iterations) ranks them, and the top 4 for
+each kind go on.
 
 ### Step 3: the separable search
 
@@ -525,11 +546,11 @@ the strength floor is the guard that doesn't depend on the shortlist.
 
 The address cells are those with $`i\bmod4<2`$ and $`j\bmod4<2`$: 2 × 2
 blocks every 4 cells, a quarter of the chart. Their pattern's period
-divides the mask's, so a mask phase also places them. Each hypothesis keeps
+divides the mask's, so a mask phase also places them. Each kind keeps
 its best and runner-up, each in units of the energy of the cells it scored.
 On a plain chart, every cell scores about twice as strong as the address
 cells alone; on a chart with data cells, the data cells add only noise and
-halve the score. The stronger hypothesis names the kind of chart, with that
+halve the score. The stronger one names the kind of chart, with that
 factor of 2 to spare either way, and the fix says which it found. The 2
 comes from the strength's form, signal over
 $`\sqrt{\text{noise energy}}`$: address cells are a quarter of the cells,
@@ -542,7 +563,7 @@ $`1/\sqrt4=1/2`$.
 The app keeps the kind the last full search found. The tracked frames
 between full searches (below) use it: on a chart with data cells they score
 the address cells alone, or, once its payload is read, every cell as
-printed. Each full search weighs both hypotheses again, so moving from one
+printed. Each full search weighs both kinds again, so moving from one
 kind of chart to the other needs no Clear.
 
 Once a payload is known, the data cells follow the code as printed. The 16
@@ -552,11 +573,11 @@ best score left out, rescaled to every cell's noise, bounds the rest.
 
 ### Tracking
 
-Between video frames the camera barely moves. Given the last fix moved by
-the camera's motion, the tracked decoder skips the FFT and the first phase
-fits, takes the turn from the prior, and scores only addresses within a
-small radius of the predicted one. The same acceptance thresholds apply; if
-it fails, the full decoder runs.
+Between video frames the camera barely moves. Given the last fix, moved on
+by how the camera has moved since, the tracked decoder skips the FFT and
+the first phase fits, takes the turn from the prior, and scores only
+addresses within a small radius of the predicted one. The same acceptance
+thresholds apply; if it fails, the full decoder runs.
 
 ## 8. Soft reads: from carriers to confidence
 
@@ -698,7 +719,13 @@ sends each bit, by the tanh rule, what its other bits imply:
 \tanh\frac{m_{c\to v}}{2} = \tanh\frac{L_c}{2}\prod_{v'\ne v}\tanh\frac{m_{v'\to c}}{2}.
 ```
 
-After each sweep the decoder checks whether the hard decisions parse as a message with a good CRC.
+After each sweep the decoder checks whether the hard decisions parse as a
+message with a good CRC.
+
+Either way, a message is accepted only if it also satisfies every check of
+the precode. OSD's answers nearly always do, since it takes those checks as
+all but certain. BP can stop short: this catches a message it left with a
+few scattered wrong bits that happened to pass the CRC.
 
 ### Finding the span without a header
 
@@ -736,7 +763,7 @@ on a handheld scan of a printed puzzle, 95% of single frames read the link.
 ## 10. Why these choices
 
 Everything in this section is printed into charts, so changing any of it
-means a new symbology version (0.4 now). The decoder can keep improving
+means a new symbology version (0.5 now). The decoder can keep improving
 within it. Each choice was settled by simulation or by replaying real camera
 reads, except the two judgment calls marked as such.
 
@@ -792,18 +819,22 @@ cells per bit; 3 doesn't divide the mask. The gain is all in small views
 (puzzle pieces, close-ups): a handheld view usually decodes about 30 cells
 across, where any of these codes works.
 
-### Windows of 10 symbols, distance 2
+### Windows of 10 symbols, rivals far apart
 
 The window length $`k`$ is the fewest columns (and rows) a view must span:
 the decoder needs $`k`$ consecutive symbols of each sequence. With the
 interleaved code, lowering $`k`$ from 11 to 10 took 11-cell views from 50
-to 72% fixed in simulation, with no wrong fixes. The guaranteed distance
-$`d=2`$ is what sequence searches reach at $`k=10`$ over lengths up to
-8192; searches for more took far longer, and the guarantee matters little,
-since a fix rests on the disagreement of hundreds of cells across the whole
-window (section 6), not on one window's worst case. Searches also found
-$`k=10`$, $`d=2`$ codes at 4096 and 8192 symbols, so the code's size was
-free to be chosen on other grounds.
+to 72% fixed in simulation, with no wrong fixes.
+
+Keeping every pair of windows 2 bits apart, all that a search reaches at
+$`k=10`$ in reasonable time, treats all 2047 alike, though the mask already
+rules out all but 63. Left to chance, some of those 63 differ by a single
+bit in a 16-cell view of address cells. Spreading just them apart (5 bits
+instead of 2 over 10 symbols, 3 instead of 1 in that view) costs nothing in
+looks, capacity or time. On logged camera reads it fixed about 3 points
+more of the 14- and 16-cell views of a chart with data cells; larger views
+fix as often, by a wider margin. The rule of 2 bits everywhere stays, for
+the frames where the mask phase is wrong.
 
 ### Size 2048
 
@@ -817,6 +848,13 @@ lost 2–5% of real fixes. Larger cells give reach at no cost: 2048 cells of
 1.355 mm span 2.8 m, about 7.7 m², or about 124 sheets of US Letter.
 
 ### The 32 × 32 mask
+
+The side trades one search for another: a larger mask has more phases to
+tell apart but leaves fewer rivals at each. On logged camera reads the two
+cancel. With each side's sequences spread apart for it, and as many
+addresses scored, sides of 16, 32 and 64 fixed 48, 50 and 49% of 16-cell
+views and 68, 67 and 68% of 20-cell ones. A side of 16 would repeat every
+22 mm on paper, and 64 takes about three times as long to search.
 
 Besides breaking up the plaid, the mask phase pins the address modulo 32:
 only one alignment in 1,024 passes by chance, about 10 bits of protection.
@@ -838,22 +876,21 @@ most $`d/4`$ bits per column, whatever the interleave.
 - **$`d=4`$** (chosen): blocks read both bits of every other symbol. Half
   the symbols go unread, which costs about 20% of the distance between
   addresses.
-- **$`d=8`$**: some layouts read every symbol, but pairs 8 apart are too
-  few. On real reads the screen then missed the true phase so often that
-  30, 74 and 90% of 16-, 20- and 28-cell views fixed, against 83, 92 and
-  96% with pairs 4 apart.
+- **$`d=8`$**: 2 × 2 blocks along diagonals read every symbol, but pairs 8
+  apart are too few to find the mask phase. On logged camera reads 32, 48
+  and 65% of 16-, 20- and 28-cell views fixed, against 47, 67 and 80% with
+  blocks every 4.
 - **Half the cells as address cells** would read every symbol with pairs 4
   apart, at the cost of a third of the payload's capacity.
-- **An eighth as address cells** reads at most one
-  bit of each symbol, and on address cells alone left windows too close
-  together: a minimum distance of 25–27 cells between addresses, against 63
-  at a quarter. A fix by itself would need only 50–60 clean cells, so the
-  code's structure, not the fix, sets the floor at a quarter.
+- **An eighth as address cells** would hold a sixth more payload, but a
+  fix's strength goes as the square root of the cells it rests on: a
+  28-cell view would fix about as often as a 20-cell view does at a
+  quarter. A payload can't be read without a fix.
 
 The blocks also let one fast search serve every chart (section 7). An
 exact search of all 17 million candidates, by 2048 × 2048 FFTs, would take
-about 200 ms a frame on a phone's CPU and 112 MB of memory; the blocks take
-25–38 ms and fix within 5 points of it.
+about 200 ms a frame on a phone's CPU and 112 MB of memory. With the
+blocks, one search serves both kinds of chart in a small part of that.
 
 ### Judgment calls: the 28-cell window and the 1.5 confidence floor
 
@@ -902,7 +939,7 @@ Every stage, and where to read it in
 | Carrier peaks | chart.rs | `find_carriers` |
 | Phase map and fit | chart.rs | `PhaseMap`, `accumulate`, `refit`, `FIT_SCHEDULE` |
 | Grid offset, cell reads | chart.rs | `read_cells`, `OFFSETS` |
-| Position code | codes.rs, codes.txt | `CodeSet`, `position_bit`, `search_sequence`, `search_interleaved` |
+| Position code | codes.rs, codes.txt | `CodeSet`, `position_bit`, `rival_distance`; made by [`examples/spreadcodes.rs`](../astrolabel-core/examples/spreadcodes.rs) |
 | Mask rules | codes.rs | `search_mask`, `mask_worst_rank1`, `rank1_fraction` |
 | Mask-phase screen | decode.rs | `pair_agreement` |
 | Address search, kind of chart | chart.rs | `align_cells`, `scores`, `RESCORE` |
@@ -911,7 +948,7 @@ Every stage, and where to read it in
 | Soft reads | payload.rs | `carrier_llrs`, `with_outliers` |
 | Payload format | payload.rs | `Payload::new`, `parse`, `LINK_CODES` |
 | Payload code | payload.rs | `SparseCode`, `DEGREES` |
-| Payload decoders | payload.rs | `decode_span` and `osd`; `decode_long`, `Graph::propagate`, `span_score`, `Graph::peel_score` |
+| Payload decoders | payload.rs | `checks_hold`; `decode_span` and `osd`; `decode_long`, `Graph::propagate`, `span_score`, `Graph::peel_score` |
 
 The figures are drawn by [`tools/whitepaper-figures.py`](../tools/whitepaper-figures.py),
 the hero from the chart's own code.

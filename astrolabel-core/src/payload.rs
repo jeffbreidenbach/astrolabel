@@ -41,7 +41,7 @@ use crate::codes::CodeSet;
 use crate::region::CellRead;
 use std::collections::HashMap;
 
-/// EXPERIMENT. Seed of the data cells' parity vectors and scrambling bits.
+/// Seed of the data cells' parity vectors and scrambling bits.
 const SEED: u64 = 5;
 /// Period (cells, both axes) of the address cells' pattern.
 pub const SPLIT_PERIOD: i64 = 4;
@@ -717,6 +717,15 @@ impl SparseCode {
         }
         x
     }
+
+    /// Whether intermediate bits `x` (at least n) satisfy every precode
+    /// check: their parities are the ones their message has. Belief
+    /// propagation may stop short of that, and a message it left with
+    /// scattered wrong bits could still pass its CRC by chance.
+    fn checks_hold(&self, x: &[u64]) -> bool {
+        let sent = self.encode(x);
+        (self.s..self.n()).all(|t| get(&sent, t) == get(x, t))
+    }
 }
 
 /// Union-find with parities: node → (parent, parity to parent).
@@ -1020,7 +1029,7 @@ fn decode_span(eqs: &[(i64, i64, f64)], s: usize, at: (i64, i64)) -> Option<Deco
     }
     let o = osd(&rows, &llr, n, 40).filter(|o| o.cost < 0.25 * o.free && o.p_other < MAX_P_WRONG)?;
     let (content, bits) = parse(&o.m, s)?;
-    if !(bits..s).all(|t| get(&o.m, t) == 0) {
+    if !(bits..s).all(|t| get(&o.m, t) == 0) || !code.checks_hold(&o.m) {
         return None;
     }
     Some(Decoded { content, p_wrong: o.p_other, bits, at, printed: Payload::of_bits(&o.m, bits) })
@@ -1058,12 +1067,13 @@ fn decode_long(eqs: &[(i64, i64, f64)], candidates: &[usize], at: (i64, i64)) ->
         .collect();
     let mut uf = Parities { up: Vec::new(), par: Vec::new() };
     let solve = |s: usize, graph: &Graph| -> Option<Decoded> {
+        let code = SparseCode::new(s);
         let t = std::time::Instant::now();
         let mut found = None;
         let (mut sweeps, mut good) = (0, 0);
         graph.propagate(MAX_ITERATIONS, &mut |x, llr| {
             sweeps += 1;
-            let Some((content, bits)) = parse(x, s).filter(|&(_, bits)| (bits..s).all(|t| get(x, t) == 0)) else {
+            let Some((content, bits)) = parse(x, s).filter(|&(_, bits)| (bits..s).all(|t| get(x, t) == 0) && code.checks_hold(x)) else {
                 (found, good) = (None, 0);
                 return false;
             };
@@ -1700,6 +1710,35 @@ mod tests {
     fn view_follows_message() {
         // 116 bits: 198 equations, 263 cells, a 17-cell view.
         assert_eq!((link("https://example.com/moon").cells(), link("https://example.com/moon").view()), (263, 17));
+    }
+
+    /// The bits printed for known messages, one short and one long: a change
+    /// here makes printed payload charts unreadable, and needs a new
+    /// [`crate::chart::SYMBOLOGY_VERSION`]. Each hex digit is four cells of
+    /// a row, 32 cells a row, from (700, 300).
+    #[test]
+    fn printed_bits_are_fixed() {
+        let rows = |p: &Payload| -> Vec<String> {
+            (300..306).map(|j| (0..8).map(|n| format!("{:x}", (0..4).fold(0, |v, c| v << 1 | p.flip(700 + 4 * n + c, j)))).collect()).collect()
+        };
+        let url = link("https://example.com/moon");
+        assert_eq!(rows(&url), ["22003120", "12210321", "7eb62d03", "daaa351c", "02222301", "20233202"]);
+        let long = Payload::new(&Content::Binary((0..=255).collect())).unwrap();
+        assert_eq!(rows(&long), ["31302202", "20222332", "812e8890", "04e72eba", "03232330", "22133132"]);
+    }
+
+    /// The precode's checks hold for what was encoded, and break with any
+    /// one bit of it, message or parity, wrong.
+    #[test]
+    fn checks_hold_for_whole_messages() {
+        let p = link("https://example.com/moon");
+        let code = SparseCode::new(p.span);
+        assert!(code.checks_hold(&p.inter));
+        for t in 0..code.n() {
+            let mut x = p.inter.clone();
+            x[t / 64] ^= 1 << (t % 64);
+            assert!(!code.checks_hold(&x), "bit {t}");
+        }
     }
 
     #[test]

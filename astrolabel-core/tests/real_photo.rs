@@ -1,7 +1,6 @@
 //! Decodes real camera photos, which the simulated frames of the unit tests
-//! only approximate. They are official charts, so a build with the private
-//! mask (`--cfg astrolabel_private`) skips them.
-#![cfg(not(astrolabel_private))]
+//! only approximate. The charts in them were printed with the sequences and
+//! mask of symbology 0.4, kept in `data/codes-0.4.txt` for these tests.
 
 use astrolabel_core::chart::decode_chart;
 use astrolabel_core::codes::CodeSet;
@@ -34,7 +33,8 @@ fn pgm(bytes: &[u8]) -> Image {
 #[test]
 fn decodes_phone_photo() {
     let img = pgm(include_bytes!("data/phone-photo.pgm"));
-    let f = decode_chart(&img, &CodeSet::chart(), &DecodeParams::default()).expect("decodes");
+    let codes = CodeSet::from_text(include_str!("data/codes-0.4.txt")).unwrap();
+    let f = decode_chart(&img, &codes, &DecodeParams::default()).expect("decodes");
     assert!((f.x - 169.0).abs() < 0.5 && (f.y - 921.7).abs() < 0.5, "at ({:.2}, {:.2}), want (169.0, 921.7)", f.x, f.y);
     assert!(f.confidence > 8.0, "confidence {:.2}", f.confidence);
 }

@@ -85,6 +85,6 @@ if __name__ == "__main__":
     os.makedirs(OUT, exist_ok=True)
     bit = load_code()
     # The drawn bits are the chart's: cells 700 to 715 of row 300, as printed.
-    assert "".join(str(bit(700 + c, 300)) for c in range(16)) == "0000010010011110"
+    assert "".join(str(bit(700 + c, 300)) for c in range(16)) == "1100000101001010"
     open(os.path.join(OUT, "hero.svg"), "w").write(hero(bit))
     open(os.path.join(OUT, "spectrum.svg"), "w").write(SPECTRUM)

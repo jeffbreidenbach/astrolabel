@@ -12,6 +12,9 @@ use astrolabel_core::decode::{DecodeParams, Image};
 use astrolabel_core::sim::{CameraModel, PrintModel};
 use std::time::{Duration, Instant};
 
+/// A code of `len` symbols: at the chart's own size and the first seeds, the
+/// chart's code, whose windows are also spread apart (`spreadcodes`); a
+/// searched one otherwise.
 fn code(len: usize, seeds: (u64, u64)) -> CodeSet {
     let base = CodeSet::chart();
     if len == base.len_of(&base.hx) && seeds == (101, 202) {

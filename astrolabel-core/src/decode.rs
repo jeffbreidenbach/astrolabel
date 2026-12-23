@@ -3,6 +3,7 @@
 //! the code alignment helpers.
 
 use crate::codes::CodeSet;
+use crate::payload::{is_address, SPLIT_PERIOD};
 
 /// Single-channel image where larger values mean *more toner*.
 #[derive(Clone)]
@@ -405,71 +406,91 @@ pub(crate) fn solve(mut a: Vec<Vec<f64>>, mut b: Vec<f64>) -> Option<Vec<f64>> {
     Some(x)
 }
 
-/// Adds, for every mask phase (a, b), the squared agreement of cells `il`
-/// apart after unmasking: Σ over row pairs (r, r+il) and column residues ρ
-/// of (Σ_{c ≡ ρ} D[r][c]·D[r+il][c]·M'[..])², plus the same over column
-/// pairs, where M' is the mask's own product at that distance. With an
-/// interleaved code the column symbol's bit is the same il rows apart, and
-/// the row symbol's bit depends on the column's residue, hence the classes.
-/// Folding the data modulo the mask side first makes this O((rows + cols)·m³)
-/// for all m² phases, instead of O(rows·cols) each. `acc` is indexed b·m + a.
-pub(crate) fn pair_agreement(d: &[f64], cols: usize, rows: usize, mask: &[u8], m: usize, il: usize, acc: &mut [f64]) {
+/// How far apart the pair screen's cells are, in periods of the address
+/// cells' pattern: the address cells' pairs at each of these, every cell's at
+/// the first alone.
+const PAIR_STEPS: [usize; 3] = [1, 2, 3];
+
+/// The pair screen. For every mask phase (a, b), adds the squared agreement
+/// of cells `dist` apart after unmasking: Σ over row pairs (r, r + dist) and
+/// column residues ρ of (Σ_{c ≡ ρ} D[r][c]·D[r + dist][c]·M'[..])², plus the
+/// same over column pairs, where M' is the mask's own product at that
+/// distance. `dist` is a multiple of [`SPLIT_PERIOD`], which the interleave
+/// divides: the column symbol's bit is the same `dist` rows apart, and the
+/// row symbol's bit depends on the column's residue, hence the classes; and
+/// a class of a row pair holds address cells alone or data cells alone, as
+/// the phase says. `every` gets every class, at the first distance;
+/// `address` gets the classes that are address cells at phase (a, b), at
+/// every distance of [`PAIR_STEPS`]. Folding the data modulo the mask side
+/// first makes this O((rows + cols)·m³) for all m² phases, instead of
+/// O(rows·cols) each. Both are indexed b·m + a.
+pub(crate) fn pair_agreement(d: &[f64], cols: usize, rows: usize, mask: &[u8], m: usize, every: &mut [f64], address: &mut [f64]) {
+    const P: usize = SPLIT_PERIOD as usize;
     let sg = |x: u8| if x == 1 { -1.0f32 } else { 1.0 };
-    // krow[R][t] = s(M[R][t])·s(M[R+il][t]); kcol[C][t] = s(M[t][C])·s(M[t][C+il]).
-    // Stored twice over (length 2m) so phase offsets need no modulo.
-    let mut krow = vec![0.0f32; m * 2 * m];
-    let mut kcol = vec![0.0f32; m * 2 * m];
-    for r in 0..m {
-        for t in 0..2 * m {
-            let tt = t % m;
-            krow[r * 2 * m + t] = sg(mask[r * m + tt]) * sg(mask[((r + il) % m) * m + tt]);
-            kcol[r * 2 * m + t] = sg(mask[tt * m + r]) * sg(mask[tt * m + (r + il) % m]);
-        }
-    }
+    // 1 where a class ρ is of address cells at phase q, 0 elsewhere.
+    let addressed: Vec<f32> = (0..P * m).map(|x| is_address((x / m + x % m) as i64, 0) as u8 as f32).collect();
     let mut g = vec![0.0f32; m];
     let mut s = vec![0.0f32; m];
-    // For one pair of lines (folded mod m into g), one residue class ρ of its
-    // folded index (m is a multiple of il, so the class of t is t mod il) and
-    // one kernel row k, the agreement at every phase a is the circular
-    // correlation s[a] = Σ_{t ≡ ρ} g[t]·k[a+t], computed as m contiguous
-    // multiply-adds over a so that the compiler vectorises it.
-    let corr = |g: &[f32], k: &[f32], s: &mut [f32], rho: usize| match m {
-        32 => corr_fixed::<32>(g, k, s, rho, il),
-        16 => corr_fixed::<16>(g, k, s, rho, il),
-        8 => corr_fixed::<8>(g, k, s, rho, il),
-        _ => {
-            s.iter_mut().for_each(|x| *x = 0.0);
-            for t in (rho..m).step_by(il) {
-                for (sv, &kv) in s.iter_mut().zip(&k[t..t + m]) {
-                    *sv += g[t] * kv;
+    for dist in PAIR_STEPS.map(|n| n * P) {
+        let all = dist == P;
+        // Row pairs, then column pairs: `lines` lines of `len` cells. The
+        // phase is p across the lines and q along them.
+        for down in [true, false] {
+            let (lines, len) = if down { (rows, cols) } else { (cols, rows) };
+            let cell = |l: usize, t: usize| if down { d[l * cols + t] } else { d[t * cols + l] };
+            let sign = |l: usize, t: usize| sg(if down { mask[l * m + t] } else { mask[t * m + l] });
+            // k[l][t] = sign(l, t)·sign(l + dist, t), stored twice over
+            // (length 2m) so phase offsets need no modulo.
+            let k: Vec<f32> = (0..m * 2 * m).map(|x| (x / (2 * m), x % m)).map(|(l, t)| sign(l, t) * sign((l + dist) % m, t)).collect();
+            // This direction's sums, indexed p·m + q, so that every loop
+            // over q runs along memory and vectorizes.
+            let (mut e_every, mut e_address) = (vec![0.0f32; m * m], vec![0.0f32; m * m]);
+            for l in 0..lines.saturating_sub(dist) {
+                g.iter_mut().for_each(|x| *x = 0.0);
+                for t in 0..len {
+                    g[t % m] += (cell(l, t) * cell(l + dist, t)) as f32;
+                }
+                for p in 0..m {
+                    let at = (p + l) % m;
+                    let address_line = is_address(0, at as i64);
+                    if !all && !address_line {
+                        continue;
+                    }
+                    for rho in 0..P {
+                        // The agreement at every phase q is the circular
+                        // correlation s[q] = Σ_{t ≡ ρ} g[t]·k[q + t].
+                        correlate(&g, &k[at * 2 * m..], &mut s, rho);
+                        if all {
+                            e_every[p * m..][..m].iter_mut().zip(&s).for_each(|(e, x)| *e += x * x);
+                        }
+                        if address_line {
+                            e_address[p * m..][..m].iter_mut().zip(&s).zip(&addressed[rho * m..][..m]).for_each(|((e, x), w)| *e += w * x * x);
+                        }
+                    }
                 }
             }
-        }
-    };
-    for rr in 0..rows.saturating_sub(il) {
-        g.iter_mut().for_each(|x| *x = 0.0);
-        for cc in 0..cols {
-            g[cc % m] += (d[rr * cols + cc] * d[(rr + il) * cols + cc]) as f32;
-        }
-        for rho in 0..il {
-            for b in 0..m {
-                corr(&g, &krow[((b + rr) % m) * 2 * m..], &mut s, rho);
-                for (o, &x) in acc[b * m..(b + 1) * m].iter_mut().zip(&s) {
-                    *o += (x * x) as f64;
+            for (sums, out) in [(&e_every, &mut *every), (&e_address, &mut *address)] {
+                for (x, &e) in sums.iter().enumerate() {
+                    let (p, q) = (x / m, x % m);
+                    out[if down { p * m + q } else { q * m + p }] += e as f64;
                 }
             }
         }
     }
-    for cc in 0..cols.saturating_sub(il) {
-        g.iter_mut().for_each(|x| *x = 0.0);
-        for rr in 0..rows {
-            g[rr % m] += (d[rr * cols + cc] * d[rr * cols + cc + il]) as f32;
-        }
-        for rho in 0..il {
-            for a in 0..m {
-                corr(&g, &kcol[((a + cc) % m) * 2 * m..], &mut s, rho);
-                for (b, &x) in s.iter().enumerate() {
-                    acc[b * m + a] += (x * x) as f64;
+}
+
+/// s[q] = Σ_{t ≡ rho mod [`SPLIT_PERIOD`]} g[t]·k[q + t], for g and s of
+/// length m and k of 2m: contiguous multiply-adds over q, which the compiler
+/// vectorizes, at the mask's own size when it is known.
+fn correlate(g: &[f32], k: &[f32], s: &mut [f32], rho: usize) {
+    const P: usize = SPLIT_PERIOD as usize;
+    match g.len() {
+        32 => corr_fixed::<32>(g, k, s, rho, P),
+        m => {
+            s.iter_mut().for_each(|x| *x = 0.0);
+            for t in (rho..m).step_by(P) {
+                for (sv, &kv) in s.iter_mut().zip(&k[t..t + m]) {
+                    *sv += g[t] * kv;
                 }
             }
         }
@@ -508,40 +529,25 @@ fn corr_fixed<const M: usize>(g: &[f32], k: &[f32], s: &mut [f32], rho: usize, s
     s[..M].copy_from_slice(&acc);
 }
 
-/// The straightforward form of [`pair_agreement`], kept to test it against.
+/// The straightforward form of [`pair_agreement`] at one distance, kept to
+/// test it against: phase by phase, class by class, over every class or the
+/// address cells' alone.
 #[cfg(test)]
-fn pair_agreement_ref(d: &[f64], cols: usize, rows: usize, mask: &[u8], m: usize, il: usize, acc: &mut [f64]) {
-    let sg = |x: u8| if x == 1 { -1.0 } else { 1.0 };
-    // krow[R][t] = s(M[R][t])·s(M[R+1][t]); kcol[C][t] = s(M[t][C])·s(M[t][C+1]).
-    // Stored twice over (length 2m) so phase offsets need no modulo.
-    let mut krow = vec![0.0f64; m * 2 * m];
-    let mut kcol = vec![0.0f64; m * 2 * m];
-    for r in 0..m {
-        for t in 0..2 * m {
-            let tt = t % m;
-            krow[r * 2 * m + t] = sg(mask[r * m + tt]) * sg(mask[((r + il) % m) * m + tt]);
-            kcol[r * 2 * m + t] = sg(mask[tt * m + r]) * sg(mask[tt * m + (r + il) % m]);
-        }
-    }
-    for rr in 0..rows.saturating_sub(il) {
-        for rho in 0..il {
-            for b in 0..m {
-                let k = &krow[((b + rr) % m) * 2 * m..];
-                for a in 0..m {
-                    let s: f64 = (rho..cols).step_by(il).map(|cc| d[rr * cols + cc] * d[(rr + il) * cols + cc] * k[a + cc % m]).sum();
-                    acc[b * m + a] += s * s;
-                }
+#[allow(clippy::too_many_arguments)]
+fn pair_agreement_ref(d: &[f64], cols: usize, rows: usize, mask: &[u8], m: usize, dist: usize, address: bool, acc: &mut [f64]) {
+    let p = SPLIT_PERIOD as usize;
+    let sg = |i: usize, j: usize| if mask[(j % m) * m + i % m] == 1 { -1.0 } else { 1.0 };
+    let used = |i: usize, j: usize| !address || is_address(i as i64, j as i64);
+    for (phase, out) in acc.iter_mut().enumerate() {
+        let (a, b) = (phase % m, phase / m);
+        for rho in 0..p {
+            for r in (0..rows.saturating_sub(dist)).filter(|&r| used(a + rho, b + r)) {
+                let s: f64 = (rho..cols).step_by(p).map(|c| d[r * cols + c] * d[(r + dist) * cols + c] * sg(a + c, b + r) * sg(a + c, b + r + dist)).sum();
+                *out += s * s;
             }
-        }
-    }
-    for cc in 0..cols.saturating_sub(il) {
-        for rho in 0..il {
-            for a in 0..m {
-                let k = &kcol[((a + cc) % m) * 2 * m..];
-                for b in 0..m {
-                    let s: f64 = (rho..rows).step_by(il).map(|rr| d[rr * cols + cc] * d[rr * cols + cc + il] * k[b + rr % m]).sum();
-                    acc[b * m + a] += s * s;
-                }
+            for c in (0..cols.saturating_sub(dist)).filter(|&c| used(a + c, b + rho)) {
+                let s: f64 = (rho..rows).step_by(p).map(|r| d[r * cols + c] * d[r * cols + c + dist] * sg(a + c, b + r) * sg(a + c + dist, b + r)).sum();
+                *out += s * s;
             }
         }
     }
@@ -627,14 +633,16 @@ mod tests {
             })
             .collect();
         let m = codes.m;
-        let (mut a, mut b) = (vec![0.0; m * m], vec![0.0; m * m]);
-        for il in [1, 2, 4] {
-            a.iter_mut().for_each(|x| *x = 0.0);
-            b.iter_mut().for_each(|x| *x = 0.0);
-            pair_agreement(&d, cols, rows, &codes.mh, m, il, &mut a);
-            pair_agreement_ref(&d, cols, rows, &codes.mh, m, il, &mut b);
+        let [mut every, mut address, mut every_ref, mut address_ref] = [(); 4].map(|_| vec![0.0; m * m]);
+        pair_agreement(&d, cols, rows, &codes.mh, m, &mut every, &mut address);
+        let p = SPLIT_PERIOD as usize;
+        pair_agreement_ref(&d, cols, rows, &codes.mh, m, p, false, &mut every_ref);
+        for n in PAIR_STEPS {
+            pair_agreement_ref(&d, cols, rows, &codes.mh, m, n * p, true, &mut address_ref);
+        }
+        for (name, a, b) in [("every", &every, &every_ref), ("address", &address, &address_ref)] {
             for k in 0..m * m {
-                assert!((a[k] - b[k]).abs() <= 1e-4 * (1.0 + b[k].abs()), "il {il} phase {k}: {} vs {}", a[k], b[k]);
+                assert!((a[k] - b[k]).abs() <= 1e-4 * (1.0 + b[k].abs()), "{name} phase {k}: {} vs {}", a[k], b[k]);
             }
         }
     }

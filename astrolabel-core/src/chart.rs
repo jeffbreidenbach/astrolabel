@@ -28,9 +28,9 @@ use crate::fft::fft2_real;
 /// printed under an older one. Built with `--cfg astrolabel_private` (the
 /// private mask), "-private" follows it.
 #[cfg(not(astrolabel_private))]
-pub const SYMBOLOGY_VERSION: &str = "0.4";
+pub const SYMBOLOGY_VERSION: &str = "0.5";
 #[cfg(astrolabel_private)]
-pub const SYMBOLOGY_VERSION: &str = "0.4-private";
+pub const SYMBOLOGY_VERSION: &str = "0.5-private";
 
 /// Device px between hatch lines, along a row.
 pub const PERIOD: usize = 8;
@@ -1271,6 +1271,11 @@ fn scores(s: &[f64], cols: usize, rows: usize, codes: &CodeSet, a: usize, b: usi
     let alpha: Vec<Vec<f64>> = (0..il).map(|bit| unroll(&codes.hx, bit, lh + cols)).collect();
     let beta: Vec<Vec<f64>> = (0..il).map(|bit| unroll(&codes.hy, bit, lh + rows)).collect();
     let mut z = vec![0.0f64; il * rows];
+    // β at every corner row j0 = b + m·u, a cell's row at a time: the sums
+    // over j0 then run along memory, and vectorize.
+    let nj = (lh - b).div_ceil(m);
+    let across: Vec<f64> = (0..il * rows).flat_map(|x| (0..nj).map(move |u| (x, u))).map(|(x, u)| beta[x / rows][b + m * u + x % rows]).collect();
+    let mut sums = vec![0.0f64; nj];
     for i0 in (a..lh).step_by(m) {
         // z[ρ][row] = Σ_{col ≡ ρ − rx} s[row][col]·α(i0 + col, (ry + row) mod il)
         z.iter_mut().for_each(|v| *v = 0.0);
@@ -1280,14 +1285,12 @@ fn scores(s: &[f64], cols: usize, rows: usize, codes: &CodeSet, a: usize, b: usi
                 z[((rx + c) % il) * rows + r] += v * av;
             }
         }
-        for j0 in (b..lh).step_by(m) {
-            let mut sc = 0.0;
-            for (rho, be) in beta.iter().enumerate() {
-                for (zv, &bv) in z[rho * rows..(rho + 1) * rows].iter().zip(&be[j0..j0 + rows]) {
-                    sc -= zv * bv;
-                }
-            }
-            put(sc, i0, j0);
+        sums.iter_mut().for_each(|v| *v = 0.0);
+        for (&zv, row) in z.iter().zip(across.chunks_exact(nj)) {
+            sums.iter_mut().zip(row).for_each(|(sc, bv)| *sc -= zv * bv);
+        }
+        for (u, &sc) in sums.iter().enumerate() {
+            put(sc, i0, b + m * u);
         }
     }
 }
@@ -1474,10 +1477,10 @@ fn align_cells(lc: &HatchCells, img: &Image, codes: &CodeSet) -> Result<Fix, Dec
     let hyps: &[usize] = if codes.split { &[1] } else { &[0, 1] };
     let mut screened = Vec::new();
     // The pair screen pairs cells SPLIT_PERIOD apart: both address cells or
-    // both data cells (see crate::payload::is_address), so on a chart with
-    // data cells the address cells' pairs line up and the data cells' only
-    // add noise; on a chart without, every pair lines up. Each phase is then
-    // scored on every cell, and on its address cells alone.
+    // both data cells (see crate::payload::is_address). A mask phase says
+    // which, so it screens each hypothesis on its own cells: every pair for
+    // a chart without data cells, the address cells' pairs alone for a chart
+    // with them, whose data cells would only add noise.
     let pil = crate::payload::SPLIT_PERIOD as usize;
     // With a payload known, the RESCORE best addresses (rotation, corner)
     // are scored again against the code as printed, and the best score left
@@ -1520,21 +1523,22 @@ fn align_cells(lc: &HatchCells, img: &Image, codes: &CodeSet) -> Result<Fix, Dec
             hm[(j - jmin) as usize * cols + (i - imin) as usize] = v;
         }
         let m = codes.m;
-        let mut screen = vec![0.0f64; m * m];
-        pair_agreement(&hm, cols, rows, &codes.mh, m, pil, &mut screen);
-        let mut order: Vec<(f64, usize, usize)> = (0..m * m).map(|k| (screen[k], k % m, k / m)).collect();
-        order.sort_by(|x, y| y.0.total_cmp(&x.0));
+        let mut screens = [vec![0.0f64; m * m], vec![0.0f64; m * m]];
+        let [every, address] = &mut screens;
+        pair_agreement(&hm, cols, rows, &codes.mh, m, every, address);
+        let order = screens.map(|screen| {
+            let mut o: Vec<(f64, usize, usize)> = (0..m * m).map(|k| (screen[k], k % m, k / m)).collect();
+            o.sort_by(|x, y| y.0.total_cmp(&x.0));
+            o
+        });
         grids.push((rot, hm, cols, rows));
         screened.push((rot, cols, rows, imin, jmin, order));
     }
     // A wrong rotation leaves no mask phase that lines the cell pairs up, so
     // its screen peak sits near the noise floor: skip rotations under half
     // the best peak.
-    let top = screened.iter().map(|c| c.5[0].0).fold(0.0, f64::max);
+    let top = [0, 1].map(|h| screened.iter().map(|c| c.5[h][0].0).fold(0.0, f64::max));
     for (rot, cols, rows, imin, jmin, order) in screened {
-        if order[0].0 < 0.5 * top {
-            continue;
-        }
         let m = codes.m;
         let hm = &grids.iter().find(|g| g.0 == rot).unwrap().1;
         // The cells a phase (a, b) reads under hypothesis h: every cell, or
@@ -1558,7 +1562,10 @@ fn align_cells(lc: &HatchCells, img: &Image, codes: &CodeSet) -> Result<Fix, Dec
         // leave its cells, and score the best few.
         let mut bh = Vec::with_capacity(hm.len());
         for &h in hyps {
-            let mut ranked: Vec<(f64, usize, usize)> = order
+            if order[h][0].0 < 0.5 * top[h] {
+                continue;
+            }
+            let mut ranked: Vec<(f64, usize, usize)> = order[h]
                 .iter()
                 .take(16)
                 .map(|&(_, a, b)| {
@@ -1733,17 +1740,6 @@ mod tests {
         assert!((c[1] - (CEILING + 1.0) / 2.0).abs() < 1e-6 && c[0] == 0.0);
         // Light colors get the floor in yellow.
         assert_eq!(color_coverage([0.0; 4], 2), [0.0, 0.0, FLOOR, 0.0]);
-    }
-
-    #[test]
-    #[ignore]
-    fn search_codes() {
-        let masks = CodeSet::chart();
-        let (k, d, il, len) = (10, 2, 2, 2048);
-        let hx = crate::codes::search_interleaved(len, il, k, d, 101, 2_000_000).expect("hx");
-        let hy = crate::codes::search_interleaved(len, il, k, d, 202, 2_000_000).expect("hy");
-        let cs = CodeSet { k, d, il, hx, hy, m: masks.m, mh: masks.mh.clone(), payload: None, split: false };
-        print!("{}", cs.to_text());
     }
 
     /// A projective map whose rows approach, at infinity, a chart y inside

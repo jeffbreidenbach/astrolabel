@@ -643,6 +643,24 @@ pub fn search_interleaved(len: usize, il: usize, k: usize, d: usize, seed: u64, 
     None
 }
 
+/// Least distance between a window of `cells` cells (symbols of `il` bits)
+/// and any other, or any other's complement, that starts a multiple of `m`
+/// cells away: the windows a decoder must tell apart once it knows the mask
+/// phase. With `address`, over the symbols address cells read alone
+/// ([`crate::payload::is_address`]).
+pub fn rival_distance(seq: &[u8], il: usize, m: usize, cells: usize, address: bool) -> usize {
+    let len = seq.len() / il;
+    let mut best = usize::MAX;
+    for t in 0..len {
+        let read: Vec<usize> = (t..t + cells).filter(|&i| !address || crate::payload::is_address(i as i64, 0)).collect();
+        for shift in (m..len).step_by(m) {
+            let differ: usize = read.iter().map(|&i| (0..il).filter(|r| seq[i % len * il + r] != seq[(i + shift) % len * il + r]).count()).sum();
+            best = best.min(differ).min(read.len() * il - differ);
+        }
+    }
+    best
+}
+
 impl CodeSet {
     /// An interleaved code set (see [`CodeSet::il`]) with sequences of `lx`
     /// and `ly` symbols and the mask of `masks`.
@@ -676,6 +694,19 @@ mod tests {
         let s = (0..500).find_map(|seed| search_sequence(60, 10, 2, seed, 100_000)).expect("found");
         assert_eq!(s.len(), 60);
         assert!(min_window_distance(&s, 10) >= 2);
+    }
+
+    /// Windows sharing a mask phase, which only the sequences tell apart,
+    /// stay this far apart, read whole and by their address cells alone.
+    #[test]
+    fn rivals_keep_apart() {
+        let c = CodeSet::chart();
+        for s in [&c.hx, &c.hy] {
+            for (cells, address, least) in [(10, false, 5), (12, true, 1), (16, true, 3), (20, true, 4), (28, true, 7)] {
+                let d = rival_distance(s, c.il, c.m, cells, address);
+                assert!(d >= least, "{cells} cells, address {address}: {d}");
+            }
+        }
     }
 
     #[test]
