@@ -94,9 +94,8 @@ A chart can also carry a short link, text or file in its halftone. Astrolabel ga
 WORKS WITH
 • Charts printed on an ordinary laser printer, in black or color
 • Charts shown full size on a computer screen
-• Puzzles cut from a chart: each piece knows where it belongs
 
-Free sample charts to print or show on a screen are linked from the app's menu.
+Sample charts to print or show on a screen are linked from the app's menu.
 
 PRIVATE BY DESIGN
 No ads, no analytics and no account. The camera is used only to read charts; images are processed on the iPhone and never leave it. Astrolabel sends nothing on its own, but a chart can carry a link: tap it and it opens in your web browser.
@@ -131,4 +130,4 @@ View, Measure. The Android screenshots show the wrong phone; don't use them.
 
 Notes:
 
-Astrolabel reads a special printed chart, so it shows nothing useful without one. Free sample charts are at https://github.com/jeffbreidenbach/astrolabel/releases/tag/sample-charts (also linked from the app's menu, Sample charts). To show one on a computer screen instead of printing, open https://jeffbreidenbach.github.io/astrolabel/ there. Please print at 100% (actual size), then point the iPhone at it from about 15 cm (6 inches). The status line changes from Searching to Locked and shows the position under the crosshair. Move the phone across the chart to fill in the small picture at the top left; tap that picture to open Chart View. The app needs no account and works offline. The camera is its only permission.
+Astrolabel reads a special printed chart, so it shows nothing useful without one. Sample charts are at https://github.com/jeffbreidenbach/astrolabel/releases/tag/sample-charts (also linked from the app's menu, Sample charts). To show one on a computer screen instead of printing, open https://jeffbreidenbach.github.io/astrolabel/ there. Please print at 100% (actual size), then point the iPhone at it from about 15 cm (6 inches). The status line changes from Searching to Locked and shows the position under the crosshair. Move the phone across the chart to fill in the small picture at the top left; tap that picture to open Chart View. The app needs no account and works offline. The camera is its only permission.
