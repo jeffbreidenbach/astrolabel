@@ -143,7 +143,7 @@ This section uses the chart's own axes, along its rows and columns of cells,
 and its own pixels, before it is scaled and turned for printing. A cell is
 16 × 16 px. Hatch lines run diagonally across it, at 45° to the rows, and
 repeat every 8 px along a row. (On paper the whole chart is turned, so the
-lines come out at 22.5°: see [below](#printing-at-a-tilt).) A cell with
+lines come out at 22.5°.) A cell with
 h-bit 1 has lines along $`x+y = \text{const}`$; with h-bit 0, along
 $`x-y = \text{const}`$.
 All lines of one direction sit on one global lattice: a line center
@@ -180,7 +180,6 @@ The hatch line's *width* carries the picture's tone, from 1/8 of the period
 changes the carrier's amplitude, never its phase or frequency. A dark
 region has strong carriers and a light one weak carriers, so the decoder
 must judge each cell against its neighbors, not against a fixed threshold.
-Section 8 comes back to this.
 
 ### Printing at a tilt
 
@@ -333,7 +332,7 @@ large; on a wrong grid many cells straddle two cells' gratings and $`s`$
 shrinks. The grid with the largest mean $`s^2`$ wins.
 
 The imaginary parts carry no signal once the map is right, so they are a
-free measure of noise (section 8 uses them). Only whole cells count: a cell
+free measure of noise. Only whole cells count: a cell
 with under 80% of the pixels a whole cell gets (cut by the image edge or
 beyond the fit's reach) is left out, both in choosing the grid and in the
 window. Large outliers (glare, scratches) are clipped at three times the
@@ -365,7 +364,7 @@ beyond that.
 
 *The 32 × 32 cells from 704 across and 288 down, drawn from the real code;
 black is 1. Neighboring rows of the column bits differ, as do neighboring
-columns of the row bits, because the code is [interleaved](#interleave).*
+columns of the row bits, because the code is interleaved, as explained below.*
 
 ### Cyclic windows
 
@@ -381,7 +380,7 @@ address modulo 32, which leaves a window only 63 *rivals* on its axis: the
 windows a multiple of 32 away, and their complements. So the sequences
 spend their freedom there. Rivals differ in at least 5 of the 20 bits of a
 10-symbol window. And because a chart with a payload is fixed from its
-address cells alone (section 7), they are also kept apart as those cells
+address cells alone, they are also kept apart as those cells
 read them: at least 3 of 16 bits in a view 16 cells across, and 7 of 28 in
 one 28 across.
 
@@ -427,8 +426,7 @@ x(i,j) = a(i,\, j\bmod 2)\;b(j,\, i\bmod 2)\;\mu(i,j).
 The two patterns are designed as one: the search above judges a window of
 $`k=10`$ symbols by all 20 of its bits, so two places may share every first
 bit as long as their second bits differ. That doubles the information per
-column without making the window wider
-([section 10](#interleave-2) shows what it buys). The matrix is no longer
+column without making the window wider. The matrix is no longer
 rank 1 overall, but each of its four interleave subgrids (even or odd rows
 by even or odd columns) still is.
 
@@ -935,7 +933,7 @@ Until a payload is read, its data cells look like noise, so the first fix
 rests on the address cells alone. Two questions follow: how many, and where.
 
 **Why not fewer?** A fix needs a strength of 6 to stand clear of the best of
-17 million chance matches ([section 7](#7-finding-our-spot-on-the-cyclic-codes)).
+17 million chance matches.
 Even if every read is perfect, $`n`$ address cells can't score above
 $`\sqrt n`$. So a fix takes at least 36 address cells, and more once there
 is noise:
@@ -945,9 +943,8 @@ is noise:
 | A quarter | 64 | 8 |
 | An eighth | 32 | 5.7: never a fix |
 
-An eighth would leave a sixth more room for the payload, so the short link of
-[section 9](#9-the-payload) would need a view 14 cells across instead
-of 15. But no data cell can be used before there is a fix, and the fix would
+An eighth would leave a sixth more room for the payload, so a short link
+would need a view 14 cells across instead of 15. But no data cell can be used before there is a fix, and the fix would
 then need a larger view. In simulation (400 views of each size, moderate
 noise and tilt):
 
@@ -1006,8 +1003,7 @@ The decoder forms the products once and adds them up twice: all of them, as
 if every cell held the address, and the address cells' alone, as if there
 were a payload. (For the second it adds pairs 8 and 12 apart, since it has
 fewer to work with.) The better explanation wins, so the same search that
-finds the address also tells whether the chart has a payload
-([section 7](#step-1-the-mask-phase-from-pairs-of-cells)).
+finds the address also tells whether the chart has a payload.
 
 ### More judgment calls: the 28-cell window and the 1.5 confidence floor
 
