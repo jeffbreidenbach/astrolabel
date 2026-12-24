@@ -2,7 +2,7 @@
 
 A white paper on the math and algorithms: hatched cells as radio carriers,
 the FFT that finds them, the cyclic position code, the search that finds
-your spot on it, the fountain code that carries a payload, and why each
+your spot, the fountain code that carries a payload, and why each
 choice was made. Symbology 0.5.
 
 ![Chart cells turned 22.5° as printed](whitepaper/hero.svg)
