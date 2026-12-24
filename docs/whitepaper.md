@@ -976,19 +976,26 @@ column they touch.
 **Why one search is enough.** The app doesn't know in advance whether a chart
 carries a payload, and searching for each kind separately would repeat the
 costliest step, multiplying pairs of cells to find the mask's phase. This
-pattern lets both kinds share those products, for three reasons:
+pattern lets both kinds share those products, because it repeats every 4
+cells along both rows and columns:
 
-- **It repeats every 4 cells.** Two cells 4 apart are always both address
-  cells or both data cells. So a product is either wholly useful or wholly
-  noise, never half of each. Since 4 is also a multiple of the interleave,
-  the unknown column or row bit still cancels.
-- **It follows rows and columns.** A cell is an address cell when its row and
-  its column both qualify. Along a pair of rows, the products are added up
-  by column modulo 4, so each of those sums is all address cells or all data
-  cells.
-- **It repeats in step with the mask.** 4 divides 32, so each guess at the
-  mask's phase also says which cells are address cells, with nothing more to
-  search for.
+- **Pairs never mix.** Two cells 4 apart are always both address cells or
+  both data cells, so a product is either wholly useful or wholly noise.
+- **The unknown bit cancels.** 4 is a multiple of the interleave, so both
+  cells of a pair use the same bit of the same column or row symbol.
+- **The mask's phase places the pattern.** 4 divides 32, so each guess at the
+  phase also says which cells are address cells, with nothing more to search
+  for.
+
+Other patterns fail on the first point. In the diagonal layout above, the
+cell 4 away from an address cell is always a data cell, so pairs 4 apart say
+nothing about a chart with a payload. It could share pairs 8 apart instead,
+but those are the pairs a small view has too few of. A pattern with no short
+repeat, such as address cells scattered at random, has no distance at which
+the pairs match, so this step could not find the phase at all.
+
+The repeat is what matters here, not the 2 × 2 shape: any four cells of a
+4 × 4 tile would allow the same search.
 
 The decoder forms the products once and adds them up twice: all of them, as
 if every cell held the address, and the address cells' alone, as if there
