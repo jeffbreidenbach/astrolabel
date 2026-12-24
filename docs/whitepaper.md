@@ -843,14 +843,16 @@ symbols share every first bit (black), so without interleave no number of
 rows tells them apart. The second bits (blue) do: orange marks the cells
 that differ.*
 
-| View, cells across | 9 | 10 | 11 | 12 |
-|---|---|---|---|---|
-| No interleave | 33% | 72% | 90% | 95% |
-| **Interleave 2** | 64% | 94% | 99.5% | 99% |
-| Interleave 4 | 64% | 95% | 99% | 99% |
+**Position found, by cells across the view**
 
-Fixes in simulation: 600 views of each size at random angles, 9 px per
-cell, none fixed wrong. Interleave 4 does no better than 2, and reads each
+| Interleave | 9 | 10 | 11 | 12 |
+|---|---|---|---|---|
+| None | 33% | 72% | 90% | 95% |
+| **2** | 64% | 94% | 99.5% | 99% |
+| 4 | 64% | 95% | 99% | 99% |
+
+In simulation: 600 views of each size at random angles, 9 px per cell, and
+no wrong positions. Interleave 4 does no better than 2, and reads each
 bit half as often; 3 doesn't divide the mask. The gain is all in small views
 (puzzle pieces, close-ups): a handheld view usually decodes about 30 cells
 across, where any of these codes works.
@@ -884,17 +886,21 @@ cells across, tilted, blurred, and in five steps of noise. Size 2048 is the
 chart itself. The sequences of the other two were made and tuned by the same
 program.
 
-| Small data payload, not yet read: position found | Light noise | 2 | 3 | 4 | Nearly hopeless | All | US Letter sheets covered |
-|---|---|---|---|---|---|---|---|
-| Size 1024 | 86% | 71% | 53% | 40% | 26% | 55.1% | 32 |
-| **Size 2048** | 84% | 69% | 51% | 40% | 26% | 54.2% | 128 |
-| Size 4096 | 80% | 66% | 51% | 41% | 25% | 52.6% | 510 |
+**Position found, small data payload not yet read**
 
-| Plain chart: position found | Light noise | 2 | 3 | 4 | Nearly hopeless | All |
+| Size | Light noise | 2 | 3 | 4 | Nearly hopeless | All | US Letter sheets covered |
+|---|---|---|---|---|---|---|---|
+| 1024 | 86% | 71% | 53% | 40% | 26% | 55.1% | 32 |
+| **2048** | 84% | 69% | 51% | 40% | 26% | 54.2% | 128 |
+| 4096 | 80% | 66% | 51% | 41% | 25% | 52.6% | 510 |
+
+**Position found, plain chart**
+
+| Size | Light noise | 2 | 3 | 4 | Nearly hopeless | All |
 |---|---|---|---|---|---|---|
-| Size 1024 | 92% | 75% | 57% | 44% | 29% | 59.5% |
-| **Size 2048** | 91% | 75% | 56% | 44% | 29% | 59.1% |
-| Size 4096 | 92% | 75% | 57% | 45% | 29% | 59.4% |
+| 1024 | 92% | 75% | 57% | 44% | 29% | 59.5% |
+| **2048** | 91% | 75% | 56% | 44% | 29% | 59.1% |
+| 4096 | 92% | 75% | 57% | 45% | 29% | 59.4% |
 
 Each percentage is the share of 1,800 views in which the decoder found the
 right position. On a plain chart, size makes no
@@ -909,12 +915,14 @@ views of a printed plain chart, with the camera's own mistakes, are placed on
 a chart of each size. The payload isn't read yet, so data cells count as
 random:
 
-| Position found, by cells across | 14 | 16 | 18 | 22 | 28 |
-|---|---|---|---|---|---|
-| **Small data payload, size 2048** | 26% | 54% | 62% | 74% | 83% |
-| Small data payload, size 4096 | 19% | 49% | 59% | 73% | 83% |
-| **Plain, size 2048** | 83% | 87% | 89% | 93% | 95% |
-| Plain, size 4096 | 83% | 87% | 89% | 92% | 95% |
+**Position found, by cells across the view**
+
+| Chart | Size | 14 | 16 | 18 | 22 | 28 |
+|---|---|---|---|---|---|---|
+| Small data payload | **2048** | 26% | 54% | 62% | 74% | 83% |
+| Small data payload | 4096 | 19% | 49% | 59% | 73% | 83% |
+| Plain | **2048** | 83% | 87% | 89% | 93% | 95% |
+| Plain | 4096 | 83% | 87% | 89% | 92% | 95% |
 
 The larger size costs only small views of a chart with a payload, such as
 puzzle pieces and close-ups. Those matter here, since a small payload, such
@@ -963,7 +971,9 @@ of 15. But no data cell can be used before there is a fix, and the fix would
 then need a larger view. In simulation (400 views of each size, moderate
 noise and tilt):
 
-| Position found, by cells across | 14 | 16 | 20 | 24 | 28 |
+**Position found, by cells across the view**
+
+| Address cells | 14 | 16 | 20 | 24 | 28 |
 |---|---|---|---|---|---|
 | **A quarter: 2 × 2 blocks every 4 (chosen)** | 75% | 96% | 99% | 98% | 99% |
 | An eighth: half of each block | 0% | 0% | 54% | 88% | 93% |
