@@ -891,9 +891,7 @@ position.*
 
 On a plain chart, size makes no difference. With a payload, only the address
 cells count until it is read, and a larger chart gives them more places to
-rule out. Its rivals are also closer together: at size 4096, the best that
-several long searches reached is 4 bits over 10 symbols, against 5. It shows
-when noise is light: 80% at size 4096 against 84% at 2048.
+rule out. It shows when noise is light: 80% at size 4096 against 84% at 2048.
 In heavy noise, the noise is the limit at any size.
 
 Reads from a real camera show which views lose out:
