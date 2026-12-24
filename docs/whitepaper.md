@@ -881,28 +881,27 @@ Doubling the chart's size gives luck four times as many chances.
 
 The tables compare three sizes in simulation, on the same views: 14 to 28
 cells across, tilted, blurred, and in five steps of noise. Size 2048 is the
-chart itself. The other two are test codes, made by the same rules but
-without the last tuning that keeps the chart's rivals apart.
+chart itself. The sequences of the other two were made and tuned by the same
+program.
 
 | Chart with a short link, not yet read: views fixed | Light noise | 2 | 3 | 4 | Nearly hopeless | All | US Letter sheets covered |
 |---|---|---|---|---|---|---|---|
-| Size 1024 (test code) | 84% | 68% | 54% | 39% | 27% | 54% | 32 |
-| **Size 2048 (the chart)** | 85% | 68% | 50% | 39% | 27% | 54% | 128 |
-| Size 4096 (test code) | 77% | 62% | 47% | 38% | 25% | 50% | 510 |
+| Size 1024 | 86% | 71% | 53% | 40% | 26% | 55.1% | 32 |
+| **Size 2048 (the chart)** | 84% | 69% | 51% | 40% | 26% | 54.2% | 128 |
+| Size 4096 | 80% | 66% | 51% | 41% | 25% | 52.6% | 510 |
 
 | Plain chart: views fixed | Light noise | 2 | 3 | 4 | Nearly hopeless | All |
 |---|---|---|---|---|---|---|
-| Size 1024 (test code) | 92% | 76% | 58% | 43% | 29% | 59% |
-| **Size 2048 (the chart)** | 91% | 73% | 55% | 44% | 30% | 59% |
-| Size 4096 (test code) | 93% | 74% | 56% | 43% | 29% | 59% |
+| Size 1024 | 92% | 75% | 57% | 44% | 29% | 59.5% |
+| **Size 2048 (the chart)** | 91% | 75% | 56% | 44% | 29% | 59.1% |
+| Size 4096 | 92% | 75% | 57% | 45% | 29% | 59.4% |
 
-Each percentage is of 886 views. On a plain chart, size makes little
+Each percentage is of 1,800 views. On a plain chart, size makes no
 difference. With a payload, only the address cells count until it is read,
-and a larger chart gives them more places to rule out. Part of the chart's
-lead over 4096 is its tuning: without it, size 2048 fixes 52%, so each
-doubling costs about two views in a hundred. A full search at 4096 also
-takes about a quarter longer. Size 2048 covers four times the area of 1024,
-about 7.7 m² with 1.355 mm cells, at little cost.
+and a larger chart gives them more places to rule out, with rivals that can't
+be kept as far apart: 4 bits over 10 symbols at size 4096, against 5. A full
+search at 4096 also takes about a quarter longer. Size 2048 covers four times
+the area of 1024, about 7.7 m² with 1.355 mm cells, at little cost.
 
 The views not fixed gave no answer rather than a wrong one: in 34,880 views
 like these, the chart was never fixed wrong.
