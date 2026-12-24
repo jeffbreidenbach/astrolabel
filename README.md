@@ -113,6 +113,16 @@ chart, the payload message can be similarly obtained if sufficiently small.
   find the mask phase, then scores each address, both on every cell and on
   the address cells alone.
 
+* **Data cells.** The other three quarters each hold the position bit XOR
+  the parity of a few message bits, which the cell's address chooses, then
+  scrambled: a Raptor code. The message is padded with zeros to a span, one
+  of 32 lengths per octave, and followed by a sparse precode's parities (3 %
+  of the span, plus 16). Every part of the chart carries equations
+  about the whole message, so any large enough view reads it, and views
+  add up: scan more of the chart, and a longer message comes together.
+  Short messages are solved by elimination, long ones by belief propagation,
+  in linear time with cell count.
+
   ```
   1 1 · · 0 0 · · 0 0 · ·
   1 0 · · 1 1 · · 0 0 · ·
@@ -127,16 +137,6 @@ chart, the payload message can be similarly obtained if sufficiently small.
   · · · · · · · · · · · ·
   · · · · · · · · · · · ·
   ```
-  
-* **Data cells.** The other three quarters each hold the position bit XOR
-  the parity of a few message bits, which the cell's address chooses, then
-  scrambled: a Raptor code. The message is padded with zeros to a span, one
-  of 32 lengths per octave, and followed by a sparse precode's parities (3 %
-  of the span, plus 16). Every part of the chart carries equations
-  about the whole message, so any large enough view reads it, and views
-  add up: scan more of the chart, and a longer message comes together.
-  Short messages are solved by elimination, long ones by belief propagation,
-  in linear time with cell count.
 
 ## Encoding
 
