@@ -274,8 +274,7 @@ The decoder (`astrolabel-core/src/chart.rs`) finds the two hatch directions in
 the spectrum, fits a projective map to their phases, reads each cell's
 direction, screens the mask phases and rotations, and aligns the cells
 against the code by maximum likelihood. It needs about 9 decoder pixels per
-cell and reads a chart in any orientation. The [white paper](docs/whitepaper.md) explains
-how it works, and why the symbology is the way it is.
+cell and reads a chart in any orientation.
 
 ```bash
 astrolabel decode photo.jpg
