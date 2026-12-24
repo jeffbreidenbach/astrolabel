@@ -881,55 +881,37 @@ The decoder compares a view with 2048 × 2048 places at 4 turns each, about
 $`\sqrt{2\ln N}=5.8`$ even on pure noise, so a fix must score at least 6.
 Doubling the chart's size gives luck four times as many chances.
 
-The tables compare three sizes in simulation, on the same views: 14 to 28
-cells across, tilted, blurred, and in five steps of noise. Size 2048 is the
-chart itself. The sequences of the other two were made and tuned by the same
-program.
+How much does size cost? Here three sizes are compared in simulation, on the
+same views: 14 to 28 cells across, tilted, blurred, and with more and more
+noise. The sequences of all three were made and tuned by the same program.
 
-**Position found, small data payload not yet read**
+![Position found against noise at sizes 1024, 2048 and 4096, for a plain chart and one with a small payload](whitepaper/noise.svg)
 
-| Size | Light noise | 2 | 3 | 4 | Nearly hopeless | All |
-|---|---|---|---|---|---|---|
-| 1024 | 86% | 71% | 53% | 40% | 26% | 55.1% |
-| **2048** | 84% | 69% | 51% | 40% | 26% | 54.2% |
-| 4096 | 80% | 66% | 51% | 41% | 25% | 52.6% |
+*Each point is the share of 1,800 views in which the decoder found the right
+position.*
 
-**Position found, plain chart**
+On a plain chart, size makes no difference. With a payload, only the address
+cells count until it is read, and a larger chart gives them more places to
+rule out, with rivals that can't be kept as far apart: 4 bits over 10 symbols
+at size 4096, against 5. It shows when noise is light: 80% at size 4096
+against 84% at 2048. In heavy noise, the noise is the limit at any size.
 
-| Size | Light noise | 2 | 3 | 4 | Nearly hopeless | All |
-|---|---|---|---|---|---|---|
-| 1024 | 92% | 75% | 57% | 44% | 29% | 59.5% |
-| **2048** | 91% | 75% | 56% | 44% | 29% | 59.1% |
-| 4096 | 92% | 75% | 57% | 45% | 29% | 59.4% |
+Reads from a real camera show which views lose out:
 
-Each percentage is the share of 1,800 views in which the decoder found the
-right position. On a plain chart, size makes no
-difference. With a payload, only the address cells count until it is read,
-and a larger chart gives them more places to rule out, with rivals that can't
-be kept as far apart: 4 bits over 10 symbols at size 4096, against 5. A full
-search at 4096 also takes about a quarter longer. Size 2048 covers four times
-the area of 1024, about 7.7 m² with 1.355 mm cells, at little cost.
+![Position found against size of view, at sizes 2048 and 4096, on logged camera reads](whitepaper/sizes.svg)
 
-Reads from a real camera show where the difference lies. Here 2,176 logged
-views of a printed plain chart, with the camera's own mistakes, are placed on
-a chart of each size. The payload isn't read yet, so data cells count as
-random:
+*2,176 logged views of a printed plain chart, with the camera's own mistakes,
+placed on a chart of each size. The payload isn't read yet, so data cells
+count as random.*
 
-**Position found, by cells across the view**
+Only small views of a chart with a payload do worse at the larger size, such
+as puzzle pieces and close-ups. Those matter here, since a small payload,
+such as a short link, can be read from a view 15 cells across. A full search
+at 4096 also takes about a quarter longer. So the chart keeps the smaller
+size: four times the area of 1024 at little cost, about 7.7 m² with 1.355 mm
+cells.
 
-| Chart | Size | 14 | 16 | 18 | 22 | 28 |
-|---|---|---|---|---|---|---|
-| Small data payload | **2048** | 26% | 54% | 62% | 74% | 83% |
-| Small data payload | 4096 | 19% | 49% | 59% | 73% | 83% |
-| Plain | **2048** | 83% | 87% | 89% | 93% | 95% |
-| Plain | 4096 | 83% | 87% | 89% | 92% | 95% |
-
-The larger size costs only small views of a chart with a payload, such as
-puzzle pieces and close-ups. Those matter here, since a small payload, such
-as a short link, can be read from a view 15 cells across. So the chart keeps
-the smaller size.
-
-In the other views the decoder gave no answer rather than a wrong one: in
+When the decoder doesn't find the position, it says so. In
 34,880 simulated views of the chart, it never reported a wrong position.
 
 ### The 32 × 32 mask

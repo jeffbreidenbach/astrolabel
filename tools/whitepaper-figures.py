@@ -189,6 +189,75 @@ def rivals(bit):
     return "\n".join(out + ["</svg>"]) + "\n"
 
 
+def plot(title, xs, lines, notes=()):
+    """Position found (%) against cells across the view: `lines` of (name,
+    color, values), a name of None repeating the color above; `notes` of
+    (x, percent, text)."""
+    w, h, x0, y0, pw, ph = 560, 330, 56, 58, 480, 214
+    px = lambda x: x0 + pw * (x - xs[0]) / (xs[-1] - xs[0])
+    py = lambda y: y0 + ph * (1 - y / 100)
+    out = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" width="{w}" height="{h}" font-family="sans-serif" font-size="13" fill="#666">',
+           f"<title>{title}</title>", f'<rect width="{w}" height="{h}" fill="#fff"/>',
+           f'<text x="{x0 - 40}" y="20" font-size="15" fill="#191919">Position found, by size of view</text>']
+    x = x0 - 40
+    for name, color, _ in lines:
+        if name:
+            out.append(f'<path d="M{x} 38h18" stroke="{color}" stroke-width="2"/><circle cx="{x + 9}" cy="38" r="4" fill="{color}"/><text x="{x + 24}" y="42.5">{name}</text>')
+            x += 44 + 7 * len(name)
+    for y in range(0, 101, 25):
+        out.append(f'<path d="M{x0} {py(y):.1f}h{pw}" stroke="{"#bbb" if y == 0 else "#e6e6e6"}"/><text x="{x0 - 8}" y="{py(y) + 4.5:.1f}" text-anchor="end">{y}%</text>')
+    for v in xs:
+        out.append(f'<text x="{px(v):.1f}" y="{y0 + ph + 20}" text-anchor="middle">{v}</text>')
+    out.append(f'<text x="{x0 + pw / 2}" y="{y0 + ph + 42}" text-anchor="middle">Cells across the view</text>')
+    for _, color, ys in reversed(lines):
+        pts = [(px(a), py(b)) for a, b in zip(xs, ys)]
+        out.append(f'<path d="M{"L".join(f"{a:.1f} {b:.1f}" for a, b in pts)}" fill="none" stroke="{color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>')
+        out += [f'<circle cx="{a:.1f}" cy="{b:.1f}" r="4" fill="{color}" stroke="#fff" stroke-width="2" paint-order="stroke"/>' for a, b in pts]
+    for x, y, text in notes:
+        out.append(f'<text x="{px(x):.1f}" y="{py(y):.1f}" fill="#191919">{text}</text>')
+    return "\n".join(out + ["</svg>"]) + "\n"
+
+
+BLUE, ORANGE, AQUA = "#257de0", "#f47230", "#00b894"
+
+
+def sizes():
+    """Logged camera reads placed on charts of two sizes."""
+    return plot("On logged camera reads, sizes 2048 and 4096 do equally well except in small views of a chart with a payload, where 2048 does better",
+                (14, 16, 18, 22, 28),
+                (("Size 2048", BLUE, (26, 54, 62, 74, 83)), ("Size 4096", ORANGE, (19, 49, 59, 73, 83)),
+                 (None, BLUE, (83, 87, 89, 93, 95)), (None, ORANGE, (83, 87, 89, 92, 95))),
+                ((19.4, 80, "Plain chart"), (19.4, 56, "Small data payload, not yet read")))
+
+
+def noise():
+    """Position found against noise at three chart sizes, simulated."""
+    levels = (5, 15, 25, 35, 50)
+    panels = (("Plain chart", ((91.8, 75.0, 56.9, 44.4, 29.3), (91.4, 74.5, 56.4, 43.7, 29.4), (91.5, 74.7, 56.8, 45.2, 28.7))),
+              ("Small data payload, not yet read", ((85.6, 70.8, 53.1, 40.4, 25.6), (83.9, 69.2, 51.3, 40.1, 26.4), (79.7, 66.2, 51.1, 40.5, 25.4))))
+    sizes = (("Size 1024", AQUA), ("Size 2048", BLUE), ("Size 4096", ORANGE))
+    w, h, y0, pw, ph = 720, 320, 84, 290, 180
+    py = lambda y: y0 + ph * (1 - y / 100)
+    out = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" width="{w}" height="{h}" font-family="sans-serif" font-size="13" fill="#666">',
+           "<title>Position found falls with noise in the same way at sizes 1024, 2048 and 4096; only with a payload and light noise does 4096 fall behind</title>",
+           f'<rect width="{w}" height="{h}" fill="#fff"/>', '<text x="12" y="20" font-size="15" fill="#191919">Position found, by amount of noise</text>']
+    for k, (name, color) in enumerate(sizes):
+        x = 12 + 108 * k
+        out.append(f'<path d="M{x} 40h18" stroke="{color}" stroke-width="2"/><circle cx="{x + 9}" cy="40" r="4" fill="{color}"/><text x="{x + 24}" y="44.5">{name}</text>')
+    for q, (name, values) in enumerate(panels):
+        x0 = 54 + q * 350
+        px = lambda v: x0 + pw * (v - levels[0]) / (levels[-1] - levels[0])
+        out.append(f'<text x="{x0}" y="72" font-size="14" fill="#191919">{name}</text>')
+        for y in range(0, 101, 25):
+            out.append(f'<path d="M{x0} {py(y):.1f}h{pw}" stroke="{"#bbb" if y == 0 else "#e6e6e6"}"/><text x="{x0 - 8}" y="{py(y) + 4.5:.1f}" text-anchor="end">{y}%</text>')
+        out.append(f'<text x="{x0}" y="{y0 + ph + 20}">Light noise</text><text x="{x0 + pw}" y="{y0 + ph + 20}" text-anchor="end">Nearly hopeless</text>')
+        for k in (0, 2, 1):
+            pts = [(px(a), py(b)) for a, b in zip(levels, values[k])]
+            out.append(f'<path d="M{"L".join(f"{a:.1f} {b:.1f}" for a, b in pts)}" fill="none" stroke="{sizes[k][1]}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>')
+            out += [f'<circle cx="{a:.1f}" cy="{b:.1f}" r="4" fill="{sizes[k][1]}" stroke="#fff" stroke-width="2" paint-order="stroke"/>' for a, b in pts]
+    return "\n".join(out + ["</svg>"]) + "\n"
+
+
 def interleave(parts):
     """Column bits at two places whose symbols share every first bit."""
     w, h, n, rows, s = 640, 350, 12, 6, 20
@@ -247,3 +316,5 @@ if __name__ == "__main__":
     open(os.path.join(OUT, "interleave.svg"), "w").write(interleave(parts))
     open(os.path.join(OUT, "layouts.svg"), "w").write(layouts())
     open(os.path.join(OUT, "rivals.svg"), "w").write(rivals(bit))
+    open(os.path.join(OUT, "noise.svg"), "w").write(noise())
+    open(os.path.join(OUT, "sizes.svg"), "w").write(sizes())
