@@ -857,10 +857,10 @@ across, where any of these codes works.
 
 ### Windows of 10 symbols, rivals far apart
 
-The window length $`k`$ is the fewest columns (and rows) a view must span:
-the decoder needs $`k`$ consecutive symbols of each sequence. In the same
-simulation, a decoder that asks for 11 fixes 36% of 9-cell views and 79% of
-10-cell ones; asking for 10 fixes 64% and 95%, again none wrong.
+The window length is how many neighboring columns, and rows, the decoder
+must see before it tries to find its place. Shorter is better, since smaller
+views then work. 10 is long enough: in simulation, asking for 11 prevented
+no wrong fixes, and only turned away small views that 10 fixes correctly.
 
 Finding the mask narrows the camera down to places a multiple of 32 cells
 apart. One is the true place; the others are its *rivals*. The mask looks
