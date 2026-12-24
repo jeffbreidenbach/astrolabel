@@ -146,6 +146,49 @@ def layouts():
     return "\n".join(out+["</svg>"])+"\n"
 
 
+def rivals(bit):
+    """The true place and its rivals on the whole chart, and its cells against
+    a rival 2 column bits away and the closest the chart allows, 5."""
+    n, k, m, s = 2048, 10, 32, 15
+    row, here, rival = 980, 211, 1139
+    cells = lambda i: [[bit(i + c, row + r) for c in range(k)] for r in range(k)]
+    # Two column bits flipped, those of columns 4 and 8 in even rows: not a
+    # place on the chart, but what a rule of 2 bits would allow.
+    near = [[b ^ (r % 2 == 0 and c in (3, 7)) for c, b in enumerate(line)] for r, line in enumerate(cells(here))]
+    diff = lambda other: sum(a != b for p, q in zip(cells(here), other) for a, b in zip(p, q))
+    assert (rival - here) % m == 0 and (diff(near), diff(cells(rival))) == (10, 25)
+    w, h, x0, y0, side = 780, 262, 16, 36, 150
+    at = lambda v: side * v / n
+    blue, orange, gray = "#1a50c8", "#d9480f", "#555"
+    out = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" width="{w}" height="{h}" font-family="sans-serif">',
+           "<title>Rivals look the same to the mask. One 2 bits apart would differ in only 10 of 100 cells; the closest on the chart is 5 bits apart and differs in 25</title>",
+           f'<rect width="{w}" height="{h}" fill="#fff"/>',
+           f'<text x="{x0}" y="24" font-size="15" font-weight="bold" fill="#111">The whole chart</text>',
+           f'<rect x="{x0}" y="{y0}" width="{side}" height="{side}" fill="#f6f6f6" stroke="#bbb"/>']
+    dots = "".join(f"M{x0 + at(i):.1f} {y0 + at(j):.1f}h0" for j in range(row % m, n, m) for i in range(here % m, n, m))
+    out.append(f'<path d="{dots}" stroke="#e8a878" stroke-width="1.1" stroke-linecap="round"/>')
+    for i, c, t in ((here, blue, "A"), (rival, orange, "B")):
+        x, y = x0 + at(i), y0 + at(row)
+        out.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="5" fill="{c}" stroke="#fff" stroke-width="1.5"/>'
+                   f'<text x="{x:.1f}" y="{y - 10:.1f}" font-size="16" font-weight="bold" fill="{c}" stroke="#f6f6f6" stroke-width="5" paint-order="stroke" text-anchor="middle">{t}</text>')
+    for l, text in enumerate(("Dots: places where the", "mask looks as it does at A")):
+        out.append(f'<text x="{x0}" y="{y0 + side + 20 + 17 * l}" font-size="13" fill="{gray}">{text}</text>')
+    for q, (grid, c, t, note) in enumerate(((cells(here), blue, "A, the true place", ("what the camera sees", "")),
+                                            (near, gray, "A rival 2 bits apart", ("10 of 100 cells differ:", "too close, not allowed")),
+                                            (cells(rival), orange, "B, 5 bits apart", ("25 of 100 cells differ:", "as close as rivals get")))):
+        x = 212 + q * 192
+        out.append(f'<text x="{x}" y="24" font-size="15" font-weight="bold" fill="{c}">{t}</text>')
+        for r, (line, true) in enumerate(zip(grid, cells(here))):
+            for p, (b, a) in enumerate(zip(line, true)):
+                X, Y = x + p * s, y0 + r * s
+                fill, ink = ("#ffb566", "#000") if a != b else ("#fff", "#777")
+                out.append(f'<rect x="{X}" y="{Y}" width="{s}" height="{s}" fill="{fill}" stroke="#ddd"/>'
+                           f'<text x="{X + s / 2}" y="{Y + 11.5}" font-size="11.5" font-family="monospace" fill="{ink}" text-anchor="middle">{int(b)}</text>')
+        for l, text in enumerate(note):
+            out.append(f'<text x="{x}" y="{y0 + k * s + 20 + 17 * l}" font-size="13" fill="{c}">{text}</text>')
+    return "\n".join(out + ["</svg>"]) + "\n"
+
+
 def interleave(parts):
     """Column bits at two places whose symbols share every first bit."""
     w, h, n, rows, s = 640, 350, 12, 6, 20
@@ -203,3 +246,4 @@ if __name__ == "__main__":
     open(os.path.join(OUT, "code.svg"), "w").write(code(bit, parts))
     open(os.path.join(OUT, "interleave.svg"), "w").write(interleave(parts))
     open(os.path.join(OUT, "layouts.svg"), "w").write(layouts())
+    open(os.path.join(OUT, "rivals.svg"), "w").write(rivals(bit))

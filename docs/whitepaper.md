@@ -862,15 +862,23 @@ the decoder needs $`k`$ consecutive symbols of each sequence. In the same
 simulation, a decoder that asks for 11 fixes 36% of 9-cell views and 79% of
 10-cell ones; asking for 10 fixes 64% and 95%, again none wrong.
 
-Keeping every pair of windows 2 bits apart, all that a search reaches at
-$`k=10`$ in reasonable time, treats all 2047 alike, though the mask already
-rules out all but 63. Left to chance, some of those 63 differ by a single
-bit in a 16-cell view of address cells. Spreading just them apart (5 bits
-instead of 2 over 10 symbols, 3 instead of 1 in that view) costs nothing in
-looks, capacity or time. On logged camera reads it fixed about 3 points
-more of the 14- and 16-cell views of a chart with data cells; larger views
-fix as often, by a wider margin. The rule of 2 bits everywhere stays, for
-the frames where the mask phase is wrong.
+Finding the mask narrows the camera down to places a multiple of 32 cells
+apart. One is the true place; the others are its *rivals*. The mask looks
+the same at all of them, so only the column and row bits can tell them
+apart, and the more of those bits differ, the safer the fix.
+
+![The true place, a rival 2 bits apart and the closest rival on the chart, 5 bits apart](whitepaper/rivals.svg)
+
+*The true place A against two rivals, with the cells that differ in orange.
+Each column bit appears in every other row, so one differing bit changes 5
+cells here. The rival 2 bits apart is made up; B is a real place on the
+chart.*
+
+The sequences therefore keep rivals at least 5 bits apart over any 10
+symbols. Windows that aren't rivals need only 2, because the mask already
+tells them apart. This helps most in small views, before a payload is read:
+on logged camera reads, about 3 points more of the 14- and 16-cell views
+were fixed. It costs nothing in looks, capacity or time.
 
 ### Size 2048: a judgment call
 
