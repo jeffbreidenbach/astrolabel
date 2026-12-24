@@ -877,11 +877,12 @@ the frames where the mask phase is wrong.
 A fix is the best of 2048 × 2048 addresses at 4 turns, about 17 million
 candidates, and noise alone scores about $`\sqrt{2\ln N}=5.8`$: hence the
 strength floor of 6. Each doubling of the code multiplies the candidates by
-4, and with them the chance that one scores 6 by accident. In simulation,
-size 4096 accepted about 20 times as many false fixes on frames of a chart
-made with another code; a threshold high enough to stop them would have
-lost 2–5% of real fixes. Larger cells give reach at no cost: 2048 cells of
-1.355 mm span 2.8 m, about 7.7 m², or about 128 sheets of US Letter.
+4, and with them the chance that one scores 6 by accident. In simulation, on
+4,223 small views of a chart made with the same mask but other sequences,
+size 4096 accepted 54 false fixes and size 2048 accepted 27; both fixed the
+right chart equally often. A larger code also takes longer to search. Larger
+cells give reach at neither cost: 2048 cells of 1.355 mm span 2.8 m, about
+7.7 m², or about 128 sheets of US Letter.
 
 ### The 32 × 32 mask
 
