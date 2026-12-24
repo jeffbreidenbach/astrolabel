@@ -869,16 +869,9 @@ apart, and the more of those bits differ, the safer the fix.
 
 ![The true place, a rival 2 bits apart and the closest rival on the chart, 5 bits apart](whitepaper/rivals.svg)
 
-*The true place A against two rivals, with the cells that differ in orange.
-Each column bit appears in every other row, so one differing bit changes 5
-cells here. The rival 2 bits apart is made up; B is a real place on the
-chart.*
-
 The sequences therefore keep rivals at least 5 bits apart over any 10
 symbols. Windows that aren't rivals need only 2, because the mask already
-tells them apart. This helps most in small views, before a payload is read:
-on logged camera reads, about 3 points more of the 14- and 16-cell views
-were fixed. It costs nothing in looks, capacity or time.
+tells them apart.
 
 ### Size 2048: a judgment call
 
