@@ -203,7 +203,7 @@ def plot(title, xs, lines, notes=()):
     for name, color, _ in lines:
         if name:
             out.append(f'<path d="M{x} 38h18" stroke="{color}" stroke-width="2"/><circle cx="{x + 9}" cy="38" r="4" fill="{color}"/><text x="{x + 24}" y="42.5">{name}</text>')
-            x += 44 + 7 * len(name)
+            x += 38 + 6.2 * len(name)
     for y in range(0, 101, 25):
         out.append(f'<path d="M{x0} {py(y):.1f}h{pw}" stroke="{"#bbb" if y == 0 else "#e6e6e6"}"/><text x="{x0 - 8}" y="{py(y) + 4.5:.1f}" text-anchor="end">{y}%</text>')
     for v in xs:
@@ -228,6 +228,14 @@ def sizes():
                 (("Size 2048", BLUE, (26, 54, 62, 74, 83)), ("Size 4096", ORANGE, (19, 49, 59, 73, 83)),
                  (None, BLUE, (83, 87, 89, 93, 95)), (None, ORANGE, (83, 87, 89, 92, 95))),
                 ((19.4, 80, "Plain chart"), (19.4, 56, "Small data payload, not yet read")))
+
+
+def shares():
+    """A quarter or an eighth of the cells as address cells, simulated."""
+    return plot("With an eighth of the cells as address cells, no view 16 cells across finds its position; with a quarter, 96% do",
+                (14, 16, 20, 24, 28),
+                (("A quarter", BLUE, (75, 96, 99, 98, 99)), ("An eighth, half of each block", ORANGE, (0, 0, 54, 88, 93)),
+                 ("An eighth, half as many blocks", AQUA, (0, 0, 55, 91, 98))))
 
 
 def noise():
@@ -316,5 +324,6 @@ if __name__ == "__main__":
     open(os.path.join(OUT, "interleave.svg"), "w").write(interleave(parts))
     open(os.path.join(OUT, "layouts.svg"), "w").write(layouts())
     open(os.path.join(OUT, "rivals.svg"), "w").write(rivals(bit))
+    open(os.path.join(OUT, "shares.svg"), "w").write(shares())
     open(os.path.join(OUT, "noise.svg"), "w").write(noise())
     open(os.path.join(OUT, "sizes.svg"), "w").write(sizes())

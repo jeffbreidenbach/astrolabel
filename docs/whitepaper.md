@@ -951,13 +951,10 @@ of 15. But no data cell can be used before there is a fix, and the fix would
 then need a larger view. In simulation (400 views of each size, moderate
 noise and tilt):
 
-**Position found, by cells across the view**
+![Position found against size of view, with a quarter and with an eighth of the cells as address cells](whitepaper/shares.svg)
 
-| Address cells | 14 | 16 | 20 | 24 | 28 |
-|---|---|---|---|---|---|
-| **A quarter: 2 × 2 blocks every 4 (chosen)** | 75% | 96% | 99% | 98% | 99% |
-| An eighth: half of each block | 0% | 0% | 54% | 88% | 93% |
-| An eighth: half as many blocks | 0% | 0% | 55% | 91% | 98% |
+*An eighth can be laid out in two ways: half of each 2 × 2 block, or half as
+many blocks. Neither finds its position in a view 16 cells across.*
 
 A quarter therefore lets the address and a short link be read from views of
 about the same size.

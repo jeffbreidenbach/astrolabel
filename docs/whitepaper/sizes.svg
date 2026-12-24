@@ -3,7 +3,7 @@
 <rect width="560" height="330" fill="#fff"/>
 <text x="16" y="20" font-size="15" fill="#191919">Position found, by size of view</text>
 <path d="M16 38h18" stroke="#257de0" stroke-width="2"/><circle cx="25" cy="38" r="4" fill="#257de0"/><text x="40" y="42.5">Size 2048</text>
-<path d="M123 38h18" stroke="#f47230" stroke-width="2"/><circle cx="132" cy="38" r="4" fill="#f47230"/><text x="147" y="42.5">Size 4096</text>
+<path d="M109.80000000000001 38h18" stroke="#f47230" stroke-width="2"/><circle cx="118.80000000000001" cy="38" r="4" fill="#f47230"/><text x="133.8" y="42.5">Size 4096</text>
 <path d="M56 272.0h480" stroke="#bbb"/><text x="48" y="276.5" text-anchor="end">0%</text>
 <path d="M56 218.5h480" stroke="#e6e6e6"/><text x="48" y="223.0" text-anchor="end">25%</text>
 <path d="M56 165.0h480" stroke="#e6e6e6"/><text x="48" y="169.5" text-anchor="end">50%</text>
