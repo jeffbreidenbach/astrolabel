@@ -927,10 +927,8 @@ most $`d/4`$ bits per column, whatever the interleave.
   28-cell view would fix about as often as a 20-cell view does at a
   quarter. A payload can't be read without a fix.
 
-The blocks also let one fast search serve every chart (section 7). An
-exact search of all 17 million candidates, by 2048 × 2048 FFTs, would take
-about 200 ms a frame on a phone's CPU and 112 MB of memory. With the
-blocks, one search serves both kinds of chart in a small part of that.
+The blocks also let one search serve both kinds of chart, with and without
+a payload ([section 7](#7-finding-our-spot-on-the-cyclic-codes)).
 
 ### More judgment calls: the 28-cell window and the 1.5 confidence floor
 
