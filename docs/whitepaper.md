@@ -907,9 +907,7 @@ count as random.*
 Only small views of a chart with a payload do worse at the larger size, such
 as puzzle pieces and close-ups. Those matter here, since a small payload,
 such as a short link, can be read from a view 15 cells across. A full search
-at 4096 also takes about a quarter longer. So the chart keeps the smaller
-size: four times the area of 1024 at little cost, about 7.7 m² with 1.355 mm
-cells.
+at size 4096 also takes about 25% longer than size 2048.
 
 When the decoder doesn't find the position, it says so. In
 34,880 simulated views of the chart, it never reported a wrong position.
