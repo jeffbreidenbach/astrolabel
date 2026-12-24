@@ -122,6 +122,30 @@ def code(bit, parts):
     return "\n".join(out + ["</svg>"]) + "\n"
 
 
+def layouts():
+    """Address cells in blocks every 4 cells and, for comparison, every 8."""
+    w, h, n, s = 640, 312, 16, 14
+    every8 = lambda i, j: (i // 2 - j // 2) % 4 == 0
+    out=[f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" width="{w}" height="{h}" font-family="sans-serif">',
+     "<title>Address cells in two layouts: blocks every 4 cells read half the columns, blocks along diagonals every 8 read them all</title>",
+     f'<rect width="{w}" height="{h}" fill="#fff"/>']
+    for x,name,f,d in ((60,"Every 4 (chosen)",is_address,4),(356,"Every 8, along diagonals",every8,8)):
+        y=34
+        out.append(f'<text x="{x}" y="22" font-size="15" fill="#111">{name}</text>')
+        for j in range(n):
+            for i in range(n):
+                out.append(f'<rect x="{x+i*s}" y="{y+j*s}" width="{s}" height="{s}" fill="{"#ffe600" if f(i,j) else "#e4e4e4"}" stroke="#fff"/>')
+        # A pair the screen multiplies: the same column, d rows apart.
+        a,b=[(x+s*.5,y+s*(r+.5)) for r in (0,d)]
+        out.append(f'<path d="M{a[0]} {a[1]}V{b[1]}" stroke="#1a50c8" stroke-width="2.5"/><circle cx="{a[0]}" cy="{a[1]}" r="4" fill="#1a50c8"/><circle cx="{b[0]}" cy="{b[1]}" r="4" fill="#1a50c8"/>')
+        out.append(f'<text x="{x-10}" y="{(a[1]+b[1])/2+5}" font-size="14" fill="#1a50c8" text-anchor="end">{d}</text>')
+        read=[any(f(i,j) for j in range(n)) for i in range(n)]
+        for i in range(n):
+            out.append(f'<rect x="{x+i*s+1}" y="{y+n*s+8}" width="{s-2}" height="10" fill="{"#2b8a3e" if read[i] else "#fff"}" stroke="#2b8a3e"/>')
+        out.append(f'<text x="{x}" y="{y+n*s+38}" font-size="13" fill="#555">{sum(read)} of {n} columns read</text>')
+    return "\n".join(out+["</svg>"])+"\n"
+
+
 def interleave(parts):
     """Column bits at two places whose symbols share every first bit."""
     w, h, n, rows, s = 640, 350, 12, 6, 20
@@ -178,3 +202,4 @@ if __name__ == "__main__":
     open(os.path.join(OUT, "hatch.svg"), "w").write(hatch())
     open(os.path.join(OUT, "code.svg"), "w").write(code(bit, parts))
     open(os.path.join(OUT, "interleave.svg"), "w").write(interleave(parts))
+    open(os.path.join(OUT, "layouts.svg"), "w").write(layouts())

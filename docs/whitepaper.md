@@ -879,13 +879,34 @@ candidates, and noise alone scores about $`\sqrt{2\ln N}=5.8`$: hence the
 strength floor of 6. Each doubling of the code multiplies the candidates by
 4, and with them the chance that noise alone scores 6.
 
-In practice that leaves room to spare. In simulation, 14,850 views of the
-chart, 11 to 28 cells across, tilted, blurred and with noise from heavy to
-nearly hopeless (66% down to 11% fixed), gave no wrong fix, nor did 2,970
-frames of noise alone. Size 4096 did exactly as well, with a full search
-about a quarter slower. So 2048 is a choice of enough reach over more: 2048
-cells of 1.355 mm span 2.8 m, about 7.7 m², or about 128 sheets of US
-Letter, and larger cells extend that at no cost to the search.
+The simulation below compares three sizes on the same views: 14 to 28 cells
+across, tilted, blurred, and in five steps of noise, from light to nearly
+hopeless. All three use sequences made the same quick way, without the last
+tuning that the chart's own have. Each percentage is of 886 views.
+
+| Chart with a short link, views fixed | Light noise | 2 | 3 | 4 | Nearly hopeless | All | US Letter sheets covered |
+|---|---|---|---|---|---|---|---|
+| Size 1024 | 84% | 68% | 54% | 39% | 27% | 54.1% | 32 |
+| **Size 2048** | 83% | 67% | 49% | 39% | 25% | 52.3% | 128 |
+| Size 4096 | 77% | 62% | 47% | 38% | 25% | 49.7% | 510 |
+
+| Plain chart, views fixed | Light noise | 2 | 3 | 4 | Nearly hopeless | All |
+|---|---|---|---|---|---|---|
+| Size 1024 | 92% | 76% | 58% | 43% | 29% | 59.4% |
+| **Size 2048** | 93% | 74% | 56% | 43% | 30% | 59.3% |
+| Size 4096 | 93% | 74% | 56% | 43% | 29% | 58.9% |
+
+On a plain chart the size makes no difference. With a payload, when only the
+address cells count, each doubling costs about two views in a hundred. A
+full search at 4096 also takes about a quarter longer than at 2048. Size
+2048 gives four times the area of 1024 for a small loss: 2048 cells of
+1.355 mm span 2.8 m, about 7.7 m². Larger cells extend that at no cost to
+the search.
+
+Wrong fixes are rare at every size: one in these 26,580 views, at size 2048,
+off by a multiple of the mask's side. The chart's own sequences are tuned to
+keep exactly such places further apart ([section 6](#6-the-position-code)),
+and gave none in 34,880 views of the same kind.
 
 ### The 32 × 32 mask
 
@@ -906,26 +927,53 @@ fail cleanly instead of misreading.
 
 ### Address cells: a quarter, in 2 × 2 blocks every 4
 
-Until a payload is read, its data cells look like noise, so the chart is
-fixed from its address cells alone. The pair screen multiplies cells
-$`d`$ apart, which works only if both are address cells or both data
-cells, so the layout must repeat every $`d`$ cells. A $`d\times d`$ tile
-at 25% holds $`d/4`$ address cells per column, so the address cells read at
-most $`d/4`$ bits per column, whatever the interleave.
+Until a payload is read, its data cells look like noise, so the first fix
+rests on the address cells alone. Two questions follow: how many, and where.
 
-- **$`d=4`$** (chosen): blocks read both bits of every other symbol. Half
-  the symbols go unread, which costs about 20% of the distance between
-  addresses.
-- **$`d=8`$**: 2 × 2 blocks along diagonals read every symbol, but pairs 8
-  apart are too few to find the mask phase. On logged camera reads 32, 48
-  and 65% of 16-, 20- and 28-cell views fixed, against 47, 67 and 80% with
-  blocks every 4.
-- **Half the cells as address cells** would read every symbol with pairs 4
-  apart, at the cost of a third of the payload's capacity.
-- **An eighth as address cells** would hold a sixth more payload, but a
-  fix's strength goes as the square root of the cells it rests on: a
-  28-cell view would fix about as often as a 20-cell view does at a
-  quarter. A payload can't be read without a fix.
+**Why not fewer?** A fix needs a strength of 6 to stand clear of the best of
+17 million chance matches ([section 7](#7-finding-our-spot-on-the-cyclic-codes)).
+Even if every read is perfect, $`n`$ address cells can't score above
+$`\sqrt n`$. So a fix takes at least 36 address cells, and more once there
+is noise:
+
+| Address cells | In a 16-cell view | Highest possible strength |
+|---|---|---|
+| A quarter | 64 | 8 |
+| An eighth | 32 | 5.7: never a fix |
+
+An eighth would leave a sixth more room for the payload, so the short link of
+[section 9](#9-the-payload) would need a view 14 cells across instead
+of 15. But no data cell can be used before there is a fix, and the fix would
+then need a larger view. In simulation (400 views of each size, moderate
+noise and tilt):
+
+| Share of views fixed | 14 cells | 16 | 20 | 24 | 28 |
+|---|---|---|---|---|---|
+| **A quarter: 2 × 2 blocks every 4 (chosen)** | 75% | 96% | 99% | 98% | 99% |
+| An eighth: half of each block | 0% | 0% | 54% | 88% | 93% |
+| An eighth: half as many blocks | 0% | 0% | 55% | 91% | 98% |
+
+A quarter therefore lets the address and a short link be read from views of
+about the same size.
+
+**Why this layout?** To find the mask's phase, the pair screen multiplies
+cells a fixed distance apart, which works only if both are address cells or
+both data cells. So the layout must repeat at that distance:
+
+![Two layouts of address cells: blocks every 4 cells, and blocks along diagonals every 8](whitepaper/layouts.svg)
+
+*Yellow: address cells, a quarter of all in both layouts. Blue: the nearest
+pair the screen can use. Green: columns with at least one address cell. Rows
+work the same way.*
+
+Blocks along diagonals look better at first, since they read every column.
+But their pairs are 8 cells apart, and a small view holds too few of them to
+find the mask's phase. On logged camera reads they fixed 32, 48 and 65% of
+16-, 20- and 28-cell views, against 47, 67 and 80% for blocks every 4. The
+price of blocks every 4 is that half the columns go unread, which costs about
+20% of the distance between addresses. The blocks are 2 × 2 so that they
+cover an even and an odd row, and so read both interleaved bits of each
+column they touch.
 
 The blocks also let one search serve both kinds of chart, with and without
 a payload ([section 7](#7-finding-our-spot-on-the-cyclic-codes)).
