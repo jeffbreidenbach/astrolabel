@@ -901,10 +901,11 @@ address cells count, each doubling costs about two views in a hundred. A
 full search at 4096 also takes about a quarter longer than at 2048. Size
 2048 gives four times the area of 1024 for a small loss.
 
-Wrong fixes are rare at every size: one in these 26,580 views, at size 2048,
-off by a multiple of the mask's side. The chart's own sequences are tuned to
-keep exactly such places further apart ([section 6](#6-the-position-code)),
-and gave none in 34,880 views of the same kind.
+Wrong fixes are rare. The three test codes gave one in 26,580 views: at size
+2048, the decoder picked a rival, a place a multiple of 32 cells away. The
+real chart's sequences are tuned to keep rivals further apart
+([section 6](#6-the-position-code)). In 34,880 views like these, the real
+chart gave no wrong fixes.
 
 ### The 32 × 32 mask
 
