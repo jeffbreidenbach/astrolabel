@@ -879,23 +879,33 @@ The decoder compares a view with 2048 × 2048 places at 4 turns each, about
 $`\sqrt{2\ln N}=5.8`$ even on pure noise, so a fix must score at least 6.
 Doubling the chart's size gives luck four times as many chances.
 
-Size 2048 covers about 7.7 m², or 128 sheets of US Letter, with 1.355 mm
-cells. Half the size would cover a quarter of that. Twice the size would
-cover four times as much, but take longer to search, and on a chart with a
-payload it would fix somewhat fewer views, because the address cells alone
-must then rule out more places. On a plain chart, size makes little
-difference to how many views are fixed.
+The tables compare three sizes in simulation, on the same views: 14 to 28
+cells across, tilted, blurred, and in five steps of noise. Size 2048 is the
+chart itself. The other two are test codes, made by the same rules but
+without the last tuning that keeps the chart's rivals apart.
 
-This is how the chart does in simulation, with views 14 to 28 cells across,
-tilted, blurred, and in five steps of noise:
+| Chart with a short link, not yet read: views fixed | Light noise | 2 | 3 | 4 | Nearly hopeless | All | US Letter sheets covered |
+|---|---|---|---|---|---|---|---|
+| Size 1024 (test code) | 84% | 68% | 54% | 39% | 27% | 54% | 32 |
+| **Size 2048 (the chart)** | 85% | 68% | 50% | 39% | 27% | 54% | 128 |
+| Size 4096 (test code) | 77% | 62% | 47% | 38% | 25% | 50% | 510 |
 
-| Views fixed | Light noise | 2 | 3 | 4 | Nearly hopeless |
-|---|---|---|---|---|---|
-| Plain chart | 91% | 73% | 55% | 44% | 30% |
-| Chart with a short link, not yet read | 85% | 68% | 50% | 39% | 27% |
+| Plain chart: views fixed | Light noise | 2 | 3 | 4 | Nearly hopeless | All |
+|---|---|---|---|---|---|---|
+| Size 1024 (test code) | 92% | 76% | 58% | 43% | 29% | 59% |
+| **Size 2048 (the chart)** | 91% | 73% | 55% | 44% | 30% | 59% |
+| Size 4096 (test code) | 93% | 74% | 56% | 43% | 29% | 59% |
 
-Each percentage is of 886 views. The other views gave no fix rather than a
-wrong one: in 34,880 views like these, none was fixed wrong.
+Each percentage is of 886 views. On a plain chart, size makes little
+difference. With a payload, only the address cells count until it is read,
+and a larger chart gives them more places to rule out. Part of the chart's
+lead over 4096 is its tuning: without it, size 2048 fixes 52%, so each
+doubling costs about two views in a hundred. A full search at 4096 also
+takes about a quarter longer. Size 2048 covers four times the area of 1024,
+about 7.7 m² with 1.355 mm cells, at little cost.
+
+The views not fixed gave no answer rather than a wrong one: in 34,880 views
+like these, the chart was never fixed wrong.
 
 ### The 32 × 32 mask
 
