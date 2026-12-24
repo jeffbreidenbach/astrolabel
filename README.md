@@ -32,7 +32,7 @@ version in electronic metadata, and `astrolabel --version` shows the
 supported version. Most recent breaking change was 2026-12-22, for all
 charts: new sequences and a new mask.
 
-**[White paper](docs/whitepaper.md)**: for engineers and engineers-at-heart.
+**[White paper](docs/whitepaper.md)** for engineers and engineers-at-heart.
 
 ## Hatches
 
