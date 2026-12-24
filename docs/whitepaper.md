@@ -884,19 +884,20 @@ cells across, tilted, blurred, and in five steps of noise. Size 2048 is the
 chart itself. The sequences of the other two were made and tuned by the same
 program.
 
-| Small data payload, not yet read: views fixed | Light noise | 2 | 3 | 4 | Nearly hopeless | All | US Letter sheets covered |
+| Small data payload, not yet read: position found | Light noise | 2 | 3 | 4 | Nearly hopeless | All | US Letter sheets covered |
 |---|---|---|---|---|---|---|---|
 | Size 1024 | 86% | 71% | 53% | 40% | 26% | 55.1% | 32 |
 | **Size 2048** | 84% | 69% | 51% | 40% | 26% | 54.2% | 128 |
 | Size 4096 | 80% | 66% | 51% | 41% | 25% | 52.6% | 510 |
 
-| Plain chart: views fixed | Light noise | 2 | 3 | 4 | Nearly hopeless | All |
+| Plain chart: position found | Light noise | 2 | 3 | 4 | Nearly hopeless | All |
 |---|---|---|---|---|---|---|
 | Size 1024 | 92% | 75% | 57% | 44% | 29% | 59.5% |
 | **Size 2048** | 91% | 75% | 56% | 44% | 29% | 59.1% |
 | Size 4096 | 92% | 75% | 57% | 45% | 29% | 59.4% |
 
-Each percentage is of 1,800 views. On a plain chart, size makes no
+Each percentage is the share of 1,800 views in which the decoder found the
+right position. On a plain chart, size makes no
 difference. With a payload, only the address cells count until it is read,
 and a larger chart gives them more places to rule out, with rivals that can't
 be kept as far apart: 4 bits over 10 symbols at size 4096, against 5. A full
@@ -908,7 +909,7 @@ views of a printed plain chart, with the camera's own mistakes, are placed on
 a chart of each size. The payload isn't read yet, so data cells count as
 random:
 
-| Views fixed, by cells across | 14 | 16 | 18 | 22 | 28 |
+| Position found, by cells across | 14 | 16 | 18 | 22 | 28 |
 |---|---|---|---|---|---|
 | **Small data payload, size 2048** | 26% | 54% | 62% | 74% | 83% |
 | Small data payload, size 4096 | 19% | 49% | 59% | 73% | 83% |
@@ -920,8 +921,8 @@ puzzle pieces and close-ups. Those matter here, since a small payload, such
 as a short link, can be read from a view 15 cells across. So the chart keeps
 the smaller size.
 
-In simulation, the views not fixed gave no answer rather than a wrong one:
-in 34,880 views, the chart was never fixed wrong.
+In the other views the decoder gave no answer rather than a wrong one: in
+34,880 simulated views of the chart, it never reported a wrong position.
 
 ### The 32 × 32 mask
 
@@ -962,7 +963,7 @@ of 15. But no data cell can be used before there is a fix, and the fix would
 then need a larger view. In simulation (400 views of each size, moderate
 noise and tilt):
 
-| Share of views fixed | 14 cells | 16 | 20 | 24 | 28 |
+| Position found, by cells across | 14 | 16 | 20 | 24 | 28 |
 |---|---|---|---|---|---|
 | **A quarter: 2 × 2 blocks every 4 (chosen)** | 75% | 96% | 99% | 98% | 99% |
 | An eighth: half of each block | 0% | 0% | 54% | 88% | 93% |
