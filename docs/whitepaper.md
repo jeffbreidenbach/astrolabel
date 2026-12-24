@@ -860,7 +860,7 @@ across, where any of these codes works.
 The window length is how many neighboring columns, and rows, the decoder
 must see before it tries to find its place. Shorter is better, since smaller
 views then work. 10 is long enough: in simulation, asking for 11 prevented
-no wrong fixes, and only turned away small views that 10 fixes correctly.
+no wrong fixes.
 
 Finding the mask narrows the camera down to places a multiple of 32 cells
 apart. One is the true place; the others are its *rivals*. The mask looks
