@@ -899,9 +899,7 @@ tuning that the chart's own have. Each percentage is of 886 views.
 On a plain chart the size makes no difference. With a payload, when only the
 address cells count, each doubling costs about two views in a hundred. A
 full search at 4096 also takes about a quarter longer than at 2048. Size
-2048 gives four times the area of 1024 for a small loss: 2048 cells of
-1.355 mm span 2.8 m, about 7.7 m². Larger cells extend that at no cost to
-the search.
+2048 gives four times the area of 1024 for a small loss.
 
 Wrong fixes are rare at every size: one in these 26,580 views, at size 2048,
 off by a multiple of the mask's side. The chart's own sequences are tuned to
