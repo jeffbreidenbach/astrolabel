@@ -874,10 +874,10 @@ tells them apart.
 
 ### Size 2048: a judgment call
 
-A fix is the best of 2048 × 2048 addresses at 4 turns, about 17 million
-candidates, and noise alone scores about $`\sqrt{2\ln N}=5.8`$: hence the
-strength floor of 6. Each doubling of the code multiplies the candidates by
-4, and with them the chance that noise alone scores 6.
+The decoder compares a view with 2048 × 2048 places at 4 turns each, about
+17 million candidates. With that many, the luckiest wrong one scores about
+$`\sqrt{2\ln N}=5.8`$ even on pure noise, so a fix must score at least 6.
+Doubling the chart's size gives luck four times as many chances.
 
 The simulation below compares three sizes on the same views: 14 to 28 cells
 across, tilted, blurred, and in five steps of noise, from light to nearly
