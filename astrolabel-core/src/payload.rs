@@ -162,7 +162,9 @@ fn mix(a: u64, b: u64, c: u64) -> u64 {
     x ^ (x >> 33)
 }
 
-/// A data cell's scrambling bit, so that an empty message prints no pattern.
+/// A data cell's scrambling bit: about half the data cells disagree with the
+/// position code whatever the message, so one of mostly zeros doesn't pass
+/// for a chart without a payload.
 fn scramble(i: i64, j: i64) -> u8 {
     (mix(i as u64, j as u64, SEED << 48 | 0xFFFF_FFFF) & 1) as u8
 }

@@ -679,8 +679,9 @@ the position code alone, and every other cell holds
 \text{printed bit} = \text{position bit}\;\oplus\;\text{parity of a few message bits}\;\oplus\;\text{scramble}(i,j).
 ```
 
-The scrambling bit, a hash of the address, keeps the printed pattern
-balanced whatever the message. Which message bits a cell covers is also
+The scrambling bit, a hash of the address, makes about half the data cells
+disagree with the position code whatever the message, so the decoder can
+always tell that there is a payload. Which message bits a cell covers is also
 chosen by a hash of its address. So every region of the chart holds
 equations about the whole message, any large enough view reads it, and
 views add up.
