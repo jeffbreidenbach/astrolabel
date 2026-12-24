@@ -884,7 +884,7 @@ cells across, tilted, blurred, and in five steps of noise. Size 2048 is the
 chart itself. The sequences of the other two were made and tuned by the same
 program.
 
-| Chart with a short link, not yet read: views fixed | Light noise | 2 | 3 | 4 | Nearly hopeless | All | US Letter sheets covered |
+| Small data payload, not yet read: views fixed | Light noise | 2 | 3 | 4 | Nearly hopeless | All | US Letter sheets covered |
 |---|---|---|---|---|---|---|---|
 | Size 1024 | 86% | 71% | 53% | 40% | 26% | 55.1% | 32 |
 | **Size 2048 (the chart)** | 84% | 69% | 51% | 40% | 26% | 54.2% | 128 |
@@ -905,21 +905,23 @@ the area of 1024, about 7.7 m² with 1.355 mm cells, at little cost.
 
 Reads from a real camera show where the difference lies. Here 2,176 logged
 views of a printed plain chart, with the camera's own mistakes, are placed on
-a chart of each size. For the short link, data cells are read as random:
+a chart of each size. The payload isn't read yet, so data cells count as
+random:
 
 | Views fixed, by cells across | 14 | 16 | 18 | 22 | 28 |
 |---|---|---|---|---|---|
-| **Short link, size 2048 (the chart)** | 26% | 54% | 62% | 74% | 83% |
-| Short link, size 4096 | 19% | 49% | 59% | 73% | 83% |
+| **Small data payload, size 2048 (the chart)** | 26% | 54% | 62% | 74% | 83% |
+| Small data payload, size 4096 | 19% | 49% | 59% | 73% | 83% |
 | **Plain, size 2048 (the chart)** | 83% | 87% | 89% | 93% | 95% |
 | Plain, size 4096 | 83% | 87% | 89% | 92% | 95% |
 
 The larger size costs only small views of a chart with a payload, such as
-puzzle pieces and close-ups. Those matter here, since a short link can be
-read from a view 15 cells across, so the chart keeps the smaller size.
+puzzle pieces and close-ups. Those matter here, since a small payload, such
+as a short link, can be read from a view 15 cells across. So the chart keeps
+the smaller size.
 
-In simulation, the views not fixed gave no answer rather than a wrong one: in 34,880 views
-like these, the chart was never fixed wrong.
+In simulation, the views not fixed gave no answer rather than a wrong one:
+in 34,880 views, the chart was never fixed wrong.
 
 ### The 32 × 32 mask
 
