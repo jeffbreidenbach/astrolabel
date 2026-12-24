@@ -791,8 +791,8 @@ on a handheld scan of a printed puzzle, 95% of single frames read the link.
 
 Everything in this section is printed into charts, so changing any of it
 means a new symbology version (0.5 now). The decoder can keep improving
-within it. Each choice was settled by simulation or by replaying real camera
-reads, except the two judgment calls marked as such.
+within it. Most choices were settled by simulation or by replaying real
+camera reads; the judgment calls are marked as such.
 
 ### One bit per cell, in hatch direction
 
@@ -872,17 +872,20 @@ more of the 14- and 16-cell views of a chart with data cells; larger views
 fix as often, by a wider margin. The rule of 2 bits everywhere stays, for
 the frames where the mask phase is wrong.
 
-### Size 2048
+### Size 2048: a judgment call
 
 A fix is the best of 2048 × 2048 addresses at 4 turns, about 17 million
 candidates, and noise alone scores about $`\sqrt{2\ln N}=5.8`$: hence the
 strength floor of 6. Each doubling of the code multiplies the candidates by
-4, and with them the chance that one scores 6 by accident. In simulation, on
-4,223 small views of a chart made with the same mask but other sequences,
-size 4096 accepted 54 false fixes and size 2048 accepted 27; both fixed the
-right chart equally often. A larger code also takes longer to search. Larger
-cells give reach at neither cost: 2048 cells of 1.355 mm span 2.8 m, about
-7.7 m², or about 128 sheets of US Letter.
+4, and with them the chance that noise alone scores 6.
+
+In practice that leaves room to spare. In simulation, 14,850 views of the
+chart, 11 to 28 cells across, tilted, blurred and with noise from heavy to
+nearly hopeless (66% down to 11% fixed), gave no wrong fix, nor did 2,970
+frames of noise alone. Size 4096 did exactly as well, with a full search
+about a quarter slower. So 2048 is a choice of enough reach over more: 2048
+cells of 1.355 mm span 2.8 m, about 7.7 m², or about 128 sheets of US
+Letter, and larger cells extend that at no cost to the search.
 
 ### The 32 × 32 mask
 
@@ -929,7 +932,7 @@ exact search of all 17 million candidates, by 2048 × 2048 FFTs, would take
 about 200 ms a frame on a phone's CPU and 112 MB of memory. With the
 blocks, one search serves both kinds of chart in a small part of that.
 
-### Judgment calls: the 28-cell window and the 1.5 confidence floor
+### More judgment calls: the 28-cell window and the 1.5 confidence floor
 
 Two numbers are not derived; the data only shows that they are safe. The
 window of 28 × 28 cells read around the
