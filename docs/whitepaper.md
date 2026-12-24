@@ -888,11 +888,11 @@ program.
 
 **Position found, small data payload not yet read**
 
-| Size | Light noise | 2 | 3 | 4 | Nearly hopeless | All | US Letter sheets covered |
-|---|---|---|---|---|---|---|---|
-| 1024 | 86% | 71% | 53% | 40% | 26% | 55.1% | 32 |
-| **2048** | 84% | 69% | 51% | 40% | 26% | 54.2% | 128 |
-| 4096 | 80% | 66% | 51% | 41% | 25% | 52.6% | 510 |
+| Size | Light noise | 2 | 3 | 4 | Nearly hopeless | All |
+|---|---|---|---|---|---|---|
+| 1024 | 86% | 71% | 53% | 40% | 26% | 55.1% |
+| **2048** | 84% | 69% | 51% | 40% | 26% | 54.2% |
+| 4096 | 80% | 66% | 51% | 41% | 25% | 52.6% |
 
 **Position found, plain chart**
 
