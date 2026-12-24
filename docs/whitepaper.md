@@ -866,12 +866,11 @@ Finding the mask narrows the camera down to places a multiple of 32 cells
 apart. One is the true place; the others are its *rivals*. The mask looks
 the same at all of them, so only the column and row bits can tell them
 apart, and the more of those bits differ, the safer the fix.
-
-![The true place, a rival 2 bits apart and the closest rival on the chart, 5 bits apart](whitepaper/rivals.svg)
-
 The sequences therefore keep rivals at least 5 bits apart over any 10
 symbols. Windows that aren't rivals need only 2, because the mask already
 tells them apart.
+
+![The true place, a rival 2 bits apart and the closest rival on the chart, 5 bits apart](whitepaper/rivals.svg)
 
 ### Size 2048: a judgment call
 
