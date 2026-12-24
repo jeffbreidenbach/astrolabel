@@ -846,7 +846,7 @@ that differ.*
 | View, cells across | 9 | 10 | 11 | 12 |
 |---|---|---|---|---|
 | No interleave | 33% | 72% | 90% | 95% |
-| Interleave 2 | 63% | 95% | 99% | 100% |
+| **Interleave 2 (the chart)** | 64% | 94% | 99.5% | 99% |
 | Interleave 4 | 64% | 95% | 99% | 99% |
 
 Fixes in simulation: 600 views of each size at random angles, 9 px per
@@ -879,33 +879,23 @@ The decoder compares a view with 2048 × 2048 places at 4 turns each, about
 $`\sqrt{2\ln N}=5.8`$ even on pure noise, so a fix must score at least 6.
 Doubling the chart's size gives luck four times as many chances.
 
-The simulation below compares three sizes on the same views: 14 to 28 cells
-across, tilted, blurred, and in five steps of noise, from light to nearly
-hopeless. All three use sequences made the same quick way, without the last
-tuning that the chart's own have. Each percentage is of 886 views.
+Size 2048 covers about 7.7 m², or 128 sheets of US Letter, with 1.355 mm
+cells. Half the size would cover a quarter of that. Twice the size would
+cover four times as much, but take longer to search, and on a chart with a
+payload it would fix somewhat fewer views, because the address cells alone
+must then rule out more places. On a plain chart, size makes little
+difference to how many views are fixed.
 
-| Chart with a short link, views fixed | Light noise | 2 | 3 | 4 | Nearly hopeless | All | US Letter sheets covered |
-|---|---|---|---|---|---|---|---|
-| Size 1024 | 84% | 68% | 54% | 39% | 27% | 54.1% | 32 |
-| **Size 2048** | 83% | 67% | 49% | 39% | 25% | 52.3% | 128 |
-| Size 4096 | 77% | 62% | 47% | 38% | 25% | 49.7% | 510 |
+This is how the chart does in simulation, with views 14 to 28 cells across,
+tilted, blurred, and in five steps of noise:
 
-| Plain chart, views fixed | Light noise | 2 | 3 | 4 | Nearly hopeless | All |
-|---|---|---|---|---|---|---|
-| Size 1024 | 92% | 76% | 58% | 43% | 29% | 59.4% |
-| **Size 2048** | 93% | 74% | 56% | 43% | 30% | 59.3% |
-| Size 4096 | 93% | 74% | 56% | 43% | 29% | 58.9% |
+| Views fixed | Light noise | 2 | 3 | 4 | Nearly hopeless |
+|---|---|---|---|---|---|
+| Plain chart | 91% | 73% | 55% | 44% | 30% |
+| Chart with a short link, not yet read | 85% | 68% | 50% | 39% | 27% |
 
-On a plain chart the size makes no difference. With a payload, when only the
-address cells count, each doubling costs about two views in a hundred. A
-full search at 4096 also takes about a quarter longer than at 2048. Size
-2048 gives four times the area of 1024 for a small loss.
-
-Wrong fixes are rare. The three test codes gave one in 26,580 views: at size
-2048, the decoder picked a rival, a place a multiple of 32 cells away. The
-real chart's sequences are tuned to keep rivals further apart
-([section 6](#6-the-position-code)). In 34,880 views like these, the real
-chart gave no wrong fixes.
+Each percentage is of 886 views. The other views gave no fix rather than a
+wrong one: in 34,880 views like these, none was fixed wrong.
 
 ### The 32 × 32 mask
 
