@@ -846,7 +846,7 @@ that differ.*
 | View, cells across | 9 | 10 | 11 | 12 |
 |---|---|---|---|---|
 | No interleave | 33% | 72% | 90% | 95% |
-| **Interleave 2 (the chart)** | 64% | 94% | 99.5% | 99% |
+| **Interleave 2** | 64% | 94% | 99.5% | 99% |
 | Interleave 4 | 64% | 95% | 99% | 99% |
 
 Fixes in simulation: 600 views of each size at random angles, 9 px per
@@ -887,13 +887,13 @@ program.
 | Small data payload, not yet read: views fixed | Light noise | 2 | 3 | 4 | Nearly hopeless | All | US Letter sheets covered |
 |---|---|---|---|---|---|---|---|
 | Size 1024 | 86% | 71% | 53% | 40% | 26% | 55.1% | 32 |
-| **Size 2048 (the chart)** | 84% | 69% | 51% | 40% | 26% | 54.2% | 128 |
+| **Size 2048** | 84% | 69% | 51% | 40% | 26% | 54.2% | 128 |
 | Size 4096 | 80% | 66% | 51% | 41% | 25% | 52.6% | 510 |
 
 | Plain chart: views fixed | Light noise | 2 | 3 | 4 | Nearly hopeless | All |
 |---|---|---|---|---|---|---|
 | Size 1024 | 92% | 75% | 57% | 44% | 29% | 59.5% |
-| **Size 2048 (the chart)** | 91% | 75% | 56% | 44% | 29% | 59.1% |
+| **Size 2048** | 91% | 75% | 56% | 44% | 29% | 59.1% |
 | Size 4096 | 92% | 75% | 57% | 45% | 29% | 59.4% |
 
 Each percentage is of 1,800 views. On a plain chart, size makes no
@@ -910,9 +910,9 @@ random:
 
 | Views fixed, by cells across | 14 | 16 | 18 | 22 | 28 |
 |---|---|---|---|---|---|
-| **Small data payload, size 2048 (the chart)** | 26% | 54% | 62% | 74% | 83% |
+| **Small data payload, size 2048** | 26% | 54% | 62% | 74% | 83% |
 | Small data payload, size 4096 | 19% | 49% | 59% | 73% | 83% |
-| **Plain, size 2048 (the chart)** | 83% | 87% | 89% | 93% | 95% |
+| **Plain, size 2048** | 83% | 87% | 89% | 93% | 95% |
 | Plain, size 4096 | 83% | 87% | 89% | 92% | 95% |
 
 The larger size costs only small views of a chart with a payload, such as
