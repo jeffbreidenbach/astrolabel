@@ -11,8 +11,6 @@ print can tell exactly where on the image it is looking.
 hatched one way or the other. Picture: NASA, ESA, CSA, STScI; J. DePasquale,
 A. Koekemoer, A. Pagan (STScI), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).*
 
-**[White paper](docs/whitepaper.md)**: for engineers and engineers-at-heart.
-
 ## Sample charts
 
 **[Sample charts for printing](https://github.com/jeffbreidenbach/astrolabel/releases/download/sample-charts/astrolabel-sample-charts.pdf)**: one PDF (9 MB), a chart on each
@@ -33,6 +31,8 @@ may not read charts printed under an older one. Each chart records its
 version in electronic metadata, and `astrolabel --version` shows the
 supported version. Most recent breaking change was 2026-12-22, for all
 charts: new sequences and a new mask.
+
+**[White paper](docs/whitepaper.md)**: for engineers and engineers-at-heart.
 
 ## Hatches
 
