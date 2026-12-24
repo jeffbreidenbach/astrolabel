@@ -973,8 +973,29 @@ price of blocks every 4 is that half the columns go unread, which costs about
 cover an even and an odd row, and so read both interleaved bits of each
 column they touch.
 
-The blocks also let one search serve both kinds of chart, with and without
-a payload ([section 7](#7-finding-our-spot-on-the-cyclic-codes)).
+**Why one search is enough.** The app doesn't know in advance whether a chart
+carries a payload, and searching for each kind separately would repeat the
+costliest step, multiplying pairs of cells to find the mask's phase. This
+pattern lets both kinds share those products, for three reasons:
+
+- **It repeats every 4 cells.** Two cells 4 apart are always both address
+  cells or both data cells. So a product is either wholly useful or wholly
+  noise, never half of each. Since 4 is also a multiple of the interleave,
+  the unknown column or row bit still cancels.
+- **It follows rows and columns.** A cell is an address cell when its row and
+  its column both qualify. Along a pair of rows, the products are added up
+  by column modulo 4, so each of those sums is all address cells or all data
+  cells.
+- **It repeats in step with the mask.** 4 divides 32, so each guess at the
+  mask's phase also says which cells are address cells, with nothing more to
+  search for.
+
+The decoder forms the products once and adds them up twice: all of them, as
+if every cell held the address, and the address cells' alone, as if there
+were a payload. (For the second it adds pairs 8 and 12 apart, since it has
+fewer to work with.) The better explanation wins, so the same search that
+finds the address also tells whether the chart has a payload
+([section 7](#step-1-the-mask-phase-from-pairs-of-cells)).
 
 ### More judgment calls: the 28-cell window and the 1.5 confidence floor
 
