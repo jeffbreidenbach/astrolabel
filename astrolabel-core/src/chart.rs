@@ -1268,15 +1268,15 @@ fn scores(s: &[f64], cols: usize, rows: usize, codes: &CodeSet, signs: &[Vec<Vec
     for t in 0..ni {
         sums.iter_mut().for_each(|v| *v = 0.0);
         // Four rows at a time, for fewer trips to memory.
-        let mut fours = live.chunks_exact(4);
-        for x in &mut fours {
+        let (fours, rest) = live.as_chunks::<4>();
+        for x in fours {
             let [z0, z1, z2, z3] = [0, 1, 2, 3].map(|k| z[x[k] * ni + t]);
             let [b0, b1, b2, b3] = [0, 1, 2, 3].map(|k| &across[x[k] * nj..(x[k] + 1) * nj]);
             for ((((sc, b0), b1), b2), b3) in sums.iter_mut().zip(b0).zip(b1).zip(b2).zip(b3) {
                 *sc = *sc - z0 * b0 - z1 * b1 - z2 * b2 - z3 * b3;
             }
         }
-        for &x in fours.remainder() {
+        for &x in rest {
             let zv = z[x * ni + t];
             sums.iter_mut().zip(&across[x * nj..(x + 1) * nj]).for_each(|(sc, bv)| *sc -= zv * bv);
         }
