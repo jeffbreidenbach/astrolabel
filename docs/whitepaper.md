@@ -558,21 +558,6 @@ rank-1 pattern explains, $`\sigma_1^2/\lVert D\rVert_F^2`$, must stay under
 0.5 for every shift. Evenly spaced starting points fail this rule; squares
 pass it.
 
-**Why 28 × 36?** The string's length, $`2^n-1`$, must split into two factors
-that share nothing. They should also be close to each other, so that a view
-sees as much of the mask one way as the other. That leaves few choices:
-
-| String | Blocks | Mask | Phases to tell apart |
-|---|---|---|---|
-| 15 | 3 × 5 | 12 × 20 cells | 240 |
-| **63** | 7 × 9 | 28 × 36 cells | 1008 |
-| 255 | 15 × 17 | 60 × 68 cells | 4080 |
-
-(31 and 127 are prime, and don't split.) A mask is best when a view holds
-about one of it. The smallest repeats several times within a view, so its
-later copies add nothing new. The largest has four times as many phases to
-search, and no view the decoder reads would ever hold a whole one.
-
 The phase is also a check on the answer: only one alignment in 1008 passes by
 chance, about 10 bits of protection.
 
@@ -607,32 +592,25 @@ that seam would follow different rules.
 
 At the default cell size, the chart is 4.8 × 6.2 m.
 
-**Why 127?** The column and row strings set the chart's size, and few lengths
-will do. A shift register string is $`2^n-1`$ long, and that must share no
-factor with 7 or 9, the mask's sides in blocks. If it did, the strings and the
-mask would start over together early, and the chart would repeat sooner than
-it should:
+**Why this size?** The rules so far allow only certain sizes. The mask's string
+must split into two sides that share no factor, and the column and row strings
+must share none with either side. But several combinations pass, and choosing
+among them is a judgment call. We wanted three things at once:
 
-| String | Factors | With this mask |
-|---|---|---|
-| 31 | 31 | 868 × 1116 cells |
-| 63 | 7 × 9 | shares both sides |
-| **127** | 127 | 3556 × 4572 cells |
-| 255 | 3 × 5 × 17 | shares a 3 with 9 |
-| 511 | 7 × 73 | shares the 7 |
-| 1023 | 3 × 11 × 31 | shares a 3 with 9 |
-| 2047 | 23 × 89 | 57,316 × 73,692 cells |
+- **Area.** A larger chart covers a wall or a floor, or leaves room for many
+  separate charts.
+- **Speed.** Starting from scratch, a phone searches every phase of the mask,
+  and then every rival. A larger mask has more phases, and longer strings
+  make more rivals.
+- **Small views.** The more places there are, the better the luckiest wrong
+  one matches, so a view needs more cells before its answer can be trusted.
+  This matters most for small payloads, where only the address cells count
+  until the payload is read.
 
-A chart of 31s would be 1.2 × 1.5 m, too small for a wall or a floor. One of
-2047s would be 78 m across, and would leave the search 260 times as many
-rivals. 127 sits alone in between.
-
-**What size costs.** The best of $`N`$ chance matches scores about
-$`\sqrt{2\ln N}`$, so a larger chart needs a stronger match before a fix can
-be trusted: 6.0 for the 65 million candidates here. A plain chart has
-strength to spare. The cost falls on small views of a chart with a payload,
-such as puzzle pieces and close-ups, where only the address cells count until
-the payload is read.
+A 28 × 36 mask with strings of 127 balances them. The chart is as large as a
+good-sized wall, a phone finds its place on it from scratch in about 15 ms,
+and a small payload can still be read from a close-up or a single puzzle
+piece.
 
 ### How far apart places are
 
