@@ -10,7 +10,7 @@ checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
 name = "astrolabel"
-version = "1.0.4"
+version = "1.1.0"
 dependencies = [
  "astrolabel-core",
  "flate2",
@@ -21,7 +21,7 @@ dependencies = [
 
 [[package]]
 name = "astrolabel-android"
-version = "1.0.4"
+version = "1.1.0"
 dependencies = [
  "astrolabel-live",
  "jni",
@@ -29,11 +29,11 @@ dependencies = [
 
 [[package]]
 name = "astrolabel-core"
-version = "1.0.4"
+version = "1.1.0"
 
 [[package]]
 name = "astrolabel-ios"
-version = "1.0.4"
+version = "1.1.0"
 dependencies = [
  "astrolabel-core",
  "astrolabel-live",
@@ -41,14 +41,14 @@ dependencies = [
 
 [[package]]
 name = "astrolabel-live"
-version = "1.0.4"
+version = "1.1.0"
 dependencies = [
  "astrolabel-core",
 ]
 
 [[package]]
 name = "astrolabel-python"
-version = "1.0.4"
+version = "1.1.0"
 dependencies = [
  "astrolabel",
  "astrolabel-core",

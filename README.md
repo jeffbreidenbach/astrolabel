@@ -29,8 +29,8 @@ This is **Astrolabel v0.6**: the cells, hatching and position code
 together. This digital visual language is not final: until 1.0, a new version
 may not read charts printed under an older one. Each chart records its
 version in electronic metadata, and `astrolabel --version` shows the
-supported version. Most recent breaking change was 2026-12-22, for all
-charts: new sequences and a new mask.
+supported version. Most recent breaking change was 2026-12-24, for all
+charts: new sequences and a new mask, on a larger chart with no seam.
 
 **[White paper](docs/whitepaper.md)** for engineers and engineers-at-heart.
 
@@ -61,7 +61,7 @@ charts: new sequences and a new mask.
 ## Position Code
 
 One bit per cell, `h(i, j) = hx[i] ⊕ hy[j] ⊕ mask`, from two sequences of
-2-bit symbols and a 28 × 36 mask that breaks up visible plaid. All three are
+2-bit symbols and a 28 × 36 mask that hides visible stripes. All three are
 shift register strings, 127 bits long for the sequences and 63 for the mask,
 so a few constants in `astrolabel-core/src/codes.rs` make the whole chart.
 
@@ -450,7 +450,7 @@ android/            Kotlin + CameraX app
 ios/                Swift app for iPhone
 pictures/           source pictures for the sample charts, and their captions
 screen/index.html   shows screen charts one image pixel per screen pixel
-tools/              printing (ipp-print.sh), the sample charts (make-charts.sh)
+tools/              printing (ipp-print.sh), the sample charts (make-charts.sh), the white paper's figures
 ```
 
 This software publication strategy is to be as low friction and painless
