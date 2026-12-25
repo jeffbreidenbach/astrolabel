@@ -59,10 +59,10 @@ rest of this paper takes them in order.
    sparse code, decoded by elimination or belief propagation, turns them
    back into a message.
 
-Two fundamental tools carry most of the weight: the FFT (stage 1) and
-correlation (stages 3 and 4). Correlation is just "multiply and add". Done
+Two fundamental tools carry most of the weight: the FFT and
+correlation. Correlation is just "multiply and add". Done
 by brute force, stage 4 alone would take billions of them a frame; the
-code's structure (section 7) brings that down to a few million.
+code's structure brings that down to a few million.
 
 Each choice is explained where it comes up. Those that are printed into
 charts are fixed by the symbology version, 0.6 here. The decoder can keep
