@@ -1242,27 +1242,46 @@ fn scores(s: &[f64], cols: usize, rows: usize, codes: &CodeSet, signs: &[Vec<Vec
     let (il, w, h) = (codes.il, codes.mask_w, codes.mask_h);
     let (rx, ry) = (a % il, b % il);
     let [alpha, beta] = signs;
-    let mut z = vec![0.0f64; il * rows];
-    // β at every corner row j0 = b + h·u, a cell's row at a time: the sums
-    // over j0 then run along memory, and vectorize.
+    // α at every corner column i0 = a + w·t, a cell's column at a time, and β
+    // at every corner row j0 = b + h·u, a cell's row at a time: both sums then
+    // run along memory, and vectorize.
+    let ni = (codes.period_x() - a).div_ceil(w);
     let nj = (codes.period_y() - b).div_ceil(h);
+    let down: Vec<f64> = (0..il * cols).flat_map(|x| (0..ni).map(move |t| (x, t))).map(|(x, t)| alpha[x / cols][a + w * t + x % cols]).collect();
     let across: Vec<f64> = (0..il * rows).flat_map(|x| (0..nj).map(move |u| (x, u))).map(|(x, u)| beta[x / rows][b + h * u + x % rows]).collect();
-    let mut sums = vec![0.0f64; nj];
-    for i0 in (a..codes.period_x()).step_by(w) {
-        // z[ρ][row] = Σ_{col ≡ ρ − rx} s[row][col]·α(i0 + col, (ry + row) mod il)
-        z.iter_mut().for_each(|v| *v = 0.0);
-        for r in 0..rows {
-            let al = &alpha[(ry + r) % il][i0..i0 + cols];
-            for (c, (&v, &av)) in s[r * cols..(r + 1) * cols].iter().zip(al).enumerate() {
-                z[((rx + c) % il) * rows + r] += v * av;
+    // z[ρ·rows + row][t] = Σ_{col ≡ ρ − rx} s[row][col]·α(i0 + col, (ry + row) mod il).
+    // Cells left out (0: the data cells, when only the address cells count)
+    // cost nothing, nor do the rows without any other.
+    let mut z = vec![0.0f64; il * rows * ni];
+    let mut live = vec![false; il * rows];
+    for r in 0..rows {
+        for (c, &v) in s[r * cols..(r + 1) * cols].iter().enumerate() {
+            if v != 0.0 {
+                let (x, y) = ((rx + c) % il * rows + r, (ry + r) % il * cols + c);
+                live[x] = true;
+                z[x * ni..(x + 1) * ni].iter_mut().zip(&down[y * ni..(y + 1) * ni]).for_each(|(z, al)| *z += v * al);
             }
         }
+    }
+    let live: Vec<usize> = (0..il * rows).filter(|&x| live[x]).collect();
+    let mut sums = vec![0.0f64; nj];
+    for t in 0..ni {
         sums.iter_mut().for_each(|v| *v = 0.0);
-        for (&zv, row) in z.iter().zip(across.chunks_exact(nj)) {
-            sums.iter_mut().zip(row).for_each(|(sc, bv)| *sc -= zv * bv);
+        // Four rows at a time, for fewer trips to memory.
+        let mut fours = live.chunks_exact(4);
+        for x in &mut fours {
+            let [z0, z1, z2, z3] = [0, 1, 2, 3].map(|k| z[x[k] * ni + t]);
+            let [b0, b1, b2, b3] = [0, 1, 2, 3].map(|k| &across[x[k] * nj..(x[k] + 1) * nj]);
+            for ((((sc, b0), b1), b2), b3) in sums.iter_mut().zip(b0).zip(b1).zip(b2).zip(b3) {
+                *sc = *sc - z0 * b0 - z1 * b1 - z2 * b2 - z3 * b3;
+            }
+        }
+        for &x in fours.remainder() {
+            let zv = z[x * ni + t];
+            sums.iter_mut().zip(&across[x * nj..(x + 1) * nj]).for_each(|(sc, bv)| *sc -= zv * bv);
         }
         for (u, &sc) in sums.iter().enumerate() {
-            put(sc, i0, b + h * u);
+            put(sc, a + w * t, b + h * u);
         }
     }
 }
