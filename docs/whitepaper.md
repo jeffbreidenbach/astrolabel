@@ -447,10 +447,11 @@ sets were tried, and since only 127 differences are possible along each axis,
 each set could be checked completely. The chart uses one that keeps the
 closest places farthest apart.
 
-### Step 4: a mask, so it doesn't look like plaid
+### Step 4: a mask, to hide the stripes
 
 An XOR of column bits and row bits is a rank-1 pattern: every row is the same
-pattern or its inverse. Printed, it shows as a plaid of stripes. A mask, half
+pattern or its inverse. Printed, it shows as stripes running both ways, like
+plaid, a visual artifact that would distract from the picture. A mask, half
 ones and half zeros, breaks up that structure so the chart looks like even
 texture.
 
@@ -1005,7 +1006,7 @@ about one of it. The smallest repeats several times within a view, so its
 later copies add nothing new. The largest has four times as many phases to
 search, and no view the decoder reads would ever hold a whole one.
 
-Besides breaking up the plaid, the mask's phase is a check: only one
+Besides hiding the stripes, the mask's phase is a check: only one
 alignment in 1008 passes by chance, about 10 bits of protection. The mask
 must also satisfy one rule: no shift of it may differ from itself by nearly a
 rank-1 pattern, or the sequences could absorb the difference and the decoder
