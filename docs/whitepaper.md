@@ -3,7 +3,7 @@
 A white paper on the math and algorithms: hatched cells as radio carriers,
 the FFT that finds them, the cyclic position code, the search that finds
 your spot, the fountain code that carries a payload, and why each
-choice was made. Symbology 0.5.
+choice was made. Symbology 0.6.
 
 ![Chart cells turned 22.5° as printed](whitepaper/hero.svg)
 
@@ -31,7 +31,7 @@ data cells, which can also carry a payload.*
 
 A camera sees a few square centimeters of a printed sheet, at an unknown
 distance, angle, rotation and perspective, under uneven light. From that
-view alone it must say which cells of a 2048 × 2048 address space it is
+view alone it must say which cells of a 3556 × 4572 chart it is
 looking at, to a fraction of a cell, and how the page sits relative to the
 camera. This is called a *fix*. Nothing on the page marks a corner or a
 center: every part of the chart looks like every other part, apart from
@@ -353,56 +353,51 @@ Each cell's bit comes from two cyclic binary sequences, $`h_x`$ for
 columns and $`h_y`$ for rows, plus a small 2-D mask:
 
 ```math
-h(i,j) = h_x[i]\;\oplus\;h_y[j]\;\oplus\;\text{mask}(i \bmod 32,\; j \bmod 32).
+h(i,j) = h_x[i]\;\oplus\;h_y[j]\;\oplus\;\text{mask}(i \bmod 28,\; j \bmod 36).
 ```
-
-Both sequences have 2048 symbols, so the address space is 2048 × 2048
-cells, about 2.8 m on a side at the default cell size, and addresses repeat
-beyond that.
 
 ![Column bits, row bits and the mask, XORed into the chart's bits](whitepaper/code.svg)
 
-*The 32 × 32 cells from 704 across and 288 down, drawn from the real code;
-black is 1. Neighboring rows of the column bits differ, as do neighboring
-columns of the row bits, because the code is interleaved, as explained below.*
+*One whole mask, the 28 × 36 cells from 700 across and 288 down, drawn from
+the real code; black is 1. Neighboring rows of the column bits differ, as do
+neighboring columns of the row bits, because the code is interleaved, as
+explained below.*
 
-### Cyclic windows
+The two sequences say where you are. The mask makes the chart look like even
+texture and tells the decoder where to begin. All three come from short
+strings of bits read by formula, so a few numbers make the whole chart, and
+the distance between any two places on it can be worked out exactly. This
+section builds it up step by step.
 
-The property that makes a sequence a position code is that every window of
-$`k`$ consecutive symbols, read cyclically, appears only once. Then seeing
-any $`k`$ consecutive columns tells you which columns they are. The chart's
-sequences use $`k=10`$ and a stronger rule: every window and every
-window's *complement* differ from every other window in at least $`d=2`$
-bits.
+### Step 1: a string that never looks like itself
 
-Most of those windows never compete, though. The mask (below) gives the
-address modulo 32, which leaves a window only 63 *rivals* on its axis: the
-windows a multiple of 32 away, and their complements. So the sequences
-spend their freedom there. Rivals differ in at least 5 of the 20 bits of a
-10-symbol window. And because a chart with a payload is fixed from its
-address cells alone, they are also kept apart as those cells
-read them: at least 3 of 16 bits in a view 16 cells across, and 7 of 28 in
-one 28 across.
+Start with a *shift register*: 7 bits in a row. At each step it puts out the
+bit at one end, moves the rest along, and fills the gap with the XOR of a few
+of its own bits. Wired right, it passes through every pattern of 7 bits
+except all zeros before it repeats. Its output is a string of
+$`L=2^7-1=127`$ bits, repeating forever, with three useful properties:
 
-These are not cyclic codes in the algebraic sense (no generator
-polynomial). They are found by simulated annealing: flip a bit, keep the
-flip if it moves rivals apart, sometimes keep it even if it doesn't, less
-often as the search goes on, and never settle for two windows closer than
-$`d`$.
+- **Every window is unique.** Any 7 bits in a row occur at just one place in
+  the string.
+- **It is balanced.** 64 ones and 63 zeros.
+- **XOR it with a shifted copy of itself, and you get the same string back**,
+  from another starting point.
 
-The complement rule exists because of the XOR-to-product identity. In
-$`\pm1`$ form,
+![A string, the same string shifted, and their XOR, which is the string again](whitepaper/string.svg)
 
-```math
-x(i,j) = a(i)\, b(j)\, \mu(i,j),
-```
+*The chart's column string. The third row is the first, moved along.*
 
-with $`a=(-1)^{h_x}`$, $`b=(-1)^{h_y}`$ and $`\mu = (-1)^{\text{mask}}`$.
-Flipping every $`a`$ and every $`b`$ leaves the product unchanged, so from
-cells alone the decoder can recover $`a`$ and $`b`$ only up to a shared
-sign. A window must therefore not resemble the complement of another.
+The third property is the one that matters. Two places on the chart are told
+apart by the bits in which they differ, and those are the XOR of the string
+with a shifted copy of itself. So the differences are never few by bad luck.
+They are the string again: balanced, whichever two places you compare. And
+since the string has only 127 starting points, there are only 127 ways two
+places can differ along an axis, few enough to check every one.
 
-### Interleave
+The chart uses one such string for columns and another, wired differently,
+for rows.
+
+### Step 2: two bits per column
 
 Each column has two bits of its own, not one: together they are its
 *symbol*. Even rows show the first bit and odd rows the second, so two
@@ -410,52 +405,164 @@ different patterns alternate down the page. For columns 708 to 713:
 
 | Column | 708 | 709 | 710 | 711 | 712 | 713 |
 |---|---|---|---|---|---|---|
-| Symbol | 00 | 01 | 00 | 11 | 00 | 10 |
-| Even rows show | 0 | 0 | 0 | 1 | 0 | 1 |
-| Odd rows show | 0 | 1 | 0 | 1 | 0 | 0 |
+| Symbol | 11 | 10 | 01 | 10 | 00 | 10 |
+| Even rows show | 1 | 1 | 0 | 1 | 0 | 1 |
+| Odd rows show | 1 | 0 | 1 | 0 | 0 | 0 |
 
 Rows work the same way, with symbols of their own: even columns show a
 row's first bit and odd columns its second. Column $`i`$ uses bit
 $`j \bmod 2`$ of its symbol in row $`j`$, and row $`j`$ uses bit
-$`i \bmod 2`$ of its symbol in column $`i`$:
+$`i \bmod 2`$ of its symbol in column $`i`$. In $`\pm1`$ form, with
+$`a=(-1)^{h_x}`$, $`b=(-1)^{h_y}`$ and $`\mu=(-1)^{\text{mask}}`$,
 
 ```math
 x(i,j) = a(i,\, j\bmod 2)\;b(j,\, i\bmod 2)\;\mu(i,j).
 ```
 
-The two patterns are designed as one: the search above judges a window of
-$`k=10`$ symbols by all 20 of its bits, so two places may share every first
-bit as long as their second bits differ. That doubles the information per
-column without making the window wider. The matrix is no longer
-rank 1 overall, but each of its four interleave subgrids (even or odd rows
-by even or odd columns) still is.
+This doubles the information per column without making a view any wider. The
+matrix $`a\,b`$ is no longer rank 1 overall, but each of its four interleave
+subgrids (even or odd rows by even or odd columns) still is.
 
-### Why the mask
+### Step 3: why everything moves in fours
 
-A pure XOR of a column and a row sequence is a rank-1 pattern: every row is
-the same pattern or its inverse. Printed, it shows as a plaid of stripes.
-The 32 × 32 mask, balanced half ones and half zeros, breaks up that
-structure so the chart looks like even texture. It also helps the decoder:
-the mask's phase in the window gives the address modulo 32, which cuts the
-search 1024-fold.
+A chart that carries a payload is found by its address cells alone, the 2 × 2
+blocks every 4 cells in the figure at the top. So the pattern that matters
+repeats every 4 cells, and the code is built to match: it moves one step
+along its strings per *block* of 4 cells. Within a block, each of the 4
+columns has two bits, and each of those 8 has its own starting point on the
+string:
 
-The mask must satisfy one rule: no cyclic shift of it may differ from
-itself by a rank-1 pattern. If one did, a wrong mask phase would leave an
-error that the sequences $`a`$ and $`b`$ could absorb, and the decoder
-couldn't tell the phases apart. The rule is checked by power iteration: the
-largest singular value squared over the total energy,
-$`\sigma_1^2/\lVert D\rVert_F^2`$, must be under 0.5 for every shifted
-difference $`D`$. The chart's mask stays under 0.14.
+```math
+h_x[i,\rho] = \text{string}\big[(\lfloor i/4\rfloor + \text{start}(i \bmod 4,\, \rho)) \bmod 127\big].
+```
 
-### How much redundancy there really is
+An address column is then an address column in every block, and the ones a
+view can see read runs of consecutive bits from the string, so step 1 holds
+for address cells just as it does for all of them. Together, the columns
+repeat every $`4\times127=508`$ cells.
 
-These distances count bits of the sequences, and each bit is read many
-times. The decoder reads about 28 × 28 cells: each bit of a column's symbol
-is seen in about 14 rows, and the score sums all of them. Two addresses
-typically disagree in about half of nearly 800 cells. On address cells
-alone the closest pair of rivals, one that shares its whole row address,
-still disagrees in 49 of 196. What protects the fix is that large-scale
-disagreement, and section 7 shows how it is measured.
+The starting points are the only numbers here that no formula gives. Many
+sets were tried, and since only 127 differences are possible along each axis,
+each set could be checked completely. The chart uses one that keeps the
+closest places farthest apart.
+
+### Step 4: a mask, so it doesn't look like plaid
+
+An XOR of column bits and row bits is a rank-1 pattern: every row is the same
+pattern or its inverse. Printed, it shows as a plaid of stripes. A mask, half
+ones and half zeros, breaks up that structure so the chart looks like even
+texture.
+
+The mask helps the decoder too. Where the view falls on the mask, its
+*phase*, gives the address modulo 28 across and 36 down, which cuts the
+search 1008-fold. That works only if the mask looks different at every phase,
+so it is made of the same kind of string: a register of 6 bits, whose string
+is $`2^6-1=63`$ long.
+
+### Step 5: wrapping the mask evenly
+
+The mask is a tile, repeated over the whole chart. How do you lay a
+one-dimensional string onto a tile so that it carries on, without a break,
+into the next copy on every side?
+
+Again it moves in blocks of 4 × 4 cells. The mask is 7 blocks wide and 9
+high. Each block to the right moves 9 steps along the string, and each block
+down moves 7:
+
+![The place each block reads on the string of 63, carrying on into the next copy of the mask](whitepaper/wrap.svg)
+
+Seven blocks to the right is $`7\times9=63`$ steps, once around the whole
+string and back to the start. Nine blocks down is $`9\times7=63`$ steps, the
+same. So there is no edge where one copy meets the next: the string runs
+straight through. That is what *wrapping evenly* means, and it takes two
+things. The string's length must be the product of the two sides,
+$`63=7\times9`$, so that every place on the string is used exactly once. And
+7 and 9 must share no factor, or some places would be used twice and others
+never.
+
+It matters because step 1 now holds for the mask in every direction. Shift
+the mask by any number of whole blocks and XOR it with itself, and the
+result is the string again, balanced: half the cells differ, for every
+shift, across the edges too.
+
+**Within a block**, the 16 cells read the string from 16 starting points.
+Number them $`r = 0`$ to 15 along the rows; cell $`r`$ starts at $`r^2`$:
+
+```math
+\text{mask}(i,j) = \text{string}\big[(9\lfloor i/4\rfloor + 7\lfloor j/4\rfloor + r^2) \bmod 63\big],\qquad r = i \bmod 4 + 4\,(j \bmod 4).
+```
+
+Why squares? Even steps would undo the work. If the starts grew by a fixed
+amount per cell across and another per cell down, some shift of the mask
+would line up 12 of the 16 cells of every block with themselves, whatever the
+two amounts, and the mask would look three-quarters the same at two phases.
+Squares grow unevenly, so what lines up one pair of cells doesn't line up the
+others: no shift lines up more than 2 of the 16.
+
+### Step 6: a chart with no seam
+
+Each piece of the pattern now repeats at its own pace:
+
+| Piece | Repeats across | Repeats down |
+|---|---|---|
+| Columns | every 508 cells | |
+| Rows | | every 508 cells |
+| Mask | every 28 cells | every 36 cells |
+
+A place on the chart is known by where all of these stand at once, so the
+chart can go on until they all start over together:
+
+```math
+4\times7\times127 = 3556 \text{ cells across},\qquad 4\times9\times127 = 4572 \text{ cells down}.
+```
+
+There, every string is back at its beginning, at the same moment. The right
+edge carries on into the left one, and the bottom into the top, exactly as
+if there were no edge. That is what *seamless* means: a camera looking across
+the edge sees ordinary chart, and every rule in this section holds there too.
+At any other size some string would be cut off partway, and views across
+that seam would follow different rules.
+
+At the default cell size, the chart is 4.8 × 6.2 m.
+
+### How far apart places are
+
+Two places that differ in only a few cells are easily confused, so the
+question to ask of a position code is how close its closest places are. For
+this one it can be answered exactly. All of its parts are shift register
+strings, so the differences between two places follow a fixed set of rules (a
+*linear code*, in the language of error correction), and every pair can be
+counted without visiting each one.
+
+Take a view 16 cells across, on a chart whose payload hasn't been read, so
+that only its 64 address cells count. These histograms count every pair of
+places on the chart, at every quarter turn, whose address cells line up:
+66 trillion pairs.
+
+![How many of 64 address cells differ, for every pair of places on the chart](whitepaper/separation.svg)
+
+*Bits picked by coin flips would differ in 32 of the 64 cells on average.*
+
+The bottom one shows the *rivals*: places a whole number of masks away, where
+the mask looks just the same and only the columns and rows can tell. Every
+place has $`127^2-1=16{,}128`$ of them. **None differs in fewer than 18 of
+the 64 cells.** With coin flips, each place could expect about two rivals
+closer than that. This is step 1 at work: the differences are always the
+string, so there is no unlucky place.
+
+The top one shows all the other places, about 4 million for each. There are
+so many that chance has its way with a few: 126 of the 66 trillion pairs
+differ in only 6 cells. But these are the places the mask rules out, and it
+does so before the search begins (section 7).
+
+On a chart without a payload every cell counts, and a smaller view will do.
+In a view 10 cells across, the closest rival differs in 30 of the 100
+cells:
+
+![A place on the chart, its closest rival and a usual one](whitepaper/rivals.svg)
+
+A larger view only adds cells. The decoder reads up to 28 × 28, where two
+places typically differ in half of nearly 800.
 
 ## 7. Finding our spot on the cyclic codes
 
@@ -468,9 +575,9 @@ candidate is a matched filter:
 S(i_0,j_0) = \sum_{r}\sum_{c} y(c,r)\; x(i_0+c,\; j_0+r).
 ```
 
-There are $`2048^2\approx4.2`$ million addresses and 4 turns. Scoring each
-directly over 784 cells would take about 13 billion multiply-adds per
-frame. The decoder avoids that with one search for every chart, with or
+There are $`3556\times4572\approx16.3`$ million addresses and 4 turns.
+Scoring each directly over 784 cells would take about 51 billion
+multiply-adds per frame. The decoder avoids that with one search for every chart, with or
 without data cells: a screen of cell pairs finds the mask phase, then a
 separable search finds the address.
 
@@ -505,7 +612,13 @@ adds up coherently at the true phase (every term has the same sign) and
 averages out at wrong ones. Squaring removes the unknown sign. Pairs 4
 columns apart in a row cancel $`b`$ the same way. Summing $`G^2`$ over all
 row pairs, column pairs and classes gives a screen value for every one of
-the 1024 phases.
+the 1008 phases.
+
+The mask makes this cheap. The product
+$`\hat\mu(i,j)\,\hat\mu(i,j+4)`$ is the mask XORed with itself one block
+away, which is its own string from another starting point. So a phase only
+chooses where on the string of 63 the sum begins, and the decoder computes
+one sum per starting point instead of one per phase.
 
 There are two kinds of chart to look for: one where every cell follows the
 position code, and one with data cells, where only the address cells do
@@ -532,18 +645,18 @@ each kind go on.
 
 ### Step 3: the separable search
 
-A mask phase fixes the address modulo 32, leaving $`2048/32 = 64`$ choices
-per axis: 4096 candidates. With the mask undone (call the result $`u`$),
-the score factors:
+A mask phase fixes the address modulo the mask, leaving
+$`3556/28 = 4572/36 = 127`$ choices per axis: 16,129 candidates. With the
+mask undone (call the result $`u`$), the score factors:
 
 ```math
 S(i_0,j_0) = \sum_r b(j_0+r)\;\underbrace{\sum_c u(c,r)\, a(i_0+c)}_{z_r(i_0)}.
 ```
 
-For each of the 64 values of $`i_0`$, the inner sums $`z_r`$ cost one pass
-over the cells. Then each of the 64 values of $`j_0`$ costs one pass over
-the rows. That is $`64\cdot784 + 64\cdot64\cdot28\approx165{,}000`$
-multiply-adds per phase instead of 3.2 million. (With interleave, $`z`$ is
+For each of the 127 values of $`i_0`$, the inner sums $`z_r`$ cost one pass
+over the cells. Then each of the 127 values of $`j_0`$ costs one pass over
+the rows. That is $`127\cdot784 + 127\cdot127\cdot28\approx550{,}000`$
+multiply-adds per phase instead of 12.6 million. (With interleave, $`z`$ is
 kept per column class, and the bit of $`b`$ used depends on it.)
 
 ### Strength and confidence
@@ -553,18 +666,18 @@ $`\lVert y\rVert = \sqrt{\sum y^2}`$:
 
 | Measure | Definition | Accepted at | Meaning |
 |---|---|---|---|
-| Strength | $`S_\text{best}/\lVert y\rVert`$ | at least 6 | How far the best match stands above what a wrong address scores |
+| Strength | $`S_\text{best}/\lVert y\rVert`$ | at least 6.25 | How far the best match stands above what a wrong address scores |
 | Confidence | $`(S_\text{best}-S_\text{second})/\lVert y\rVert`$ | at least 1.5 | How far it stands above the best other address |
 
 From the matched-filter refresher, a wrong address scores about
-$`N(0,1)`$ in these units, and the best of about 17 million wrong ones
-scores about 5.8. A true match over $`N`$ cells whose reads have mean
+$`N(0,1)`$ in these units, and the best of about 65 million wrong ones
+scores about $`\sqrt{2\ln N}=6.0`$. A true match over $`N`$ cells whose reads have mean
 $`m`$ and rms $`\rho`$ scores about $`\sqrt N\,m/\rho`$: with 784 cells
-and $`m/\rho = 0.7`$, about 20. So a strength threshold of 6 sits just
+and $`m/\rho = 0.7`$, about 20. So a strength threshold of 6.25 sits just
 above the luckiest wrong address, and the confidence margin guards against
 a close second place, typically a neighboring address that shares most of
 the window's cells. The runner-up is taken among the addresses scored
-exactly, those of the shortlisted mask phases, not all 17 million, so
+exactly, those of the shortlisted mask phases, not all 65 million, so
 confidence reads somewhat higher than a margin over every address would;
 the strength floor is the guard that doesn't depend on the shortlist.
 
@@ -778,7 +891,7 @@ about 1.25 per bit of the cells it keeps.
 |---|---|---|
 | Short link | 97 bits | $`\lceil1.7\times97/0.75\rceil = 220`$: a view 15 cells across |
 | Letter sheet, full | about 1.6 kB | every cell of the sheet |
-| Whole address space | about 230 kB | $`2048^2\times0.75/1.7/8`$ |
+| Whole chart | about 900 kB | $`3556\times4572\times0.75/1.7/8`$ |
 
 The ceiling on single camera frames is not the code. Frames plateau at
 about 84% success whatever the cell count, because some frames have two or
@@ -789,7 +902,7 @@ on a handheld scan of a printed puzzle, 95% of single frames read the link.
 ## 10. Why these choices
 
 Everything in this section is printed into charts, so changing any of it
-means a new symbology version (0.5 now). The decoder can keep improving
+means a new symbology version (0.6 now). The decoder can keep improving
 within it. Most choices were settled by simulation or by replaying real
 camera reads; the judgment calls are marked as such.
 
@@ -835,108 +948,85 @@ With 2-bit symbols, even and odd rows read different bits, so the same view
 sees 52, each 6 or 7 times, and wrong addresses differ from the right one in
 more cells.
 
-![Two places that look the same without interleave and different with it](whitepaper/interleave.svg)
+![Two places that look nearly the same without interleave and different with it](whitepaper/interleave.svg)
 
 *Column bits at two real places on the chart, six rows of each. Their
-symbols share every first bit (black), so without interleave no number of
-rows tells them apart. The second bits (blue) do: orange marks the cells
-that differ.*
+symbols share all but one first bit (black), so without interleave they look
+nearly the same however many rows you see. The second bits (blue) tell them
+apart: orange marks the cells that differ.*
 
-**Position found, by cells across the view**
+Interleave 4 would read each bit half as often, for more columns' worth of
+information than a small view needs; 3 doesn't divide the blocks of 4.
 
-| Interleave | 9 | 10 | 11 | 12 |
-|---|---|---|---|---|
-| None | 33% | 72% | 90% | 95% |
-| **2** | 64% | 94% | 99.5% | 99% |
-| 4 | 64% | 95% | 99% | 99% |
+### Strings of 127
 
-In simulation: 600 views of each size at random angles, 9 px per cell, and
-no wrong positions. Interleave 4 does no better than 2, and reads each
-bit half as often; 3 doesn't divide the mask. The gain is all in small views
-(puzzle pieces, close-ups): a handheld view usually decodes about 30 cells
-across, where any of these codes works.
+The strings' length sets the chart's size, and few lengths will do. It must
+be $`2^n-1`$, or it isn't a shift register string. And it must share no
+factor with 7 or 9, the mask's sides in blocks. If it did, the strings and
+the mask would start over together early, and the chart would repeat sooner
+than it should:
 
-### Windows of 10 symbols, rivals far apart
+| String | Factors | With this mask |
+|---|---|---|
+| 31 | 31 | 868 × 1116 cells |
+| 63 | 7 × 9 | shares both sides |
+| **127** | 127 | 3556 × 4572 cells |
+| 255 | 3 × 5 × 17 | shares a 3 with 9 |
+| 511 | 7 × 73 | shares the 7 |
+| 1023 | 3 × 11 × 31 | shares a 3 with 9 |
+| 2047 | 23 × 89 | 57,316 × 73,692 cells |
 
-The window length is how many neighboring columns, and rows, the decoder
-must see before it tries to find its place. Shorter is better, since smaller
-views then work. 10 is long enough: in simulation, asking for 11 prevented
-no wrong fixes.
+A chart of 31s would be 1.2 × 1.5 m, too small for a wall or a floor. One of
+2047s would be 78 m across, and would leave the search 260 times as many
+rivals. 127 sits alone in between.
 
-Finding the mask narrows the camera down to places a multiple of 32 cells
-apart. One is the true place; the others are its *rivals*. The mask looks
-the same at all of them, so only the column and row bits can tell them
-apart, and the more of those bits differ, the safer the fix.
-The sequences therefore keep rivals at least 5 bits apart over any 10
-symbols. Windows that aren't rivals need only 2, because the mask already
-tells them apart.
+**What size costs.** The best of $`N`$ chance matches scores about
+$`\sqrt{2\ln N}`$, so a larger chart needs a stronger match before a fix can
+be trusted: 6.0 for the 65 million candidates here. A plain chart has
+strength to spare. The cost falls on small views of a chart with a payload,
+such as puzzle pieces and close-ups, where only the address cells count until
+the payload is read.
 
-![The true place, a rival 2 bits apart and the closest rival on the chart, 5 bits apart](whitepaper/rivals.svg)
+### The 28 × 36 mask
 
-### Size 2048: a judgment call
+The mask's sides follow from its string in the same way: $`2^n-1`$ must
+split into two factors that share nothing, and they should be close to each
+other, so that a view sees as much of the mask one way as the other.
 
-The decoder compares a view with 2048 × 2048 places at 4 turns each, about
-17 million candidates. With that many, the luckiest wrong one scores about
-$`\sqrt{2\ln N}=5.8`$ even on pure noise, so a fix must score at least 6.
-Doubling the chart's size gives luck four times as many chances.
+| String | Blocks | Mask | Phases to tell apart |
+|---|---|---|---|
+| 15 | 3 × 5 | 12 × 20 cells | 240 |
+| **63** | 7 × 9 | 28 × 36 cells | 1008 |
+| 255 | 15 × 17 | 60 × 68 cells | 4080 |
 
-How much does size cost? Here three sizes are compared in simulation, on the
-same views: 14 to 28 cells across, tilted, blurred, and with more and more
-noise. The sequences of all three were made and tuned by the same program.
+(31 and 127 are prime, and don't split.) A mask is best when a view holds
+about one of it. The smallest repeats several times within a view, so its
+later copies add nothing new. The largest has four times as many phases to
+search, and no view the decoder reads would ever hold a whole one.
 
-![Position found against noise at sizes 1024, 2048 and 4096, for a plain chart and one with a small payload](whitepaper/noise.svg)
+Besides breaking up the plaid, the mask's phase is a check: only one
+alignment in 1008 passes by chance, about 10 bits of protection. The mask
+must also satisfy one rule: no shift of it may differ from itself by nearly a
+rank-1 pattern, or the sequences could absorb the difference and the decoder
+couldn't tell the phases apart. The share of the difference that a rank-1
+pattern explains, $`\sigma_1^2/\lVert D\rVert_F^2`$, must stay under 0.5 for
+every shift. This rule is what a mask with evenly spaced starting points
+fails.
 
-*Each point is the share of 1,800 views in which the decoder found the right
-position.*
-
-On a plain chart, size makes no difference. With a payload, only the address
-cells count until it is read, and a larger chart gives them more places to
-rule out. It shows when noise is light: 80% at size 4096 against 84% at 2048.
-In heavy noise, the noise is the limit at any size.
-
-Reads from a real camera show which views lose out:
-
-![Position found against size of view, at sizes 2048 and 4096, on logged camera reads](whitepaper/sizes.svg)
-
-*2,176 logged views of a printed plain chart, with the camera's own mistakes,
-placed on a chart of each size. The payload isn't read yet, so data cells
-count as random.*
-
-Only small views of a chart with a payload do worse at the larger size, such
-as puzzle pieces and close-ups. Those matter here, since a small payload,
-such as a short link, can be read from a view 15 cells across. A full search
-at size 4096 also takes about 25% longer than size 2048.
-
-When the decoder doesn't find the position, it says so. In
-34,880 simulated views of the chart, it never reported a wrong position.
-
-### The 32 × 32 mask
-
-The side trades one search for another: a larger mask has more phases to
-tell apart but leaves fewer rivals at each. On logged camera reads the two
-cancel. With each side's sequences spread apart for it, and as many
-addresses scored, sides of 16, 32 and 64 fixed 48, 50 and 49% of 16-cell
-views and 68, 67 and 68% of 20-cell ones. A side of 16 would repeat every
-22 mm on paper, and 64 takes about three times as long to search.
-
-Besides breaking up the plaid, the mask phase pins the address modulo 32:
-only one alignment in 1,024 passes by chance, about 10 bits of protection.
-Its side must be a multiple of the interleave and of the address cells'
-period, 4. A different mask is a different symbology: charts made with one
-don't fix under the other. Private experiments use their own mask for this
-reason, and an incompatible future version should too, so older readers
-fail cleanly instead of misreading.
+A different mask is a different symbology: charts made with one don't fix
+under the other. Private experiments use their own mask for this reason, and
+an incompatible future version should too, so older readers fail cleanly
+instead of misreading.
 
 ### Address cells: a quarter, in 2 × 2 blocks every 4
 
 Until a payload is read, its data cells look like noise, so the first fix
 rests on the address cells alone. Two questions follow: how many, and where.
 
-**Why not fewer?** A fix needs a strength of 6 to stand clear of the best of
-17 million chance matches.
-Even if every read is perfect, $`n`$ address cells can't score above
-$`\sqrt n`$. So a fix takes at least 36 address cells, and more once there
-is noise:
+**Why not fewer?** A fix needs a strength of 6.25 to stand clear of the best of
+65 million chance matches. Even if every read is perfect, $`n`$ address cells
+can't score above $`\sqrt n`$. So a fix takes at least 40 address cells, and
+more once there is noise:
 
 | Address cells | In a 16-cell view | Highest possible strength |
 |---|---|---|
@@ -944,17 +1034,10 @@ is noise:
 | An eighth | 32 | 5.7: never a fix |
 
 An eighth would leave a sixth more room for the payload, so a short link
-would need a view 14 cells across instead of 15. But no data cell can be used before there is a fix, and the fix would
-then need a larger view. In simulation (400 views of each size, moderate
-noise and tilt):
-
-![Position found against size of view, with a quarter and with an eighth of the cells as address cells](whitepaper/shares.svg)
-
-*An eighth can be laid out in two ways: half of each 2 × 2 block, or half as
-many blocks. Neither finds its position in a view 16 cells across.*
-
-A quarter therefore lets the address and a short link be read from views of
-about the same size.
+would need a view 14 cells across instead of 15. But no data cell can be used
+before there is a fix, and the fix would then need a larger view than the
+link. A quarter lets the address and a short link be read from views of about
+the same size.
 
 **Why this layout?** To find the mask's phase, the pair screen multiplies
 cells a fixed distance apart, which works only if both are address cells or
@@ -968,10 +1051,11 @@ work the same way.*
 
 Blocks along diagonals look better at first, since they read every column.
 But their pairs are 8 cells apart, and a small view holds too few of them to
-find the mask's phase. On logged camera reads they fixed 32, 48 and 65% of
-16-, 20- and 28-cell views, against 47, 67 and 80% for blocks every 4. The
-price of blocks every 4 is that half the columns go unread, which costs about
-20% of the distance between addresses. The blocks are 2 × 2 so that they
+find the mask's phase: 64 in a view 16 cells across, against 192 for blocks
+every 4, which have pairs 4, 8 and 12 apart. The price of blocks every 4 is
+that half the columns go unread. The starting points are chosen with
+that in mind: the 18 of 64 above counts only the columns and rows that are
+read. The blocks are 2 × 2 so that they
 cover an even and an odd row, and so read both interleaved bits of each
 column they touch.
 
@@ -985,7 +1069,7 @@ cells along both rows and columns:
   both data cells, so a product is either wholly useful or wholly noise.
 - **The unknown bit cancels.** 4 is a multiple of the interleave, so both
   cells of a pair use the same bit of the same column or row symbol.
-- **The mask's phase places the pattern.** 4 divides 32, so each guess at the
+- **The mask's phase places the pattern.** 4 divides 28 and 36, so each guess at the
   phase also says which cells are address cells, with nothing more to search
   for.
 
@@ -1005,18 +1089,19 @@ were a payload. (For the second it adds pairs 8 and 12 apart, since it has
 fewer to work with.) The better explanation wins, so the same search that
 finds the address also tells whether the chart has a payload.
 
-### More judgment calls: the 28-cell window and the 1.5 confidence floor
+### Judgment calls: the 28-cell window, and strength 6.25
 
-Two numbers are not derived; the data only shows that they are safe. The
-window of 28 × 28 cells read around the
-image center is plenty for $`k=10`$, and the search's cost grows with the
-rows read; a handheld view usually decodes about 30 cells across. The confidence
-floor of 1.5 rejects close second places; strength 6 does most of the
-guarding. In field telemetry (32,094 accepted fixes) real full decodes had
-confidence 2.2–3.4 at the 1st percentile, and rejected ones under 1.42 at
-the 99th; a floor of 2.5 would have rejected about 1% of real fixes. A
-simulated wrong fix at extreme tilt has scored 1.76, so the floor alone is
-not the guard.
+Two numbers are not derived. The window of up to 28 × 28 cells read around
+the image center is as wide as the mask, and the search's cost grows with the
+rows read; a handheld view usually decodes about 30 cells across. The least
+it tries is 10 × 10.
+
+Strength 6.25 trades fixes for safety. Reads recorded from a phone were
+placed on this chart as 522,240 small views, most of them near the limit of
+what can be read. At 6.25, 9 gave a wrong position. At 6, 34 did; at 6.5,
+only 1, but about 2 more views in 100 with small payloads went unfound. The
+confidence floor of 1.5 rejects close second places; strength does most of
+the guarding.
 
 ### The payload code
 
@@ -1052,8 +1137,8 @@ Every stage, and where to read it in
 | Carrier peaks | chart.rs | `find_carriers` |
 | Phase map and fit | chart.rs | `PhaseMap`, `accumulate`, `refit`, `FIT_SCHEDULE` |
 | Grid offset, cell reads | chart.rs | `read_cells`, `OFFSETS` |
-| Position code | codes.rs, codes.txt | `CodeSet`, `position_bit`, `rival_distance`; made by [`examples/spreadcodes.rs`](../astrolabel-core/examples/spreadcodes.rs) |
-| Mask rules | codes.rs | `search_mask`, `mask_worst_rank1`, `rank1_fraction` |
+| Position code | codes.rs | `CodeSet`, `shift_register`, `SEQUENCE_X`, `SEQUENCE_Y`, `position_bit` |
+| Mask | codes.rs | `MaskString`, `rank1_fraction` |
 | Mask-phase screen | decode.rs | `pair_agreement` |
 | Address search, kind of chart | chart.rs | `align_cells`, `scores`, `RESCORE` |
 | Address cells | payload.rs | `is_address`, `SPLIT_PERIOD` |
@@ -1064,7 +1149,8 @@ Every stage, and where to read it in
 | Payload decoders | payload.rs | `checks_hold`; `decode_span` and `osd`; `decode_long`, `Graph::propagate`, `span_score`, `Graph::peel_score` |
 
 The figures are drawn by [`tools/whitepaper-figures.py`](../tools/whitepaper-figures.py),
-those that show the position code from the chart's own sequences and mask.
+those that show the position code from the chart's own strings. The
+distances are counted by [`tools/pair-distances.py`](../tools/pair-distances.py).
 
 ## 12. Further reading
 

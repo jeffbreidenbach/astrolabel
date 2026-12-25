@@ -1,37 +1,17 @@
 #!/usr/bin/env python3
-"""Draws the white paper's figures (docs/whitepaper/*.svg). The hero,
-the code figure and the interleave figure are drawn from the chart's own code
-(astrolabel-core/src/codes.txt), so they can't drift from it.
+"""Draws the white paper's figures (docs/whitepaper/*.svg). Those that show
+the position code are drawn from the chart's own (chartcode.py), so they can't
+drift from it; the distances are counted by pair-distances.py.
 
     python3 tools/whitepaper-figures.py
 """
+import json
 import math
 import os
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+from chartcode import BLOCKS, H, MASK_H, MASK_W, ROOT, W, X, bit, parts
+
 OUT = os.path.join(ROOT, "docs", "whitepaper")
-
-
-def load_code():
-    d = {}
-    for line in open(os.path.join(ROOT, "astrolabel-core", "src", "codes.txt")):
-        if line[0] != "#" and " " in line:
-            k, v = line.split(None, 1)
-            d[k] = v.strip()
-    hx, hy, mh = d["hx"], d["hy"], d["mh"]
-    il, m = int(d["il"]), int(d["m"])
-    n = len(hx) // il
-
-    def parts(i, j):
-        """What the bit of cell (i, j) is made of: column, row, mask."""
-        return int(hx[(i % n) * il + (j % n) % il]), int(hy[(j % n) * il + (i % n) % il]), int(mh[(j % m) * m + i % m])
-
-    def bit(i, j):
-        """The position bit of cell (i, j), as CodeSet::position_bit."""
-        a, b, c = parts(i, j)
-        return a ^ b ^ c
-
-    return bit, parts
 
 
 def is_address(i, j):
@@ -39,7 +19,7 @@ def is_address(i, j):
     return i % 4 < 2 and j % 4 < 2
 
 
-def hero(bit):
+def hero():
     """Cells around (708, 304), 40 px each, turned 22.5 degrees as printed."""
     w, h, s, turn = 640, 360, 40, 22.5
     i0, j0 = 700, 300  # the cell at the unturned origin
@@ -96,10 +76,10 @@ def hatch():
     return "\n".join(out + ["</svg>"]) + "\n"
 
 
-def code(bit, parts):
-    """32 x 32 cells from (704, 288): column, row and mask bits, and their XOR."""
-    w, h, n, s, gap = 640, 196, 32, 4, 36
-    i0, j0 = 704, 288  # multiples of 32: the mask from its corner
+def code():
+    """One whole mask, 28 x 36 cells from (700, 288): column, row and mask bits, and their XOR."""
+    w, h, n, rows, s, gap = 640, 212, MASK_W, MASK_H, 4, 44
+    i0, j0 = 25 * MASK_W, 8 * MASK_H
     panels = [
         ("column bits", lambda i, j: parts(i, j)[0]),
         ("row bits", lambda i, j: parts(i, j)[1]),
@@ -109,16 +89,16 @@ def code(bit, parts):
     x0 = (w - 4 * n * s - 3 * gap) // 2
     out = [
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" width="{w}" height="{h}" font-family="sans-serif">',
-        "<title>32 by 32 cells of the position code: column bits, XOR row bits, XOR mask, give the chart's bits</title>",
+        "<title>28 by 36 cells of the position code: column bits, XOR row bits, XOR mask, give the chart's bits</title>",
         f'<rect width="{w}" height="{h}" fill="#fff"/>',
     ]
     for p, (name, f) in enumerate(panels):
         x, y = x0 + p * (n * s + gap), 20
-        d = "".join(f"M{x + c * s} {y + r * s}h{s}v{s}h-{s}z" for r in range(n) for c in range(n) if f(i0 + c, j0 + r))
-        out.append(f'<path d="{d}" fill="#111" shape-rendering="crispEdges"/><rect x="{x}" y="{y}" width="{n * s}" height="{n * s}" fill="none" stroke="#777"/>')
-        out.append(f'<text x="{x + n * s // 2}" y="{y + n * s + 24}" font-size="14" fill="#111" text-anchor="middle">{name}</text>')
+        d = "".join(f"M{x + c * s} {y + r * s}h{s}v{s}h-{s}z" for r in range(rows) for c in range(n) if f(i0 + c, j0 + r))
+        out.append(f'<path d="{d}" fill="#111" shape-rendering="crispEdges"/><rect x="{x}" y="{y}" width="{n * s}" height="{rows * s}" fill="none" stroke="#777"/>')
+        out.append(f'<text x="{x + n * s // 2}" y="{y + rows * s + 24}" font-size="14" fill="#111" text-anchor="middle">{name}</text>')
         if p < 3:
-            out.append(f'<text x="{x + n * s + gap // 2}" y="{y + n * s // 2 + 8}" font-size="24" fill="#111" text-anchor="middle">{"⊕⊕="[p]}</text>')
+            out.append(f'<text x="{x + n * s + gap // 2}" y="{y + rows * s // 2 + 8}" font-size="24" fill="#111" text-anchor="middle">{"⊕⊕="[p]}</text>')
     return "\n".join(out + ["</svg>"]) + "\n"
 
 
@@ -146,134 +126,132 @@ def layouts():
     return "\n".join(out+["</svg>"])+"\n"
 
 
-def rivals(bit):
-    """The true place and its rivals on the whole chart, and its cells against
-    a rival 2 column bits away and the closest the chart allows, 5."""
-    n, k, m, s = 2048, 10, 32, 15
-    row, here, rival = 980, 211, 1139
-    cells = lambda i: [[bit(i + c, row + r) for c in range(k)] for r in range(k)]
-    # Two column bits flipped, those of columns 4 and 8 in even rows: not a
-    # place on the chart, but what a rule of 2 bits would allow.
-    near = [[b ^ (r % 2 == 0 and c in (3, 7)) for c, b in enumerate(line)] for r, line in enumerate(cells(here))]
-    diff = lambda other: sum(a != b for p, q in zip(cells(here), other) for a, b in zip(p, q))
-    assert (rival - here) % m == 0 and (diff(near), diff(cells(rival))) == (10, 25)
-    w, h, x0, y0, side = 780, 262, 16, 36, 150
-    at = lambda v: side * v / n
+def string():
+    """The column string, itself moved on, and the XOR of the two."""
+    w, h, n, s, x0, move = 700, 206, 127, 5, 32, 11
+    moved = [X[(t + move) % n] for t in range(n)]
+    both = [a ^ b for a, b in zip(X, moved)]
+    at = next(e for e in range(n) if both == [X[(t + e) % n] for t in range(n)])
+    out = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" width="{w}" height="{h}" font-family="sans-serif">',
+           "<title>A shift register string XORed with a shifted copy of itself is the same string, from another starting point</title>", f'<rect width="{w}" height="{h}" fill="#fff"/>']
+    for q, (name, bits, start, color) in enumerate((("The string", X, 0, "#111"), (f"The same string, read from {move} bits on", moved, n - move, "#111"),
+                                                    (f"Their XOR: the same string again, read from {at} bits on", both, n - at, "#1a50c8"))):
+        y = 28 + 62 * q
+        d = "".join(f"M{x0 + t * s} {y}h{s}v22h-{s}z" for t in range(n) if bits[t])
+        out.append(f'<text x="{x0}" y="{y - 8}" font-size="14" fill="{color}">{name}</text><path d="{d}" fill="{color}" shape-rendering="crispEdges"/><rect x="{x0}" y="{y}" width="{n * s}" height="22" fill="none" stroke="#777"/>')
+        X0 = x0 + start * s
+        out.append(f'<path d="M{X0} {y + 25}l-5 8h10z" fill="#d9480f"/>')
+        if q:
+            out.append(f'<text x="8" y="{y + 17}" font-size="20" fill="#111">{" ⊕="[q]}</text>')
+    out.append(f'<path d="M{x0 + 4} 191l-5 8h10z" fill="#d9480f"/><text x="{x0 + 16}" y="200" font-size="13" fill="#555">where the string\'s first bit is</text>')
+    return "\n".join(out + ["</svg>"]) + "\n"
+
+
+def wrap():
+    """Where each block of the mask reads its string, and one block more each
+    way: the next copy of the mask."""
+    (bw, bh), s, x0, y0 = BLOCKS, 34, 16, 34
+    w, h = 640, y0 + (bh + 2) * s + 12
+    out = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" width="{w}" height="{h}" font-family="sans-serif">',
+           "<title>Blocks step 9 along the string going right and 7 going down; past the last block of a row or column the next copy of the mask carries on without a break</title>",
+           f'<rect width="{w}" height="{h}" fill="#fff"/>', f'<text x="{x0}" y="22" font-size="15" fill="#111">Where each block reads the string of 63</text>']
+    for r in range(bh + 2):
+        for c in range(bw + 2):
+            v, inside = (bh * c + bw * r) % 63, c < bw and r < bh
+            fill = "#ffe600" if v == 0 else "#fff" if inside else "#ececec"
+            out.append(f'<rect x="{x0 + c * s}" y="{y0 + r * s}" width="{s}" height="{s}" fill="{fill}" stroke="#ccc"/><text x="{x0 + (c + .5) * s}" y="{y0 + r * s + 22}" font-size="14" fill="{"#111" if inside or v == 0 else "#777"}" text-anchor="middle">{v}</text>')
+    out.append(f'<rect x="{x0}" y="{y0}" width="{bw * s}" height="{bh * s}" fill="none" stroke="#1a50c8" stroke-width="3"/>')
+    x = x0 + (bw + 2) * s + 24
+    for y, color, text in ((60, "#1a50c8", "One mask: 7 × 9 blocks, 28 × 36 cells"), (100, "#111", "Right: 9 steps along the string"), (122, "#111", "Down: 7 steps along the string"),
+                           (162, "#111", "7 blocks right: 7 × 9 = 63 steps"), (184, "#111", "9 blocks down: 9 × 7 = 63 steps"), (206, "#111", "Either way, back where it began"),
+                           (246, "#555", "Every place on the string is used once."), (268, "#555", "Gray: the next copy of the mask, which"), (290, "#555", "carries on with the same steps.")):
+        out.append(f'<text x="{x}" y="{y}" font-size="14" fill="{color}">{text}</text>')
+    return "\n".join(out + ["</svg>"]) + "\n"
+
+
+def separation():
+    """Places by how many cells differ from the true one, counted exactly."""
+    d = json.load(open(os.path.join(OUT, "pair-distances.json")))
+    blue, orange, places = "#257de0", "#f47230", d["places"]
+    w, h, x0, pw, ph, lo, hi = 720, 520, 76, 624, 170, -8, 6
+    panels = ((78, "Places where the mask looks different", d["others"], blue, "6: 126 of 66 trillion pairs", 6),
+              (308, "Rivals: places where the mask looks the same", d["rivals"], orange, "18: the closest rivals", 18))
+    out = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" width="{w}" height="{h}" font-family="sans-serif" font-size="13" fill="#666">',
+           "<title>Every pair of places on the chart by how many of 64 address cells differ: no rival differs in fewer than 18, no other place in fewer than 6</title>",
+           f'<rect width="{w}" height="{h}" fill="#fff"/>', '<text x="16" y="24" font-size="15" fill="#191919">How many places differ from the true one by how much</text>',
+           '<text x="16" y="44">Per place on the chart, log scale; 64 address cells compared</text>']
+    for y0, name, counts, color, note, first in panels:
+        py = lambda v: y0 + ph * (1 - (math.log10(v) - lo) / (hi - lo))
+        out.append(f'<text x="{x0}" y="{y0 - 8}" font-size="14" fill="#191919">{name}</text>')
+        for e, t in ((-6, "1 in a million"), (-3, "1 in 1,000"), (0, "1"), (3, "1,000"), (6, "1 million")):
+            out.append(f'<path d="M{x0} {py(10**e):.1f}h{pw}" stroke="#e6e6e6"/><text x="{x0 - 8}" y="{py(10**e) + 4.5:.1f}" font-size="{9.5 if e < 0 else 12}" text-anchor="end">{t}</text>')
+        bw = pw / 65
+        for k, n in enumerate(counts):
+            if n:
+                y = py(n / places)
+                out.append(f'<rect x="{x0 + k * bw + 1:.1f}" y="{y:.1f}" width="{bw - 2:.1f}" height="{y0 + ph - y:.1f}" fill="{color}"/>')
+        out.append(f'<path d="M{x0} {y0 + ph}h{pw}" stroke="#bbb"/>')
+        for k in range(0, 65, 8):
+            out.append(f'<text x="{x0 + (k + .5) * bw:.1f}" y="{y0 + ph + 17}" text-anchor="middle">{k}</text>')
+        X1, Y1 = x0 + (first + .5) * bw, py(counts[first] / places) - 6
+        out.append(f'<path d="M{X1:.1f} {Y1:.1f}V{y0 + 24}" stroke="#777"/><text x="{X1 + 5:.1f}" y="{y0 + 20}" fill="#191919"  stroke="#fff" stroke-width="4" paint-order="stroke">{note}</text>')
+    out.append(f'<text x="{x0 + pw / 2}" y="{h - 6}" text-anchor="middle">Cells that differ</text>')
+    return "\n".join(out + ["</svg>"]) + "\n"
+
+
+def rivals():
+    """The true place, its closest rival in a 10-cell view, and one that
+    differs in as many cells as most do."""
+    k, s, row, here = 10, 15, 980, 211
+    cells = lambda i, j: [[bit(i + c, j + r) for c in range(k)] for r in range(k)]
+    true = cells(here, row)
+    diff = lambda other: sum(a != b for p, q in zip(true, other) for a, b in zip(p, q))
+    far = {}
+    for i in range(here % MASK_W, W - k, MASK_W):
+        for j in range(row % MASK_H, H - k, MASK_H):
+            if (i, j) != (here, row):
+                far.setdefault(diff(cells(i, j)), []).append((i, j))
+    assert min(far) >= 30
+    apart = lambda p: abs(p[0] - here) + abs(p[1] - row)
+    near, usual = max(far[min(far)], key=apart), min(far[50], key=lambda p: abs(p[0] - 1500) + abs(p[1] - 3000))
+    w, h, x0, y0, side = 780, 262, 16, 36, 117
+    tall = side * H / W
     blue, orange, gray = "#1a50c8", "#d9480f", "#555"
     out = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" width="{w}" height="{h}" font-family="sans-serif">',
-           "<title>Rivals look the same to the mask. One 2 bits apart would differ in only 10 of 100 cells; the closest on the chart is 5 bits apart and differs in 25</title>",
+           f"<title>Rivals look the same to the mask. The closest to this place still differs in {min(far)} of 100 cells; most differ in about half</title>",
            f'<rect width="{w}" height="{h}" fill="#fff"/>',
            f'<text x="{x0}" y="24" font-size="15" font-weight="bold" fill="#111">The whole chart</text>',
-           f'<rect x="{x0}" y="{y0}" width="{side}" height="{side}" fill="#f6f6f6" stroke="#bbb"/>']
-    dots = "".join(f"M{x0 + at(i):.1f} {y0 + at(j):.1f}h0" for j in range(row % m, n, m) for i in range(here % m, n, m))
-    out.append(f'<path d="{dots}" stroke="#e8a878" stroke-width="1.1" stroke-linecap="round"/>')
-    for i, c, t in ((here, blue, "A"), (rival, orange, "B")):
-        x, y = x0 + at(i), y0 + at(row)
+           f'<rect x="{x0}" y="{y0}" width="{side}" height="{tall:.0f}" fill="#f6f6f6" stroke="#bbb"/>']
+    dots = "".join(f"M{x0 + side * i / W:.1f} {y0 + tall * j / H:.1f}h0" for j in range(row % MASK_H, H, MASK_H) for i in range(here % MASK_W, W, MASK_W))
+    out.append(f'<path d="{dots}" stroke="#e8a878" stroke-width=".5" stroke-linecap="round"/>')
+    for (i, j), c, t in (((here, row), blue, "A"), (near, orange, "B"), (usual, gray, "C")):
+        x, y = x0 + side * i / W, y0 + tall * j / H
         out.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="5" fill="{c}" stroke="#fff" stroke-width="1.5"/>'
-                   f'<text x="{x:.1f}" y="{y - 10:.1f}" font-size="16" font-weight="bold" fill="{c}" stroke="#f6f6f6" stroke-width="5" paint-order="stroke" text-anchor="middle">{t}</text>')
+                   f'<text x="{x + 9:.1f}" y="{y + 5:.1f}" font-size="16" font-weight="bold" fill="{c}" stroke="#f6f6f6" stroke-width="5" paint-order="stroke">{t}</text>')
     for l, text in enumerate(("Dots: places where the", "mask looks as it does at A")):
-        out.append(f'<text x="{x0}" y="{y0 + side + 20 + 17 * l}" font-size="13" fill="{gray}">{text}</text>')
-    for q, (grid, c, t, note) in enumerate(((cells(here), blue, "A, the true place", ("what the camera sees", "")),
-                                            (near, gray, "A rival 2 bits apart", ("10 of 100 cells differ:", "too close, not allowed")),
-                                            (cells(rival), orange, "B, 5 bits apart", ("25 of 100 cells differ:", "as close as rivals get")))):
+        out.append(f'<text x="{x0}" y="{y0 + tall + 20 + 17 * l:.0f}" font-size="13" fill="{gray}">{text}</text>')
+    for q, (grid, c, t, note) in enumerate(((true, blue, "A, the true place", ("what the camera sees", "")),
+                                            (cells(*near), orange, "B, its closest rival", (f"{min(far)} of 100 cells differ", "")),
+                                            (cells(*usual), gray, "C, a usual rival", ("50 of 100 cells differ", "")))):
         x = 212 + q * 192
         out.append(f'<text x="{x}" y="24" font-size="15" font-weight="bold" fill="{c}">{t}</text>')
-        for r, (line, true) in enumerate(zip(grid, cells(here))):
-            for p, (b, a) in enumerate(zip(line, true)):
-                X, Y = x + p * s, y0 + r * s
+        for r, (line, a_line) in enumerate(zip(grid, true)):
+            for p, (b, a) in enumerate(zip(line, a_line)):
                 fill, ink = ("#ffb566", "#000") if a != b else ("#fff", "#777")
-                out.append(f'<rect x="{X}" y="{Y}" width="{s}" height="{s}" fill="{fill}" stroke="#ddd"/>'
-                           f'<text x="{X + s / 2}" y="{Y + 11.5}" font-size="11.5" font-family="monospace" fill="{ink}" text-anchor="middle">{int(b)}</text>')
-        for l, text in enumerate(note):
-            out.append(f'<text x="{x}" y="{y0 + k * s + 20 + 17 * l}" font-size="13" fill="{c}">{text}</text>')
+                out.append(f'<rect x="{x + p * s}" y="{y0 + r * s}" width="{s}" height="{s}" fill="{fill}" stroke="#ddd"/>'
+                           f'<text x="{x + p * s + s / 2}" y="{y0 + r * s + 11.5}" font-size="11.5" font-family="monospace" fill="{ink}" text-anchor="middle">{b}</text>')
+        out.append(f'<text x="{x}" y="{y0 + k * s + 20}" font-size="13" fill="{c}">{note[0]}</text>')
     return "\n".join(out + ["</svg>"]) + "\n"
 
 
-def plot(title, xs, lines, notes=()):
-    """Position found (%) against cells across the view: `lines` of (name,
-    color, values), a name of None repeating the color above; `notes` of
-    (x, percent, text)."""
-    w, h, x0, y0, pw, ph = 560, 330, 56, 58, 480, 214
-    px = lambda x: x0 + pw * (x - xs[0]) / (xs[-1] - xs[0])
-    py = lambda y: y0 + ph * (1 - y / 100)
-    out = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" width="{w}" height="{h}" font-family="sans-serif" font-size="13" fill="#666">',
-           f"<title>{title}</title>", f'<rect width="{w}" height="{h}" fill="#fff"/>',
-           f'<text x="{x0 - 40}" y="20" font-size="15" fill="#191919">Position found, by size of view</text>']
-    x = x0 - 40
-    for name, color, _ in lines:
-        if name:
-            out.append(f'<path d="M{x} 38h18" stroke="{color}" stroke-width="2"/><circle cx="{x + 9}" cy="38" r="4" fill="{color}"/><text x="{x + 24}" y="42.5">{name}</text>')
-            x += 38 + 6.2 * len(name)
-    for y in range(0, 101, 25):
-        out.append(f'<path d="M{x0} {py(y):.1f}h{pw}" stroke="{"#bbb" if y == 0 else "#e6e6e6"}"/><text x="{x0 - 8}" y="{py(y) + 4.5:.1f}" text-anchor="end">{y}%</text>')
-    for v in xs:
-        out.append(f'<text x="{px(v):.1f}" y="{y0 + ph + 20}" text-anchor="middle">{v}</text>')
-    out.append(f'<text x="{x0 + pw / 2}" y="{y0 + ph + 42}" text-anchor="middle">Cells across the view</text>')
-    for _, color, ys in reversed(lines):
-        pts = [(px(a), py(b)) for a, b in zip(xs, ys)]
-        out.append(f'<path d="M{"L".join(f"{a:.1f} {b:.1f}" for a, b in pts)}" fill="none" stroke="{color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>')
-        out += [f'<circle cx="{a:.1f}" cy="{b:.1f}" r="4" fill="{color}" stroke="#fff" stroke-width="2" paint-order="stroke"/>' for a, b in pts]
-    for x, y, text in notes:
-        out.append(f'<text x="{px(x):.1f}" y="{py(y):.1f}" fill="#191919">{text}</text>')
-    return "\n".join(out + ["</svg>"]) + "\n"
-
-
-BLUE, ORANGE, AQUA = "#257de0", "#f47230", "#00b894"
-
-
-def sizes():
-    """Logged camera reads placed on charts of two sizes."""
-    return plot("On logged camera reads, sizes 2048 and 4096 do equally well except in small views of a chart with a payload, where 2048 does better",
-                (14, 16, 18, 22, 28),
-                (("Size 2048", BLUE, (26, 54, 62, 74, 83)), ("Size 4096", ORANGE, (19, 49, 59, 73, 83)),
-                 (None, BLUE, (83, 87, 89, 93, 95)), (None, ORANGE, (83, 87, 89, 92, 95))),
-                ((19.4, 80, "Plain chart"), (19.4, 56, "Small data payload, not yet read")))
-
-
-def shares():
-    """A quarter or an eighth of the cells as address cells, simulated."""
-    return plot("With an eighth of the cells as address cells, no view 16 cells across finds its position; with a quarter, 96% do",
-                (14, 16, 20, 24, 28),
-                (("A quarter", BLUE, (75, 96, 99, 98, 99)), ("An eighth, half of each block", ORANGE, (0, 0, 54, 88, 93)),
-                 ("An eighth, half as many blocks", AQUA, (0, 0, 55, 91, 98))))
-
-
-def noise():
-    """Position found against noise at three chart sizes, simulated."""
-    levels = (5, 15, 25, 35, 50)
-    panels = (("Plain chart", ((91.8, 75.0, 56.9, 44.4, 29.3), (91.4, 74.5, 56.4, 43.7, 29.4), (91.5, 74.7, 56.8, 45.2, 28.7))),
-              ("Small data payload, not yet read", ((85.6, 70.8, 53.1, 40.4, 25.6), (83.9, 69.2, 51.3, 40.1, 26.4), (79.7, 66.2, 51.1, 40.5, 25.4))))
-    sizes = (("Size 1024", AQUA), ("Size 2048", BLUE), ("Size 4096", ORANGE))
-    w, h, y0, pw, ph = 720, 320, 84, 290, 180
-    py = lambda y: y0 + ph * (1 - y / 100)
-    out = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" width="{w}" height="{h}" font-family="sans-serif" font-size="13" fill="#666">',
-           "<title>Position found falls with noise in the same way at sizes 1024, 2048 and 4096; only with a payload and light noise does 4096 fall behind</title>",
-           f'<rect width="{w}" height="{h}" fill="#fff"/>', '<text x="12" y="20" font-size="15" fill="#191919">Position found, by amount of noise</text>']
-    for k, (name, color) in enumerate(sizes):
-        x = 12 + 108 * k
-        out.append(f'<path d="M{x} 40h18" stroke="{color}" stroke-width="2"/><circle cx="{x + 9}" cy="40" r="4" fill="{color}"/><text x="{x + 24}" y="44.5">{name}</text>')
-    for q, (name, values) in enumerate(panels):
-        x0 = 54 + q * 350
-        px = lambda v: x0 + pw * (v - levels[0]) / (levels[-1] - levels[0])
-        out.append(f'<text x="{x0}" y="72" font-size="14" fill="#191919">{name}</text>')
-        for y in range(0, 101, 25):
-            out.append(f'<path d="M{x0} {py(y):.1f}h{pw}" stroke="{"#bbb" if y == 0 else "#e6e6e6"}"/><text x="{x0 - 8}" y="{py(y) + 4.5:.1f}" text-anchor="end">{y}%</text>')
-        out.append(f'<text x="{x0}" y="{y0 + ph + 20}">Light noise</text><text x="{x0 + pw}" y="{y0 + ph + 20}" text-anchor="end">Nearly hopeless</text>')
-        for k in (0, 2, 1):
-            pts = [(px(a), py(b)) for a, b in zip(levels, values[k])]
-            out.append(f'<path d="M{"L".join(f"{a:.1f} {b:.1f}" for a, b in pts)}" fill="none" stroke="{sizes[k][1]}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>')
-            out += [f'<circle cx="{a:.1f}" cy="{b:.1f}" r="4" fill="{sizes[k][1]}" stroke="#fff" stroke-width="2" paint-order="stroke"/>' for a, b in pts]
-    return "\n".join(out + ["</svg>"]) + "\n"
-
-
-def interleave(parts):
-    """Column bits at two places whose symbols share every first bit."""
+def interleave():
+    """Column bits at two places whose symbols share nearly every first bit."""
     w, h, n, rows, s = 640, 350, 12, 6, 20
-    a, b = 120, 1816  # apart by a multiple of 32: the mask is the same
+    a, b = 508, 1684  # apart by a multiple of 28: the mask is the same
     ink = [("#111", "#e4e4e4"), ("#1a50c8", "#d3def6")]  # first and second bits: 1, 0
     out = [
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" width="{w}" height="{h}" font-family="sans-serif">',
-        "<title>Column bits at two places on the chart: the same without interleave, different with it</title>",
+        "<title>Column bits at two places on the chart: nearly the same without interleave, different with it</title>",
         f'<rect width="{w}" height="{h}" fill="#fff"/>',
     ]
     for x, il, name in ((100, 1, "No interleave"), (380, 2, "Interleave 2")):
@@ -314,16 +292,6 @@ SPECTRUM = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 300" widt
 
 if __name__ == "__main__":
     os.makedirs(OUT, exist_ok=True)
-    bit, parts = load_code()
-    # The drawn bits are the chart's: cells 700 to 715 of row 300, as printed.
-    assert "".join(str(bit(700 + c, 300)) for c in range(16)) == "1100000101001010"
-    open(os.path.join(OUT, "hero.svg"), "w").write(hero(bit))
+    for f in (hero, hatch, code, interleave, layouts, string, wrap, separation, rivals):
+        open(os.path.join(OUT, f.__name__ + ".svg"), "w").write(f())
     open(os.path.join(OUT, "spectrum.svg"), "w").write(SPECTRUM)
-    open(os.path.join(OUT, "hatch.svg"), "w").write(hatch())
-    open(os.path.join(OUT, "code.svg"), "w").write(code(bit, parts))
-    open(os.path.join(OUT, "interleave.svg"), "w").write(interleave(parts))
-    open(os.path.join(OUT, "layouts.svg"), "w").write(layouts())
-    open(os.path.join(OUT, "rivals.svg"), "w").write(rivals(bit))
-    open(os.path.join(OUT, "shares.svg"), "w").write(shares())
-    open(os.path.join(OUT, "noise.svg"), "w").write(noise())
-    open(os.path.join(OUT, "sizes.svg"), "w").write(sizes())
