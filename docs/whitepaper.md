@@ -630,12 +630,13 @@ the payload is read.
 
 ### How far apart places are
 
-Two places that differ in only a few cells are easily confused, so the
-question to ask of a position code is how close its closest places are. For
-this one it can be answered exactly. All of its parts are shift register
-strings, so the differences between two places follow a fixed set of rules (a
-*linear code*, in the language of error correction), and every pair can be
-counted without visiting each one.
+Every place has *lookalikes*: other places that differ from it in only a few
+cells, and could be mistaken for it. So the question to ask of a position code
+is how close its closest lookalikes are. For this one it can be answered
+exactly. All of its parts are shift register strings, so the differences
+between two places follow a fixed set of rules (a *linear code*, in the
+language of error correction), and every pair can be counted without visiting
+each one.
 
 Take a view 16 cells across, on a chart whose payload hasn't been read, so
 that only its 64 address cells count. These histograms count every pair of
@@ -646,17 +647,17 @@ places on the chart, at every quarter turn, whose address cells line up:
 
 *Bits picked by coin flips would differ in 32 of the 64 cells on average.*
 
-The bottom one shows the *rivals*: places a whole number of masks away, where
-the mask looks just the same and only the columns and rows can tell. Every
-place has $`127^2-1=16{,}128`$ of them. **None differs in fewer than 18 of
-the 64 cells.** With coin flips, each place could expect about two rivals
-closer than that. This is step 1 at work: the differences are always the
-string, so there is no unlucky place.
+The bottom one shows the *rivals*, the most stubborn lookalikes: places a
+whole number of masks away, where the mask looks just the same and only the
+columns and rows can tell. Every place has $`127^2-1=16{,}128`$ of them.
+**None differs in fewer than 18 of the 64 cells.** With coin flips, each place
+could expect about two rivals closer than that. This is step 1 at work: the
+differences are always the string, so there is no unlucky place.
 
-The top one shows all the other places, about 4 million for each. There are
-so many that chance has its way with a few: 126 of the 66 trillion pairs
-differ in only 6 cells. But these are the places the mask rules out, and it
-does so before the search begins (section 7).
+The top one shows all the other places, about 4 million for each. There are so
+many that chance makes a few close lookalikes: 126 of the 66 trillion pairs
+differ in only 6 cells. But the mask looks different at these, and that rules
+them out before the search begins (section 7).
 
 On a chart without a payload every cell counts, and a smaller view will do.
 In a view 10 cells across, the closest rival differs in 30 of the 100
