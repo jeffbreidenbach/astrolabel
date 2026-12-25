@@ -419,9 +419,10 @@ $`a=(-1)^{h_x}`$, $`b=(-1)^{h_y}`$ and $`\mu=(-1)^{\text{mask}}`$,
 x(i,j) = a(i,\, j\bmod 2)\;b(j,\, i\bmod 2)\;\mu(i,j).
 ```
 
-This doubles the information per column without making a view any wider. The
-matrix $`a\,b`$ is no longer rank 1 overall, but each of its four interleave
-subgrids (even or odd rows by even or odd columns) still is.
+Each column now carries twice the information, so a smaller view is enough to
+find the place. The matrix $`a\,b`$ is no longer rank 1 overall, but each of
+its four interleave subgrids (even or odd rows by even or odd columns) still
+is.
 
 ### Step 3: why everything moves in fours
 
