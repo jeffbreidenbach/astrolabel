@@ -1,0 +1,184 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 700 372" width="700" height="372" font-family="sans-serif">
+<title>The same column of each block of 4 cells reads the next bit of the string, so the address columns read runs of bits in a row</title>
+<rect width="700" height="372" fill="#fff"/>
+<text x="142" y="20" font-size="15" fill="#111">Four blocks across, columns 700 to 715</text>
+<rect x="142" y="34" width="26" height="26" fill="#ffe600" stroke="#fff"/>
+<text x="155.0" y="52" font-size="14" font-weight="bold" fill="#d9480f" text-anchor="middle">1</text>
+<rect x="168" y="34" width="26" height="26" fill="#ffe600" stroke="#fff"/>
+<text x="181.0" y="52" font-size="14" font-weight="bold" fill="#1a50c8" text-anchor="middle">0</text>
+<rect x="194" y="34" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="220" y="34" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="246" y="34" width="26" height="26" fill="#ffe600" stroke="#fff"/>
+<text x="259.0" y="52" font-size="14" font-weight="bold" fill="#d9480f" text-anchor="middle">1</text>
+<rect x="272" y="34" width="26" height="26" fill="#ffe600" stroke="#fff"/>
+<text x="285.0" y="52" font-size="14" font-weight="bold" fill="#1a50c8" text-anchor="middle">1</text>
+<rect x="298" y="34" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="324" y="34" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="350" y="34" width="26" height="26" fill="#ffe600" stroke="#fff"/>
+<text x="363.0" y="52" font-size="14" font-weight="bold" fill="#d9480f" text-anchor="middle">1</text>
+<rect x="376" y="34" width="26" height="26" fill="#ffe600" stroke="#fff"/>
+<text x="389.0" y="52" font-size="14" font-weight="bold" fill="#1a50c8" text-anchor="middle">1</text>
+<rect x="402" y="34" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="428" y="34" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="454" y="34" width="26" height="26" fill="#ffe600" stroke="#fff"/>
+<text x="467.0" y="52" font-size="14" font-weight="bold" fill="#d9480f" text-anchor="middle">0</text>
+<rect x="480" y="34" width="26" height="26" fill="#ffe600" stroke="#fff"/>
+<text x="493.0" y="52" font-size="14" font-weight="bold" fill="#1a50c8" text-anchor="middle">1</text>
+<rect x="506" y="34" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="532" y="34" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="142" y="60" width="26" height="26" fill="#ffe600" stroke="#fff"/>
+<rect x="168" y="60" width="26" height="26" fill="#ffe600" stroke="#fff"/>
+<rect x="194" y="60" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="220" y="60" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="246" y="60" width="26" height="26" fill="#ffe600" stroke="#fff"/>
+<rect x="272" y="60" width="26" height="26" fill="#ffe600" stroke="#fff"/>
+<rect x="298" y="60" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="324" y="60" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="350" y="60" width="26" height="26" fill="#ffe600" stroke="#fff"/>
+<rect x="376" y="60" width="26" height="26" fill="#ffe600" stroke="#fff"/>
+<rect x="402" y="60" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="428" y="60" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="454" y="60" width="26" height="26" fill="#ffe600" stroke="#fff"/>
+<rect x="480" y="60" width="26" height="26" fill="#ffe600" stroke="#fff"/>
+<rect x="506" y="60" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="532" y="60" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="142" y="86" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="168" y="86" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="194" y="86" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="220" y="86" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="246" y="86" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="272" y="86" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="298" y="86" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="324" y="86" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="350" y="86" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="376" y="86" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="402" y="86" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="428" y="86" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="454" y="86" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="480" y="86" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="506" y="86" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="532" y="86" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="142" y="112" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="168" y="112" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="194" y="112" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="220" y="112" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="246" y="112" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="272" y="112" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="298" y="112" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="324" y="112" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="350" y="112" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="376" y="112" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="402" y="112" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="428" y="112" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="454" y="112" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="480" y="112" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="506" y="112" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="532" y="112" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="142" y="138" width="26" height="26" fill="#ffe600" stroke="#fff"/>
+<text x="155.0" y="156" font-size="14" font-weight="bold" fill="#d9480f" text-anchor="middle">1</text>
+<rect x="168" y="138" width="26" height="26" fill="#ffe600" stroke="#fff"/>
+<text x="181.0" y="156" font-size="14" font-weight="bold" fill="#1a50c8" text-anchor="middle">0</text>
+<rect x="194" y="138" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="220" y="138" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="246" y="138" width="26" height="26" fill="#ffe600" stroke="#fff"/>
+<text x="259.0" y="156" font-size="14" font-weight="bold" fill="#d9480f" text-anchor="middle">1</text>
+<rect x="272" y="138" width="26" height="26" fill="#ffe600" stroke="#fff"/>
+<text x="285.0" y="156" font-size="14" font-weight="bold" fill="#1a50c8" text-anchor="middle">1</text>
+<rect x="298" y="138" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="324" y="138" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="350" y="138" width="26" height="26" fill="#ffe600" stroke="#fff"/>
+<text x="363.0" y="156" font-size="14" font-weight="bold" fill="#d9480f" text-anchor="middle">1</text>
+<rect x="376" y="138" width="26" height="26" fill="#ffe600" stroke="#fff"/>
+<text x="389.0" y="156" font-size="14" font-weight="bold" fill="#1a50c8" text-anchor="middle">1</text>
+<rect x="402" y="138" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="428" y="138" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="454" y="138" width="26" height="26" fill="#ffe600" stroke="#fff"/>
+<text x="467.0" y="156" font-size="14" font-weight="bold" fill="#d9480f" text-anchor="middle">0</text>
+<rect x="480" y="138" width="26" height="26" fill="#ffe600" stroke="#fff"/>
+<text x="493.0" y="156" font-size="14" font-weight="bold" fill="#1a50c8" text-anchor="middle">1</text>
+<rect x="506" y="138" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="532" y="138" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="142" y="164" width="26" height="26" fill="#ffe600" stroke="#fff"/>
+<rect x="168" y="164" width="26" height="26" fill="#ffe600" stroke="#fff"/>
+<rect x="194" y="164" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="220" y="164" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="246" y="164" width="26" height="26" fill="#ffe600" stroke="#fff"/>
+<rect x="272" y="164" width="26" height="26" fill="#ffe600" stroke="#fff"/>
+<rect x="298" y="164" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="324" y="164" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="350" y="164" width="26" height="26" fill="#ffe600" stroke="#fff"/>
+<rect x="376" y="164" width="26" height="26" fill="#ffe600" stroke="#fff"/>
+<rect x="402" y="164" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="428" y="164" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="454" y="164" width="26" height="26" fill="#ffe600" stroke="#fff"/>
+<rect x="480" y="164" width="26" height="26" fill="#ffe600" stroke="#fff"/>
+<rect x="506" y="164" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="532" y="164" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="142" y="190" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="168" y="190" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="194" y="190" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="220" y="190" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="246" y="190" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="272" y="190" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="298" y="190" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="324" y="190" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="350" y="190" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="376" y="190" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="402" y="190" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="428" y="190" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="454" y="190" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="480" y="190" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="506" y="190" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="532" y="190" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="142" y="216" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="168" y="216" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="194" y="216" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="220" y="216" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="246" y="216" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="272" y="216" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="298" y="216" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="324" y="216" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="350" y="216" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="376" y="216" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="402" y="216" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="428" y="216" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="454" y="216" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="480" y="216" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="506" y="216" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<rect x="532" y="216" width="26" height="26" fill="#f1f1f1" stroke="#fff"/>
+<path d="M142 34h104v104h-104zM142 138h104v104h-104zM246 34h104v104h-104zM246 138h104v104h-104zM350 34h104v104h-104zM350 138h104v104h-104zM454 34h104v104h-104zM454 138h104v104h-104z" fill="none" stroke="#777" stroke-width="1.5"/>
+<text x="60" y="344" font-size="13" fill="#d9480f">First column of each block:</text><text x="60" y="360" font-size="13" fill="#d9480f">4 bits in a row, starting at bit 48</text>
+<rect x="60" y="302" width="20" height="22" fill="#fff" stroke="#aaa"/><text x="70.0" y="318" font-size="14" fill="#999" font-weight="normal" text-anchor="middle">1</text>
+<rect x="80" y="302" width="20" height="22" fill="#fff" stroke="#aaa"/><text x="90.0" y="318" font-size="14" fill="#999" font-weight="normal" text-anchor="middle">0</text>
+<rect x="100" y="302" width="20" height="22" fill="#fff" stroke="#aaa"/><text x="110.0" y="318" font-size="14" fill="#999" font-weight="normal" text-anchor="middle">0</text>
+<rect x="120" y="302" width="20" height="22" fill="#fff" stroke="#aaa"/><text x="130.0" y="318" font-size="14" fill="#999" font-weight="normal" text-anchor="middle">1</text>
+<rect x="140" y="302" width="20" height="22" fill="#ffe600" stroke="#aaa"/><text x="150.0" y="318" font-size="14" fill="#d9480f" font-weight="bold" text-anchor="middle">1</text>
+<rect x="160" y="302" width="20" height="22" fill="#ffe600" stroke="#aaa"/><text x="170.0" y="318" font-size="14" fill="#d9480f" font-weight="bold" text-anchor="middle">1</text>
+<rect x="180" y="302" width="20" height="22" fill="#ffe600" stroke="#aaa"/><text x="190.0" y="318" font-size="14" fill="#d9480f" font-weight="bold" text-anchor="middle">1</text>
+<rect x="200" y="302" width="20" height="22" fill="#ffe600" stroke="#aaa"/><text x="210.0" y="318" font-size="14" fill="#d9480f" font-weight="bold" text-anchor="middle">0</text>
+<rect x="220" y="302" width="20" height="22" fill="#fff" stroke="#aaa"/><text x="230.0" y="318" font-size="14" fill="#999" font-weight="normal" text-anchor="middle">0</text>
+<rect x="240" y="302" width="20" height="22" fill="#fff" stroke="#aaa"/><text x="250.0" y="318" font-size="14" fill="#999" font-weight="normal" text-anchor="middle">0</text>
+<rect x="260" y="302" width="20" height="22" fill="#fff" stroke="#aaa"/><text x="270.0" y="318" font-size="14" fill="#999" font-weight="normal" text-anchor="middle">1</text>
+<rect x="280" y="302" width="20" height="22" fill="#fff" stroke="#aaa"/><text x="290.0" y="318" font-size="14" fill="#999" font-weight="normal" text-anchor="middle">1</text>
+<path d="M155.0 244L150.0 300" stroke="#d9480f" stroke-width="1.5"/>
+<path d="M259.0 244L170.0 300" stroke="#d9480f" stroke-width="1.5"/>
+<path d="M363.0 244L190.0 300" stroke="#d9480f" stroke-width="1.5"/>
+<path d="M467.0 244L210.0 300" stroke="#d9480f" stroke-width="1.5"/>
+<text x="380" y="344" font-size="13" fill="#1a50c8">Second column of each block:</text><text x="380" y="360" font-size="13" fill="#1a50c8">4 bits in a row, starting at bit 53</text>
+<rect x="380" y="302" width="20" height="22" fill="#fff" stroke="#aaa"/><text x="390.0" y="318" font-size="14" fill="#999" font-weight="normal" text-anchor="middle">1</text>
+<rect x="400" y="302" width="20" height="22" fill="#fff" stroke="#aaa"/><text x="410.0" y="318" font-size="14" fill="#999" font-weight="normal" text-anchor="middle">1</text>
+<rect x="420" y="302" width="20" height="22" fill="#fff" stroke="#aaa"/><text x="430.0" y="318" font-size="14" fill="#999" font-weight="normal" text-anchor="middle">0</text>
+<rect x="440" y="302" width="20" height="22" fill="#fff" stroke="#aaa"/><text x="450.0" y="318" font-size="14" fill="#999" font-weight="normal" text-anchor="middle">0</text>
+<rect x="460" y="302" width="20" height="22" fill="#ffe600" stroke="#aaa"/><text x="470.0" y="318" font-size="14" fill="#1a50c8" font-weight="bold" text-anchor="middle">0</text>
+<rect x="480" y="302" width="20" height="22" fill="#ffe600" stroke="#aaa"/><text x="490.0" y="318" font-size="14" fill="#1a50c8" font-weight="bold" text-anchor="middle">1</text>
+<rect x="500" y="302" width="20" height="22" fill="#ffe600" stroke="#aaa"/><text x="510.0" y="318" font-size="14" fill="#1a50c8" font-weight="bold" text-anchor="middle">1</text>
+<rect x="520" y="302" width="20" height="22" fill="#ffe600" stroke="#aaa"/><text x="530.0" y="318" font-size="14" fill="#1a50c8" font-weight="bold" text-anchor="middle">1</text>
+<rect x="540" y="302" width="20" height="22" fill="#fff" stroke="#aaa"/><text x="550.0" y="318" font-size="14" fill="#999" font-weight="normal" text-anchor="middle">0</text>
+<rect x="560" y="302" width="20" height="22" fill="#fff" stroke="#aaa"/><text x="570.0" y="318" font-size="14" fill="#999" font-weight="normal" text-anchor="middle">1</text>
+<rect x="580" y="302" width="20" height="22" fill="#fff" stroke="#aaa"/><text x="590.0" y="318" font-size="14" fill="#999" font-weight="normal" text-anchor="middle">1</text>
+<rect x="600" y="302" width="20" height="22" fill="#fff" stroke="#aaa"/><text x="610.0" y="318" font-size="14" fill="#999" font-weight="normal" text-anchor="middle">1</text>
+<path d="M181.0 244L470.0 300" stroke="#1a50c8" stroke-width="1.5"/>
+<path d="M285.0 244L490.0 300" stroke="#1a50c8" stroke-width="1.5"/>
+<path d="M389.0 244L510.0 300" stroke="#1a50c8" stroke-width="1.5"/>
+<path d="M493.0 244L530.0 300" stroke="#1a50c8" stroke-width="1.5"/>
+</svg>

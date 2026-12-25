@@ -470,12 +470,12 @@ still is.
 
 ### Step 3: why everything moves in fours
 
-A chart that carries a payload is found by its address cells alone, the 2 × 2
-blocks every 4 cells in the figure at the top. (Section 7 explains why they
-are laid out that way.) So the pattern that matters repeats every 4 cells, and
-the code is built to match: it moves one step along its strings per *block* of
-4 cells. Within a block, each of the 4 columns has two bits, and each of those
-8 has its own starting point on the string:
+A chart that carries a payload is found by its address cells alone, a 2 × 2
+group in each 4 × 4 block. (Section 7 explains why they are laid out that
+way.) So the pattern that matters repeats every 4 cells, and the code is built
+to match: it moves one step along its strings per *block* of 4 cells. Within a
+block, each of the 4 columns has two bits, and each of those 8 has its own
+starting point on the string:
 
 ```math
 h_x[i,\rho] = \text{string}\big[(\lfloor i/4\rfloor + \text{start}(i \bmod 4,\, \rho)) \bmod 127\big].
@@ -483,8 +483,14 @@ h_x[i,\rho] = \text{string}\big[(\lfloor i/4\rfloor + \text{start}(i \bmod 4,\, 
 
 An address column is then an address column in every block, and the ones a
 view can see read runs of consecutive bits from the string, so step 1 holds
-for address cells just as it does for all of them. Together, the columns
-repeat every $`4\times127=508`$ cells.
+for address cells just as it does for all of them.
+
+![Four blocks of cells, and the bits of the string their address columns read](whitepaper/fours.svg)
+
+*Yellow: address cells. The numbers are the column bits they show in even rows,
+before the row bits and the mask are added.*
+
+Together, the columns repeat every $`4\times127=508`$ cells.
 
 The starting points are the only numbers here that no formula gives. Many
 sets were tried, and since only 127 differences are possible along each axis,

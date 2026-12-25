@@ -9,7 +9,7 @@ import json
 import math
 import os
 
-from chartcode import BLOCKS, H, MASK_H, MASK_W, ROOT, W, X, bit, parts
+from chartcode import BLOCKS, H, MASK_H, MASK_W, ROOT, SX, W, X, bit, parts
 
 OUT = os.path.join(ROOT, "docs", "whitepaper")
 
@@ -124,6 +124,36 @@ def layouts():
             out.append(f'<rect x="{x+i*s+1}" y="{y+n*s+8}" width="{s-2}" height="10" fill="{"#2b8a3e" if read[i] else "#fff"}" stroke="#2b8a3e"/>')
         out.append(f'<text x="{x}" y="{y+n*s+38}" font-size="13" fill="#555">{sum(read)} of {n} columns read</text>')
     return "\n".join(out+["</svg>"])+"\n"
+
+
+def fours():
+    """Four blocks of cells, and where the even rows of their address columns
+    read the column string."""
+    w, h, n, rows, s, x0, y0, i0 = 700, 372, 16, 8, 26, 142, 34, 700
+    out = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" width="{w}" height="{h}" font-family="sans-serif">',
+           "<title>The same column of each block of 4 cells reads the next bit of the string, so the address columns read runs of bits in a row</title>",
+           f'<rect width="{w}" height="{h}" fill="#fff"/>', f'<text x="{x0}" y="20" font-size="15" fill="#111">Four blocks across, columns {i0} to {i0 + n - 1}</text>']
+    colors = ("#d9480f", "#1a50c8")
+    for r in range(rows):
+        for c in range(n):
+            out.append(f'<rect x="{x0 + c * s}" y="{y0 + r * s}" width="{s}" height="{s}" fill="{"#ffe600" if is_address(i0 + c, r) else "#f1f1f1"}" stroke="#fff"/>')
+            if r % 2 == 0 and is_address(i0 + c, r):
+                out.append(f'<text x="{x0 + (c + .5) * s}" y="{y0 + r * s + 18}" font-size="14" font-weight="bold" fill="{colors[c % 4]}" text-anchor="middle">{parts(i0 + c, 0)[0]}</text>')
+    d = "".join(f"M{x0 + c * s} {y0 + r * s}h{4 * s}v{4 * s}h-{4 * s}z" for c in range(0, n, 4) for r in range(0, rows, 4))
+    out.append(f'<path d="{d}" fill="none" stroke="#777" stroke-width="1.5"/>')
+    bottom, y, b, count = y0 + rows * s, 302, 20, 12
+    for q, color in enumerate(colors):
+        first = (i0 // 4 + SX[2 * q]) % 127 - 4  # bits shown before the run
+        X0 = 60 + q * 320
+        out.append(f'<text x="{X0}" y="{y + 42}" font-size="13" fill="{color}">{("First", "Second")[q]} column of each block:</text><text x="{X0}" y="{y + 58}" font-size="13" fill="{color}">4 bits in a row, starting at bit {(first + 4) % 127}</text>')
+        for t in range(count):
+            run = 4 <= t < 8
+            v = X[(first + t) % 127]
+            out.append(f'<rect x="{X0 + t * b}" y="{y}" width="{b}" height="{b + 2}" fill="{"#ffe600" if run else "#fff"}" stroke="#aaa"/><text x="{X0 + (t + .5) * b}" y="{y + 16}" font-size="14" fill="{color if run else "#999"}" font-weight="{"bold" if run else "normal"}" text-anchor="middle">{v}</text>')
+        for k in range(4):
+            assert X[(first + 4 + k) % 127] == parts(i0 + 4 * k + q, 0)[0]
+            out.append(f'<path d="M{x0 + (4 * k + q + .5) * s} {bottom + 2}L{X0 + (4 + k + .5) * b} {y - 2}" stroke="{color}" stroke-width="1.5"/>')
+    return "\n".join(out + ["</svg>"]) + "\n"
 
 
 def string():
@@ -292,6 +322,6 @@ SPECTRUM = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 300" widt
 
 if __name__ == "__main__":
     os.makedirs(OUT, exist_ok=True)
-    for f in (hero, hatch, code, interleave, layouts, string, wrap, separation, rivals):
+    for f in (hero, hatch, code, interleave, layouts, fours, string, wrap, separation, rivals):
         open(os.path.join(OUT, f.__name__ + ".svg"), "w").write(f())
     open(os.path.join(OUT, "spectrum.svg"), "w").write(SPECTRUM)
