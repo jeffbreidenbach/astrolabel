@@ -1773,7 +1773,7 @@ mod tests {
             None => (CodeSet::chart(), CodeSet::chart()),
         };
         let mut rng = Rng::new(seed);
-        let c = (rng.f64() * 2048.0, rng.f64() * 2048.0);
+        let c = (rng.f64() * codes.period_x() as f64, rng.f64() * codes.period_y() as f64);
         let mut r = Reader::default();
         for at in sweep(c, frames) {
             if let Some((fix, reads)) = shoot(&codes, &plain, at, &mut rng) {
@@ -1849,7 +1849,7 @@ mod tests {
         let (mut ok, n) = (0, 4);
         for seed in 0..n {
             let mut rng = Rng::new(700 + seed);
-            let at = (rng.f64() * 2048.0, rng.f64() * 2048.0);
+            let at = (rng.f64() * codes.period_x() as f64, rng.f64() * codes.period_y() as f64);
             let cam = CameraModel { width: 450, height: 450, px_per_cell: 10.0, angle: rng.f64() * std::f64::consts::TAU, ..Default::default() };
             let s = shoot_chart(&codes, &|_, _| 0.45, at, &PrintModel::default(), &cam, &mut rng);
             let img = Image::darkness_from_rgb8(s.width, s.height, &s.rgb);

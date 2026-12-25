@@ -28,9 +28,9 @@ use crate::fft::fft2_real;
 /// printed under an older one. Built with `--cfg astrolabel_private` (the
 /// private mask), "-private" follows it.
 #[cfg(not(astrolabel_private))]
-pub const SYMBOLOGY_VERSION: &str = "0.5";
+pub const SYMBOLOGY_VERSION: &str = "0.6";
 #[cfg(astrolabel_private)]
-pub const SYMBOLOGY_VERSION: &str = "0.5-private";
+pub const SYMBOLOGY_VERSION: &str = "0.6-private";
 
 /// Device px between hatch lines, along a row.
 pub const PERIOD: usize = 8;
@@ -52,33 +52,6 @@ pub const CEILING: f32 = 0.75;
 /// Where along a hatch line each pixel's edge falls, in 1/16 px: bit-reversed, so
 /// hatch line edges are dithered evenly at any width.
 const START: [u8; 16] = [0, 8, 4, 12, 2, 10, 6, 14, 1, 9, 5, 13, 3, 11, 7, 15];
-
-impl CodeSet {
-    /// The code set for charts: one bit per cell (h), sequences of 2048
-    /// symbols, so addresses repeat every 2048 cells (32768 device px, about
-    /// 1.39 m at 600 dpi) each way.
-    ///
-    /// Built with `--cfg astrolabel_private`, its mask is the private mask
-    /// ([`CodeSet::private_mask`]).
-    pub fn chart() -> Self {
-        #[allow(unused_mut)]
-        let mut c = Self::from_text(include_str!("codes.txt")).expect("built-in code set is valid");
-        #[cfg(astrolabel_private)]
-        {
-            c.mh = Self::private_mask();
-        }
-        c
-    }
-
-    /// The mask for private symbology experiments (`private-mask.txt`):
-    /// charts printed with it in place of the chart's mask never fix under
-    /// an official decoder.
-    pub fn private_mask() -> Vec<u8> {
-        let t = include_str!("private-mask.txt");
-        let bits = t.lines().find_map(|l| l.strip_prefix("mh ")).expect("private-mask.txt has mh");
-        bits.trim().bytes().map(|c| c - b'0').collect()
-    }
-}
 
 /// Measured tone response of chart hatch lines on a Brother HL-3170CDW at 600
 /// dpi, turned 22.5 deg, cells 0.677 mm (`astrolabel calibrate`'s sheet,
@@ -1259,24 +1232,23 @@ pub fn decode_chart(img: &Image, codes: &CodeSet, p: &DecodeParams) -> Result<Fi
     Ok(fix)
 }
 
-/// Alignment scores of the window corners (i0, j0) = (a + m·t, b + m·u),
+/// Alignment scores of the window corners (i0, j0) = (a + w·t, b + h·u), w × h the
+/// mask's sides,
 /// as [`crate::decode`]'s `align` defines them:
 /// −Σ s[row][col]·α(i0 + col, (ry + row) mod il)·β(j0 + row, (rx + col) mod il),
 /// with α, β the ±1 forms of hx, hy. Calls `put(score, i0, j0)` for each.
 #[allow(clippy::too_many_arguments)]
-fn scores(s: &[f64], cols: usize, rows: usize, codes: &CodeSet, a: usize, b: usize, mut put: impl FnMut(f64, usize, usize)) {
-    let (il, m, lh) = (codes.il, codes.m, codes.len_of(&codes.hx));
+fn scores(s: &[f64], cols: usize, rows: usize, codes: &CodeSet, signs: &[Vec<Vec<f64>>; 2], a: usize, b: usize, mut put: impl FnMut(f64, usize, usize)) {
+    let (il, w, h) = (codes.il, codes.mask_w, codes.mask_h);
     let (rx, ry) = (a % il, b % il);
-    let unroll = |v: &[u8], bit: usize, need: usize| -> Vec<f64> { (0..need).map(|t| 1.0 - 2.0 * v[(t % lh) * il + bit] as f64).collect() };
-    let alpha: Vec<Vec<f64>> = (0..il).map(|bit| unroll(&codes.hx, bit, lh + cols)).collect();
-    let beta: Vec<Vec<f64>> = (0..il).map(|bit| unroll(&codes.hy, bit, lh + rows)).collect();
+    let [alpha, beta] = signs;
     let mut z = vec![0.0f64; il * rows];
-    // β at every corner row j0 = b + m·u, a cell's row at a time: the sums
+    // β at every corner row j0 = b + h·u, a cell's row at a time: the sums
     // over j0 then run along memory, and vectorize.
-    let nj = (lh - b).div_ceil(m);
-    let across: Vec<f64> = (0..il * rows).flat_map(|x| (0..nj).map(move |u| (x, u))).map(|(x, u)| beta[x / rows][b + m * u + x % rows]).collect();
+    let nj = (codes.period_y() - b).div_ceil(h);
+    let across: Vec<f64> = (0..il * rows).flat_map(|x| (0..nj).map(move |u| (x, u))).map(|(x, u)| beta[x / rows][b + h * u + x % rows]).collect();
     let mut sums = vec![0.0f64; nj];
-    for i0 in (a..lh).step_by(m) {
+    for i0 in (a..codes.period_x()).step_by(w) {
         // z[ρ][row] = Σ_{col ≡ ρ − rx} s[row][col]·α(i0 + col, (ry + row) mod il)
         z.iter_mut().for_each(|v| *v = 0.0);
         for r in 0..rows {
@@ -1290,7 +1262,7 @@ fn scores(s: &[f64], cols: usize, rows: usize, codes: &CodeSet, a: usize, b: usi
             sums.iter_mut().zip(row).for_each(|(sc, bv)| *sc -= zv * bv);
         }
         for (u, &sc) in sums.iter().enumerate() {
-            put(sc, i0, b + m * u);
+            put(sc, i0, b + h * u);
         }
     }
 }
@@ -1463,8 +1435,6 @@ const RESCORE: usize = 16;
 type Scored = (f64, usize, usize, usize, i64, i64);
 
 fn align_cells(lc: &HatchCells, img: &Image, codes: &CodeSet) -> Result<Fix, DecodeError> {
-    let lh = codes.len_of(&codes.hx);
-    assert!(lh.is_multiple_of(codes.m) && codes.len_of(&codes.hy) == lh);
     let mut extent_err = None;
     let qc = lc.lat.to_lattice([img.width as f64 / 2.0, img.height as f64 / 2.0]);
     // Two hypotheses: h = 0, every cell follows the code (a chart without
@@ -1489,6 +1459,13 @@ fn align_cells(lc: &HatchCells, img: &Image, codes: &CodeSet) -> Result<Fix, Dec
     let mut cands: Vec<(f64, usize, usize, usize, i64, i64)> = Vec::new();
     let mut left_out = f64::NEG_INFINITY;
     let mut grids: Vec<(usize, Vec<f64>, usize, usize)> = Vec::new();
+    // The sequences as ±1, one row per interleaved bit, run on past their end
+    // for the windows across it.
+    let reach = lc.cols.max(lc.rows);
+    let signs = [&codes.hx, &codes.hy].map(|v| {
+        let len = codes.len_of(v);
+        (0..codes.il).map(|bit| (0..len + reach).map(|t| 1.0 - 2.0 * v[(t % len) * codes.il + bit] as f64).collect()).collect::<Vec<Vec<f64>>>()
+    });
     for rot in 0..4 {
         // A quarter turn swaps the two hatch line directions: the bit flips.
         let sign = if rot % 2 == 0 { 1.0 } else { -1.0 };
@@ -1522,12 +1499,11 @@ fn align_cells(lc: &HatchCells, img: &Image, codes: &CodeSet) -> Result<Fix, Dec
         for &(i, j, v) in &used {
             hm[(j - jmin) as usize * cols + (i - imin) as usize] = v;
         }
-        let m = codes.m;
-        let mut screens = [vec![0.0f64; m * m], vec![0.0f64; m * m]];
+        let mut screens = [(); 2].map(|_| vec![0.0f64; codes.mask.len()]);
         let [every, address] = &mut screens;
-        pair_agreement(&hm, cols, rows, &codes.mh, m, every, address);
+        pair_agreement(&hm, cols, rows, codes, every, address);
         let order = screens.map(|screen| {
-            let mut o: Vec<(f64, usize, usize)> = (0..m * m).map(|k| (screen[k], k % m, k / m)).collect();
+            let mut o: Vec<(f64, usize, usize)> = screen.iter().enumerate().map(|(x, &s)| (s, x % codes.mask_w, x / codes.mask_w)).collect();
             o.sort_by(|x, y| y.0.total_cmp(&x.0));
             o
         });
@@ -1539,10 +1515,9 @@ fn align_cells(lc: &HatchCells, img: &Image, codes: &CodeSet) -> Result<Fix, Dec
     // the best peak.
     let top = [0, 1].map(|h| screened.iter().map(|c| c.5[h][0].0).fold(0.0, f64::max));
     for (rot, cols, rows, imin, jmin, order) in screened {
-        let m = codes.m;
         let hm = &grids.iter().find(|g| g.0 == rot).unwrap().1;
         // The cells a phase (a, b) reads under hypothesis h: every cell, or
-        // its address cells (their pattern's period divides m).
+        // its address cells (their pattern's period divides the mask's sides).
         let mut hs = Vec::with_capacity(hm.len());
         let mut keep = |a: usize, b: usize, h: usize, out: &mut Vec<f64>| {
             hs.clear();
@@ -1556,7 +1531,7 @@ fn align_cells(lc: &HatchCells, img: &Image, codes: &CodeSet) -> Result<Fix, Dec
                     }
                 }
             }
-            unmask_into(out, &hs, cols, rows, &codes.mh, m, a, b);
+            unmask_into(out, &hs, cols, rows, codes, a, b);
         };
         // Per hypothesis, rank the screened phases by how separable they
         // leave its cells, and score the best few.
@@ -1577,7 +1552,7 @@ fn align_cells(lc: &HatchCells, img: &Image, codes: &CodeSet) -> Result<Fix, Dec
             for &(_, a, b) in ranked.iter().take(4) {
                 keep(a, b, h, &mut bh);
                 let (best, second) = (&mut best[h], &mut second[h]);
-                scores(&bh, cols, rows, codes, a, b, |sc, i0, j0| {
+                scores(&bh, cols, rows, codes, &signs, a, b, |sc, i0, j0| {
                     if printed && (cands.len() < RESCORE || sc > cands[cands.len() - 1].0) {
                         match cands.iter().position(|t| (t.1, t.2, t.3) == (rot, i0, j0)) {
                             Some(q) => cands[q].0 = cands[q].0.max(sc),
@@ -1688,10 +1663,11 @@ fn align_cells(lc: &HatchCells, img: &Image, codes: &CodeSet) -> Result<Fix, Dec
     })
 }
 
-/// The chart code's period, cells.
+/// A random position on the chart, cells.
 #[cfg(test)]
-fn period() -> f64 {
-    CodeSet::chart().period_x() as f64
+fn somewhere(rng: &mut crate::codes::Rng) -> (f64, f64) {
+    let c = CodeSet::chart();
+    (rng.f64() * c.period_x() as f64, rng.f64() * c.period_y() as f64)
 }
 
 #[cfg(test)]
@@ -1761,9 +1737,7 @@ mod tests {
     #[test]
     fn codes_valid() {
         let c = CodeSet::chart();
-        assert_eq!(c.period_x(), c.period_y());
-        assert_eq!(c.period_x() % c.m, 0);
-        assert_eq!(CodeSet::from_text(&c.to_text()).unwrap(), c);
+        assert_eq!((c.period_x() % c.mask_w, c.period_y() % c.mask_h), (0, 0));
     }
 
     #[test]
@@ -1795,15 +1769,19 @@ mod tests {
     fn shot(seed: u64, cam: &CameraModel, tone: f32) -> crate::sim::Shot {
         let codes = CodeSet::chart();
         let mut rng = Rng::new(seed);
-        let c = (rng.f64() * period(), rng.f64() * period());
+        let c = somewhere(&mut rng);
         let t = move |i: i64, j: i64| tone + 0.25 * ((i as f32 * 0.11).sin() * (j as f32 * 0.07).cos());
         shoot_chart(&codes, &t, c, &PrintModel::default(), cam, &mut rng)
     }
 
-    /// Distance between a decoded and a true position, cells, modulo the code period.
-    fn err(fx: f64, x: f64) -> f64 {
-        let d = (fx - x).rem_euclid(period());
-        d.min(period() - d)
+    /// Whether a fix lies within `most` cells of where the shot was taken,
+    /// per axis, around the chart's edges.
+    fn near(f: &Fix, shot: &crate::sim::Shot, most: f64) -> bool {
+        let c = CodeSet::chart();
+        [(f.x - shot.x, c.period_x()), (f.y - shot.y, c.period_y())].iter().all(|&(d, period)| {
+            let d = d.rem_euclid(period as f64);
+            d.min(period as f64 - d) < most
+        })
     }
 
     #[test]
@@ -1815,7 +1793,7 @@ mod tests {
         for seed in 0..n {
             let mut rng = Rng::new(seed + 500);
             let cam = CameraModel { width: 282, height: 282, px_per_cell: 9.0, angle: rng.f64() * std::f64::consts::TAU, blur_px: 0.6, ..Default::default() };
-            let c = (rng.f64() * period(), rng.f64() * period());
+            let c = somewhere(&mut rng);
             let tone = |i: i64, j: i64| 0.45 + 0.25 * ((i as f32 * 0.11).sin() * (j as f32 * 0.07).cos());
             let a = shoot_chart(&codes, &tone, c, &PrintModel::default(), &cam, &mut rng);
             let fa = decode_chart(&Image::darkness_from_rgb8(a.width, a.height, &a.rgb), &codes, &p).expect("first frame decodes");
@@ -1829,7 +1807,7 @@ mod tests {
             let r = decode_chart_tracked(&img, &codes, &p, &fa.h, 12);
             fast += t.elapsed();
             match r {
-                Ok(f) if err(f.x, b.x) < 0.2 && err(f.y, b.y) < 0.2 => ok += 1,
+                Ok(f) if near(&f, &b, 0.2) => ok += 1,
                 r => eprintln!("seed {seed} step {step:.1}: {:?} want ({:.2}, {:.2})", r.map(|f| (f.x, f.y)), b.x, b.y),
             }
         }
@@ -1849,7 +1827,7 @@ mod tests {
             let s = shot(seed, &cam, 0.45);
             let img = Image::darkness_from_rgb8(s.width, s.height, &s.rgb);
             match decode_chart(&img, &codes, &DecodeParams::default()) {
-                Ok(f) if err(f.x, s.x) < 0.3 && err(f.y, s.y) < 0.3 => ok += 1,
+                Ok(f) if near(&f, &s, 0.3) => ok += 1,
                 r => eprintln!("seed {seed}: {:?} want ({:.2}, {:.2})", r.map(|f| (f.x, f.y, f.strength, f.confidence)), s.x, s.y),
             }
         }
@@ -1880,7 +1858,7 @@ mod tests {
             let s = shot(seed, &cam, 0.45);
             let img = Image::darkness_from_rgb8(s.width, s.height, &s.rgb);
             match decode_chart(&img, &codes, &DecodeParams::default()) {
-                Ok(f) if err(f.x, s.x) < 0.5 && err(f.y, s.y) < 0.5 => confs.push(f.confidence),
+                Ok(f) if near(&f, &s, 0.5) => confs.push(f.confidence),
                 r => panic!("seed {seed}: {:?} want ({:.2}, {:.2})", r.map(|f| (f.x, f.y, f.confidence)), s.x, s.y),
             }
         }

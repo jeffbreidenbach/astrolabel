@@ -1,15 +1,10 @@
-//! Position sequences.
+//! Position sequences and mask.
 //!
-//! The chart uses two cyclic binary sequences, `hx` and `hy`, which drive
-//! each cell's one bit, the h-bit (which way its hatch lines run):
-//! `h(i,j) = hx[i] ^ hy[j] ^ mask`.
-//!
-//! Both sequences satisfy, for its cyclic windows of `k` bits:
-//! all windows *and their complements* are pairwise at Hamming distance >= `d`.
-//! The complement rule is needed because the decoder recovers each factor only
-//! up to a shared sign flip.
-
-use std::fmt::Write as _;
+//! The chart uses two cyclic binary sequences, `hx` and `hy`, and a mask,
+//! which drive each cell's one bit, the h-bit (which way its hatch lines
+//! run): `h(i,j) = hx[i] ^ hy[j] ^ mask`. All three are shift register
+//! strings, read by formula: [`CodeSet::chart`] makes them from a few
+//! numbers.
 
 /// Small deterministic PRNG (xorshift64*), so code search is reproducible
 /// without pulling in a dependency.
@@ -43,158 +38,100 @@ impl Rng {
     }
 }
 
-/// Randomized depth-first search for a cyclic sequence of length `len`.
-/// Returns `None` if `max_steps` is exhausted.
-pub fn search_sequence(len: usize, k: usize, d: usize, seed: u64, max_steps: u64) -> Option<Vec<u8>> {
-    assert!((2..=k).contains(&d) && k <= 24 && len > k);
-    let mut rng = Rng::new(seed);
-    let mask: u32 = (1u32 << k) - 1;
-
-    // All error patterns of weight <= d-1.
-    let mut flips: Vec<u32> = vec![0];
-    for _ in 0..d - 1 {
-        let mut next = flips.clone();
-        for &f in &flips {
-            for b in 0..k {
-                next.push(f ^ (1 << b));
-            }
-        }
-        next.sort_unstable();
-        next.dedup();
-        flips = next;
-    }
-    let mut blocked = vec![0u16; 1 << k];
-    let place = |blocked: &mut Vec<u16>, w: u32, add: bool| {
-        for &f in &flips {
-            for t in [w ^ f, (w ^ mask) ^ f] {
-                let c = &mut blocked[t as usize];
-                if add {
-                    *c += 1
-                } else {
-                    *c -= 1
-                }
-            }
-        }
-    };
-
-    let mut seq: Vec<u8> = (0..k).map(|_| rng.bit()).collect();
-    let mut w = seq.iter().fold(0u32, |a, &b| (a << 1) | b as u32);
-    let mut words = vec![w];
-    place(&mut blocked, w, true);
-    let mut stack: Vec<Vec<u8>> = Vec::new(); // untried alternatives per appended bit
-
-    // Backtracking is only allowed a little way below the longest prefix seen;
-    // deep backtracking is exponential, and a fresh seed is much cheaper.
-    let backtrack_limit = k + 6;
-    let mut max_len = seq.len();
-    let mut steps = 0u64;
-    while steps < max_steps {
-        steps += 1;
-        max_len = max_len.max(seq.len());
-        if seq.len() + backtrack_limit < max_len {
-            return None;
-        }
-        let mut advanced = false;
-        if seq.len() == len {
-            // Close the cycle: the k-1 wrap-around windows must also be valid.
-            let mut wraps = Vec::new();
-            let mut good = true;
-            for s in len - k + 1..len {
-                let v = (0..k).fold(0u32, |a, t| (a << 1) | seq[(s + t) % len] as u32);
-                if blocked[v as usize] != 0 {
-                    good = false;
-                    break;
-                }
-                place(&mut blocked, v, true);
-                wraps.push(v);
-            }
-            if good {
-                return Some(seq);
-            }
-            for v in wraps {
-                place(&mut blocked, v, false);
-            }
-        } else {
-            let first = rng.bit();
-            let mut cand: Vec<u8> =
-                [first, 1 - first].into_iter().filter(|&b| blocked[(((words[words.len() - 1] << 1) | b as u32) & mask) as usize] == 0).collect();
-            if cand.len() == 2 {
-                // Lookahead: prefer the bit that leaves more open paths.
-                let last = words[words.len() - 1];
-                let mut score = [0u32; 2];
-                for (slot, &b) in cand.iter().enumerate() {
-                    let v = ((last << 1) | b as u32) & mask;
-                    place(&mut blocked, v, true);
-                    score[slot] = count_paths(&blocked, v, mask, 5);
-                    place(&mut blocked, v, false);
-                }
-                if score[1] > score[0] {
-                    cand.swap(0, 1);
-                }
-            }
-            if !cand.is_empty() {
-                let b = cand.remove(0);
-                stack.push(cand);
-                w = ((words[words.len() - 1] << 1) | b as u32) & mask;
-                seq.push(b);
-                words.push(w);
-                place(&mut blocked, w, true);
-                advanced = true;
-            }
-        }
-        if advanced {
-            continue;
-        }
-        // Backtrack.
-        loop {
-            let alts = stack.last_mut()?;
-            let old = words.pop().unwrap();
-            seq.pop();
-            place(&mut blocked, old, false);
-            if let Some(b) = alts.pop() {
-                let v = ((words[words.len() - 1] << 1) | b as u32) & mask;
-                if blocked[v as usize] == 0 {
-                    seq.push(b);
-                    words.push(v);
-                    place(&mut blocked, v, true);
-                    break;
-                }
-            }
-            stack.pop();
-        }
-    }
-    None
+/// One period (2^`degree` − 1 bits) of the shift register string with these
+/// taps: the register starts at 1, puts out its lowest bit, shifts down, and
+/// takes the parity of its tapped bits in at the top.
+fn shift_register(taps: u32, degree: u32) -> Vec<u8> {
+    let mut st = 1u32;
+    (0..(1 << degree) - 1)
+        .map(|_| {
+            let out = (st & 1) as u8;
+            st = (st >> 1) | ((st & taps).count_ones() & 1) << (degree - 1);
+            out
+        })
+        .collect()
 }
 
-/// Checks the window rules for a cyclic sequence; returns the minimum distance
-/// found among windows and window complements.
-pub fn min_window_distance(seq: &[u8], k: usize) -> usize {
-    let n = seq.len();
-    let mask: u32 = (1u32 << k) - 1;
-    let mut words = Vec::with_capacity(2 * n);
-    for s in 0..n {
-        let w = (0..k).fold(0u32, |a, t| (a << 1) | seq[(s + t) % n] as u32);
-        words.push(w);
-    }
-    let comps: Vec<u32> = words.iter().map(|w| w ^ mask).collect();
-    let mut best = k;
-    for i in 0..n {
-        for j in 0..n {
-            if i != j {
-                best = best.min((words[i] ^ words[j]).count_ones() as usize);
-            }
-            best = best.min((words[i] ^ comps[j]).count_ones() as usize);
+/// Cells per side of a block: the sequences and the mask move one step along
+/// their strings per block, and each place within a block has its own start.
+/// The address cells' pattern ([`crate::payload::is_address`]) repeats every
+/// block too, so a view's address cells read runs of the strings.
+const BLOCK: usize = 4;
+
+/// A mask made of one shift register string of period N = pw·ph, pw × ph
+/// blocks of cells: bit (i, j) = string[ph·⌊i/4⌋ + pw·⌊j/4⌋ + start(i mod 4,
+/// j mod 4)]. pw blocks along x, or ph along y, move N along the string: the
+/// mask wraps with no break in the pattern. The product of two of its cells
+/// a fixed distance apart is then the string again, shifted, and the decoder
+/// finds the mask's phase by it ([`crate::decode`]'s pair screen).
+#[derive(Clone, Debug, PartialEq)]
+pub struct MaskString {
+    /// The string, as ±1 (a 1 bit is −1), twice over.
+    pub(crate) signs: Vec<f32>,
+    /// Period of the string.
+    pub(crate) n: usize,
+    /// Steps along the string per block along x and y.
+    pub(crate) steps: [usize; 2],
+    /// Start of the place (i mod 4, j mod 4), at i mod 4 + 4·(j mod 4).
+    pub(crate) starts: [usize; BLOCK * BLOCK],
+    /// How far the string is shifted in the product of two cells 1, 2 and 3
+    /// blocks apart along x and y.
+    pub(crate) pair_shift: [[usize; 3]; 2],
+}
+
+impl MaskString {
+    /// The mask of `blocks` (pw, ph) blocks, whose string has period pw·ph.
+    /// The place r = i mod 4 + 4·(j mod 4) of a block starts at r². Squares
+    /// grow unevenly, so no shift of the mask lines up more than 2 of a
+    /// block's 16 places with themselves; starts a·(i mod 4) + b·(j mod 4)
+    /// would let some shift line up 12, whatever a and b.
+    fn new(string: &[u8], blocks: (usize, usize)) -> Self {
+        let n = string.len();
+        assert_eq!(n, blocks.0 * blocks.1);
+        let steps = [blocks.1, blocks.0];
+        let shift_of = |t: usize| (0..n).find(|&e| (0..n).all(|x| string[x] ^ string[(x + t) % n] == string[(x + e) % n])).expect("a shift register string");
+        MaskString {
+            signs: (0..2 * n).map(|x| 1.0 - 2.0 * string[x % n] as f32).collect(),
+            n,
+            steps,
+            starts: std::array::from_fn(|r| r * r % n),
+            pair_shift: steps.map(|s| [1, 2, 3].map(|b| shift_of(b * s))),
         }
     }
-    best
+
+    /// The mask's bits, row-major.
+    fn bits(&self) -> Vec<u8> {
+        let (w, h) = (BLOCK * self.steps[1], BLOCK * self.steps[0]);
+        let at = |i: usize, j: usize| (self.steps[0] * (i / BLOCK) + self.steps[1] * (j / BLOCK) + self.starts[i % BLOCK + BLOCK * (j % BLOCK)]) % self.n;
+        (0..w * h).map(|x| (self.signs[at(x % w, x / w)] < 0.0) as u8).collect()
+    }
+}
+
+/// The sequences' strings, of period 127: taps, and the start of each bit of
+/// each symbol of a block (2·(t mod 4) + bit). The starts are those that
+/// keep places with the same mask furthest apart (`rivals_keep_apart`).
+const SEQUENCE_DEGREE: u32 = 7;
+const SEQUENCE_X: (u32, [usize; 8]) = (39, [0, 86, 5, 122, 107, 84, 89, 118]);
+const SEQUENCE_Y: (u32, [usize; 8]) = (63, [0, 28, 79, 74, 18, 12, 77, 49]);
+
+/// The mask: 7 × 9 blocks (28 × 36 cells) of a string of period 63.
+const MASK_DEGREE: u32 = 6;
+const MASK_TAPS: u32 = 3;
+const MASK_BLOCKS: (usize, usize) = (7, 9);
+/// The private mask's string ([`CodeSet::private`]).
+const PRIVATE_MASK_TAPS: u32 = 51;
+
+/// A sequence of `len` symbols of 2 bits: bit r of symbol t is
+/// string[⌊t/4⌋ + start(2·(t mod 4) + r)].
+fn sequence((taps, starts): (u32, [usize; 8]), len: usize) -> Vec<u8> {
+    let s = shift_register(taps, SEQUENCE_DEGREE);
+    (0..2 * len).map(|x| s[(x / (2 * BLOCK) + starts[x % (2 * BLOCK)]) % s.len()]).collect()
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct CodeSet {
     /// Minimum decodable window, in cells, along each axis.
     pub k: usize,
-    /// Guaranteed minimum Hamming distance between windows (k symbols).
-    pub d: usize,
     /// Interleave: each sequence position is a symbol of `il` bits. Column i
     /// uses bit (j mod il) of its symbol in row j, and row j uses bit
     /// (i mod il) of its symbol in column i, so an il-bit symbol is read by
@@ -203,14 +140,18 @@ pub struct CodeSet {
     pub il: usize,
     pub hx: Vec<u8>,
     pub hy: Vec<u8>,
-    /// Side of the whitening mask (cells).
-    pub m: usize,
-    /// m×m whitening mask for the h-bit, row-major, indexed by
-    /// absolute (i mod m, j mod m). They break the row/column coherence of
-    /// the separable code (which would otherwise print as a visible plaid)
-    /// and give the decoder a consistency check: the decoded address mod m
-    /// must equal the mask phase it found.
-    pub mh: Vec<u8>,
+    /// The mask's width and height, cells.
+    pub mask_w: usize,
+    pub mask_h: usize,
+    /// The mask, row-major, indexed by absolute (i mod mask_w, j mod
+    /// mask_h). It breaks the row/column coherence of the separable code
+    /// (which would otherwise print as a visible plaid) and gives the decoder
+    /// a consistency check: the decoded address modulo the mask's sides must
+    /// equal the mask phase it found.
+    pub mask: Vec<u8>,
+    /// The mask's formula, for the decoder's fast search of its phase; none
+    /// for a mask read from a file.
+    pub mask_string: Option<std::sync::Arc<MaskString>>,
     /// A data payload printed into the chart's data cells (see
     /// [`crate::payload`]), or none. Decoders leave it empty until they have
     /// read it: they read the position code, and the payload from the data
@@ -220,81 +161,6 @@ pub struct CodeSet {
     /// address cells ([`crate::payload::is_address`]) can be read against
     /// the code.
     pub split: bool,
-}
-
-/// Mask side for new code sets. 32 hides the mask's own repeat better than 8
-/// (judged on screen renders of the color test card).
-pub const DEFAULT_MASK: usize = 32;
-
-/// Looks for an n×n mask such that no cyclic shift of it differs from it by
-/// a separable (rank-1) pattern — otherwise the decoder couldn't tell mask
-/// phases apart. Returns the mask with the best worst-case shift.
-pub fn search_mask(seed: u64, n: usize) -> Vec<u8> {
-    let mut rng = Rng::new(seed);
-    let mut best = (vec![0u8; n * n], f64::INFINITY);
-    let tries = if n <= 8 { 400 } else { 12 };
-    for _ in 0..tries {
-        let mut m = vec![0u8; n * n];
-        // Balanced: half ones.
-        let mut idx: Vec<usize> = (0..n * n).collect();
-        for k in (1..n * n).rev() {
-            let r = (rng.next_u64() % (k as u64 + 1)) as usize;
-            idx.swap(k, r);
-        }
-        for &k in &idx[..n * n / 2] {
-            m[k] = 1;
-        }
-        let worst = mask_worst_rank1(&m, n);
-        if worst < best.1 {
-            best = (m, worst);
-        }
-    }
-    best.0
-}
-
-/// Largest rank-1 energy fraction of `M(shifted) XOR M` over all non-zero
-/// cyclic shifts (1.0 means some shift is indistinguishable from phase 0).
-pub fn mask_worst_rank1(m: &[u8], n: usize) -> f64 {
-    assert_eq!(m.len(), n * n);
-    let mut worst: f64 = 0.0;
-    for a in 0..n {
-        for b in 0..n {
-            if a == 0 && b == 0 {
-                continue;
-            }
-            let d: Vec<f64> = (0..n * n)
-                .map(|k| {
-                    let (i, j) = (k % n, k / n);
-                    let x = m[j * n + i] ^ m[((j + b) % n) * n + (i + a) % n];
-                    1.0 - 2.0 * x as f64
-                })
-                .collect();
-            worst = worst.max(rank1_fraction(&d, n, n, if n <= 8 { 30 } else { 12 }));
-        }
-    }
-    worst
-}
-
-/// Largest rank-1 energy fraction of `a XOR b(shifted)` over every cyclic
-/// shift, zero included: how close mask `b` comes, at any phase, to passing
-/// for `a` (1.0: indistinguishable). Rank-1 patterns don't count as a
-/// difference, since the sequences absorb them.
-pub fn masks_worst_rank1(a: &[u8], b: &[u8], n: usize) -> f64 {
-    assert!(a.len() == n * n && b.len() == n * n);
-    let mut worst: f64 = 0.0;
-    for sa in 0..n {
-        for sb in 0..n {
-            let d: Vec<f64> = (0..n * n)
-                .map(|k| {
-                    let (i, j) = (k % n, k / n);
-                    let x = a[j * n + i] ^ b[((j + sb) % n) * n + (i + sa) % n];
-                    1.0 - 2.0 * x as f64
-                })
-                .collect();
-            worst = worst.max(rank1_fraction(&d, n, n, 12));
-        }
-    }
-    worst
 }
 
 /// σ₁² / ‖A‖²_F of a rows×cols matrix (power iteration).
@@ -365,6 +231,45 @@ pub fn rank1_fraction_il(a: &[f64], cols: usize, rows: usize, il: usize, iters: 
 pub const MAX_IL: usize = 4;
 
 impl CodeSet {
+    /// The code set for charts: one bit per cell (h), 3556 × 4572 cells, the
+    /// size at which the mask (28 × 36) and the sequences (which repeat every
+    /// 4·127 = 508) all start over together: 28·127 and 36·127. The chart
+    /// has no seam: its right edge continues at its left, its bottom at its
+    /// top.
+    ///
+    /// Built with `--cfg astrolabel_private`, it is [`CodeSet::private`].
+    pub fn chart() -> Self {
+        if cfg!(astrolabel_private) {
+            Self::private()
+        } else {
+            Self::with_mask_taps(MASK_TAPS)
+        }
+    }
+
+    /// The code set for private symbology experiments: charts printed with
+    /// its mask in place of the chart's never fix under an official decoder.
+    pub fn private() -> Self {
+        Self::with_mask_taps(PRIVATE_MASK_TAPS)
+    }
+
+    fn with_mask_taps(taps: u32) -> Self {
+        let mask = MaskString::new(&shift_register(taps, MASK_DEGREE), MASK_BLOCKS);
+        let (mask_w, mask_h) = (BLOCK * MASK_BLOCKS.0, BLOCK * MASK_BLOCKS.1);
+        let period = (1 << SEQUENCE_DEGREE) - 1;
+        CodeSet {
+            k: 10,
+            il: 2,
+            hx: sequence(SEQUENCE_X, mask_w * period),
+            hy: sequence(SEQUENCE_Y, mask_h * period),
+            mask_w,
+            mask_h,
+            mask: mask.bits(),
+            mask_string: Some(std::sync::Arc::new(mask)),
+            payload: None,
+            split: false,
+        }
+    }
+
     /// Length of a sequence in symbols.
     #[inline]
     pub fn len_of(&self, s: &[u8]) -> usize {
@@ -442,68 +347,21 @@ impl CodeSet {
         let mk = self.mask_index(i, j);
         let ri = (i.rem_euclid(self.period_x() as i64) % self.il as i64) as usize;
         let rj = (j.rem_euclid(self.period_y() as i64) % self.il as i64) as usize;
-        self.bit(&self.hx, i, rj) ^ self.bit(&self.hy, j, ri) ^ self.mh[mk]
+        self.bit(&self.hx, i, rj) ^ self.bit(&self.hy, j, ri) ^ self.mask[mk]
     }
 
-    /// Mask index of cell (i, j): absolute address modulo m on each axis.
+    /// Mask index of cell (i, j): absolute address modulo the mask's sides.
     #[inline]
     pub fn mask_index(&self, i: i64, j: i64) -> usize {
-        let a = (i.rem_euclid(self.period_x() as i64) % self.m as i64) as usize;
-        let b = (j.rem_euclid(self.period_y() as i64) % self.m as i64) as usize;
-        b * self.m + a
+        let a = (i.rem_euclid(self.period_x() as i64) % self.mask_w as i64) as usize;
+        let b = (j.rem_euclid(self.period_y() as i64) % self.mask_h as i64) as usize;
+        b * self.mask_w + a
     }
 
-    /// Search for a full code set with sequences of `lx` and `ly` bits.
-    pub fn search(k: usize, d: usize, lx: usize, ly: usize, seed: u64) -> Option<Self> {
-        let mut s = seed;
-        let mut found: Vec<Vec<u8>> = Vec::new();
-        for len in [lx, ly] {
-            let mut got = None;
-            for _ in 0..20_000 {
-                s += 1;
-                if let Some(q) = search_sequence(len, k, d, s, 200_000) {
-                    if !found.contains(&q) {
-                        got = Some(q);
-                        break;
-                    }
-                }
-            }
-            found.push(got?);
-        }
-        let mut it = found.into_iter();
-        Some(CodeSet {
-            k,
-            d,
-            il: 1,
-            hx: it.next()?,
-            hy: it.next()?,
-            m: DEFAULT_MASK,
-            mh: search_mask(seed ^ 0x6d68, DEFAULT_MASK),
-            payload: None,
-            split: false,
-        })
-    }
-
-    pub fn to_text(&self) -> String {
-        let mut s = String::new();
-        let bits = |v: &Vec<u8>| v.iter().map(|b| char::from(b'0' + b)).collect::<String>();
-        writeln!(s, "# astrolabel code set v2").unwrap();
-        writeln!(s, "k {}", self.k).unwrap();
-        writeln!(s, "d {}", self.d).unwrap();
-        if self.il > 1 {
-            writeln!(s, "il {}", self.il).unwrap();
-        }
-        for (n, v) in [("hx", &self.hx), ("hy", &self.hy)] {
-            writeln!(s, "{} {}", n, bits(v)).unwrap();
-        }
-        writeln!(s, "m {}", self.m).unwrap();
-        writeln!(s, "mh {}", bits(&self.mh.to_vec())).unwrap();
-        s
-    }
-
+    /// A code set from a file with its sequences (`hx`, `hy`) and an m × m
+    /// mask (`mh`): charts of symbology 0.4, for the tests' photos.
     pub fn from_text(t: &str) -> Result<Self, String> {
         let mut k = None;
-        let mut d = None;
         let mut m: Option<usize> = None;
         let mut il = 1usize;
         let mut seqs: [Option<Vec<u8>>; 3] = Default::default();
@@ -521,7 +379,6 @@ impl CodeSet {
             };
             match key {
                 "k" => k = Some(val.trim().parse::<usize>().map_err(|e| e.to_string())?),
-                "d" => d = Some(val.trim().parse::<usize>().map_err(|e| e.to_string())?),
                 "m" => m = Some(val.trim().parse::<usize>().map_err(|e| e.to_string())?),
                 "il" => {
                     il = val.trim().parse::<usize>().map_err(|e| e.to_string())?;
@@ -532,8 +389,8 @@ impl CodeSet {
                 "hx" => seqs[0] = Some(parse_bits()?),
                 "hy" => seqs[1] = Some(parse_bits()?),
                 "mh" => seqs[2] = Some(parse_bits()?),
-                // v1 files: the unused v-bit's sequences and mask.
-                "vx" | "vy" | "mv" => {}
+                // The least distance between windows, and v1 files' unused v-bit.
+                "d" | "vx" | "vy" | "mv" => {}
                 _ => return Err(format!("unknown key {key}")),
             }
         }
@@ -549,12 +406,13 @@ impl CodeSet {
         };
         let cs = CodeSet {
             k: k.ok_or("missing k")?,
-            d: d.ok_or("missing d")?,
             il,
             hx: hx.ok_or("missing hx")?,
             hy: hy.ok_or("missing hy")?,
-            m: side,
-            mh: mask(mh, "mh")?,
+            mask_w: side,
+            mask_h: side,
+            mask: mask(mh, "mh")?,
+            mask_string: None,
             payload: None,
             split: false,
         };
@@ -568,187 +426,132 @@ impl CodeSet {
     }
 }
 
-/// A cyclic sequence of `len` symbols of `il` bits (symbol-major) in which
-/// every window of `k` symbols, and the complement of every window, differ
-/// from every other window in at least `d` bits. Starts random and repairs
-/// conflicts by flipping bits; None if it doesn't settle in `max_rounds`.
-pub fn search_interleaved(len: usize, il: usize, k: usize, d: usize, seed: u64, max_rounds: usize) -> Option<Vec<u8>> {
-    let bits = k * il;
-    assert!(bits < 64 && len > k && il >= 1 && d >= 1);
-    let mut rng = Rng::new(seed);
-    let n = len * il;
-    let mut seq: Vec<u8> = (0..n).map(|_| rng.bit()).collect();
-    let mask = (1u64 << bits) - 1;
-    let window = |seq: &[u8], t: usize| (0..bits).fold(0u64, |w, b| (w << 1) | seq[(t * il + b) % n] as u64);
-    let mut ws: Vec<u64> = (0..len).map(|t| window(&seq, t)).collect();
-    let mut count: std::collections::HashMap<u64, u32> = std::collections::HashMap::with_capacity(2 * len);
-    for &w in &ws {
-        *count.entry(w).or_insert(0) += 1;
-    }
-    // Every bit pattern within distance d - 1 of zero: XORed onto a window,
-    // the windows too close to it.
-    let mut ball = vec![0u64];
-    for _ in 1..d {
-        let mut next = ball.clone();
-        for &v in &ball {
-            for b in 0..bits {
-                next.push(v | (1 << b));
-            }
-        }
-        next.sort_unstable();
-        next.dedup();
-        ball = next;
-    }
-    // Window t conflicts if another window, or any window's complement, lies
-    // within d - 1 bits of it (relations are symmetric, so checking every
-    // changed window finds every new conflict).
-    let conflicts = |ws: &[u64], count: &std::collections::HashMap<u64, u32>, t: usize| {
-        let w = ws[t];
-        ball.iter().any(|&e| {
-            let own = count.get(&(w ^ e)).copied().unwrap_or(0) - (e == 0) as u32;
-            own > 0 || count.contains_key(&((!w ^ e) & mask))
-        })
-    };
-    let mut todo: Vec<usize> = (0..len).collect();
-    let mut queued = vec![true; len];
-    for _ in 0..max_rounds {
-        let Some(t) = todo.pop() else { return Some(seq) };
-        queued[t] = false;
-        if !conflicts(&ws, &count, t) {
-            continue;
-        }
-        // Flip a random bit of window t; the k windows covering its symbol change.
-        let at = (t * il + rng.next_u64() as usize % bits) % n;
-        seq[at] ^= 1;
-        let sym = at / il;
-        for back in 0..k {
-            let u = (sym + len - back) % len;
-            let c = count.get_mut(&ws[u]).unwrap();
-            *c -= 1;
-            if *c == 0 {
-                count.remove(&ws[u]);
-            }
-            ws[u] = window(&seq, u);
-            *count.entry(ws[u]).or_insert(0) += 1;
-            if !queued[u] {
-                queued[u] = true;
-                todo.push(u);
-            }
-        }
-        if !queued[t] {
-            queued[t] = true;
-            todo.push(t);
-        }
-    }
-    None
-}
-
-/// Least distance between a window of `cells` cells (symbols of `il` bits)
-/// and any other, or any other's complement, that starts a multiple of `m`
-/// cells away: the windows a decoder must tell apart once it knows the mask
-/// phase. With `address`, over the symbols address cells read alone
-/// ([`crate::payload::is_address`]).
-pub fn rival_distance(seq: &[u8], il: usize, m: usize, cells: usize, address: bool) -> usize {
-    let len = seq.len() / il;
-    let mut best = usize::MAX;
-    for t in 0..len {
-        let read: Vec<usize> = (t..t + cells).filter(|&i| !address || crate::payload::is_address(i as i64, 0)).collect();
-        for shift in (m..len).step_by(m) {
-            let differ: usize = read.iter().map(|&i| (0..il).filter(|r| seq[i % len * il + r] != seq[(i + shift) % len * il + r]).count()).sum();
-            best = best.min(differ).min(read.len() * il - differ);
-        }
-    }
-    best
-}
-
-impl CodeSet {
-    /// An interleaved code set (see [`CodeSet::il`]) with sequences of `lx`
-    /// and `ly` symbols and the mask of `masks`.
-    pub fn search_interleaved(il: usize, k: usize, d: usize, lx: usize, ly: usize, seed: u64, masks: &CodeSet) -> Option<Self> {
-        let mut it = [lx, ly].into_iter().enumerate().map(|(n, len)| search_interleaved(len, il, k, d, seed.wrapping_add(n as u64 * 7919), 2_000_000));
-        Some(CodeSet { k, d, il, hx: it.next()??, hy: it.next()??, m: masks.m, mh: masks.mh.clone(), payload: None, split: false })
-    }
-}
-
-/// Number of unblocked continuation paths of length `depth` from word `w`.
-fn count_paths(blocked: &[u16], w: u32, mask: u32, depth: u32) -> u32 {
-    if depth == 0 {
-        return 1;
-    }
-    let mut n = 0;
-    for b in 0..2u32 {
-        let v = ((w << 1) | b) & mask;
-        if blocked[v as usize] == 0 {
-            n += count_paths(blocked, v, mask, depth - 1);
-        }
-    }
-    n
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::payload::is_address;
 
+    /// The chart starts over exactly where the sequences and the mask do:
+    /// cells past any edge continue at the opposite one, mask and all.
     #[test]
-    fn small_search_meets_rules() {
-        let s = (0..500).find_map(|seed| search_sequence(60, 10, 2, seed, 100_000)).expect("found");
-        assert_eq!(s.len(), 60);
-        assert!(min_window_distance(&s, 10) >= 2);
+    fn chart_has_no_seam() {
+        let c = CodeSet::chart();
+        let (px, py) = (c.period_x(), c.period_y());
+        assert_eq!((px, py), (3556, 4572));
+        let period = BLOCK * ((1 << SEQUENCE_DEGREE) - 1);
+        assert!(px.is_multiple_of(period) && py.is_multiple_of(period) && px.is_multiple_of(c.mask_w) && py.is_multiple_of(c.mask_h));
+        // The mask's own formula, run past its sides, still gives the mask.
+        let m = c.mask_string.as_ref().unwrap();
+        for j in 0..3 * c.mask_h {
+            for i in 0..3 * c.mask_w {
+                let at = m.steps[0] * (i / BLOCK) + m.steps[1] * (j / BLOCK) + m.starts[i % BLOCK + BLOCK * (j % BLOCK)];
+                assert_eq!((m.signs[at % m.n] < 0.0) as u8, c.mask[c.mask_index(i as i64, j as i64)], "({i}, {j})");
+            }
+        }
     }
 
-    /// Windows sharing a mask phase, which only the sequences tell apart,
-    /// stay this far apart, read whole and by their address cells alone.
+    /// Each string takes every nonzero register state once: 2^(n − 1) ones
+    /// per period, and its agreement with itself shifted is always −1.
+    #[test]
+    fn strings_are_shift_register_strings() {
+        for (taps, degree) in [(SEQUENCE_X.0, SEQUENCE_DEGREE), (SEQUENCE_Y.0, SEQUENCE_DEGREE), (MASK_TAPS, MASK_DEGREE), (PRIVATE_MASK_TAPS, MASK_DEGREE)] {
+            let s = shift_register(taps, degree);
+            let n = s.len();
+            assert_eq!(s.iter().filter(|&&b| b == 1).count(), n.div_ceil(2));
+            for t in 1..n {
+                let same = (0..n).filter(|&x| s[x] == s[(x + t) % n]).count();
+                assert_eq!(2 * same + 1, n, "taps {taps}, shift {t}");
+            }
+        }
+    }
+
+    /// Least number of cells that differ between a view of `cells` × `cells`
+    /// and any other place with the same mask (which only the sequences tell
+    /// apart), over every view and every such place, counting the address
+    /// cells alone if `address`.
+    fn rival_distance(c: &CodeSet, cells: usize, address: bool) -> i32 {
+        // Per axis, how many of the view's symbols differ from the rival's:
+        // by the cell's parity along the axis and the bit read. A cell
+        // differs where exactly one of its column's and row's bits does.
+        let axis = |s: &[u8], side: usize| -> Vec<[i32; 5]> {
+            let len = c.len_of(s) as i64;
+            let mut all = std::collections::BTreeSet::new();
+            for t in 0..508 {
+                for shift in (0..len).step_by(side) {
+                    // [differing, by 2·parity + bit; whether it moved]
+                    let mut u = [0, 0, 0, 0, (shift > 0) as i32];
+                    for x in (t..t + cells as i64).filter(|&x| !address || is_address(x, 0)) {
+                        for r in 0..2 {
+                            u[2 * x.rem_euclid(2) as usize + r] += (c.bit(s, x, r) != c.bit(s, x + shift, r)) as i32;
+                        }
+                    }
+                    all.insert(u);
+                }
+            }
+            all.into_iter().collect()
+        };
+        let (ax, ay) = (axis(&c.hx, c.mask_w), axis(&c.hy, c.mask_h));
+        let n = if address { cells as i32 / 4 } else { cells as i32 / 2 };
+        let mut least = i32::MAX;
+        for u in &ax {
+            for v in ay.iter().filter(|v| u[4] + v[4] > 0) {
+                least = least.min((0..4).map(|q| (u[q], v[2 * (q % 2) + q / 2])).map(|(a, b)| a * (n - b) + b * (n - a)).sum());
+            }
+        }
+        least
+    }
+
+    /// Places with the same mask stay this far apart: of the 64 address
+    /// cells of a 16-cell view, and of the 100 cells of a 10-cell one.
     #[test]
     fn rivals_keep_apart() {
         let c = CodeSet::chart();
-        for s in [&c.hx, &c.hy] {
-            for (cells, address, least) in [(10, false, 5), (12, true, 1), (16, true, 3), (20, true, 4), (28, true, 7)] {
-                let d = rival_distance(s, c.il, c.m, cells, address);
-                assert!(d >= least, "{cells} cells, address {address}: {d}");
-            }
-        }
+        assert_eq!((rival_distance(&c, 16, true), rival_distance(&c, 10, false)), (18, 30));
     }
 
+    /// Largest rank-1 energy fraction of `a XOR b(shifted)` over the cyclic
+    /// shifts, zero only for `with_zero`: how close mask `b` comes to passing
+    /// for `a` (1.0: indistinguishable). Rank-1 patterns don't count as a
+    /// difference, since the sequences absorb them.
+    fn worst_rank1(a: &[u8], b: &[u8], w: usize, h: usize, with_zero: bool) -> f64 {
+        let mut worst: f64 = 0.0;
+        for s in !with_zero as usize..w * h {
+            let d: Vec<f64> = (0..w * h).map(|x| 1.0 - 2.0 * (a[x] ^ b[(x / w + s / w) % h * w + (x % w + s % w) % w]) as f64).collect();
+            worst = worst.max(rank1_fraction(&d, w, h, 12));
+        }
+        worst
+    }
+
+    /// However the mask is shifted, at most 2 of a block's 16 places read the
+    /// string where they did (other than by whole blocks, which moves all 16
+    /// along it together).
     #[test]
-    fn private_mask_valid() {
+    fn mask_never_lines_up_with_itself() {
         let c = CodeSet::chart();
-        let p = CodeSet::private_mask();
-        assert!(p.len() == c.m * c.m && p.iter().all(|&b| b <= 1));
-        assert!(mask_worst_rank1(&p, c.m) < 0.5, "its own phases must be distinguishable");
-        let official = CodeSet::from_text(include_str!("codes.txt")).unwrap();
-        assert!(masks_worst_rank1(&official.mh, &p, c.m) < 0.5, "no phase of it may pass for the chart's mask");
+        let m = c.mask_string.as_ref().unwrap();
+        let place = |i: usize, j: usize| (m.steps[0] * (i / BLOCK) + m.steps[1] * (j / BLOCK) + m.starts[i % BLOCK + BLOCK * (j % BLOCK)]) % m.n;
+        for (a, b) in (0..c.mask.len()).map(|x| (x % c.mask_w, x / c.mask_w)).filter(|&(a, b)| a % BLOCK + b % BLOCK > 0) {
+            let same = (0..BLOCK * BLOCK).filter(|r| place(r % BLOCK + a, r / BLOCK + b) == place(r % BLOCK, r / BLOCK)).count();
+            assert!(same <= 2, "shifted by ({a}, {b}), {same} places line up");
+        }
     }
 
     #[test]
-    fn builtin_codes_valid() {
-        for c in [CodeSet::chart()] {
-            for s in [&c.hx, &c.hy] {
-                if c.il == 1 {
-                    assert!(min_window_distance(s, c.k) >= c.d);
-                } else {
-                    assert!(symbol_window_distance(s, c.il, c.k) >= c.d);
-                }
-            }
-            assert!(mask_worst_rank1(&c.mh, c.m) < 0.5, "mask phases must be distinguishable");
-            assert_eq!(CodeSet::from_text(&c.to_text()).unwrap(), c);
-        }
+    fn masks_tell_phases_apart() {
+        let (c, p) = (CodeSet::with_mask_taps(MASK_TAPS), CodeSet::private());
+        let (w, h) = (c.mask_w, c.mask_h);
+        assert!(worst_rank1(&c.mask, &c.mask, w, h, false) < 0.5, "the chart's mask");
+        assert!(worst_rank1(&p.mask, &p.mask, w, h, false) < 0.5, "the private mask");
+        assert!(worst_rank1(&c.mask, &p.mask, w, h, true) < 0.5, "no phase of the private mask may pass for the chart's");
     }
 
-    /// Least distance between windows of k symbols (il bits each), or between
-    /// a window and any window's complement.
-    fn symbol_window_distance(s: &[u8], il: usize, k: usize) -> usize {
-        let len = s.len() / il;
-        let ws: Vec<Vec<u8>> = (0..len).map(|t| (0..k * il).map(|b| s[(t * il + b) % s.len()]).collect()).collect();
-        let mut best = usize::MAX;
-        for a in 0..len {
-            for b in 0..len {
-                let diff = ws[a].iter().zip(&ws[b]).filter(|(x, y)| x != y).count();
-                if a != b {
-                    best = best.min(diff);
-                }
-                best = best.min(k * il - diff);
-            }
-        }
-        best
+    /// The bits printed for some cells: a change here makes printed charts
+    /// unreadable, and needs a new [`crate::chart::SYMBOLOGY_VERSION`].
+    #[cfg(not(astrolabel_private))]
+    #[test]
+    fn printed_bits_are_fixed() {
+        let c = CodeSet::chart();
+        let row = |j: i64| (0..8).map(|n| format!("{:x}", (0..4).fold(0, |v, q| v << 1 | c.cell_bit(3540 + 4 * n + q, j)))).collect::<String>();
+        assert_eq!([4570, 4571, 4572, 4573].map(row), ["ffcb5b57", "4a966906", "113aab49", "7fd14f15"]);
     }
 }

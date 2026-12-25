@@ -1527,10 +1527,10 @@ mod tests {
         let mut strays: Vec<usize> = (0..5usize)
             .map(|n| {
                 let mut codes = CodeSet::chart();
-                // The same scene 32·n symbols on: the mask stays in step.
-                let on = n * codes.m * codes.il;
-                codes.hx.rotate_left(on);
-                codes.hy.rotate_left(on);
+                // The same scene n masks on: the mask stays in step.
+                let (x, y) = (n * codes.mask_w * codes.il, n * codes.mask_h * codes.il);
+                codes.hx.rotate_left(x);
+                codes.hy.rotate_left(y);
                 strays_beside_the_piece(codes)
             })
             .collect();

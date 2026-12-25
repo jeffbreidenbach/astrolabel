@@ -25,7 +25,7 @@ US Letter page, and a sheet to calibrate your printer. Print the pages you want 
 
 ## Version
 
-This is **Astrolabel v0.5**: the cells, hatching and position code
+This is **Astrolabel v0.6**: the cells, hatching and position code
 together. This digital visual language is not final: until 1.0, a new version
 may not read charts printed under an older one. Each chart records its
 version in electronic metadata, and `astrolabel --version` shows the
@@ -60,21 +60,17 @@ charts: new sequences and a new mask.
 
 ## Position Code
 
-One bit per cell, `h(i, j) = hx[i] ⊕ hy[j] ⊕ mask`, from 2-bit interleaved
-sequences of 2048 symbols and a 32 × 32 mask that breaks up visible plaid.
-Every window of 10 symbols and every window's complement differ in at least
-2 bits, and in at least 5 where the mask cannot tell them apart, so about
-13 cells along each axis fix an address. Addresses repeat
-every 2048 cells (about 2.8 m with 1.355 mm cells) each way, therefore 
-multiple charts can be spatially separated by using a different origin.
-With 1.355 mm cells, size 2048 covers about 7.7 square meters or approximately
-128 sheets of US Letter paper.
+One bit per cell, `h(i, j) = hx[i] ⊕ hy[j] ⊕ mask`, from two sequences of
+2-bit symbols and a 28 × 36 mask that breaks up visible plaid. All three are
+shift register strings, 127 bits long for the sequences and 63 for the mask,
+so a few constants in `astrolabel-core/src/codes.rs` make the whole chart.
 
-The sequences and the 32 × 32 mask are in `astrolabel-core/src/codes.txt`.
-The mask breaks up the plaid or banding artifacts the sequences alone would
-print, and tells the decoder the address modulo 32. Private symbology
-experiments should use the supplied private mask, to reduce the possibility
-of confusion with Astrolabel charts. 
+The chart is 3556 × 4572 cells and has no seam: past any edge it continues
+at the opposite one. With 1.355 mm cells that is about 4.8 × 6.2 m. Multiple
+charts can be spatially separated by using a different origin.
+
+Private symbology experiments should use the supplied private mask, to reduce
+the possibility of confusion with Astrolabel charts.
 
 ```bash
 RUSTFLAGS="--cfg astrolabel_private" cargo build --release -p astrolabel
@@ -82,18 +78,18 @@ cd android && ./gradlew assembleDebug -Pprivate
 ```
 
 ```
-1 1 1 1 0 0 0 1 0 0 1 1
-1 0 1 0 1 1 1 1 0 0 1 1
-1 0 0 1 0 0 1 1 0 0 0 1
-1 0 1 1 1 0 1 0 0 0 1 0
-0 1 0 0 1 1 1 1 1 0 0 1
-0 1 1 1 0 0 1 0 0 0 1 0
-0 1 1 0 0 1 0 1 1 1 0 1
-1 1 1 1 0 0 0 0 1 1 0 0
-0 0 0 0 1 0 0 0 0 1 1 0
-0 1 1 0 1 1 1 0 0 1 1 1
-1 0 1 0 0 0 0 0 1 1 1 0
-0 0 0 1 1 0 1 0 0 1 1 1
+1 0 1 0 1 0 1 1 0 1 0 0
+0 1 0 0 1 1 1 1 0 0 0 1
+1 0 0 0 0 1 0 1 0 0 0 1
+1 1 1 1 0 1 0 0 1 1 0 1
+1 1 1 0 1 1 0 1 0 1 0 1
+1 1 0 0 1 1 0 1 0 0 1 1
+0 1 0 1 1 1 1 0 0 1 0 1
+0 0 1 0 0 1 0 0 0 0 1 1
+1 1 1 0 1 0 0 0 1 0 0 0
+0 0 0 0 1 1 1 1 1 0 1 1
+1 1 1 0 1 1 1 1 0 1 1 0
+0 0 1 1 0 0 1 0 0 1 1 0
 ```
 
 ## Payload
@@ -124,16 +120,16 @@ chart, the payload message can be similarly obtained if sufficiently small.
   in linear time with cell count.
 
   ```
-  1 1 · · 0 0 · · 0 0 · ·
-  1 0 · · 1 1 · · 0 0 · ·
+  1 0 · · 1 0 · · 0 1 · ·
+  0 1 · · 1 1 · · 0 0 · ·
   · · · · · · · · · · · ·
   · · · · · · · · · · · ·
-  0 1 · · 1 1 · · 1 0 · ·
-  0 1 · · 0 0 · · 0 0 · ·
+  1 1 · · 1 1 · · 0 1 · ·
+  1 1 · · 1 1 · · 0 0 · ·
   · · · · · · · · · · · ·
   · · · · · · · · · · · ·
-  0 0 · · 1 0 · · 0 1 · ·
-  0 1 · · 1 1 · · 0 1 · ·
+  1 1 · · 1 0 · · 1 0 · ·
+  0 0 · · 1 1 · · 1 0 · ·
   · · · · · · · · · · · ·
   · · · · · · · · · · · ·
   ```
@@ -496,11 +492,8 @@ cargo fmt --all --check     # rustfmt.toml: 160 columns
 Benchmarks and tools in `astrolabel-core/examples/`, run with
 `cargo run --release -p astrolabel-core --example <name>`:
 
-* `codebench`: code lengths on simulated camera frames: fixes, confidence,
-  speed, false fixes.
 * `jitterbench`: position precision on simulated scans, with and without
   known jitter.
-* `spreadcodes`: makes the position code's sequences.
 * `scanbench`: `locate_cells` speed and lattice residuals on a real scan.
 
 ## License

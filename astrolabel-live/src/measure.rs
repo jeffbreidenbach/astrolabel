@@ -119,7 +119,7 @@ mod tests {
     /// half size, in the photo's own pixels.
     #[test]
     fn measures_a_close_up() {
-        let (w, h, px) = (1201, 900, 80.0);
+        let (w, h, px) = (1441, 1080, 80.0);
         let cam = CameraModel { width: w, height: h, px_per_cell: px, angle: 0.3, blur_px: 2.5, noise: 3.0, ..Default::default() };
         let s = shoot_chart(super::super::codes(), &|_, _| 0.5, (500.0, 700.0), &PrintModel::default(), &cam, &mut Rng::new(3));
         let gray: Vec<u8> = s.rgb.chunks(3).map(|p| ((299 * p[0] as u32 + 587 * p[1] as u32 + 114 * p[2] as u32 + 500) / 1000) as u8).collect();
