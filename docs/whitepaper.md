@@ -231,9 +231,9 @@ conjugate-symmetric).
 
 ![Sketch of the power spectrum](whitepaper/spectrum.svg)
 
-*Schematic. The search ring runs from cells of 64 px down to just under the
-sampling limit; only half the plane is searched, since the other half
-mirrors it.*
+*The ring is to scale, with carriers for cells of 10 px. It runs from cells of
+64 px (inner circle) down to just under the sampling limit (outer circle).
+Only half of it is searched, since the other half mirrors it.*
 
 ### The search
 

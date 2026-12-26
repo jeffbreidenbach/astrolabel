@@ -303,26 +303,37 @@ def interleave():
     return "\n".join(out + ["</svg>"]) + "\n"
 
 
-SPECTRUM = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 300" width="640" height="300" font-family="sans-serif">
-<title>Sketch of the power spectrum: two strong peaks at right angles inside a search ring, each with a mirror image through the origin</title>
-<rect width="640" height="300" fill="#fff"/>
-<g stroke="#777" stroke-width="1">
-<line x1="40" y1="150" x2="600" y2="150"/><line x1="320" y1="15" x2="320" y2="285"/>
-<line x1="320" y1="150" x2="392" y2="78"/><line x1="320" y1="150" x2="392" y2="222"/>
-</g>
-<g fill="none" stroke="#777" stroke-dasharray="4 4">
-<circle cx="320" cy="150" r="40"/><circle cx="320" cy="150" r="128"/>
-</g>
-<circle cx="392" cy="78" r="9" fill="#111"/><circle cx="392" cy="222" r="9" fill="#111"/>
-<circle cx="248" cy="222" r="9" fill="#999"/><circle cx="248" cy="78" r="9" fill="#999"/>
-<g font-size="14" fill="#111"><text x="404" y="74">carrier 1, g₁</text><text x="404" y="236">carrier 2, g₂</text></g>
-<g font-size="13" fill="#555"><text x="160" y="72">mirror</text><text x="160" y="240">mirror</text>
-<text x="452" y="152">search ring</text><text x="575" y="168">fₓ</text><text x="328" y="28">f_y</text></g>
-</svg>
-"""
+def spectrum():
+    """The search ring to scale, and the carriers of 10 px cells."""
+    cx, cy, px = 320, 165, 300  # center, and SVG units per cycle/pixel
+    outer, inner = 0.47 * px, 2 * math.sqrt(2) / 64 * px
+    d = 2 * math.sqrt(2) / 10 * px / math.sqrt(2)
+    out = [
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 330" width="640" height="330" font-family="sans-serif">',
+        "<title>Sketch of the power spectrum: two strong peaks at right angles inside a search ring, each with a mirror image through the origin</title>",
+        '<rect width="640" height="330" fill="#fff"/>',
+        f'<path d="M{cx - outer:.1f} {cy}A{outer:.1f} {outer:.1f} 0 0 1 {cx + outer:.1f} {cy}H{cx + inner:.1f}A{inner:.1f} {inner:.1f} 0 0 0 {cx - inner:.1f} {cy}Z" fill="#e8eef7"/>',
+        f'<g fill="none" stroke="#777" stroke-dasharray="4 4"><circle cx="{cx}" cy="{cy}" r="{inner:.1f}"/><circle cx="{cx}" cy="{cy}" r="{outer:.1f}"/></g>',
+        f'<g stroke="#777"><path d="M130 {cy}H505M{cx} 318V10"/><path d="M{cx} {cy}l{-d:.1f} {-d:.1f}M{cx} {cy}l{d:.1f} {-d:.1f}" stroke="#111" stroke-width="1.5"/></g>',
+        f'<path d="M513 {cy}l-9 -4v8zM{cx} 4l-4 9h8z" fill="#777"/>',
+    ]
+    for sx, sy, color in ((-1, -1, "#111"), (1, -1, "#111"), (1, 1, "#999"), (-1, 1, "#999")):
+        out.append(f'<circle cx="{cx + sx * d:.1f}" cy="{cy + sy * d:.1f}" r="7" fill="{color}"/>')
+
+    def sub(x, y, text, low, size, color, anchor="start"):
+        return f'<text x="{x}" y="{y}" font-size="{size}" fill="{color}" text-anchor="{anchor}">{text}<tspan font-size="{size - 4}" dy="4">{low}</tspan></text>'
+
+    # The code searches f_y > 0, and labels the pair so that g1 x g2 < 0.
+    for sx, sy, text, n, color in ((-1, -1, "carrier 1, g", 1, "#111"), (1, -1, "carrier 2, g", 2, "#111"), (1, 1, "mirror of g", 1, "#555"), (-1, 1, "mirror of g", 2, "#555")):
+        y = cy + sy * 105
+        out.append(f'<path d="M{cx + sx * (d + 9):.1f} {cy + sy * (d + 4):.1f}L{cx + sx * 158} {y}" stroke="#aaa"/>')
+        out.append(sub(cx + sx * 164, y + 5, text, n, 14, color, "start" if sx > 0 else "end"))
+    out.append(f'<path d="M{cx + 0.8 * outer:.1f} {cy - 38}L478 {cy - 48}" stroke="#aaa"/><text x="484" y="{cy - 43}" font-size="14" fill="#555">searched half of ring</text>')
+    out += [sub(519, cy + 5, "f", "x", 14, "#555"), sub(cx + 10, 16, "f", "y", 14, "#555")]
+    return "\n".join(out + ["</svg>"]) + "\n"
+
 
 if __name__ == "__main__":
     os.makedirs(OUT, exist_ok=True)
-    for f in (hero, hatch, code, interleave, layouts, fours, string, wrap, separation, rivals):
+    for f in (hero, hatch, code, interleave, layouts, fours, string, wrap, separation, rivals, spectrum):
         open(os.path.join(OUT, f.__name__ + ".svg"), "w").write(f())
-    open(os.path.join(OUT, "spectrum.svg"), "w").write(SPECTRUM)
