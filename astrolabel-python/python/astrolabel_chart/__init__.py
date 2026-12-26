@@ -1,6 +1,6 @@
 """Astrolabel: self-locating halftone charts.
 
-Every small patch of a chart encodes its own position. Symbology 0.1 is not
+Every small patch of a chart encodes its own position. The symbology is not
 final: charts may need reprinting for a later version.
 """
 
