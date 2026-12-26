@@ -119,7 +119,8 @@ Or Homebrew:
 brew install jeffbreidenbach/astrolabel/astrolabel
 ```
 
-Or PyPI, for the Python library (see `astrolabel-python/README.md`):
+Or PyPI, which also has the Python library (see
+`astrolabel-python/README.md`):
 
 ```bash
 uv add astrolabel-chart
