@@ -106,28 +106,28 @@ order.
 
 ## Installing
 
-Installing Astrolabel should be as low friction and painless as possible.
-Astrolabel can be installed with Rust crates:
+Installing Astrolabel should be as low friction and painless as possible. You
+may install it with
+
+Rust crates
 
 ```bash
 cargo install astrolabel
 ```
 
-Or Homebrew:
+Or Homebrew
 
 ```bash
 brew install jeffbreidenbach/astrolabel/astrolabel
 ```
 
-Or PyPI, which also has the Python library (see
-`astrolabel-python/README.md`):
+Or PyPI
 
 ```bash
 uv add astrolabel-chart
 ```
 
-Prebuilt programs for Linux, macOS and Windows are on the
-[latest release](https://github.com/jeffbreidenbach/astrolabel/releases/latest).
+Or [prebuilt executables](https://github.com/jeffbreidenbach/astrolabel/releases/latest).
 
 ## Encoding
 
