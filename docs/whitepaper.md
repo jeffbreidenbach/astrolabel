@@ -110,15 +110,15 @@ first tapers the edges and keeps peaks sharp.
 If a known pattern $`x`$ is buried in noise and we see $`y`$, the best linear
 detector is the correlation $`S=\sum y\,x`$: the *matched filter*. Scoring a
 pattern at every shift this way costs one multiply-add per pattern sample per
-shift; section 7 shows how the code's structure avoids most of that work. When
-the candidate $`x`$ is wrong (a random $`\pm1`$ pattern unrelated to $`y`$),
-$`S`$ has mean 0 and variance $`\sum y^2`$. So $`S/\lVert y\rVert`$ is
-approximately standard normal for wrong candidates: a z-score. A true match
+shift. When the candidate $`x`$ is wrong (a random $`\pm1`$ pattern unrelated
+to $`y`$), $`S`$ has mean 0 and variance $`\sum y^2`$. So $`S/\lVert y\rVert`$
+is approximately standard normal for wrong candidates: a z-score. A true match
 scores far out in the tail.
 
 When you test many wrong candidates, the largest of them grows slowly: the
-maximum of $`n`$ standard normals is about $`\sqrt{2\ln n}`$. For 17
-million candidates that is about 5.8. Keep that number in mind.
+maximum of $`n`$ standard normals is about $`\sqrt{2\ln n}`$. For the 65
+million places and turns a view of the chart could match, that is about 6.0.
+Keep that number in mind.
 
 ### XOR becomes multiplication
 
@@ -386,10 +386,10 @@ h(i,j) = h_x[i]\;\oplus\;h_y[j]\;\oplus\;\text{mask}(i \bmod 28,\; j \bmod 36).
 
 ![Column bits, row bits and the mask, XORed into the chart's bits](whitepaper/code.svg)
 
-*One whole mask, the 28 × 36 cells from 700 across and 288 down, drawn from
-the real code; black is 1. Neighboring rows of the column bits differ, as do
-neighboring columns of the row bits, because the code is interleaved, as
-explained below.*
+*One whole mask, the 28 × 36 cells from 700 across and 288 down, drawn from the
+real code; black is 1. Neighboring rows of the column bits differ, as do
+neighboring columns of the row bits, because the code is interleaved: each
+column and row has two bits that take turns.*
 
 The two sequences say where you are. The mask makes the chart look like even
 texture and tells the decoder where to begin. All three come from short
@@ -427,9 +427,9 @@ for rows.
 
 ### Step 2: two bits per column
 
-Each column has two bits of its own, not one: together they are its
-*symbol*. Even rows show the first bit and odd rows the second, so two
-different patterns alternate down the page. For columns 708 to 713:
+Each column has two bits of its own, not one: together they are its *symbol*.
+Even rows show the first bit and odd rows the second, so two different patterns
+alternate down the page. This is called *interleaving*. For columns 708 to 713:
 
 | Column | 708 | 709 | 710 | 711 | 712 | 713 |
 |---|---|---|---|---|---|---|
@@ -471,8 +471,8 @@ still is.
 ### Step 3: why everything moves in fours
 
 A chart that carries a payload is found by its address cells alone, a 2 × 2
-group in each 4 × 4 block. (Section 7 explains the layout.) So the code moves
-in blocks too: one step along its strings per block of 4 cells, not per cell.
+group in each 4 × 4 block. So the code moves in blocks too: one step along its
+strings per block of 4 cells, not per cell.
 
 An address column is then an address column in every block, and the ones in
 view read consecutive bits of the string. Step 1 holds for them just as it
@@ -493,11 +493,11 @@ h_x[i,\rho] = \text{string}\big[(\lfloor i/4\rfloor + \text{start}(i \bmod 4,\, 
 
 ### Step 4: a mask, to hide the stripes
 
-An XOR of column bits and row bits is a rank-1 pattern: every row is the same
-pattern or its inverse. Printed, it shows as stripes running both ways, like
-plaid, a visual artifact that would distract from the picture. A mask, half
-ones and half zeros, breaks up that structure so the chart looks like even
-texture.
+Without a mask, the column and row bits would repeat: every other row would be
+the same pattern or its inverse. Printed, that shows as stripes running both
+ways, like plaid, a visual artifact that would distract from the picture. A
+mask, half ones and half zeros, breaks up that structure so the chart looks
+like even texture.
 
 The mask helps the decoder too. Where the view falls on the mask, its
 *phase*, gives the address modulo 28 across and 36 down, which cuts the
@@ -635,8 +635,9 @@ differences are always the string, so there is no unlucky place.
 
 The top one shows all the other places, about 4 million for each. There are so
 many that chance makes a few close lookalikes: 126 of the 66 trillion pairs
-differ in only 6 cells. But the mask looks different at these, and that rules
-them out before the search begins (section 7).
+differ in only 6 cells. At those, the decoder relies on its margin: the best
+place must beat the second best clearly. If even one of the 6 cells is misread,
+it gives no answer. A wrong answer would take all 6 misread.
 
 On a chart without a payload every cell counts, and a smaller view will do.
 In a view 10 cells across, the closest rival differs in 30 of the 100
@@ -674,10 +675,8 @@ candidates.
 ### Step 1: the mask phase, from pairs of cells
 
 Without knowing $`a`$ or $`b`$, can we still find the mask phase? Take two
-cells in the same column, 4 rows apart: two interleave periods, and one
-period of the address cells' pattern, so the two are both address cells or
-both data cells. They use the same bit of the same column symbol, so
-$`a`$ cancels ($`a^2=1`$):
+cells in the same column, 4 rows apart. That is two interleave periods, so they
+use the same bit of the same column symbol, and $`a`$ cancels ($`a^2=1`$):
 
 ```math
 x(i,j)\,x(i,j+4) = b(j,\rho)\,b(j+4,\rho)\;\mu(i,j)\,\mu(i,j+4),\qquad \rho = i\bmod 2.
@@ -705,17 +704,15 @@ one sum per starting point instead of one per phase.
 
 **One search for both kinds of chart.** On some charts every cell follows the
 position code. On those with a payload, only the address cells do until it is
-read. The app doesn't know in advance which it is looking at, and searching
-for each separately would repeat this step. It doesn't have to, because the address cells repeat every 4 cells along both rows and
-columns:
+read. The app doesn't know in advance which it is looking at, and searching for
+each separately would repeat this step. It doesn't have to, because the address
+cells also repeat every 4 cells, along both rows and columns:
 
-- **Pairs never mix.** Two cells 4 apart are always both address cells or
-  both data cells, so a product is either wholly useful or wholly noise.
-- **The unknown bit cancels.** 4 is a multiple of the interleave, so both
-  cells of a pair use the same bit of the same column or row symbol.
-- **The mask's phase places the pattern.** 4 divides 28 and 36, so each guess at the
-  phase also says which cells are address cells, with nothing more to search
-  for.
+- **Pairs never mix.** Two cells 4 apart are always both address cells or both
+  data cells, so a product is either wholly useful or wholly noise.
+- **The mask's phase places the pattern.** 4 divides 28 and 36, so each guess
+  at the phase also says which cells are address cells, with nothing more to
+  search for.
 
 So the decoder forms the products once and adds them up twice: all of them, as
 if every cell held the address, and the address cells' alone, as if there
@@ -731,21 +728,21 @@ here.
 
 ### Step 2: which phases leave a rank-1 pattern
 
-For each kind of chart, the 16 best phases from its screen are checked a
-second way. Undo the mask at that phase, keeping every cell or only the
-address cells; if the phase is right, what remains is $`a(i)\,b(j)`$ times
-noise on each interleave subgrid: a rank-1 matrix. The share of energy in
-the best rank-1 fit (six power iterations) ranks them, and the top 4 for
-each kind go on.
+For each turn still in play and each kind of chart, the 16 best phases from the
+screen are checked a second way. Undo the mask at that phase, keeping every
+cell or only the address cells; if the phase is right, what remains is
+$`a(i)\,b(j)`$ times noise on each interleave subgrid: a rank-1 matrix. The
+share of energy in the best rank-1 fit (six power iterations) ranks them, and
+the top 4 go on.
 
 ### Step 3: the separable search
 
 A mask phase fixes the address modulo the mask, leaving
 $`3556/28 = 4572/36 = 127`$ choices per axis: 16,129 candidates. With the mask
-undone (call the result $`u`$), the score factors:
+undone (call the result $`\tilde y`$), the score factors:
 
 ```math
-S(i_0,j_0) = \sum_r b(j_0+r)\;\underbrace{\sum_c u(c,r)\, a(i_0+c)}_{z_r(i_0)}.
+S(i_0,j_0) = \sum_r b(j_0+r)\;\underbrace{\sum_c \tilde y(c,r)\, a(i_0+c)}_{z_r(i_0)}.
 ```
 
 For each of the 127 values of $`i_0`$, the inner sums $`z_r`$ cost one pass
@@ -764,17 +761,16 @@ $`\lVert y\rVert = \sqrt{\sum y^2}`$:
 | Strength | $`S_\text{best}/\lVert y\rVert`$ | at least 6.25 | How far the best match stands above what a wrong address scores |
 | Confidence | $`(S_\text{best}-S_\text{second})/\lVert y\rVert`$ | at least 1.5 | How far it stands above the best other address |
 
-From the matched-filter refresher, a wrong address scores about $`N(0,1)`$ in
-these units, and the best of about 65 million wrong ones scores about
-$`\sqrt{2\ln N}=6.0`$. A true match over $`N`$ cells whose reads have mean
-$`m`$ and rms $`\rho`$ scores about $`\sqrt N\,m/\rho`$: with 784 cells and
-$`m/\rho = 0.7`$, about 20. So a strength threshold of 6.25 sits just above
-the luckiest wrong address, and the confidence margin guards against a close
-second place, typically a neighboring address that shares most of the window's
-cells. The runner-up is taken among the addresses scored exactly, those of the
-shortlisted mask phases, not all 65 million, so confidence reads somewhat
-higher than a margin over every address would; the strength floor is the guard
-that doesn't depend on the shortlist.
+A wrong address scores about $`N(0,1)`$ in these units, and the best of about
+65 million wrong ones scores about $`\sqrt{2\ln N}=6.0`$. A true match over
+$`N`$ cells whose reads have mean $`m`$ and rms $`\rho`$ scores about
+$`\sqrt N\,m/\rho`$: with 784 cells and $`m/\rho = 0.7`$, about 20. So a
+strength threshold of 6.25 sits just above the luckiest wrong address, and the
+confidence margin guards against a close second place: the lookalike that
+happens to fit best. The runner-up is taken among the addresses scored exactly,
+those of the shortlisted mask phases, not all 65 million, so confidence reads
+somewhat higher than a margin over every address would; the strength floor is
+the guard that doesn't depend on the shortlist.
 
 The exact threshold is a judgment call that trades fixes for safety. Reads
 recorded from a phone were placed on this chart as 522,240 small views, most
@@ -783,30 +779,29 @@ At 6, 34 did; at 6.5, only 1, but about 2 more views in 100 with small
 payloads went unfound.
 
 The window is a judgment call too. Up to 28 × 28 cells are read around the
-image center: as wide as the mask, about what a handheld view decodes, and
-the search's cost grows with the rows read. The least it tries is 10 × 10.
+image center. That is about what a handheld view decodes, and reading more
+would slow the search. It needn't match the mask's size: any part of the mask
+will do. The least it tries is 10 × 10.
 
 ### Which kind of chart
 
-The address cells are those with $`i\bmod4<2`$ and $`j\bmod4<2`$: 2 × 2 blocks
-every 4 cells, a quarter of the chart. Their pattern's period divides the
-mask's, so a mask phase also places them. Each kind keeps its best and
-runner-up, each in units of the energy of the cells it scored. On a plain
-chart, every cell scores about twice as strong as the address cells alone; on
-a chart with data cells, the data cells add only noise and halve the score.
-The stronger one names the kind of chart, with that factor of 2 to spare
-either way, and the fix says which it found. The 2 comes from the strength's
-form, signal over $`\sqrt{\text{noise energy}}`$: address cells are a quarter
-of the cells, so on a plain chart they carry a quarter of the signal against a
-quarter of the noise energy, $`(1/4)/\sqrt{1/4}=1/2`$ as strong as every cell;
-on a chart with data cells, every cell carries the same signal as the address
-cells against four times their noise energy, $`1/\sqrt4=1/2`$.
+The address cells are those with $`i\bmod4<2`$ and $`j\bmod4<2`$. Each kind of
+chart keeps its best address and runner-up, each in units of the energy of the
+cells it scored. The stronger kind wins, and the fix says which it was. The
+right one is about twice as strong either way:
 
-The app keeps the kind the last full search found. The tracked frames
-between full searches (below) use it: on a chart with data cells they score
-the address cells alone, or, once its payload is read, every cell as
-printed. Each full search weighs both kinds again, so the app follows when
-the camera moves from one kind of chart to the other.
+- **On a plain chart**, the address cells alone have a quarter of the signal
+  and a quarter of the noise energy: $`(1/4)/\sqrt{1/4}=1/2`$ the strength of
+  every cell.
+- **On a chart with a payload**, scoring every cell adds no signal to the
+  address cells', but brings four times the noise energy: $`1/\sqrt4=1/2`$ the
+  strength.
+
+The app keeps the kind the last full search found. The tracked frames between
+full searches use it: on a chart with data cells they score the address cells
+alone, or, once its payload is read, every cell as printed. Each full search
+weighs both kinds again, so the app follows when the camera moves from one kind
+of chart to the other.
 
 Once a payload is known, the data cells follow the code as printed. The 16
 best addresses are then scored again on every cell against the printed
@@ -834,9 +829,9 @@ before there is a fix, and the fix would then need a larger view than the
 link. A quarter lets the address and a short link be read from views of about
 the same size.
 
-**Why this layout?** Step 1 multiplies cells a fixed distance apart, and
-both must be address cells or both data cells. So the layout must repeat at
-that distance, and the shorter the better:
+**Why this layout?** The mask's phase is found from pairs of cells a fixed
+distance apart, so the layout must repeat at that distance, and the shorter the
+better:
 
 ![Two layouts of address cells: blocks every 4 cells, and blocks along diagonals every 8](whitepaper/layouts.svg)
 
@@ -846,16 +841,16 @@ work the same way.*
 
 Blocks along diagonals look better at first, since they read every column. But
 their pairs are 8 cells apart, and a small view holds too few of them to find
-the mask's phase: 64 in a view 16 cells across, against 192 for blocks every
-4, which have pairs 4, 8 and 12 apart. The price of blocks every 4 is that
-half the columns go unread. The starting points are chosen with that in mind:
-the 18 of 64 in section 6 counts only the columns and rows that are read. The blocks
-are 2 × 2 so that they cover an even and an odd row, and so read both
-interleaved bits of each column they touch.
+the mask's phase: 64 in a view 16 cells across, against 192 for blocks every 4,
+which have pairs 4, 8 and 12 apart. The price of blocks every 4 is that half
+the columns go unread. The starting points are chosen with that in mind: even
+the closest rival, 18 of 64 cells away, is counted only on the columns and rows
+that are read. The blocks are 2 × 2 so that they cover an even and an odd row,
+and so read both interleaved bits of each column they touch.
 
 A pattern with no short repeat, such as address cells scattered at random, has
-no distance at which the pairs match, so step 1 could not find the phase at
-all.
+no distance at which the pairs match, so the phase could not be found this way
+at all.
 
 ### Tracking
 
@@ -875,9 +870,8 @@ so every frame calibrates itself on them.
 
 ### The two-carrier model
 
-The model keeps both carriers' in-phase parts $`u_1, u_2`$ instead of only
-their difference. Each cell is normalized by its neighborhood (5 × 5 cells,
-itself left out):
+The model keeps both carriers' in-phase parts instead of only their difference.
+Each cell is normalized by its neighborhood (5 × 5 cells, itself left out):
 
 - the noise $`\sigma^2`$ is the mean square of the quadrature (imaginary)
   parts, which hold no signal;
