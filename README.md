@@ -60,14 +60,17 @@ all previously printed charts.
 
 ## Position Code
 
-One bit per cell, `h(i, j) = hx[i] ⊕ hy[j] ⊕ mask`, from two sequences of
-2-bit symbols and a 28 × 36 mask that hides visible stripes. All three are
-shift register strings, 127 bits long for the sequences and 63 for the mask,
-so a few constants in `astrolabel-core/src/codes.rs` make the whole chart.
-The entire chart is 3556 × 4572 cells and has no seam: past any edge it
-continues at the opposite one. With 1.355 mm cells that is about 
-4.8 × 6.2 m. Multiple smaller charts can be spatially separated by using
-a different origin.
+Each cell holds one bit. Any patch of cells, seen through a large enough
+window, has a pattern found nowhere else on the chart, so seeing that patch
+is enough to know where you are. The window can be as small as about 10 × 10
+cells, or 14 mm on a side at the default cell size. A chart with a payload
+needs more, about 16 × 16 cells, until its payload has been read. Blur, glare
+and poor light call for a larger window.
+
+The largest chart is 3556 × 4572 cells, about 4.8 × 6.2 m with the default
+1.355 mm cells. Past that the pattern repeats, with no visible seam. Most
+charts use only a small region of it. Giving each chart its own region, with
+`--origin`, lets a decoder tell them apart.
 
 Private symbology experiments should use the supplied private mask, to reduce
 the possibility of confusion with Astrolabel charts.
