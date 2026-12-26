@@ -616,11 +616,12 @@ piece.
 
 Every place has *lookalikes*: other places that could be mistaken for it. The
 fewer cells differ, the closer the lookalike. So the question to ask of a
-position code is how close its closest lookalikes are. For this one it can be
-answered exactly. All of its parts are shift register strings, so the differences
-between two places follow a fixed set of rules (a *linear code*, in the
-language of error correction), and every pair can be counted without visiting
-each one.
+position code is how close its closest lookalikes are.
+
+We don't have to estimate the answer; we can count it. Every part of the code
+is a shift register string, so the differences between two places follow a
+fixed set of rules (a *linear code*, in the language of error correction), and
+every pair can be counted without visiting each one.
 
 Take a view 16 cells across, on a chart whose payload hasn't been read, so
 that only its 64 address cells count. These histograms count every pair of
