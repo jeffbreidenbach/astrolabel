@@ -106,30 +106,27 @@ order.
 
 ## Installing
 
-Installing Astrolabel should be as low friction and painless as possible. It
-is written in Rust, and may be installed using Rust packages:
+Installing Astrolabel should be as low friction and painless as possible.
+Astrolabel can be installed with Rust crates:
 
 ```bash
 cargo install astrolabel
 ```
 
-or with Homebrew:
+Or Homebrew:
 
 ```bash
 brew install jeffbreidenbach/astrolabel/astrolabel
 ```
 
-Prebuilt programs for Linux, macOS and Windows, with install scripts, are on
-the [latest release](https://github.com/jeffbreidenbach/astrolabel/releases/latest).
-
-Python developers may utilize the Python bindings published through PyPI.
-The language bindings include API calls for encode, decode, and cell
-location measurements, with numpy arrays of numbers where applicable. See
-`astrolabel-python/README.md` for more details.
+Or PyPI, for the Python library (see `astrolabel-python/README.md`):
 
 ```bash
 uv add astrolabel-chart
 ```
+
+Prebuilt programs for Linux, macOS and Windows are on the
+[latest release](https://github.com/jeffbreidenbach/astrolabel/releases/latest).
 
 ## Encoding
 
