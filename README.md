@@ -199,16 +199,6 @@ hatching and may stop it from decoding. `screen/index.html` is a small
 utility to assist with this: open `screen/index.html?img=pillars.png` in
 a browser and click for fullscreen.
 
-`tools/make-charts.sh` generates the sample charts, for printing and for
-computer displays:
-
-```bash
-tools/make-charts.sh target/release/astrolabel out/sample
-```
-
-It also writes a gallery at `out/sample/screen/index.html`.
-`SCREEN_PX` sets the image size in pixels (default 2560x1440).
-
 ## Puzzles
 
 <img src="docs/puzzle.png" alt="Astrolabel chart cut into nine jigsaw pieces">
@@ -450,6 +440,16 @@ will also kick off publication to PyPI and crates.io. A prerelease tag,
 such as `v1.1.0-rc.1`, skips the Homebrew formula.
 The software version is set in `[workspace.package]` in the root
 `Cargo.toml`, and the git tag must match it.
+
+The same sample charts, for printing and for computer displays, can be made
+locally:
+
+```bash
+tools/make-charts.sh target/release/astrolabel out/sample
+```
+
+This also writes a gallery at `out/sample/screen/index.html`. `SCREEN_PX`
+sets the screen charts' size in pixels (default 2560x1440).
 
 Private symbology experiments should use the supplied private mask, to reduce
 the possibility of confusion with Astrolabel charts.
