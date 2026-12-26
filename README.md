@@ -104,6 +104,33 @@ camera sees, only how much. A short link can be read from one small view. A
 longer message comes together as the camera scans more of the chart, in any
 order.
 
+## Installing
+
+Installing Astrolabel should be as low friction and painless as possible. It
+is written in Rust, and may be installed using Rust packages:
+
+```bash
+cargo install astrolabel
+```
+
+or with Homebrew:
+
+```bash
+brew install jeffbreidenbach/astrolabel/astrolabel
+```
+
+Prebuilt programs for Linux, macOS and Windows, with install scripts, are on
+the [latest release](https://github.com/jeffbreidenbach/astrolabel/releases/latest).
+
+Python developers may utilize the Python bindings published through PyPI.
+The language bindings include API calls for encode, decode, and cell
+location measurements, with numpy arrays of numbers where applicable. See
+`astrolabel-python/README.md` for more details.
+
+```bash
+uv add astrolabel-chart
+```
+
 ## Encoding
 
 Encoding creates an Astrolabel chart.
@@ -374,7 +401,7 @@ in the same image needs its own call, cropped around it.
 best fits them all. `Pixels::Gray` is
 faster than `Pixels::Rgb`; color charts read best in RGB.
 
-## Software
+## Building
 
 ```
 astrolabel-core/     Rust library: code, chart encoder and decoder, region check, simulator (no dependencies)
@@ -388,67 +415,6 @@ ios/                Swift app for iPhone
 pictures/           source pictures for the sample charts, and their captions
 screen/index.html   shows screen charts one image pixel per screen pixel
 tools/              printing (ipp-print.sh), the sample charts (make-charts.sh), the white paper's figures
-```
-
-This software publication strategy is to be as low friction and painless
-as possible. The implementation language is Rust, and may be installed 
-using Rust packages.
-
-```
-cargo install astrolabel
-```
-
-Python developers may utilize the Python bindings published through PyPi.
-The language bindings include API calls for encode, decode, and cell
-location measurements. See `astrolabel-python/README.md` for more details.
-Where applicable, numpy is used for representing arrays of numbers. The
-Python to Rust bindings are implemented using `maturin`
-
-```
-uv add astrolabel-chart
-```
-
-The release process of this GitHub repository is partially automated.
-Sample charts are generated from a GitHub action triggered by hand.
-Software builds are also produced by a GitHub action, triggered by
-a version tag such as `v0.1.0`. Builds are produced for Linux, MacOS,
-and Windows, along with install scripts and a Homebrew formula. This
-will also kick off publication to PyPI and crates.io. A prerelease tag,
-such as `v1.1.0-rc.1`, skips the Homebrew formula.
-The software version is set in `[workspace.package]` in the root
-`Cargo.toml`, and the git tag must match it.
-
-The same sample charts, for printing and for computer displays, can be made
-locally:
-
-```bash
-tools/make-charts.sh target/release/astrolabel out/sample
-```
-
-This also writes a gallery at `out/sample/screen/index.html`. `SCREEN_PX`
-sets the screen charts' size in pixels (default 2560x1440).
-
-**Android.** To build the app:
-
-```bash
-rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
-cargo install cargo-ndk
-# and the Android NDK, from Android Studio: SDK Manager → SDK Tools → NDK (Side by side)
-cd android && ./gradlew assembleDebug     # runs cargo ndk first
-```
-
-Debug builds (`org.jab.astrolabe.debug`, installable beside the release) keep
-a telemetry log (`files/telemetry.log`) and save both frames (long-press the
-status line) and the whole chart (long-press Chart View).
-
-**iPhone.** The app builds on a Mac, from `ios/Astrolabel.xcodeproj` in Xcode.
-
-Private symbology experiments should use the supplied private mask, to reduce
-the possibility of confusion with Astrolabel charts.
-
-```bash
-RUSTFLAGS="--cfg astrolabel_private" cargo build --release -p astrolabel
-cd android && ./gradlew assembleDebug -Pprivate
 ```
 
 To test and lint the software:
@@ -465,6 +431,48 @@ Benchmarks and tools in `astrolabel-core/examples/`, run with
 * `jitterbench`: position precision on simulated scans, with and without
   known jitter.
 * `scanbench`: `locate_cells` speed and lattice residuals on a real scan.
+
+**Android.** To build the app:
+
+```bash
+rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+cargo install cargo-ndk
+# and the Android NDK, from Android Studio: SDK Manager → SDK Tools → NDK (Side by side)
+cd android && ./gradlew assembleDebug     # runs cargo ndk first
+```
+
+Debug builds (`org.jab.astrolabe.debug`, installable beside the release) keep
+a telemetry log (`files/telemetry.log`) and save both frames (long-press the
+status line) and the whole chart (long-press Chart View).
+
+**iPhone.** The app builds on a Mac, from `ios/Astrolabel.xcodeproj` in Xcode.
+
+The sample charts, for printing and for computer displays, can be made
+locally:
+
+```bash
+tools/make-charts.sh target/release/astrolabel out/sample
+```
+
+This also writes a gallery at `out/sample/screen/index.html`. `SCREEN_PX`
+sets the screen charts' size in pixels (default 2560x1440).
+
+Private symbology experiments should use the supplied private mask, to reduce
+the possibility of confusion with Astrolabel charts.
+
+```bash
+RUSTFLAGS="--cfg astrolabel_private" cargo build --release -p astrolabel
+cd android && ./gradlew assembleDebug -Pprivate
+```
+
+The release process of this GitHub repository is partially automated.
+Sample charts are generated from a GitHub action triggered by hand.
+Software builds are also produced by a GitHub action, triggered by
+a version tag such as `v0.1.0`: prebuilt programs, install scripts and the
+Homebrew formula. This will also kick off publication to PyPI and crates.io.
+A prerelease tag, such as `v1.1.0-rc.1`, skips the Homebrew formula.
+The software version is set in `[workspace.package]` in the root
+`Cargo.toml`, and the git tag must match it.
 
 ## License
 
