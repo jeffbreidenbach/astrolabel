@@ -58,74 +58,48 @@ all previous charts.
 
   <img src="docs/hatching.png" alt="One cell of hatching, turned 22.5°, at printer pixels" width="260">
 
-## Position Code
+## Position and Payload
 
 Each cell holds one bit. Any patch of cells, seen through a large enough
 window, has a pattern found nowhere else on the chart, so seeing that patch
 is enough to know where you are. The window can be as small as about 10 × 10
-cells, or 14 mm on a side at the default cell size. A chart with a payload
-needs more, about 16 × 16 cells, until its payload has been read. Blur, glare
-and poor light call for a larger window.
+cells, or 14 mm on a side at the default cell size. Blur, glare and poor
+light call for a larger one.
 
 The largest chart is 3556 × 4572 cells, about 4.8 × 6.2 m with the default
 1.355 mm cells. Past that the pattern repeats, with no visible seam. Most
 charts use only a small region of it. Giving each chart its own region, with
 `--origin`, lets a decoder tell them apart.
 
-Private symbology experiments should use the supplied private mask, to reduce
-the possibility of confusion with Astrolabel charts.
-
-```bash
-RUSTFLAGS="--cfg astrolabel_private" cargo build --release -p astrolabel
-cd android && ./gradlew assembleDebug -Pprivate
-```
+A chart can also carry a message: a link, text, or bytes. To make room, a
+quarter of the cells, the *address cells*, keep the plain position code, and
+the rest become *data cells*. Here is one patch of a chart, without a message
+and with one. Each dot is a data cell:
 
 ```
-1 0 1 0 1 0 1 1 0 1 0 0
-0 1 0 0 1 1 1 1 0 0 0 1
-1 0 0 0 0 1 0 1 0 0 0 1
-1 1 1 1 0 1 0 0 1 1 0 1
-1 1 1 0 1 1 0 1 0 1 0 1
-1 1 0 0 1 1 0 1 0 0 1 1
-0 1 0 1 1 1 1 0 0 1 0 1
-0 0 1 0 0 1 0 0 0 0 1 1
-1 1 1 0 1 0 0 0 1 0 0 0
-0 0 0 0 1 1 1 1 1 0 1 1
-1 1 1 0 1 1 1 1 0 1 1 0
-0 0 1 1 0 0 1 0 0 1 1 0
+Position only                With a payload
+
+1 0 1 0 1 0 1 1 0 1 0 0      1 0 · · 1 0 · · 0 1 · ·
+0 1 0 0 1 1 1 1 0 0 0 1      0 1 · · 1 1 · · 0 0 · ·
+1 0 0 0 0 1 0 1 0 0 0 1      · · · · · · · · · · · ·
+1 1 1 1 0 1 0 0 1 1 0 1      · · · · · · · · · · · ·
+1 1 1 0 1 1 0 1 0 1 0 1      1 1 · · 1 1 · · 0 1 · ·
+1 1 0 0 1 1 0 1 0 0 1 1      1 1 · · 1 1 · · 0 0 · ·
+0 1 0 1 1 1 1 0 0 1 0 1      · · · · · · · · · · · ·
+0 0 1 0 0 1 0 0 0 0 1 1      · · · · · · · · · · · ·
+1 1 1 0 1 0 0 0 1 0 0 0      1 1 · · 1 0 · · 1 0 · ·
+0 0 0 0 1 1 1 1 1 0 1 1      0 0 · · 1 1 · · 1 0 · ·
+1 1 1 0 1 1 1 1 0 1 1 0      · · · · · · · · · · · ·
+0 0 1 1 0 0 1 0 0 1 1 0      · · · · · · · · · · · ·
 ```
 
-## Payload
-
-A chart can optionally carry a message: a link, text, or bytes. To make room,
-its cells are split into two kinds:
-
-* **Address cells**, a quarter of the chart, keep the plain position code.
-  They tell the camera where it is, even before the message is known.
-* **Data cells**, the other three quarters, carry the message, mixed with the
-  position code. Once the camera knows where it is, it can take the position
-  code away and read what is left.
-
-In this drawing the address cells show their bits, and each dot is a data
-cell:
-
-```
-1 0 · · 1 0 · · 0 1 · ·
-0 1 · · 1 1 · · 0 0 · ·
-· · · · · · · · · · · ·
-· · · · · · · · · · · ·
-1 1 · · 1 1 · · 0 1 · ·
-1 1 · · 1 1 · · 0 0 · ·
-· · · · · · · · · · · ·
-· · · · · · · · · · · ·
-1 1 · · 1 0 · · 1 0 · ·
-0 0 · · 1 1 · · 1 0 · ·
-· · · · · · · · · · · ·
-· · · · · · · · · · · ·
-```
+The address cells tell the camera where it is before it knows the message.
+With fewer of them to go on, it needs a larger window, about 16 × 16 cells.
+Once it knows where it is, it can take the position code away from the data
+cells and read what is left.
 
 The message is not written in any one place. Every data cell holds a small
-clue about the whole message, so it doesn't matter which part of the chart the
+clue about the whole of it, so it doesn't matter which part of the chart the
 camera sees, only how much. A short link can be read from one small view. A
 longer message comes together as the camera scans more of the chart, in any
 order.
@@ -476,6 +450,14 @@ will also kick off publication to PyPI and crates.io. A prerelease tag,
 such as `v1.1.0-rc.1`, skips the Homebrew formula.
 The software version is set in `[workspace.package]` in the root
 `Cargo.toml`, and the git tag must match it.
+
+Private symbology experiments should use the supplied private mask, to reduce
+the possibility of confusion with Astrolabel charts.
+
+```bash
+RUSTFLAGS="--cfg astrolabel_private" cargo build --release -p astrolabel
+cd android && ./gradlew assembleDebug -Pprivate
+```
 
 To test and lint the software:
 
