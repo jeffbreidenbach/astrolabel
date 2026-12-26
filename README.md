@@ -441,8 +441,8 @@ cargo install cargo-ndk
 cd android && ./gradlew assembleDebug     # runs cargo ndk first
 ```
 
-Debug builds (`org.jab.astrolabe.debug`, installable beside the release) keep
-a telemetry log (`files/telemetry.log`) and save both frames (long-press the
+Debug builds (installable beside the release) keep
+a telemetry log (`files/telemetry.log`) and support saving both frames (long-press the
 status line) and the whole chart (long-press Chart View).
 
 **iPhone.** The app builds on a Mac, from `ios/Astrolabel.xcodeproj` in Xcode.
