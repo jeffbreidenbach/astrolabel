@@ -127,7 +127,9 @@ Or PyPI
 uv add astrolabel-chart
 ```
 
-Or [prebuilt executables](https://github.com/jeffbreidenbach/astrolabel/releases/latest).
+Or excutables from GitHub
+
+[Linux, Mac, Windows](https://github.com/jeffbreidenbach/astrolabel/releases/latest).
 
 ## Encoding
 
