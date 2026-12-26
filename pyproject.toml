@@ -8,7 +8,7 @@ build-backend = "maturin"
 [project]
 name = "astrolabel-chart"
 dynamic = ["version"]  # from the workspace Cargo.toml
-description = "Self-locating halftone charts: encode, decode, locate every cell. Symbology 0.1 is not final."
+description = "Self-locating halftone charts: encode, decode, locate every cell."
 readme = "astrolabel-python/README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
