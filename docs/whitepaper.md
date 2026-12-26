@@ -823,11 +823,11 @@ more once there is noise:
 | A quarter | 64 | 8 |
 | An eighth | 32 | 5.7: never a fix |
 
-An eighth would leave a sixth more room for the payload, so a short link
+An eighth would leave a sixth more room for the payload, so a small payload
 would need a view 14 cells across instead of 15. But no data cell can be used
 before there is a fix, and the fix would then need a larger view than the
-link. A quarter lets the address and a short link be read from views of about
-the same size.
+payload. A quarter lets the address and a small payload be read from views of
+about the same size.
 
 **Why this layout?** The mask's phase is found from pairs of cells a fixed
 distance apart, so the layout must repeat at that distance, and the shorter the
@@ -957,7 +957,7 @@ Elias gamma code of $`n+1`$: a link takes 1 bit, binary bytes 3, UTF-8
 text 3, and new types can be added later. A link is https only, with
 "https://" left out, and each character in its HPACK Huffman code (5–13
 bits; common characters are short). Bytes and text are a gamma-coded count,
-then 8 bits each. The short link `https://is.gd/vdSKsH` comes to 97 bits.
+then 8 bits each. The link `https://is.gd/vdSKsH` comes to 97 bits.
 
 ### The code: LT cells over a precode
 
@@ -1036,8 +1036,8 @@ too optimistic in the tail. Replaying puzzle-piece reads with the CRC off
 gave 1 wrong link in 386 decodes when 2% of cells were confidently
 misread, each wrong one claiming less than a one-in-a-million chance of
 being wrong. The CRC is the real guard, and it also rejects evidence pooled
-from two different charts. It costs 16 bits: a sixth of a short link, but
-only about 1% of a 200-character text.
+from two different charts. It costs 16 bits: a sixth of a small payload
+of 97 bits, but only about 1% of a 200-character text.
 
 ### Capacity
 
@@ -1047,7 +1047,7 @@ about 1.25 per bit of the cells it keeps.
 
 | Payload | Size | Cells needed |
 |---|---|---|
-| Short link | 97 bits | $`\lceil1.7\times97/0.75\rceil = 220`$: a view 15 cells across |
+| Small payload | 97 bits | $`\lceil1.7\times97/0.75\rceil = 220`$: a view 15 cells across |
 | Letter sheet, full | about 1.6 kB | every cell of the sheet |
 | Whole chart | about 900 kB | $`3556\times4572\times0.75/1.7/8`$ |
 
