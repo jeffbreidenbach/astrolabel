@@ -204,12 +204,12 @@ def separation():
     d = json.load(open(os.path.join(OUT, "pair-distances.json")))
     blue, orange, places = "#257de0", "#f47230", d["places"]
     w, h, x0, pw, ph, lo, hi = 720, 520, 76, 624, 170, -8, 6
-    panels = ((78, "Places where the mask looks different", d["others"], blue, "6: 126 of 66 trillion pairs", 6),
-              (308, "Rivals: places where the mask looks the same", d["rivals"], orange, "18: the closest rivals", 18))
+    panels = ((78, "Lookalikes where the mask looks different", d["others"], blue, "Closest: 6 cells differ", 6),
+              (308, "Rivals: lookalikes where the mask looks the same", d["rivals"], orange, "Closest: 18 cells differ", 18))
     out = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" width="{w}" height="{h}" font-family="sans-serif" font-size="13" fill="#666">',
-           "<title>Every pair of places on the chart by how many of 64 address cells differ: no rival differs in fewer than 18, no other place in fewer than 6</title>",
-           f'<rect width="{w}" height="{h}" fill="#fff"/>', '<text x="16" y="24" font-size="15" fill="#191919">How many places differ from the true one by how much</text>',
-           '<text x="16" y="44">Per place on the chart, log scale; 64 address cells compared</text>']
+           "<title>Lookalikes on the chart by how many of 64 address cells differ: the closest differ in 6, and the closest rivals in 18</title>",
+           f'<rect width="{w}" height="{h}" fill="#fff"/>', '<text x="16" y="24" font-size="15" fill="#191919">How closely do other places look like this one?</text>',
+           '<text x="16" y="44">Lookalikes per place on the chart, by how many of 64 address cells differ (log scale)</text>']
     for y0, name, counts, color, note, first in panels:
         py = lambda v: y0 + ph * (1 - (math.log10(v) - lo) / (hi - lo))
         out.append(f'<text x="{x0}" y="{y0 - 8}" font-size="14" fill="#191919">{name}</text>')
@@ -226,6 +226,7 @@ def separation():
         X1, Y1 = x0 + (first + .5) * bw, py(counts[first] / places) - 6
         out.append(f'<path d="M{X1:.1f} {Y1:.1f}V{y0 + 24}" stroke="#777"/><text x="{X1 + 5:.1f}" y="{y0 + 20}" fill="#191919"  stroke="#fff" stroke-width="4" paint-order="stroke">{note}</text>')
     out.append(f'<text x="{x0 + pw / 2}" y="{h - 6}" text-anchor="middle">Cells that differ</text>')
+    out.append(f'<text x="{x0}" y="{h - 6}" fill="#191919">← closer lookalikes</text>')
     return "\n".join(out + ["</svg>"]) + "\n"
 
 

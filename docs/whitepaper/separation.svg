@@ -1,9 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 520" width="720" height="520" font-family="sans-serif" font-size="13" fill="#666">
-<title>Every pair of places on the chart by how many of 64 address cells differ: no rival differs in fewer than 18, no other place in fewer than 6</title>
+<title>Lookalikes on the chart by how many of 64 address cells differ: the closest differ in 6, and the closest rivals in 18</title>
 <rect width="720" height="520" fill="#fff"/>
-<text x="16" y="24" font-size="15" fill="#191919">How many places differ from the true one by how much</text>
-<text x="16" y="44">Per place on the chart, log scale; 64 address cells compared</text>
-<text x="76" y="70" font-size="14" fill="#191919">Places where the mask looks different</text>
+<text x="16" y="24" font-size="15" fill="#191919">How closely do other places look like this one?</text>
+<text x="16" y="44">Lookalikes per place on the chart, by how many of 64 address cells differ (log scale)</text>
+<text x="76" y="70" font-size="14" fill="#191919">Lookalikes where the mask looks different</text>
 <path d="M76 223.7h624" stroke="#e6e6e6"/><text x="68" y="228.2" font-size="9.5" text-anchor="end">1 in a million</text>
 <path d="M76 187.3h624" stroke="#e6e6e6"/><text x="68" y="191.8" font-size="9.5" text-anchor="end">1 in 1,000</text>
 <path d="M76 150.9h624" stroke="#e6e6e6"/><text x="68" y="155.4" font-size="12" text-anchor="end">1</text>
@@ -73,8 +73,8 @@
 <text x="541.6" y="265" text-anchor="middle">48</text>
 <text x="618.4" y="265" text-anchor="middle">56</text>
 <text x="695.2" y="265" text-anchor="middle">64</text>
-<path d="M138.4 206.9V102" stroke="#777"/><text x="143.4" y="98" fill="#191919"  stroke="#fff" stroke-width="4" paint-order="stroke">6: 126 of 66 trillion pairs</text>
-<text x="76" y="300" font-size="14" fill="#191919">Rivals: places where the mask looks the same</text>
+<path d="M138.4 206.9V102" stroke="#777"/><text x="143.4" y="98" fill="#191919"  stroke="#fff" stroke-width="4" paint-order="stroke">Closest: 6 cells differ</text>
+<text x="76" y="300" font-size="14" fill="#191919">Rivals: lookalikes where the mask looks the same</text>
 <path d="M76 453.7h624" stroke="#e6e6e6"/><text x="68" y="458.2" font-size="9.5" text-anchor="end">1 in a million</text>
 <path d="M76 417.3h624" stroke="#e6e6e6"/><text x="68" y="421.8" font-size="9.5" text-anchor="end">1 in 1,000</text>
 <path d="M76 380.9h624" stroke="#e6e6e6"/><text x="68" y="385.4" font-size="12" text-anchor="end">1</text>
@@ -107,6 +107,7 @@
 <text x="541.6" y="495" text-anchor="middle">48</text>
 <text x="618.4" y="495" text-anchor="middle">56</text>
 <text x="695.2" y="495" text-anchor="middle">64</text>
-<path d="M253.6 361.9V332" stroke="#777"/><text x="258.6" y="328" fill="#191919"  stroke="#fff" stroke-width="4" paint-order="stroke">18: the closest rivals</text>
+<path d="M253.6 361.9V332" stroke="#777"/><text x="258.6" y="328" fill="#191919"  stroke="#fff" stroke-width="4" paint-order="stroke">Closest: 18 cells differ</text>
 <text x="388.0" y="514" text-anchor="middle">Cells that differ</text>
+<text x="76" y="514" fill="#191919">← closer lookalikes</text>
 </svg>

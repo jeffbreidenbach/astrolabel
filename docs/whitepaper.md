@@ -614,10 +614,10 @@ piece.
 
 ### How far apart places are
 
-Every place has *lookalikes*: other places that differ from it in only a few
-cells, and could be mistaken for it. So the question to ask of a position code
-is how close its closest lookalikes are. For this one it can be answered
-exactly. All of its parts are shift register strings, so the differences
+Every place has *lookalikes*: other places that could be mistaken for it. The
+fewer cells differ, the closer the lookalike. So the question to ask of a
+position code is how close its closest lookalikes are. For this one it can be
+answered exactly. All of its parts are shift register strings, so the differences
 between two places follow a fixed set of rules (a *linear code*, in the
 language of error correction), and every pair can be counted without visiting
 each one.
@@ -627,7 +627,7 @@ that only its 64 address cells count. These histograms count every pair of
 places on the chart, at every quarter turn, whose address cells line up:
 66 trillion pairs.
 
-![How many of 64 address cells differ, for every pair of places on the chart](whitepaper/separation.svg)
+![Lookalikes on the chart, by how many of 64 address cells differ](whitepaper/separation.svg)
 
 *Bits picked by coin flips would differ in 32 of the 64 cells on average.*
 
