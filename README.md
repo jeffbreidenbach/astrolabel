@@ -316,17 +316,6 @@ cells don't agree with the payload read starts a new one, and sets the old
 one aside. Back on that chart, a fix or paint that agrees with it brings it
 back at once, so a misjudged frame costs nothing.
 
-Android debug builds (`org.jab.astrolabe.debug`, installable beside the release)
-keep a telemetry log (`files/telemetry.log`) and save both frames (long-press
-the status line) and the whole chart (long-press Chart View).
-
-```bash
-rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
-cargo install cargo-ndk
-# and the Android NDK, from Android Studio: SDK Manager → SDK Tools → NDK (Side by side)
-cd android && ./gradlew assembleDebug     # runs cargo ndk first
-```
-
 ## API
 
 `astrolabel-core` is a Rust library with no dependencies.
@@ -438,6 +427,21 @@ tools/make-charts.sh target/release/astrolabel out/sample
 
 This also writes a gallery at `out/sample/screen/index.html`. `SCREEN_PX`
 sets the screen charts' size in pixels (default 2560x1440).
+
+**Android.** To build the app:
+
+```bash
+rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+cargo install cargo-ndk
+# and the Android NDK, from Android Studio: SDK Manager → SDK Tools → NDK (Side by side)
+cd android && ./gradlew assembleDebug     # runs cargo ndk first
+```
+
+Debug builds (`org.jab.astrolabe.debug`, installable beside the release) keep
+a telemetry log (`files/telemetry.log`) and save both frames (long-press the
+status line) and the whole chart (long-press Chart View).
+
+**iPhone.** The app builds on a Mac, from `ios/Astrolabel.xcodeproj` in Xcode.
 
 Private symbology experiments should use the supplied private mask, to reduce
 the possibility of confusion with Astrolabel charts.
