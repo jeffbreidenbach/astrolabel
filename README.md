@@ -264,18 +264,16 @@ scanned at 600 dpi.*
 
 ## Smartphone App
 
-**Astrolabel** for Android decodes in real time: point the phone at a chart
-and it shows where you are, then paints what it sees into a larger picture
-of the whole chart as you move.
-
-The app decodes and paints with the same Rust code as the command line,
-using a small JNI bridge (`astrolabel-android`); Kotlin only
-runs the camera and the screen.
+**Astrolabel** for Android and iPhone decodes in real time: point the phone at
+a chart and it shows where you are, then paints what it sees into a larger
+picture of the whole chart as you move. Both apps decode and paint with the
+same Rust code as the command line; only the camera and the screen are
+written for each phone.
 
 <img src="docs/fix-view.jpg" alt="Fix View locked on one screen puzzle piece" width="350"> &nbsp; <img src="docs/chart-view.jpg" alt="Chart View zoomed in where pieces meet" width="350">
 
 *Left: Fix View locked on one piece of the screen puzzle. Right: Chart View,
-zoomed in where the pieces meet.*
+zoomed in where the pieces meet. Both are from the Android app.*
 
 <img src="docs/measure-phone.jpg" alt="A measured photo in the app: smooth bands of color across 16,537 cells" width="600">
 
@@ -302,7 +300,7 @@ from center to edge.*
   saturation and can be adjusted with a slider. The status line provides
   the detected cell count and the RMS deviation, in cells and in photo px.
 * **Chart View** and the measured photo pan, zoom and turn (two fingers);
-  double-tap to fit. The astrolabe tile, or Back, returns to the camera.
+  double-tap to fit. The astrolabe tile returns to the camera.
 
 To paint the chart, the app checks the fix's homography against the frame's
 own hatching, block by block, growing outward from the fix while they agree
@@ -318,7 +316,7 @@ cells don't agree with the payload read starts a new one, and sets the old
 one aside. Back on that chart, a fix or paint that agrees with it brings it
 back at once, so a misjudged frame costs nothing.
 
-Debug builds (`org.jab.astrolabe.debug`, installable beside the release)
+Android debug builds (`org.jab.astrolabe.debug`, installable beside the release)
 keep a telemetry log (`files/telemetry.log`) and save both frames (long-press
 the status line) and the whole chart (long-press Chart View).
 
