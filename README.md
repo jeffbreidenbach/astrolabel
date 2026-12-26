@@ -189,8 +189,7 @@ Unlike printing, a color computer display has more precise control of color
 for individual pixels. An Astrolabel chart optimized for computer displays
 utilizes continuous tone with soft hatching darkening it. It should not be
 printed. Display it without rescaling; rescaling blurs the hatching and may
-stop it from decoding. For the chart made here, opening
-`screen/index.html?img=pillars.png` in a browser does this.
+stop it from decoding.
 
 ```bash
 astrolabel encode pictures/pillars-of-creation.jpg --screen --out screen/pillars.png --size-px 1236x2160 --origin 700,0
