@@ -97,45 +97,38 @@ cd android && ./gradlew assembleDebug -Pprivate
 
 ## Payload
 
-A chart can optionally carry a message: a link, text, or bytes. Its cells
-split into address cells, which keep the position code, and data cells,
-which carry the message; the decoder reads the data cells against the code.
-Just like we can fix a position from examining a small portion of an Astrolabel
-chart, the payload message can be similarly obtained if sufficiently small.
+A chart can optionally carry a message: a link, text, or bytes. To make room,
+its cells are split into two kinds:
 
-* **Address cells.** Cells where i mod 4 and j mod 4 are both 0 or 1,
-  2 × 2 blocks every 4 cells, a quarter of all cells, hold the position
-  code alone. Address rows and columns have both parities, so each reads
-  both bits of its interleaved symbol. Cells 4 apart along a row or column
-  are both address cells or both data cells, so one search finds a chart
-  with or without data cells, and says which: it pairs cells 4 apart to
-  find the mask phase, then scores each address, both on every cell and on
-  the address cells alone.
+* **Address cells**, a quarter of the chart, keep the plain position code.
+  They tell the camera where it is, even before the message is known.
+* **Data cells**, the other three quarters, carry the message, mixed with the
+  position code. Once the camera knows where it is, it can take the position
+  code away and read what is left.
 
-* **Data cells.** The other three quarters each hold the position bit XOR
-  the parity of a few message bits, which the cell's address chooses, then
-  scrambled: a Raptor code. The message is padded with zeros to a span, one
-  of 32 lengths per octave, and followed by a sparse precode's parities (3 %
-  of the span, plus 16). Every part of the chart carries equations
-  about the whole message, so any large enough view reads it, and views
-  add up: scan more of the chart, and a longer message comes together.
-  Short messages are solved by elimination, long ones by belief propagation,
-  in linear time with cell count.
+In this drawing the address cells show their bits, and each dot is a data
+cell:
 
-  ```
-  1 0 · · 1 0 · · 0 1 · ·
-  0 1 · · 1 1 · · 0 0 · ·
-  · · · · · · · · · · · ·
-  · · · · · · · · · · · ·
-  1 1 · · 1 1 · · 0 1 · ·
-  1 1 · · 1 1 · · 0 0 · ·
-  · · · · · · · · · · · ·
-  · · · · · · · · · · · ·
-  1 1 · · 1 0 · · 1 0 · ·
-  0 0 · · 1 1 · · 1 0 · ·
-  · · · · · · · · · · · ·
-  · · · · · · · · · · · ·
-  ```
+```
+1 0 · · 1 0 · · 0 1 · ·
+0 1 · · 1 1 · · 0 0 · ·
+· · · · · · · · · · · ·
+· · · · · · · · · · · ·
+1 1 · · 1 1 · · 0 1 · ·
+1 1 · · 1 1 · · 0 0 · ·
+· · · · · · · · · · · ·
+· · · · · · · · · · · ·
+1 1 · · 1 0 · · 1 0 · ·
+0 0 · · 1 1 · · 1 0 · ·
+· · · · · · · · · · · ·
+· · · · · · · · · · · ·
+```
+
+The message is not written in any one place. Every data cell holds a small
+clue about the whole message, so it doesn't matter which part of the chart the
+camera sees, only how much. A short link can be read from one small view. A
+longer message comes together as the camera scans more of the chart, in any
+order.
 
 ## Encoding
 
