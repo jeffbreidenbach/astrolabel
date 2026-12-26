@@ -65,9 +65,10 @@ One bit per cell, `h(i, j) = hx[i] ⊕ hy[j] ⊕ mask`, from two sequences of
 shift register strings, 127 bits long for the sequences and 63 for the mask,
 so a few constants in `astrolabel-core/src/codes.rs` make the whole chart.
 
-The chart is 3556 × 4572 cells and has no seam: past any edge it continues
-at the opposite one. With 1.355 mm cells that is about 4.8 × 6.2 m. Multiple
-charts can be spatially separated by using a different origin.
+The entire chart is 3556 × 4572 cells and has no seam: past any edge it
+continues at the opposite one. With 1.355 mm cells that is about 
+4.8 × 6.2 m. Multiple smaller charts can be spatially separated by using
+a different origin.
 
 Private symbology experiments should use the supplied private mask, to reduce
 the possibility of confusion with Astrolabel charts.
