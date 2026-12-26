@@ -222,20 +222,14 @@ astrolabel encode pictures/pillars-of-creation-square.jpg --puzzle 3x3 --origin 
 
 ## Decoding
 
-The decoder (`astrolabel-core/src/chart.rs`) finds the two hatch directions in
-the spectrum, fits a projective map to their phases, reads each cell's
-direction, screens the mask phases and rotations, and aligns the cells
-against the code by maximum likelihood. It needs about 9 decoder pixels per
-cell and reads a chart in any orientation.
-
 ```bash
 astrolabel decode photo.jpg
 ```
 
-prints the chart cell at the photo's center, the chart's angle and scale,
-and the confidence. The chart must cover the center of the photo.
-`--homography` prints the map from chart cells to photo pixels. The decoder
-can also extract the chart's payload, if present.
+prints the chart cell at the photo's center, the chart's angle and scale, the
+confidence, and the chart's payload, if it has one. The chart must cover the
+center of the photo. It can be at any angle, and needs about 9 pixels per
+cell. `--homography` also prints the map from chart cells to photo pixels:
 
 ```
 homography
@@ -243,6 +237,30 @@ homography
     4.59125e0     1.10835e1    -3.99387e3
    4.61883e-8   -7.38479e-7     1.00000e0
 ```
+
+Decoding can also measure, finding the exact position of every cell in the
+image. A scan of a flat gray chart (`encode --out out/gray.pdf`) works best:
+
+```bash
+astrolabel decode scan.png --measure measure.html
+```
+
+This writes a plot of how far, and which way, each cell sits from a perfect
+lattice fitted to them all: hue for direction, color strength for size, a
+cell's numbers on hover. Name the output `.csv` for a table instead: each
+cell's position `x,y` and deviation `dx,dy` in image pixels, and its address
+`i,j`.
+
+In simulation (`jitterbench`), measurement is accurate to about 0.015 px RMS
+at 600 dpi (0.6 µm, 1/1000 cell) and 0.02 px at 300 dpi (1.5 µm). Remember
+that measurement is only as good as the weakest link: measuring print
+requires high quality imaging, and measuring imaging requires high quality
+print.
+
+<img src="docs/measure-sim.jpg" alt="A measured scan: bands of cells shifted up and down" width="400">
+
+*A simulated print with 4 µm banding down the sheet (an 11 mm sine),
+scanned at 600 dpi.*
 
 ## Smartphone App
 
@@ -310,30 +328,6 @@ cargo install cargo-ndk
 # and the Android NDK, from Android Studio: SDK Manager → SDK Tools → NDK (Side by side)
 cd android && ./gradlew assembleDebug     # runs cargo ndk first
 ```
-
-## Measure
-
-Measuring finds the position of every cell of a chart in an image.
-
-```bash
-astrolabel decode scan.png --measure measure.html
-```
-
-measures every cell of a scanned flat gray chart (`encode --out out/gray.pdf`)
-and writes **Astrolabel Measure**, a plot of how far, and
-which way, each cell sits from a perfect lattice fitted to them all: hue for
-direction, color strength for size, a cell's numbers on hover. Name the
-output `.csv` for a table instead: each cell's position `x,y` and deviation
-`dx,dy` in image pixels, and its address `i,j`. The measurement's
-maximum accuracy is about 0.015 px RMS at 600 dpi (0.6 µm, 1/1000 cell) and
-0.02 px at 300 dpi (1.5 µm), as per `jitterbench` simulation. Remember that
-measurement is only as good as the weakest link, e.g. measuring print requires
-high quality imaging, and measuring imaging requires high quality print.
-
-<img src="docs/measure-sim.jpg" alt="Astrolabel Measure: bands of cells shifted up and down" width="400">
-
-*A simulated print with 4 µm banding down the sheet (an 11 mm sine),
-scanned at 600 dpi.*
 
 ## API
 
