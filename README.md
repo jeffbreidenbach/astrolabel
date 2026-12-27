@@ -26,11 +26,10 @@ US Letter page, plus a sheet to calibrate your printer. Print **at Actual size (
 ## Version
 
 The current **symbology is version 0.6**: the cells, hatching and position
-code together. It is numbered separately from the software. The symbology is
-not final: until its version 1.0, new software may not read charts printed
-under an older one. Each chart records its symbology version in electronic
-metadata, and `astrolabel --version` shows the supported one. Most recent
-breaking change was 2026-12-24, obsoleting all previous charts.
+code together. The symbology is not final: until its version 1.0, new software
+may not read charts printed under an older one. Each chart records its symbology
+version in electronic metadata, and `astrolabel --version` shows the supported
+one. Most recent breaking change was 2026-12-24, obsoleting all previous charts.
 
 **[White paper](docs/whitepaper.md)** for engineers and engineers-at-heart.
 
