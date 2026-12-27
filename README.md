@@ -25,7 +25,7 @@ US Letter page, plus a sheet to calibrate your printer. Print **at Actual size (
 
 ## Version
 
-The current symbology is **version 0.6**: the cells, hatching and position
+The current **symbology is version 0.6**: the cells, hatching and position
 code together. It is numbered separately from the software. The symbology is
 not final: until its version 1.0, new software may not read charts printed
 under an older one. Each chart records its symbology version in electronic
