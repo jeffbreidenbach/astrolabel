@@ -108,7 +108,7 @@ pub extern "system" fn Java_org_jab_astrolabe_AstrolabelDecoder_nativeRecordCell
     path: jni::objects::JString<'l>,
 ) {
     let path: Option<String> = if path.is_null() { None } else { env.get_string(&path).ok().map(|s| s.into()) };
-    astrolabel_live::record_cells_to(path.map(Into::into));
+    let _ = catch_unwind(|| astrolabel_live::record_cells_to(path.map(Into::into)));
 }
 
 /// The payload of the chart being read, or null: see [`astrolabel_live::payload`].
@@ -199,13 +199,13 @@ pub extern "system" fn Java_org_jab_astrolabe_ChartPainter_nativePaint<'l>(
 
 #[no_mangle]
 pub extern "system" fn Java_org_jab_astrolabe_ChartPainter_nativeClear<'l>(_env: JNIEnv<'l>, _class: JClass<'l>) {
-    astrolabel_live::clear();
+    let _ = catch_unwind(astrolabel_live::clear);
 }
 
 /// Restores the map from before the last clear; false if there is none.
 #[no_mangle]
 pub extern "system" fn Java_org_jab_astrolabe_ChartPainter_nativeUndoClear<'l>(_env: JNIEnv<'l>, _class: JClass<'l>) -> jboolean {
-    astrolabel_live::undo_clear() as jboolean
+    catch_unwind(astrolabel_live::undo_clear).unwrap_or(false) as jboolean
 }
 
 /// Fills `out` (length ≥ 5) with generation, minX, minY, maxX, maxY (NaN when
@@ -213,7 +213,7 @@ pub extern "system" fn Java_org_jab_astrolabe_ChartPainter_nativeUndoClear<'l>(_
 /// holds the map.
 #[no_mangle]
 pub extern "system" fn Java_org_jab_astrolabe_ChartPainter_nativeState<'l>(env: JNIEnv<'l>, _class: JClass<'l>, out: JDoubleArray<'l>) -> jintArray {
-    let Some((info, list)) = astrolabel_live::state() else { return std::ptr::null_mut() };
+    let Some((info, list)) = catch_unwind(astrolabel_live::state).ok().flatten() else { return std::ptr::null_mut() };
     let _ = env.set_double_array_region(&out, 0, &info);
     ints(&env, &list)
 }
@@ -222,7 +222,7 @@ pub extern "system" fn Java_org_jab_astrolabe_ChartPainter_nativeState<'l>(env: 
 /// version, or −1 if there is no such tile or a paint holds the map.
 #[no_mangle]
 pub extern "system" fn Java_org_jab_astrolabe_ChartPainter_nativeTile<'l>(env: JNIEnv<'l>, _class: JClass<'l>, tx: jint, ty: jint, out: JIntArray<'l>) -> jint {
-    let Some((version, px)) = astrolabel_live::tile(tx, ty) else { return -1 };
+    let Some((version, px)) = catch_unwind(|| astrolabel_live::tile(tx, ty)).ok().flatten() else { return -1 };
     // Java ints are signed: the same ARGB bits.
     let px: Vec<i32> = px.into_iter().map(|v| v as i32).collect();
     if env.set_int_array_region(&out, 0, &px).is_err() {
@@ -234,7 +234,7 @@ pub extern "system" fn Java_org_jab_astrolabe_ChartPainter_nativeTile<'l>(env: J
 /// Ring telemetry of the last paint (see [`map::Map::rings`]); null while busy.
 #[no_mangle]
 pub extern "system" fn Java_org_jab_astrolabe_ChartPainter_nativeRings<'l>(env: JNIEnv<'l>, _class: JClass<'l>) -> jintArray {
-    match astrolabel_live::rings() {
+    match catch_unwind(astrolabel_live::rings).ok().flatten() {
         Some(r) => ints(&env, &r),
         None => std::ptr::null_mut(),
     }

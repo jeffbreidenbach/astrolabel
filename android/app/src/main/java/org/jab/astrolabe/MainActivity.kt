@@ -724,7 +724,14 @@ class MainActivity : ComponentActivity() {
         future.addListener({
             // The activity may be gone (rotated, finished) before the provider is ready.
             if (lifecycle.currentState == Lifecycle.State.DESTROYED) return@addListener
-            val provider = future.get()
+            // Fails, or has no back camera, on a device without one.
+            val provider = try {
+                future.get().takeIf { it.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA) }
+            } catch (e: java.util.concurrent.ExecutionException) {
+                null
+            } catch (e: androidx.camera.core.CameraInfoUnavailableException) {
+                null
+            } ?: return@addListener hud.message("No camera", "This device has no back camera to use.")
             // 4:3, the whole sensor, as a photo: the preview shows the whole
             // of it, framed as a photo will be.
             val preview = Preview.Builder()
@@ -841,14 +848,16 @@ class MainActivity : ComponentActivity() {
                     fix?.pose?.tiltDeg ?: -1.0, fix?.x ?: 0.0, fix?.y ?: 0.0, ms, paintMs, lastPaintMs, lastPaintPx, lastRings, center.first, center.second, frameExposureNs, frameIso, zoom))
                 runOnUiThread { onFrame(fix, ms, Frame(sw, sh, rotation)) }
             }
-            // Photos to measure: the largest 4:3 frame, at the best JPEG quality.
+            // Photos to measure: the largest 4:3 frame up to 24 MP, at the best
+            // JPEG quality. Android refuses to draw a bitmap past 100 MB (26 MP).
             imageCapture = androidx.camera.core.ImageCapture.Builder()
                 .setCaptureMode(androidx.camera.core.ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
                 .setJpegQuality(100)
                 .setResolutionSelector(
                     ResolutionSelector.Builder()
                         .setAspectRatioStrategy(androidx.camera.core.resolutionselector.AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
-                        .setResolutionStrategy(ResolutionStrategy.HIGHEST_AVAILABLE_STRATEGY)
+                        .setResolutionStrategy(ResolutionStrategy(Size(5664, 4248),
+                            ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER))
                         .build())
                 .build()
             cameraProvider = provider
