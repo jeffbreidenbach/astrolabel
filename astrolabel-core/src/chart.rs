@@ -1214,7 +1214,7 @@ pub fn decode_photo(img: &Image, codes: &CodeSet, p: &DecodeParams) -> Result<Fi
     decode_chart(img, codes, p).or_else(|e| {
         let Some(small) = img.halved() else { return Err(e) };
         // The full image's error, if none of them decodes.
-        decode_photo(&small, codes, p).map(|f| f.at_twice(img.width, img.height)).map_err(|_| e)
+        decode_photo(&small, codes, p).map(|f| f.at_twice(img.width, img.height).wrapped(codes)).map_err(|_| e)
     })
 }
 
