@@ -6,7 +6,7 @@
 // The core's DecodeError carries a whole Fix; it is returned once per call.
 #![allow(clippy::result_large_err)]
 
-use astrolabel_core::chart::{decode_chart, decode_chart_tracked, encode_chart_cmyk_scaled, SYMBOLOGY_VERSION, TILT_DEG};
+use astrolabel_core::chart::{decode_chart_tracked, decode_photo, encode_chart_cmyk_scaled, SYMBOLOGY_VERSION, TILT_DEG};
 use astrolabel_core::codes::CodeSet;
 use astrolabel_core::decode::{DecodeError, DecodeParams, Fix as CoreFix, Image};
 use astrolabel_core::region::{lattice_residuals, locate_cells, LocatedCell, Pixels};
@@ -163,7 +163,7 @@ fn decode(py: Python<'_>, image_bytes: PyReadonlyArray1<'_, u8>, shape: Vec<usiz
         let params = DecodeParams::default();
         match prior {
             Some(h) => decode_chart_tracked(&img, codes(), &params, &h, radius.max(1)),
-            None => decode_chart(&img, codes(), &params),
+            None => decode_photo(&img, codes(), &params),
         }
     });
     res.map(Fix::from).map_err(|e| decode_err(py, e))

@@ -1202,6 +1202,22 @@ fn centers_at_integers(h: &[f64; 9]) -> [f64; 9] {
     mul3(&[1.0, 0.0, -0.5, 0.0, 1.0, -0.5, 0.0, 0.0, 1.0], h)
 }
 
+/// [`decode_chart`] for a scan or a photo of any size: an image that does
+/// not decode is tried again at half its size, and so on. The decoder is
+/// made for a camera's view, with cells of 8 to 30 px or so. In a large
+/// photo too few cells fall inside its window, and in a sharp scan the
+/// harmonics of the hatching can stand out more than the hatching itself;
+/// halving brings the cells into the window and averages the harmonics away.
+/// The fix is in the full image's px. A live camera should call
+/// [`decode_chart`]: its next frame is a better second try.
+pub fn decode_photo(img: &Image, codes: &CodeSet, p: &DecodeParams) -> Result<Fix, DecodeError> {
+    decode_chart(img, codes, p).or_else(|e| {
+        let Some(small) = img.halved() else { return Err(e) };
+        // The full image's error, if none of them decodes.
+        decode_photo(&small, codes, p).map(|f| f.at_twice(img.width, img.height)).map_err(|_| e)
+    })
+}
+
 /// Decodes an image of a chart (see the module notes).
 pub fn decode_chart(img: &Image, codes: &CodeSet, p: &DecodeParams) -> Result<Fix, DecodeError> {
     if img.width < 32 || img.height < 32 {
@@ -1695,6 +1711,31 @@ mod tests {
     use super::*;
     use crate::codes::Rng;
     use crate::sim::{CameraModel, PrintModel};
+
+    /// A clean chart image with large cells: its harmonics stand out more
+    /// than the hatching, so it reads only halved. The fix is the same as
+    /// the drawing's, in the full image's px, whatever its size.
+    #[test]
+    fn large_clean_image_decodes() {
+        let codes = CodeSet::chart();
+        let p = DecodeParams::default();
+        for (w, h) in [(1200, 1200), (1203, 1201)] {
+            let [_, _, _, k] = encode_chart_cmyk_scaled(w, h, (600, 700), 0.0, 0.5, &codes, &|_, _| [0.0, 0.0, 0.0, 0.45]);
+            let luma: Vec<u8> = k.iter().map(|&v| 255 * (1 - v)).collect();
+            let img = Image::darkness_from_luma8(w, h, w, &luma);
+            assert!(decode_chart(&img, &codes, &p).is_err(), "decodes at full size: the test needs another image");
+            let f = decode_photo(&img, &codes, &p).expect("decodes halved");
+            // Px (x, y) is centered at chart px (x + 0.5)/2, cell (i, j) at 16 i + 8.
+            let want = |v: f64, origin: f64| origin + (v + 0.5) / 32.0 - 0.5;
+            let (cx, cy) = ((w as f64 - 1.0) / 2.0, (h as f64 - 1.0) / 2.0);
+            assert!((f.x - want(cx, 600.0)).abs() < 0.03 && (f.y - want(cy, 700.0)).abs() < 0.03, "{w} x {h}: at ({:.3}, {:.3})", f.x, f.y);
+            assert!((f.cell_px - 32.0).abs() < 0.1, "cell {:.2} px", f.cell_px);
+            let m = &f.h;
+            let (x, y) = (m[0] * 610.0 + m[1] * 705.0 + m[2], m[3] * 610.0 + m[4] * 705.0 + m[5]);
+            let d = m[6] * 610.0 + m[7] * 705.0 + m[8];
+            assert!((want(x / d, 600.0) - 610.0).abs() < 0.03 && (want(y / d, 700.0) - 705.0).abs() < 0.03, "cell (610, 705) at ({x:.2}, {y:.2})");
+        }
+    }
 
     #[test]
     fn printer_curves() {

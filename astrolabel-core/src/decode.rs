@@ -76,6 +76,22 @@ impl Image {
         Image { width, height, data }
     }
 
+    /// The image at half its size, each px the mean of 2 × 2 (an odd last row
+    /// or column is left out). None if that would leave under 128 px a side.
+    pub(crate) fn halved(&self) -> Option<Image> {
+        let (w, h) = (self.width / 2, self.height / 2);
+        if w.min(h) < 128 {
+            return None;
+        }
+        let mut data = Vec::with_capacity(w * h);
+        for two in self.data.chunks_exact(2 * self.width).take(h) {
+            let (a, b) = two.split_at(self.width);
+            let pairs = a.as_chunks::<2>().0.iter().zip(b.as_chunks::<2>().0);
+            data.extend(pairs.map(|(a, b)| 0.25 * (a[0] + a[1] + b[0] + b[1])));
+        }
+        Some(Image { width: w, height: h, data })
+    }
+
     /// Area-average resample to `w × h` (any ratio ≥ 1). Used to bring a large
     /// camera region down to ~5 px per cell so decoding cost stays constant.
     pub fn downsample(&self, w: usize, h: usize) -> Image {
@@ -230,7 +246,21 @@ impl Fix {
         }
         self
     }
+
+    /// This fix of an [`Image::halved`], in the `width` × `height` one's px.
+    pub(crate) fn at_twice(mut self, width: usize, height: usize) -> Self {
+        self.h = mul3(&HALF_TO_FULL, &self.h);
+        self.cell_px *= 2.0;
+        // The halved image's center is up to half a px off the full one's.
+        if let Some((x, y)) = crate::region::invert(&self.h).and_then(|m| crate::region::apply(&m, (width as f64 - 1.0) / 2.0, (height as f64 - 1.0) / 2.0)) {
+            (self.x, self.y) = (x, y);
+        }
+        self
+    }
 }
+
+/// Px k of an [`Image::halved`], centered at k, covers px 2k and 2k + 1.
+const HALF_TO_FULL: [f64; 9] = [2.0, 0.0, 0.5, 0.0, 2.0, 0.5, 0.0, 0.0, 1.0];
 
 /// Camera pose relative to the page, from a plane homography and the
 /// camera's focal length.

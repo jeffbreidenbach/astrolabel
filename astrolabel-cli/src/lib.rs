@@ -4,7 +4,7 @@
 
 #![forbid(unsafe_code)]
 
-use astrolabel_core::chart::{decode_chart, Tones, SYMBOLOGY_VERSION};
+use astrolabel_core::chart::{decode_photo, Tones, SYMBOLOGY_VERSION};
 use astrolabel_core::codes::{CodeSet, Rng};
 use astrolabel_core::decode::{DecodeError, DecodeParams, Image};
 use astrolabel_core::encode::{rgb_to_cmyk, CHANNELS};
@@ -1232,7 +1232,7 @@ fn cmd_decode(pos: &[String], o: &Opts) -> Result<(), String> {
     let p = DecodeParams::default();
     let t = std::time::Instant::now();
     // Either kind of chart: the fix says which.
-    let r = decode_chart(&img, &CodeSet::chart(), &p);
+    let r = decode_photo(&img, &CodeSet::chart(), &p);
     let codes = CodeSet::chart().found(r.as_ref().is_ok_and(|f| f.data_cells));
     if codes.split {
         println!("data cells: fix from the address cells");

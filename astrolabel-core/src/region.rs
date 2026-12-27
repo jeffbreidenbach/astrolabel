@@ -17,7 +17,7 @@
 //! the region can follow the chart far past where the bare homography holds,
 //! and `Region::to_image` gives the corrected image position for painting.
 
-use crate::chart::decode_chart;
+use crate::chart::decode_photo;
 use crate::codes::CodeSet;
 use crate::decode::{DecodeError, DecodeParams, Fix, Image};
 
@@ -267,7 +267,7 @@ fn coherent(zs: &[[f64; 4]], cw: usize, ch: usize) -> Vec<[f32; 4]> {
     out
 }
 
-fn apply(h: &[f64; 9], x: f64, y: f64) -> Option<(f64, f64)> {
+pub(crate) fn apply(h: &[f64; 9], x: f64, y: f64) -> Option<(f64, f64)> {
     let w = h[6] * x + h[7] * y + h[8];
     (w > 0.0).then(|| ((h[0] * x + h[1] * y + h[2]) / w, (h[3] * x + h[4] * y + h[5]) / w))
 }
@@ -1024,6 +1024,9 @@ pub enum Pixels<'a> {
 /// for a whole window are left out. Gray is faster than RGB and as accurate
 /// for black charts; color charts read better in RGB.
 ///
+/// The fix is [`decode_photo`]'s, found on a smaller copy of the image if it
+/// takes one; the cells are always measured in the image as given.
+///
 /// Panics if `pixels` is shorter than the image.
 pub fn locate_cells(width: usize, height: usize, pixels: Pixels, codes: &CodeSet) -> Result<(Fix, Vec<LocatedCell>), DecodeError> {
     let (fix, cells) = match pixels {
@@ -1052,7 +1055,7 @@ fn locate<const C: usize>(
     px: impl Fn(usize, usize, usize) -> u8,
     codes: &CodeSet,
 ) -> Result<(Fix, Vec<LocatedCell>), DecodeError> {
-    let fix = decode_chart(img, codes, &DecodeParams::default())?;
+    let fix = decode_photo(img, codes, &DecodeParams::default())?;
     // A chart found with data cells: its address cells alone follow the code.
     let codes = &codes.found(fix.data_cells);
     let sample = |x: f64, y: f64| -> [f64; C] {
