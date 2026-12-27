@@ -476,9 +476,19 @@ fn cell_px(o: &Opts, dpi: u32, default: f64) -> Result<f64, String> {
     }
 }
 
+/// `px` in whole device px, if a chart with such cells can be read.
+fn whole_cell(px: f64) -> Result<f64, String> {
+    use astrolabel_core::chart::MIN_CELL_PX;
+    let whole = px.round();
+    if whole < MIN_CELL_PX {
+        return Err(format!("cells would be {whole} px: under {MIN_CELL_PX} px a chart can't be read; use larger cells or a higher --dpi"));
+    }
+    Ok(whole)
+}
+
 /// A screen chart's cell size: whole px (default 12).
 fn screen_cell(o: &Opts, dpi: u32) -> Result<usize, String> {
-    Ok((cell_px(o, dpi, 12.0)?.round() as usize).max(1))
+    Ok(whole_cell(cell_px(o, dpi, 12.0)?)? as usize)
 }
 
 /// Fail unless --out names an output.
@@ -1067,7 +1077,7 @@ fn chart_cell(o: &Opts, dpi: u32) -> Result<f64, String> {
     } else {
         default
     };
-    Ok(px.round().max(1.0))
+    whole_cell(px)
 }
 
 /// Addresses of calibrate's reference patches (top-left cell of their
@@ -1225,6 +1235,18 @@ fn payload_text(c: &astrolabel_core::payload::Content) -> String {
     }
 }
 
+/// Why an image gave no position, in words.
+fn no_fix(e: &DecodeError) -> String {
+    match e {
+        DecodeError::TooSmall => "image too small (at least 32 x 32 px)".into(),
+        DecodeError::NoLattice => "no chart found at the image center".into(),
+        DecodeError::TooFewCells { cols, rows, need } => format!("too few cells read ({cols} x {rows}, {need} needed)"),
+        DecodeError::LowConfidence(f) => {
+            format!("rejected: confidence {:.2}, strength {:.1} (best guess x {:.1} y {:.1})", f.confidence, f.strength, f.x, f.y)
+        }
+    }
+}
+
 fn cmd_decode(pos: &[String], o: &Opts) -> Result<(), String> {
     let [input] = pos else { return Err("decode wants one image".into()) };
     let src = image::open(input).map_err(|e| format!("{input}: {e}"))?.to_rgb8();
@@ -1284,10 +1306,7 @@ fn cmd_decode(pos: &[String], o: &Opts) -> Result<(), String> {
             }
             Ok(())
         }
-        Err(DecodeError::LowConfidence(f)) => {
-            Err(format!("rejected: confidence {:.2}, strength {:.1} (best guess x {:.1} y {:.1})", f.confidence, f.strength, f.x, f.y))
-        }
-        Err(e) => Err(format!("decode failed: {e:?}")),
+        Err(e) => Err(no_fix(&e)),
     }
 }
 
@@ -1316,7 +1335,7 @@ fn write_cell_plot(name: &str, src: &image::RgbImage, codes: &CodeSet, out: &str
     let (w, h) = (src.width() as usize, src.height() as usize);
     let gray: Vec<u8> = src.pixels().map(|p| ((299 * p[0] as u32 + 587 * p[1] as u32 + 114 * p[2] as u32 + 500) / 1000) as u8).collect();
     let t = std::time::Instant::now();
-    let (fix, cells) = locate_cells(w, h, Pixels::Gray(&gray), codes).map_err(|e| format!("locate_cells: {e:?}"))?;
+    let (fix, cells) = locate_cells(w, h, Pixels::Gray(&gray), codes).map_err(|e| no_fix(&e))?;
     let secs = t.elapsed().as_secs_f64();
     if cells.len() < 8 {
         return Err(format!("only {} cells found", cells.len()));
@@ -2140,6 +2159,34 @@ mod tests {
         let (pos, o) = parse(&args[0], &args[1..])?;
         check_opts(&args[0], &pos, &o)?;
         Ok(o)
+    }
+
+    /// Transparent parts of a picture are white, half-transparent black gray.
+    #[test]
+    fn transparent_pictures_load_on_white() {
+        let path = std::env::temp_dir().join(format!("astrolabel-clear-{}.png", std::process::id()));
+        image::RgbaImage::from_fn(3, 1, |x, _| image::Rgba([0, 0, 0, [0, 128, 255][x as usize]])).save(&path).unwrap();
+        let img = calib::load_upright(path.to_str().unwrap());
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(img.unwrap().as_raw()[..], [255, 255, 255, 127, 127, 127, 0, 0, 0]);
+    }
+
+    /// Cells too small to read are refused, not drawn.
+    #[test]
+    fn tiny_cells_are_refused() {
+        let cell = |k: &str, v: &str| chart_cell(&HashMap::from([(k.to_string(), v.to_string())]), 600);
+        assert!(cell("cell-px", "5").is_err() && cell("cell-mm", "0.1").is_err());
+        assert_eq!(cell("cell-px", "6").unwrap(), 6.0);
+    }
+
+    /// A tone file nested past any profile is an error, not a stack overflow.
+    #[test]
+    fn deep_tone_files_are_refused() {
+        let path = std::env::temp_dir().join(format!("astrolabel-deep-{}.json", std::process::id()));
+        std::fs::write(&path, "[".repeat(200_000)).unwrap();
+        let r = calib::read_tones(path.to_str().unwrap());
+        std::fs::remove_file(&path).unwrap();
+        assert!(r.is_err());
     }
 
     /// A photo stored sideways, as phones store them, loads upright.

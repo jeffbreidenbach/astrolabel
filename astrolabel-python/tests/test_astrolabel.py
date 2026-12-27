@@ -79,6 +79,22 @@ def test_locate_cells():
     assert r.shape == (len(cells), 2) and np.abs(r).max() < 0.1
 
 
+def test_odd_arguments():
+    k = (0, 0, 0, 0.25)
+    for bad in (dict(dpi=1e-3), dict(dpi=np.nan), dict(turn=np.nan), dict(turn=np.inf)):
+        with pytest.raises(ValueError):
+            ac.encode(64, 64, (0, 0), k, **bad)
+    with pytest.raises(ValueError):
+        ac.encode(2**40, 2**40, (0, 0), k)
+    # An origin a period away draws the same cells.
+    a, b = (ac.encode(200, 200, o, k)[3] for o in ((5, 6), (5 - 3556, 6 + 4572)))
+    assert (a == b).all()
+    im = (255 * (1 - ac.encode(200, 200, (100, 200), k)[3])).astype(np.uint8)
+    fix = ac.decode(im)
+    near = ac.decode(im, prior=fix.homography, radius=10**12)
+    assert abs(near.x - fix.x) < 0.1 and abs(near.y - fix.y) < 0.1
+
+
 def test_no_fix():
     with pytest.raises(ac.NoFixError):
         ac.decode(np.full((256, 256), 255, np.uint8))

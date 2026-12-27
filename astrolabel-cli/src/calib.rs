@@ -72,7 +72,8 @@ pub fn load(path: &str) -> Result<Photo, String> {
 }
 
 /// The picture `path` as viewers show it: turned upright by its EXIF
-/// orientation, as phones store photos sideways.
+/// orientation, as phones store photos sideways, and on white where it is
+/// transparent.
 pub fn load_upright(path: &str) -> Result<image::RgbImage, String> {
     use image::ImageDecoder;
     let err = |e: image::ImageError| format!("{path}: {e}");
@@ -85,7 +86,14 @@ pub fn load_upright(path: &str) -> Result<image::RgbImage, String> {
     let orient = dec.orientation().map_err(err)?;
     let mut img = image::DynamicImage::from_decoder(dec).map_err(err)?;
     img.apply_orientation(orient);
-    Ok(img.to_rgb8())
+    if !img.color().has_alpha() {
+        return Ok(img.to_rgb8());
+    }
+    let img = img.to_rgba8();
+    Ok(image::RgbImage::from_fn(img.width(), img.height(), |x, y| {
+        let [r, g, b, a] = img.get_pixel(x, y).0.map(u32::from);
+        image::Rgb([r, g, b].map(|v| ((v * a + 255 * (255 - a) + 127) / 255) as u8))
+    }))
 }
 
 /// A chart frame on the sheet, as `chart::tilted_map` draws it: turned
@@ -668,7 +676,7 @@ impl Profile {
 pub fn read_tones(path: &str) -> Result<Profile, String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
     let bad = |what: &str| format!("{path}: {what}");
-    let mut j = Json { s: text.as_bytes(), i: 0 };
+    let mut j = Json { s: text.as_bytes(), i: 0, depth: 0 };
     let Value::Obj(fields) = j.value().ok_or_else(|| bad("not JSON"))? else { return Err(bad("not a JSON object")) };
     let num = |fields: &[(String, Value)], name: &str| {
         fields.iter().find_map(|(k, v)| match v {
@@ -737,6 +745,8 @@ enum Value {
 struct Json<'a> {
     s: &'a [u8],
     i: usize,
+    /// How deep in lists and objects.
+    depth: usize,
 }
 
 impl Json<'_> {
@@ -777,7 +787,15 @@ impl Json<'_> {
         String::from_utf8(out).ok()
     }
 
+    /// The next value; none past 16 deep, far more than a profile nests.
     fn value(&mut self) -> Option<Value> {
+        self.depth += 1;
+        let v = if self.depth <= 16 { self.any() } else { None };
+        self.depth -= 1;
+        v
+    }
+
+    fn any(&mut self) -> Option<Value> {
         self.ws();
         match *self.s.get(self.i)? {
             b'{' => {

@@ -41,6 +41,9 @@ pub const CELL: usize = 16;
 /// an ordinary phone held in an unsteady hand decodes. CELL's own size
 /// (0.677 mm) looks finer but wants a good phone held steady.
 pub const PRINT_CELL: usize = 2 * CELL;
+/// Smallest cell, px, whose hatching pixels can still show: below it a
+/// chart does not read, however large it is shown ([`MAX_FREQ`]).
+pub const MIN_CELL_PX: f64 = 6.0;
 /// Least and most hatch coverage. At 1/8, a hatch line is exactly one device pixel
 /// per row: an unbroken 45° staircase of single pixels, the thinnest hatch line the
 /// grid can draw. Thinner, rows must drop pixels and the hatch line breaks into
@@ -770,7 +773,8 @@ const STRIPS: usize = 16;
 #[inline]
 fn ffloor(x: f64) -> i64 {
     let t = x as i64;
-    t - (x < t as f64) as i64
+    // (Wrapping: a pixel next to the map's horizon can be past i64.)
+    t.wrapping_sub((x < t as f64) as i64)
 }
 
 /// Sums the carriers over chart blocks, from every `stride`-th pixel each
@@ -787,7 +791,9 @@ fn accumulate(img: &Image, pm: &PhaseMap, radius: f64, stride: usize) -> Option<
     for (x, y) in [(xr.start, yr.start), (xr.end, yr.start), (xr.start, yr.end), (xr.end, yr.end)] {
         let (u1, u2) = pm.u(x as f64, y as f64);
         let (cx, cy) = chart_px(u1, u2);
-        if !cx.is_finite() || !cy.is_finite() {
+        // Far past any chart (or NaN): no lattice, and nothing that would
+        // overflow below.
+        if !(cx.abs() < 1e9 && cy.abs() < 1e9) {
             return None;
         }
         xmin = xmin.min(cx);
@@ -799,7 +805,7 @@ fn accumulate(img: &Image, pm: &PhaseMap, radius: f64, stride: usize) -> Option<
     let by0 = (ymin / BLOCK).floor() as i64 - 1;
     let nx = ((xmax / BLOCK).ceil() as i64 - bx0 + 2) as usize;
     let ny = ((ymax / BLOCK).ceil() as i64 - by0 + 2) as usize;
-    if nx * ny > 4_000_000 {
+    if nx as u64 * ny as u64 > 4_000_000 {
         return None;
     }
     let mut b = Blocks {
@@ -885,11 +891,11 @@ fn accumulate(img: &Image, pm: &PhaseMap, radius: f64, stride: usize) -> Option<
                 let xx = x;
                 x += stride;
                 let (gx, gy) = (4.0 * (u1 + u2), 4.0 * (u1 - u2));
-                let by = ffloor(gy * (1.0 / BLOCK)) - by0;
+                let by = ffloor(gy * (1.0 / BLOCK)).wrapping_sub(by0);
                 if by < r0 as i64 || by >= r1 as i64 {
                     continue;
                 }
-                let bx = ffloor(gx * (1.0 / BLOCK)) - bx0;
+                let bx = ffloor(gx * (1.0 / BLOCK)).wrapping_sub(bx0);
                 if bx < 0 || bx as usize >= nx {
                     continue;
                 }
@@ -1314,7 +1320,8 @@ pub fn decode_chart_tracked(img: &Image, codes: &CodeSet, p: &DecodeParams, prio
     if img.width < 32 || img.height < 32 {
         return Err(DecodeError::TooSmall);
     }
-    let radius = radius.max(1);
+    // Less than half the period: farther, the same addresses come again.
+    let radius = radius.clamp(1, (codes.period_x().min(codes.period_y()) as i64 / 2 - 1).max(1));
     let center = [img.width as f64 / 2.0, img.height as f64 / 2.0];
     // The prior has pixel centers at integers (as [`Fix::h`]); inside the
     // decoder they are at +0.5.
