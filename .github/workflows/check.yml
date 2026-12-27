@@ -1,6 +1,6 @@
-# Formatting, lints and docs, warnings as errors, on every push to main
-# and every pull request, on the current stable Rust: a new release's
-# lints show up here first.
+# Formatting, lints and docs (warnings as errors), and the tests, on every
+# push to main and every pull request, on the current stable Rust: a new
+# release's lints show up here first.
 
 name: check
 
@@ -29,3 +29,15 @@ jobs:
         env:
           RUSTDOCFLAGS: -D warnings
         run: cargo doc --workspace --no-deps
+
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust stable
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      # Optimized: unoptimized, the simulated photos take many times longer.
+      - name: Tests
+        run: cargo test --workspace --release
