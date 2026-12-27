@@ -283,12 +283,11 @@ cell's numbers on hover. Name the output `.csv` for a table instead: each
 cell's position `x,y` and deviation `dx,dy` in image pixels, and its address
 `i,j`.
 
-In simulation (`jitterbench`), measurement is accurate to about 0.015 px RMS
-(1/1000 cell) for 0.677 mm cells scanned at 600 dpi, 16 pixels per cell. Use
-at least 10 pixels per cell; with fewer, the result can be wrong. Remember
-that measurement is only as good as the weakest link: measuring print
-requires high quality imaging, and measuring imaging requires high quality
-print.
+In simulation (`jitterbench`), a default chart (1.355 mm cells) scanned at
+300 dpi, 16 pixels per cell, is measured to about 1/2000 cell RMS, under
+1 µm on paper. Use at least 8 pixels per cell. Remember that measurement is
+only as good as the weakest link: measuring print requires high quality
+imaging, and measuring imaging requires high quality print.
 
 <img src="docs/measure-sim.jpg" alt="A measured scan: bands of cells shifted up and down" width="400">
 
@@ -391,7 +390,7 @@ for c in &cells {
 
 It decodes the fix, then checks the code cell by cell outward from it, and
 returns the cells that agree, each with the image position of its center,
-measured from its own hatching to about 1/1000 cell (see `--measure`). It 
+measured from its own hatching to about 1/2000 cell (see `--measure`). It 
 returns only the surface the fix is on; another piece or chart
 in the same image needs its own call, cropped around it.
 `region::lattice_residuals` gives each cell's offset from the lattice that
