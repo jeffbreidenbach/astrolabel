@@ -640,7 +640,7 @@ pub fn tones_json(t: &Tones, caption: Option<&str>, turn: f64, cell_mm: f64) -> 
     let curve = |c: &[[f32; 2]]| c.iter().map(|[a, b]| format!("[{a:.1}, {b:.1}]")).collect::<Vec<_>>().join(", ");
     let mut out = String::from("{\n");
     if let Some(c) = caption {
-        out += &format!("  \"caption\": \"{}\",\n", c.replace('\\', "\\\\").replace('"', "\\\""));
+        out += &format!("  \"caption\": {},\n", super::js_string(c));
     }
     out += &format!("  \"turn\": {turn},\n  \"cell mm\": {cell_mm},\n");
     let mut fields: Vec<String> = TONERS.iter().zip(&t.curves).map(|(name, c)| format!("  \"{name}\": [{}]", curve(c))).collect();

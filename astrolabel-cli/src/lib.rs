@@ -87,14 +87,19 @@ pub fn run(args: &[String]) -> u8 {
         }
         _ => {}
     }
-    let (pos, opts) = parse(cmd, &args[1..]);
-    let res = match cmd.as_str() {
-        _ if opts.contains_key("bad") => Err(opts["bad"].clone()),
-        "encode" => cmd_encode(&pos, &opts),
-        "decode" => cmd_decode(&pos, &opts),
-        "calibrate" => cmd_calibrate(&pos, &opts),
-        _ => Err(USAGE.to_string()),
-    };
+    let res = parse(cmd, &args[1..]).and_then(|(pos, opts)| {
+        if opts.contains_key("help") {
+            print!("{USAGE}");
+            println!("\n{version}");
+            return Ok(());
+        }
+        check_opts(cmd, &pos, &opts)?;
+        match cmd.as_str() {
+            "encode" => cmd_encode(&pos, &opts),
+            "decode" => cmd_decode(&pos, &opts),
+            _ => cmd_calibrate(&pos, &opts),
+        }
+    });
     match res {
         Ok(()) => 0,
         Err(e) => {
@@ -107,58 +112,91 @@ pub fn run(args: &[String]) -> u8 {
 type Opts = HashMap<String, String>;
 
 /// Splits `args` into positional arguments and options. Each `--out <file>`
-/// becomes option `out.pdf`, `out.png` or `out.tiff` by the
-/// file's extension. An unknown option, a missing value or an unknown
-/// --out extension becomes `bad`, an error.
-fn parse(cmd: &str, args: &[String]) -> (Vec<String>, Opts) {
+/// becomes option `out.pdf`, `out.png` or `out.tiff` by the file's extension.
+/// `--help` or `-h` becomes option `help`. Fails on an unknown option, one
+/// given twice, a missing value or an unknown --out extension.
+fn parse(cmd: &str, args: &[String]) -> Result<(Vec<String>, Opts), String> {
     // Each mode's options: switches, then those taking a value.
     let (switches, valued): (&[&str], &[&str]) = match cmd {
         "encode" => (
             &["mono", "mono-deep", "linear", "screen"],
-            &["size-mm", "size-px", "gray", "dpi", "cell-mm", "cell-px", "origin", "turn", "caption", "puzzle", "tones", "url", "text", "data"],
+            &["out", "size-mm", "size-px", "gray", "dpi", "cell-mm", "cell-px", "origin", "turn", "caption", "puzzle", "tones", "url", "text", "data"],
         ),
         "decode" => (&["homography"], &["measure", "data"]),
-        "calibrate" => (&[], &["caption", "turn", "cell-mm", "image", "tones"]),
-        _ => (&[], &[]),
+        "calibrate" => (&[], &["out", "caption", "turn", "cell-mm", "image", "tones"]),
+        _ => return Err(format!("{cmd}: not a command; see astrolabel --help")),
     };
     let (mut pos, mut opts) = (Vec::new(), HashMap::new());
-    let mut i = 0;
-    while i < args.len() {
-        if args[i] == "--out" && cmd != "decode" {
-            let Some(f) = args.get(i + 1) else {
-                opts.insert("bad".into(), "--out wants a file".into());
-                break;
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        if arg == "--help" || arg == "-h" {
+            opts.insert("help".into(), String::new());
+            continue;
+        }
+        let Some(name) = arg.strip_prefix("--") else {
+            pos.push(arg.clone());
+            continue;
+        };
+        if switches.contains(&name) {
+            opts.insert(name.into(), String::new());
+            continue;
+        }
+        if !valued.contains(&name) {
+            return Err(format!("{cmd} takes no --{name}"));
+        }
+        // An option's name is no value: the value was left out.
+        let is_option = |v: &str| v.strip_prefix("--").is_some_and(|n| switches.contains(&n) || valued.contains(&n));
+        let Some(v) = args.next().filter(|v| !is_option(v)) else {
+            return Err(format!("--{name} wants a value"));
+        };
+        let mut key = name.to_string();
+        if name == "out" {
+            let ext = std::path::Path::new(v).extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+            key = match ext.as_str() {
+                "pdf" => "out.pdf".into(),
+                "png" => "out.png".into(),
+                "tif" | "tiff" => "out.tiff".into(),
+                _ => return Err(format!("{v}: --out writes .pdf, .png or .tif")),
             };
-            let ext = std::path::Path::new(f).extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
-            let key = match ext.as_str() {
-                "pdf" => "out.pdf",
-                "png" => "out.png",
-                "tif" | "tiff" => "out.tiff",
-                _ => "bad",
-            };
-            let v = if key == "bad" { format!("{f}: --out writes .pdf, .png or .tif") } else { f.clone() };
-            opts.insert(key.into(), v);
-            i += 2;
-        } else if let Some(name) = args[i].strip_prefix("--") {
-            if switches.contains(&name) {
-                opts.insert(name.to_string(), String::new());
-                i += 1;
-            } else if !valued.contains(&name) {
-                opts.insert("bad".into(), format!("{cmd} takes no --{name}"));
-                break;
-            } else if let Some(v) = args.get(i + 1) {
-                opts.insert(name.to_string(), v.clone());
-                i += 2;
-            } else {
-                opts.insert("bad".into(), format!("--{name} wants a value"));
-                break;
-            }
-        } else {
-            pos.push(args[i].clone());
-            i += 1;
+        }
+        if let Some(old) = opts.insert(key, v.clone()) {
+            return Err(match name {
+                "out" => format!("two --out files of the same type: {old} and {v}"),
+                _ => format!("--{name} is given twice"),
+            });
         }
     }
-    (pos, opts)
+    Ok((pos, opts))
+}
+
+/// Fails on options that would have no effect together, or on this chart.
+fn check_opts(cmd: &str, pos: &[String], o: &Opts) -> Result<(), String> {
+    let has = |k: &str| o.contains_key(k);
+    let clash = |a: &str, b: &str| if has(a) && has(b) { Err(format!("give --{a} or --{b}, not both")) } else { Ok(()) };
+    if cmd == "encode" {
+        clash("size-mm", "size-px")?;
+        clash("cell-mm", "cell-px")?;
+        clash("linear", "tones")?;
+        if has("gray") && !pos.is_empty() {
+            return Err("--gray is for a chart without a picture".into());
+        }
+        for k in ["linear", "tones"] {
+            if has("screen") && has(k) {
+                return Err(format!("--{k} is for printed charts, not --screen"));
+            }
+        }
+    }
+    if cmd == "calibrate" {
+        if has("out.png") || has("out.tiff") {
+            return Err("calibrate --out writes a .pdf".into());
+        }
+        for k in ["turn", "cell-mm"] {
+            if has(k) && !has("out.pdf") {
+                return Err(format!("--{k} is for the sheet that --out writes; --image finds the sheet's own"));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn opt<T: std::str::FromStr>(o: &Opts, k: &str, default: T) -> Result<T, String> {
@@ -166,6 +204,24 @@ fn opt<T: std::str::FromStr>(o: &Opts, k: &str, default: T) -> Result<T, String>
         None => Ok(default),
         Some(v) => v.parse().map_err(|_| format!("bad value for --{k}: {v}")),
     }
+}
+
+/// --gray, or the default: a share, 0 to 1.
+fn gray_opt(o: &Opts) -> Result<f32, String> {
+    let g: f32 = opt(o, "gray", GRAY_DEFAULT)?;
+    if !(0.0..=1.0).contains(&g) {
+        return Err(format!("--gray {g}: must be from 0 to 1"));
+    }
+    Ok(g)
+}
+
+/// --turn, or `default`, degrees.
+fn turn_opt(o: &Opts, default: f64) -> Result<f64, String> {
+    let t: f64 = opt(o, "turn", default)?;
+    if !(-360.0..=360.0).contains(&t) {
+        return Err(format!("--turn {t}: must be from -360 to 360"));
+    }
+    Ok(t)
 }
 
 /// --dpi, or `default`: a positive resolution, at most 9600.
@@ -300,7 +356,7 @@ fn picture_or_gray(input: Option<&str>, o: &Opts, w: u32, h: u32) -> Result<imag
     match input {
         Some(input) => Ok(image::open(input).map_err(|e| format!("{input}: {e}"))?.to_rgb8()),
         None => {
-            let v = ((1.0 - opt::<f64>(o, "gray", GRAY_DEFAULT as f64)?.clamp(0.0, 1.0)) * 255.0).round() as u8;
+            let v = ((1.0 - gray_opt(o)?) * 255.0).round() as u8;
             Ok(image::RgbImage::from_pixel(w.max(1), h.max(1), image::Rgb([v; 3])))
         }
     }
@@ -329,16 +385,20 @@ fn picture_arg(pos: &[String]) -> Result<Option<&str>, String> {
     match pos {
         [input] => Ok(Some(input.as_str())),
         [] => Ok(None),
-        _ => Err(USAGE.into()),
+        _ => Err(format!("encode takes one picture, not {}: {}", pos.len(), pos.join(", "))),
     }
 }
 
-/// [`caption_for`] a picture, if any.
+/// [`caption_for`] a picture, if any; fails if a PDF wanted can't show it.
 fn caption_opt(input: Option<&str>, o: &Opts) -> Result<Option<String>, String> {
-    match input {
-        Some(i) => caption_for(i, o),
-        None => Ok(o.get("caption").cloned()),
+    let caption = match input {
+        Some(i) => caption_for(i, o)?,
+        None => o.get("caption").cloned(),
+    };
+    if o.contains_key("out.pdf") {
+        caption.as_deref().map_or(Ok(()), pdf_can_show)?;
     }
+    Ok(caption)
 }
 
 /// A chart for a screen (see `screen_chart`): the picture (or plain gray)
@@ -352,10 +412,11 @@ fn cmd_screen(pos: &[String], o: &Opts) -> Result<(), String> {
     let dpi = dpi_opt(o, SCREEN_DPI)?;
     let cell = screen_cell(o, dpi)?;
     let (cw, ch) = size_px(o, dpi, (3840, 2160))?;
+    let caption = caption_opt(input, o)?;
     let src = mono_screen(picture_or_gray(input, o, cw, ch)?, o);
     // The largest whole-cell size of the picture's shape that fits (Lanczos,
     // sharpening gently when enlarging so detail survives on screen).
-    if cw < cell as u32 || ch < cell as u32 {
+    if (cw.min(ch) as usize) < cell {
         return Err("output would be empty".into());
     }
     let src = fit_picture(&src, cw, ch, cell);
@@ -364,15 +425,17 @@ fn cmd_screen(pos: &[String], o: &Opts) -> Result<(), String> {
     let (w, h) = (cols * cell, rows * cell);
     let mut img = image::RgbImage::new(w as u32, h as u32);
     screen_chart(&src, &mut img, cell, origin, &codes, o)?;
-    let caption = caption_opt(input, o)?;
     let about = format!("Astrolabel screen chart; {cols} x {rows} cells of {cell} px; origin {} {}", origin.0, origin.1);
     let wrote = save_screen(&img, o, dpi, &about, caption.as_deref())?;
     println!("wrote {}: {about}", wrote.join(", "));
     Ok(())
 }
 
+/// The most device px an output may have: a full sheet at 4800 dpi.
+const MAX_PX: f64 = 2e9;
+
 /// The output size in device px: --size-px <w>x<h>, else --size-mm <w>x<h>
-/// at `dpi`, else `default`.
+/// at `dpi`, else `default`; at most [`MAX_PX`] in all.
 fn size_px(o: &Opts, dpi: u32, default: (u32, u32)) -> Result<(u32, u32), String> {
     let pair = |k: &str| -> Result<Option<(f64, f64)>, String> {
         let Some(v) = o.get(k) else { return Ok(None) };
@@ -380,14 +443,22 @@ fn size_px(o: &Opts, dpi: u32, default: (u32, u32)) -> Result<(u32, u32), String
         let (a, b) = v.split_once('x').ok_or_else(bad)?;
         Ok(Some((a.trim().parse().map_err(|_| bad())?, b.trim().parse().map_err(|_| bad())?)))
     };
-    if let Some((w, h)) = pair("size-px")? {
-        return Ok((w as u32, h as u32));
+    let (w, h) = if let Some((w, h)) = pair("size-px")? {
+        (w.floor(), h.floor())
+    } else if let Some((w, h)) = pair("size-mm")? {
+        let px = |mm: f64| (mm / 25.4 * dpi as f64).round();
+        (px(w), px(h))
+    } else {
+        (default.0 as f64, default.1 as f64)
+    };
+    // Not `w < 1.0`, which NaN would pass.
+    if !(w >= 1.0 && h >= 1.0) {
+        return Err("output would be empty".into());
     }
-    if let Some((w, h)) = pair("size-mm")? {
-        let px = |mm: f64| (mm / 25.4 * dpi as f64).round() as u32;
-        return Ok((px(w), px(h)));
+    if w * h > MAX_PX {
+        return Err(format!("output would be {w} x {h} px: too large"));
     }
-    Ok(default)
+    Ok((w as u32, h as u32))
 }
 
 /// Cell size in device px: --cell-px, else --cell-mm at `dpi`, else
@@ -486,7 +557,7 @@ fn parse_origin(o: &Opts) -> Result<(i64, i64), String> {
 fn screen_chart(src: &image::RgbImage, img: &mut image::RgbImage, cell: usize, origin: (i64, i64), codes: &CodeSet, o: &Opts) -> Result<(), String> {
     use astrolabel_core::chart::{hatch_at, tilted_map, CELL, PERIOD, TILT_DEG};
     let (strength, width, black) = (SCREEN_STRENGTH, SCREEN_HATCH_WIDTH, SCREEN_BLACK);
-    let turn: f64 = opt(o, "turn", TILT_DEG)?;
+    let turn = turn_opt(o, TILT_DEG)?;
     let (w, h) = (img.width() as usize, img.height() as usize);
     // Chart px per screen px.
     let scale = CELL as f64 / cell as f64;
@@ -562,15 +633,9 @@ fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
     if o.contains_key("screen") {
         return cmd_screen(pos, o);
     }
-    let input = match pos {
-        [input] => Some(input.as_str()),
-        [] => None,
-        _ => return Err(USAGE.into()),
-    };
+    let input = picture_arg(pos)?;
+    want_output(o)?;
     let (pdf, png, tiff) = (o.get("out.pdf"), o.get("out.png"), o.get("out.tiff"));
-    if pdf.is_none() && png.is_none() && tiff.is_none() {
-        return Err("encode wants --out <file> (.pdf, .png or .tif)".into());
-    }
     let codes = chart_codes(o)?;
     let deep = o.contains_key("mono-deep");
     let dpi = dpi_opt(o, 600)?;
@@ -606,6 +671,7 @@ fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
     if w == 0 || h == 0 {
         return Err("output would be empty".into());
     }
+    payload_fits(&codes, ((w as f64 * scale / CELL as f64) * (h as f64 * scale / CELL as f64)) as usize)?;
     // Toner coverage per device pixel: black only with --mono (or without a
     // picture), else the picture's colors as CMYK hatch lines, yellow lifting the
     // highlights to the floor.
@@ -638,11 +704,10 @@ fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
             }
         }
         None => {
-            let g = coverage_for(opt(o, "gray", GRAY_DEFAULT)?);
+            let g = coverage_for(gray_opt(o)?);
             fill_planes(&|_, _| [0.0, 0.0, 0.0, g])
         }
     };
-    payload_fits(&codes, ((w as f64 * scale / CELL as f64) * (h as f64 * scale / CELL as f64)) as usize)?;
     // Turned, the sheet covers more chart than its size: warn if it runs
     // past the end of the code's period, where addresses wrap to its start.
     let (ex, ey) = astrolabel_core::chart::tilted_extent((w as f64 * scale).round() as usize, (h as f64 * scale).round() as usize, turn);
@@ -736,7 +801,7 @@ fn today() -> String {
 fn cmd_calibrate(pos: &[String], o: &Opts) -> Result<(), String> {
     use astrolabel_core::chart::{hatch_at, CELL, PERIOD, TILT_DEG};
     if !pos.is_empty() {
-        return Err(USAGE.into());
+        return Err(format!("calibrate takes no {}; a photo goes after --image", pos[0]));
     }
     // --out prints the calibration sheet; --image measures a photo or scan
     // of it (into the --tones file, if given).
@@ -752,6 +817,7 @@ fn cmd_calibrate(pos: &[String], o: &Opts) -> Result<(), String> {
     // The title: name, date and any --caption (the page is a full Letter
     // sheet, so no room for one under it).
     let caption = o.get("caption");
+    caption.map_or(Ok(()), |c| pdf_can_show(c))?;
     let title = match caption {
         Some(c) => format!("Astrolabel Calibration   {}   {c}", today()),
         None => format!("Astrolabel Calibration   {}", today()),
@@ -763,7 +829,7 @@ fn cmd_calibrate(pos: &[String], o: &Opts) -> Result<(), String> {
     // Fixed, so every sheet has the same addresses (those of the release's).
     let origin = (1580i64, 1500i64);
     let (gx0, gy0) = ((origin.0 * CELL as i64) as f64, (origin.1 * CELL as i64) as f64);
-    let chart_turn: f64 = opt(o, "turn", TILT_DEG)?;
+    let chart_turn = turn_opt(o, TILT_DEG)?;
     // The sheet says its turn in half degrees.
     if (chart_turn * 2.0).fract() != 0.0 {
         return Err("calibrate --turn must be a multiple of 0.5".into());
@@ -974,7 +1040,7 @@ fn tones(o: &Opts, cell_mm: f64) -> Result<Option<Tones>, String> {
 fn chart_turn(o: &Opts) -> Result<f64, String> {
     let default = astrolabel_core::chart::TILT_DEG;
     if o.contains_key("turn") || o.contains_key("screen") || o.contains_key("linear") {
-        return opt(o, "turn", default);
+        return turn_opt(o, default);
     }
     if let Some(path) = o.get("tones") {
         if let Some(t) = calib::read_tones(path)?.turn {
@@ -1160,7 +1226,7 @@ fn payload_text(c: &astrolabel_core::payload::Content) -> String {
 }
 
 fn cmd_decode(pos: &[String], o: &Opts) -> Result<(), String> {
-    let [input] = pos else { return Err(USAGE.into()) };
+    let [input] = pos else { return Err("decode wants one image".into()) };
     let src = image::open(input).map_err(|e| format!("{input}: {e}"))?.to_rgb8();
     let img = Image::darkness_from_rgb8(src.width() as usize, src.height() as usize, src.as_raw());
     let p = DecodeParams::default();
@@ -1350,6 +1416,7 @@ fn js_string(v: &str) -> String {
 fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
     let input = picture_arg(pos)?;
     want_output(o)?;
+    let caption = caption_opt(input, o)?;
     let codes = chart_codes(o)?;
     let print = !o.contains_key("screen");
     let (pdf, png, tiff) = (o.get("out.pdf"), o.get("out.png"), o.get("out.tiff"));
@@ -1394,7 +1461,10 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
     let src = picture_or_gray(input, o, 1000, 1000)?;
     let src = if print { src } else { mono_screen(src, o) };
     let share = if print { SHEET_SHARE } else { 2.0 / 3.0 };
-    let n = ((share * cw.min(ch) as f64 / cellf).floor() as usize).max(pc.max(pr));
+    let n = (share * cw.min(ch) as f64 / cellf).floor() as usize;
+    if n < pc.max(pr) {
+        return Err(format!("--puzzle {pc}x{pr}: the chart is only {n} cells across"));
+    }
     let aspect = src.width() as f64 / src.height() as f64;
     let (nx, ny) = if aspect >= 1.0 { (n, ((n as f64 / aspect).round() as usize).max(pr)) } else { (((n as f64 * aspect).round() as usize).max(pc), n) };
     payload_fits(&codes, nx * ny)?;
@@ -1433,10 +1503,11 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
     // the picture pixel by pixel. The hatch lines themselves are drawn per sheet
     // pixel, at the piece's turn (see the scatter below).
     let tones = tones(o, cellf / dpi as f64 * 25.4)?;
+    let gray = gray_opt(o)?;
     let hatch_cov: Option<Vec<[f32; 4]>> = print.then(|| {
         if input.is_none() {
             // As encode prints plain gray: black toner at --gray's coverage.
-            let g = astrolabel_core::chart::coverage_for(opt(o, "gray", GRAY_DEFAULT).unwrap_or(GRAY_DEFAULT));
+            let g = astrolabel_core::chart::coverage_for(gray);
             return vec![[0.0, 0.0, 0.0, g]; pic.width() as usize * pic.height() as usize];
         }
         let dark: Vec<f32> = pic.pixels().map(|p| 1.0 - (0.299 * p[0] as f32 + 0.587 * p[1] as f32 + 0.114 * p[2] as f32) / 255.0).collect();
@@ -1701,7 +1772,6 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
             ccy + origin.1 as f64
         );
     }
-    let caption = caption_opt(input, o)?;
     if let Some(sheet) = &sheet {
         let coverage: Vec<String> =
             sheet.planes.iter().zip(CHANNELS).map(|(p, n)| format!("{n} {:.1}%", 100.0 * p.iter().map(|&v| v as f64).sum::<f64>() / p.len() as f64)).collect();
@@ -1768,6 +1838,24 @@ fn jigsaw_edge(rng: &mut Rng, p: (f64, f64), q: (f64, f64)) -> Vec<(f64, f64)> {
     out
 }
 
+/// A TIFF text field in UTF-8, as image tools read it; the `tiff` crate's
+/// own takes ASCII only.
+struct TiffText<'a>(&'a str);
+
+impl tiff::encoder::TiffValue for TiffText<'_> {
+    const BYTE_LEN: u8 = 1;
+    const FIELD_TYPE: tiff::tags::Type = tiff::tags::Type::ASCII;
+
+    fn count(&self) -> usize {
+        self.data().len()
+    }
+
+    fn data(&self) -> std::borrow::Cow<'_, [u8]> {
+        // A zero byte ends the text.
+        self.0.bytes().filter(|&b| b != 0).chain([0]).collect::<Vec<u8>>().into()
+    }
+}
+
 /// Writes separations as a CMYK TIFF with 0/255 samples (LZW), tagged
 /// with the dpi and any caption, so a RIP passes them through unscreened.
 /// Every toner keeps its own pixels: color runs on under black, as a press
@@ -1780,13 +1868,13 @@ fn write_cmyk_tiff(sep: &astrolabel_core::encode::Separations, dpi: u32, about: 
             cmyk[k * 4 + c] = v * 255;
         }
     }
-    let f = std::fs::File::create(path).map_err(|e| e.to_string())?;
+    let f = std::fs::File::create(path).map_err(|e| format!("{path}: {e}"))?;
     let mut enc = tiff::encoder::TiffEncoder::new(std::io::BufWriter::new(f)).map_err(|e| e.to_string())?.with_compression(tiff::encoder::Compression::Lzw);
     let mut img = enc.new_image::<tiff::encoder::colortype::CMYK8>(w as u32, h as u32).map_err(|e| e.to_string())?;
     img.resolution(tiff::tags::ResolutionUnit::Inch, tiff::encoder::Rational { n: dpi, d: 1 });
-    img.encoder().write_tag(tiff::tags::Tag::ImageDescription, about).map_err(|e| e.to_string())?;
+    img.encoder().write_tag(tiff::tags::Tag::ImageDescription, TiffText(about)).map_err(|e| e.to_string())?;
     if let Some(c) = caption {
-        img.encoder().write_tag(tiff::tags::Tag::Copyright, c).map_err(|e| e.to_string())?;
+        img.encoder().write_tag(tiff::tags::Tag::Copyright, TiffText(c)).map_err(|e| e.to_string())?;
     }
     img.write_data(&cmyk).map_err(|e| e.to_string())
 }
@@ -1798,11 +1886,49 @@ fn write_rgb_tiff(img: &image::RgbImage, dpi: u32, about: &str, caption: Option<
     let mut enc = tiff::encoder::TiffEncoder::new(std::io::BufWriter::new(f)).map_err(|e| e.to_string())?.with_compression(tiff::encoder::Compression::Lzw);
     let mut t = enc.new_image::<tiff::encoder::colortype::RGB8>(img.width(), img.height()).map_err(|e| e.to_string())?;
     t.resolution(tiff::tags::ResolutionUnit::Inch, tiff::encoder::Rational { n: dpi, d: 1 });
-    t.encoder().write_tag(tiff::tags::Tag::ImageDescription, about).map_err(|e| e.to_string())?;
+    t.encoder().write_tag(tiff::tags::Tag::ImageDescription, TiffText(about)).map_err(|e| e.to_string())?;
     if let Some(c) = caption {
-        t.encoder().write_tag(tiff::tags::Tag::Copyright, c).map_err(|e| e.to_string())?;
+        t.encoder().write_tag(tiff::tags::Tag::Copyright, TiffText(c)).map_err(|e| e.to_string())?;
     }
     t.write_data(img.as_raw()).map_err(|e| e.to_string())
+}
+
+/// The byte of `c` in a PDF page's text (WinAnsi), if it has one.
+fn win_ansi(c: char) -> Option<u8> {
+    // 0x80 to 0x9F; elsewhere WinAnsi is Latin-1.
+    const HIGH: &str = "€\u{81}‚ƒ„…†‡ˆ‰Š‹Œ\u{8d}Ž\u{8f}\u{90}‘’“”•–—˜™š›œ\u{9d}žŸ";
+    match c {
+        ' '..='~' | '\u{a0}'..='\u{ff}' => Some(c as u8),
+        _ if c.is_control() => None,
+        _ => HIGH.chars().position(|h| h == c).map(|k| 0x80 + k as u8),
+    }
+}
+
+/// Fails if a PDF page can't show all of `t` (control characters print as
+/// spaces).
+fn pdf_can_show(t: &str) -> Result<(), String> {
+    match t.chars().find(|&c| !c.is_control() && win_ansi(c).is_none()) {
+        Some(c) => Err(format!("the caption has {c:?}, which a PDF chart can't show: it has Western European letters only")),
+        None => Ok(()),
+    }
+}
+
+/// `t` in a PDF page's text: the inside of a literal string in WinAnsi.
+fn pdf_text(t: &str) -> String {
+    t.chars().map(|c| win_ansi(c).unwrap_or(b' ')).fold(String::new(), |s, b| match b {
+        b'(' | b')' | b'\\' => s + "\\" + &(b as char).to_string(),
+        b' '..=b'~' => s + &(b as char).to_string(),
+        _ => s + &format!("\\{b:03o}"),
+    })
+}
+
+/// `t` as a string of a PDF's document info: UTF-16 unless it is ASCII.
+fn pdf_info(t: &str) -> String {
+    if t.is_ascii() {
+        format!("({})", pdf_text(t))
+    } else {
+        format!("<FEFF{}>", t.encode_utf16().map(|u| format!("{u:04X}")).collect::<String>())
+    }
 }
 
 /// One-page PDF holding an RGB image (8 bits, lossless) at `dpi`, the page
@@ -1810,9 +1936,6 @@ fn write_rgb_tiff(img: &image::RgbImage, dpi: u32, about: &str, caption: Option<
 /// [`pdf_pages`].
 fn pdf_rgb(img: &image::RgbImage, dpi: u32, about: &str, caption: Option<&str>) -> Vec<u8> {
     use std::io::Write;
-    let lit = |t: &str| -> String {
-        t.chars().filter(|&c| c.is_ascii() && !c.is_ascii_control()).flat_map(|c| if matches!(c, '(' | ')' | '\\') { vec!['\\', c] } else { vec![c] }).collect()
-    };
     let (w, h) = (img.width(), img.height());
     let (pw, ph) = (w as f64 * 72.0 / dpi as f64, h as f64 * 72.0 / dpi as f64);
     // A caption goes in a 14 pt strip under the image, as in [`pdf_pages`].
@@ -1820,14 +1943,14 @@ fn pdf_rgb(img: &image::RgbImage, dpi: u32, about: &str, caption: Option<&str>) 
     let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
     z.write_all(img.as_raw()).unwrap();
     let data = z.finish().unwrap();
-    let mut info = format!("<< /Producer (astrolabel, symbology {SYMBOLOGY_VERSION}) /Subject ({})", lit(about));
+    let mut info = format!("<< /Producer (astrolabel, symbology {SYMBOLOGY_VERSION}) /Subject {}", pdf_info(about));
     if let Some(c) = caption {
-        info += &format!(" /Copyright ({})", lit(c));
+        info += &format!(" /Copyright {}", pdf_info(c));
     }
     info += " >>";
     let mut content = format!("q {pw:.4} 0 0 {ph:.4} 0 {pad:.4} cm /Im0 Do Q\n");
     if let Some(c) = caption {
-        content += &format!("BT /F1 6 Tf 0 g 2 {:.2} Td ({}) Tj ET\n", pad - 8.0, lit(c));
+        content += &format!("BT /F1 6 Tf 0 g 2 {:.2} Td ({}) Tj ET\n", pad - 8.0, pdf_text(c));
     }
     let mut image = format!(
         "<< /Type /XObject /Subtype /Image /Width {w} /Height {h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode /Length {} >>\nstream\n",
@@ -1901,18 +2024,6 @@ fn pdf_page(sep: &astrolabel_core::encode::Separations, dpi: u32, mono: bool, ab
 /// each image, not on it.
 fn pdf_pages(pages: &[Page], dpi: u32, mono: bool, about: &str, caption: Option<&str>) -> Vec<u8> {
     use std::io::Write;
-    // PDF literal string: keep printable ASCII, escape the delimiters.
-    let lit = |t: &str| -> String {
-        t.chars()
-            .filter(|&c| (c.is_ascii() && !c.is_ascii_control()) || c == '°')
-            .flat_map(|c| match c {
-                '(' | ')' | '\\' => vec!['\\', c],
-                // WinAnsi (and PDFDoc) 0xB0.
-                '°' => vec!['\\', '2', '6', '0'],
-                _ => vec![c],
-            })
-            .collect()
-    };
     // Objects 1-5: catalog, page tree, fonts, info; then per page: page,
     // contents, image.
     let page_obj = |i: usize| 6 + 3 * i;
@@ -1920,10 +2031,10 @@ fn pdf_pages(pages: &[Page], dpi: u32, mono: bool, about: &str, caption: Option<
     let subject: Vec<String> = [about.to_string(), caption.map_or(String::new(), |c| format!("caption: {c}"))].into_iter().filter(|t| !t.is_empty()).collect();
     let mut info = format!("<< /Producer (astrolabel, symbology {SYMBOLOGY_VERSION})");
     if !subject.is_empty() {
-        info += &format!(" /Subject ({})", lit(&subject.join("; ")));
+        info += &format!(" /Subject {}", pdf_info(&subject.join("; ")));
     }
     if let Some(c) = caption {
-        info += &format!(" /Copyright ({})", lit(c));
+        info += &format!(" /Copyright {}", pdf_info(c));
     }
     info += " >>";
     let mut objs: Vec<Vec<u8>> = vec![
@@ -1978,14 +2089,14 @@ fn pdf_pages(pages: &[Page], dpi: u32, mono: bool, about: &str, caption: Option<
         }
         if let Some(c) = caption {
             // 6 pt, its baseline 8 pt below the image.
-            content += &format!("BT /F1 6 Tf 0 g {ox:.2} {:.2} Td ({}) Tj ET\n", oy - 8.0, lit(c));
+            content += &format!("BT /F1 6 Tf 0 g {ox:.2} {:.2} Td ({}) Tj ET\n", oy - 8.0, pdf_text(c));
         }
         for (x, y, size, t) in labels.iter() {
             let (font, t) = match t.strip_prefix('*') {
                 Some(t) => ("F2", t),
                 None => ("F1", t.as_str()),
             };
-            content += &format!("BT /{font} {size} Tf 0 g {:.2} {:.2} Td ({}) Tj ET\n", ox + pt(*x as f64), oy + img_h - pt(*y as f64), lit(t));
+            content += &format!("BT /{font} {size} Tf 0 g {:.2} {:.2} Td ({}) Tj ET\n", ox + pt(*x as f64), oy + img_h - pt(*y as f64), pdf_text(t));
         }
         let palette: String = TONER_RGB.concat().iter().map(|v| format!("{v:02x}")).collect();
         let image_dict = if mono {
@@ -2021,4 +2132,63 @@ fn pdf_pages(pages: &[Page], dpi: u32, mono: bool, about: &str, caption: Option<
     }
     out.extend_from_slice(format!("trailer\n<< /Size {} /Root 1 0 R /Info 5 0 R >>\nstartxref\n{xref}\n%%EOF\n", offsets.len() + 1).as_bytes());
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Parses and checks a command line.
+    fn check(line: &str) -> Result<Opts, String> {
+        let args: Vec<String> = line.split(' ').map(String::from).collect();
+        let (pos, o) = parse(&args[0], &args[1..])?;
+        check_opts(&args[0], &pos, &o)?;
+        Ok(o)
+    }
+
+    #[test]
+    fn options() {
+        assert_eq!(check("encode p.jpg --mono --out a.pdf --out b.TIF").unwrap()["out.tiff"], "b.TIF");
+        assert!(check("decode --help").unwrap().contains_key("help"));
+        assert!(check("encode --origin -5,0 --out a.png").is_ok(), "a value may start with a dash");
+        for bad in [
+            "paint",
+            "encode --bogus 1",
+            "encode --out a.jpg",
+            "encode --out a.png --out b.png",
+            "encode --gray 0.2 --gray 0.3",
+            "encode --caption",
+            "encode --caption --out a.png",
+            "encode p.jpg --gray 0.3",
+            "encode --size-mm 5x5 --size-px 5x5",
+            "encode --cell-mm 1 --cell-px 9",
+            "encode --linear --tones t.json",
+            "encode --screen --linear",
+            "calibrate --out a.png",
+            "calibrate --image a.jpg --turn 45",
+        ] {
+            assert!(check(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn numbers() {
+        let o = |k: &str, v: &str| Opts::from([(k.to_string(), v.to_string())]);
+        assert_eq!(size_px(&o("size-mm", "25.4x50.8"), 600, (1, 1)), Ok((600, 1200)));
+        for v in ["nanx5", "-5x5", "0x5", "infx5", "99999999x99999999"] {
+            assert!(size_px(&o("size-px", v), 600, (1, 1)).is_err(), "{v}");
+        }
+        assert_eq!(gray_opt(&o("gray", "0.3")), Ok(0.3));
+        assert!(["25", "-1", "nan"].iter().all(|v| gray_opt(&o("gray", v)).is_err()));
+        assert!(["inf", "nan"].iter().all(|v| turn_opt(&o("turn", v), 0.0).is_err()));
+    }
+
+    #[test]
+    fn pdf_strings() {
+        assert_eq!(pdf_text("José (©) — a\\b\n"), r"Jos\351 \(\251\) \227 a\\b ");
+        assert_eq!(pdf_info("a(b"), r"(a\(b)");
+        assert_eq!(pdf_info("é"), "<FEFF00E9>");
+        assert!(pdf_can_show("Zoë’s 5 € map").is_ok());
+        assert!(pdf_can_show("月").is_err());
+    }
 }

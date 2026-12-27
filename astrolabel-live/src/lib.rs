@@ -293,11 +293,14 @@ pub fn record_cells_to(path: Option<std::path::PathBuf>) {
     *lock(cell_log()) = path.and_then(open_cell_log);
 }
 
-/// Experimental data payload: cell evidence from accepted frames. It is kept
+/// The data payload: cell evidence from accepted frames. It is kept
 /// as long as the chart map keeps paint, and clears and undoes with it.
 #[derive(Default)]
 struct PayloadState {
     reader: astrolabel_core::payload::Reader,
+    /// Counts the times another reader took the place of this one (Clear,
+    /// Undo, another chart), so a decode started before one is dropped.
+    swaps: u64,
     /// Reader frames at the last decode attempt.
     tried: usize,
     /// Payloads read earlier, most recent first, with their evidence: when
@@ -353,6 +356,7 @@ fn set_printed(p: Option<&astrolabel_core::payload::Payload>) {
 fn new_payload_chart(f: &astrolabel_core::decode::Fix) {
     let mut p = lock(payload_state());
     let reader = std::mem::take(&mut p.reader);
+    p.swaps += 1;
     p.tried = 0;
     if let (Some(_), Some((_, codes))) = (reader.found(), lock(printed_slot()).take()) {
         p.aside.insert(0, Aside { codes, reader });
@@ -377,6 +381,7 @@ fn forget_aside(p: &mut PayloadState, printed: &astrolabel_core::payload::Payloa
 fn restore(p: &mut PayloadState, k: usize) {
     let a = p.aside.remove(k);
     p.reader = a.reader;
+    p.swaps += 1;
     p.tried = 0;
     if let Some(d) = p.reader.found() {
         *lock(printed_slot()) = Some((d.printed.clone(), a.codes));
@@ -399,9 +404,10 @@ fn payload_bytes(c: astrolabel_core::payload::Content) -> Vec<u8> {
 /// none: one found since the last clear, or else, if frames arrived since
 /// the last try, a decode of everything seen since then. The decode runs on a copy of the
 /// reader, so frames keep adding meanwhile. Takes up to about a second for
-/// large payloads: call it off the camera thread.
+/// large payloads: call it off the camera thread. None too if the chart was
+/// cleared, or another came into view, during the decode.
 pub fn payload() -> Option<Vec<u8>> {
-    let copy = {
+    let (copy, swaps) = {
         let mut p = lock(payload_state());
         if let Some(d) = p.reader.found() {
             set_printed(Some(&d.printed));
@@ -411,12 +417,20 @@ pub fn payload() -> Option<Vec<u8>> {
             return None;
         }
         p.tried = p.reader.frames;
-        p.reader.clone()
+        (p.reader.clone(), p.swaps)
     };
-    let d = copy.decode()?;
+    keep_payload(copy.decode()?, swaps)
+}
+
+/// Keeps `d`, decoded from the reader in use at `swaps`, and returns it as
+/// [`payload_bytes`]; none, and nothing kept, if another reader is in use now.
+fn keep_payload(d: astrolabel_core::payload::Decoded, swaps: u64) -> Option<Vec<u8>> {
     let s = payload_bytes(d.content.clone());
-    set_printed(Some(&d.printed));
     let mut p = lock(payload_state());
+    if p.swaps != swaps {
+        return None;
+    }
+    set_printed(Some(&d.printed));
     forget_aside(&mut p, &d.printed);
     p.reader.keep(d);
     Some(s)
@@ -472,6 +486,7 @@ pub fn clear() {
     // The payload evidence goes (and comes back) with the paint.
     let mut p = lock(payload_state());
     p.undo = Some((std::mem::take(&mut p.reader), std::mem::take(&mut p.aside)));
+    p.swaps += 1;
     p.tried = 0;
     // Back to the position code alone; Undo's reader finds its payload again.
     set_printed(None);
@@ -495,6 +510,7 @@ pub fn undo_clear() -> bool {
     if let Some((r, aside)) = p.undo.take() {
         p.reader = r;
         p.aside = aside;
+        p.swaps += 1;
         p.tried = 0;
     }
     true
@@ -540,6 +556,26 @@ mod tests {
         forget_aside(&mut p, &link("https://example.com/a"));
         let left: Vec<_> = p.aside.iter().map(|a| a.reader.found().unwrap().content.clone()).collect();
         assert_eq!(left, vec![Content::Url("https://example.com/b".into())]);
+    }
+
+    /// A payload whose decode began before a Clear, or its Undo, is dropped.
+    #[test]
+    fn a_payload_decoded_across_a_clear_is_dropped() {
+        use astrolabel_core::payload::{Content, Decoded, Payload};
+        let content = Content::Url("https://example.com/a".into());
+        let printed = Payload::new(&content).unwrap();
+        let read = || Decoded { content: content.clone(), p_wrong: 0.0, bits: 0, at: (0, 0), printed: printed.clone() };
+        let now = || lock(payload_state()).swaps;
+        let before = now();
+        clear();
+        assert_eq!(keep_payload(read(), before), None);
+        assert!(payload().is_none() && printed_codes().is_none());
+        let cleared = now();
+        assert!(undo_clear());
+        assert_eq!(keep_payload(read(), cleared), None);
+        assert!(keep_payload(read(), now()).is_some());
+        assert!(payload().is_some() && printed_codes().is_some());
+        clear();
     }
     use astrolabel_core::chart::shoot_chart;
     use astrolabel_core::codes::Rng;
