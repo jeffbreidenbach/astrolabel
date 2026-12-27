@@ -20,8 +20,9 @@
 //!    maximum-likelihood search over offsets), on h only.
 
 use crate::codes::{rank1_fraction_il, CodeSet};
-use crate::decode::{chart_homography, inv3, mul3, pair_agreement, rotate, solve, unmask_into, DecodeError, DecodeParams, Fix, Image, Lattice};
+use crate::decode::{chart_homography, mul3, pair_agreement, rotate, solve, unmask_into, DecodeError, DecodeParams, Fix, Image, Lattice};
 use crate::fft::fft2_real;
+use crate::region::invert;
 
 /// Version of the Astrolabel symbology: the cells, hatching and position code
 /// together. Below 1.0 it is not final: a new version may not read charts
@@ -1138,7 +1139,7 @@ fn read_cells(b: &Blocks, pm: &PhaseMap, center: [f64; 2]) -> Option<HatchCells>
     let c = [4.0, 4.0, 0.0, 4.0, -4.0, 0.0, 0.0, 0.0, 1.0];
     let kc = [1.0 / 16.0, 0.0, -(4.0 * ox as f64 + 8.0) / 16.0, 0.0, 1.0 / 16.0, -(4.0 * oy as f64 + 8.0) / 16.0, 0.0, 0.0, 1.0];
     let to_cell = mul3(&kc, &mul3(&c, &pm.matrix()));
-    let lat = Lattice::from_h(inv3(&to_cell)?)?;
+    let lat = Lattice::from_h(invert(&to_cell)?)?;
     let (am0, an0, acols, arows, cells) = cells_of(b, ox, oy);
     let full = full_count(&cells);
     // The window around the cell at the image center.
@@ -1302,7 +1303,7 @@ pub fn decode_chart_tracked(img: &Image, codes: &CodeSet, p: &DecodeParams, prio
     // The prior has pixel centers at integers (as [`Fix::h`]); inside the
     // decoder they are at +0.5.
     let prior = &mul3(&[1.0, 0.0, 0.5, 0.0, 1.0, 0.5, 0.0, 0.0, 1.0], prior);
-    let to_chart = inv3(prior).ok_or(DecodeError::NoLattice)?;
+    let to_chart = invert(prior).ok_or(DecodeError::NoLattice)?;
     // Cell size at the center: √|det| of the prior's local Jacobian.
     let pc = |x: f64, y: f64| {
         let w = prior[6] * x + prior[7] * y + prior[8];

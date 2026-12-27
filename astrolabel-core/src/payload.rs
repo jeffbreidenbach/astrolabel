@@ -1,4 +1,4 @@
-//! Data payloads (experimental): a message printed into a chart's data
+//! Data payloads: a message printed into a chart's data
 //! cells, read back from any part of the chart.
 //!
 //! A quarter of the cells, the address cells ([`is_address`]), hold the

@@ -4,6 +4,7 @@
 
 use crate::codes::{CodeSet, MaskString};
 use crate::payload::{is_address, SPLIT_PERIOD};
+use crate::region::invert;
 
 /// Single-channel image where larger values mean *more toner*.
 #[derive(Clone)]
@@ -340,30 +341,9 @@ pub(crate) fn mul3(a: &[f64; 9], b: &[f64; 9]) -> [f64; 9] {
     r
 }
 
-pub(crate) fn inv3(m: &[f64; 9]) -> Option<[f64; 9]> {
-    let c = |i: usize, j: usize| m[i * 3 + j];
-    let det = c(0, 0) * (c(1, 1) * c(2, 2) - c(1, 2) * c(2, 1)) - c(0, 1) * (c(1, 0) * c(2, 2) - c(1, 2) * c(2, 0))
-        + c(0, 2) * (c(1, 0) * c(2, 1) - c(1, 1) * c(2, 0));
-    if det.abs() < 1e-18 {
-        return None;
-    }
-    let r = [
-        c(1, 1) * c(2, 2) - c(1, 2) * c(2, 1),
-        c(0, 2) * c(2, 1) - c(0, 1) * c(2, 2),
-        c(0, 1) * c(1, 2) - c(0, 2) * c(1, 1),
-        c(1, 2) * c(2, 0) - c(1, 0) * c(2, 2),
-        c(0, 0) * c(2, 2) - c(0, 2) * c(2, 0),
-        c(0, 2) * c(1, 0) - c(0, 0) * c(1, 2),
-        c(1, 0) * c(2, 1) - c(1, 1) * c(2, 0),
-        c(0, 1) * c(2, 0) - c(0, 0) * c(2, 1),
-        c(0, 0) * c(1, 1) - c(0, 1) * c(1, 0),
-    ];
-    Some(r.map(|v| v / det))
-}
-
 impl Lattice {
     pub(crate) fn from_h(h: [f64; 9]) -> Option<Self> {
-        Some(Lattice { h, inv: inv3(&h)? })
+        Some(Lattice { h, inv: invert(&h)? })
     }
     fn apply(h: &[f64; 9], x: f64, y: f64) -> [f64; 2] {
         let w = h[6] * x + h[7] * y + h[8];

@@ -270,11 +270,12 @@ fn apply(h: &[f64; 9], x: f64, y: f64) -> Option<(f64, f64)> {
     (w > 0.0).then(|| ((h[0] * x + h[1] * y + h[2]) / w, (h[3] * x + h[4] * y + h[5]) / w))
 }
 
+/// Inverse of a 3 × 3 matrix (row-major), or None if singular.
 pub fn invert(m: &[f64; 9]) -> Option<[f64; 9]> {
     let [a, b, c, d, e, f, g, h, i] = *m;
     let (ca, cb, cc) = (e * i - f * h, -(d * i - f * g), d * h - e * g);
     let det = a * ca + b * cb + c * cc;
-    if det.abs() < 1e-12 {
+    if det.abs() < 1e-18 {
         return None;
     }
     Some([

@@ -15,7 +15,7 @@
 //! pixels per cell), created when first painted.
 
 use astrolabel_core::codes::CodeSet;
-use astrolabel_core::region::{verified_region, RegionParams};
+use astrolabel_core::region::{invert, verified_region, RegionParams};
 use std::collections::HashMap;
 
 pub const PPC: f64 = 6.0;
@@ -152,14 +152,9 @@ fn edge_cells(region: &astrolabel_core::region::Region, r: i64) -> Vec<bool> {
 
 pub struct Tile {
     /// Blended color, 0–255 in units of 1/256, and accumulated weight in
-    /// units of 1/W_UNIT (0 = never painted): 14 bytes a pixel in all.
+    /// units of 1/W_UNIT (0 = never painted): 8 bytes a pixel in all.
     rgb: Vec<[u16; 3]>,
     w: Vec<u16>,
-    /// The view that contributed most to each pixel (0 = none) and its weight,
-    /// so pieces can be outlined where neighboring pixels came from different
-    /// pieces.
-    own: Vec<u32>,
-    own_w: Vec<u16>,
     pub version: u32,
 }
 
@@ -261,11 +256,6 @@ pub struct Map {
     /// minX, minY, maxX, maxY of painted pixels, in cells.
     pub bounds: Option<[f64; 4]>,
     pub generation: u32,
-    /// Pieces: every paint is a view with its own id (index; 0 = none), and
-    /// views are merged (union-find parent links) when one repaints enough of
-    /// another's interior: then they show the same piece. Views of two pieces
-    /// meet only along the cut, at their edges, so they stay apart.
-    pub parent: Vec<u32>,
     /// The frame as RGB, kept between paints to reuse its allocation.
     rgb_buf: Vec<[f32; 3]>,
     /// When the last full paint ran, and how solid it left its view.
@@ -282,10 +272,6 @@ pub struct Map {
     /// the paint was skipped.
     pub last_reads: Vec<astrolabel_core::region::CellRead>,
 }
-
-/// A view joins the piece of an earlier view when at least this fraction of
-/// its interior pixels repaints that view's.
-const SAME_PIECE: f64 = 0.2;
 
 /// A view whose chart is nearly all painted solid repaints at most this
 /// often: still often enough that a sharper view replaces a poor one, but
@@ -353,21 +339,14 @@ impl Map {
     pub fn clear(&mut self) {
         self.tiles.clear();
         self.bounds = None;
-        self.parent.clear();
         self.generation = self.generation.wrapping_add(1);
     }
 
-    /// Paints what `frame` shows within `r_max` cells (square) of the fix at
-    /// (fx, fy), given the homography `m` (chart cells → frame pixels), but
-    /// only the cells where the fix is confirmed by the hatch lines themselves (see
-    /// astrolabel_core::region): the piece of chart the fix was read from, not
-    /// the table, other pieces, or areas where the homography has drifted.
-    /// Returns the number of map pixels written.
     /// Fraction of the view within reach of a paint (sampled on a 16 × 12
     /// grid of the frame, through the inverse homography) already painted
     /// solid: this view would change it little.
     fn solid_fraction(&self, frame: &Frame, m: &[f64; 9], fx: f64, fy: f64, r_max: f64) -> f64 {
-        let Some(inv) = invert3(m) else { return 0.0 };
+        let Some(inv) = invert(m) else { return 0.0 };
         let (mut n, mut solid) = (0usize, 0usize);
         for j in 0..12 {
             for i in 0..16 {
@@ -410,6 +389,12 @@ impl Map {
         self.last_full = None;
     }
 
+    /// Paints what `frame` shows within `r_max` cells (square) of the fix at
+    /// (fx, fy), given the homography `m` (chart cells → frame pixels), but
+    /// only the cells where the fix is confirmed by the hatch lines themselves (see
+    /// astrolabel_core::region): the piece of chart the fix was read from, not
+    /// the table, other pieces, or areas where the homography has drifted.
+    /// Returns the number of map pixels written.
     pub fn paint(&mut self, frame: &Frame, m: &[f64; 9], fx: f64, fy: f64, r_max: f64, codes: &CodeSet) -> usize {
         let now = std::time::Instant::now();
         if let Some((t, after)) = self.last_full {
@@ -466,14 +451,6 @@ impl Map {
             return 0;
         };
         let edge = edge_cells(&region, EDGE_CELLS);
-        // This view's id; id 0 means "no view".
-        if self.parent.is_empty() {
-            self.parent.push(0);
-        }
-        let id = self.parent.len() as u32;
-        self.parent.push(id);
-        let mut overlap: HashMap<u32, usize> = HashMap::new();
-        let mut interior = 0usize;
         // Painted: the region grown by GROW cells, so a cut edge's last
         // partial cells are not lost; but near the edge only pixels clearly
         // unlike the table (in color) count, so the gap and table along a cut are
@@ -483,7 +460,7 @@ impl Map {
         let chart_like = table_test(&region, &rgb, m);
         // Chart region the frame covers: its corners traced back, clipped to r_max.
         let (mut x0, mut y0, mut x1, mut y1) = (rx0 as f64 - 0.5, ry0 as f64 - 0.5, rx1 as f64 + 0.5, ry1 as f64 + 0.5);
-        if let Some(inv) = astrolabel_core::region::invert(m) {
+        if let Some(inv) = invert(m) {
             let (w, h) = (frame.w as f64, frame.h as f64);
             let mut bb = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
             let mut ok = true;
@@ -562,27 +539,10 @@ impl Map {
                         if !(sx >= 0.0 && sy >= 0.0 && sx < wmax && sy < hmax) {
                             continue;
                         }
-                        let tl = tile.get_or_insert_with(|| Tile {
-                            rgb: vec![[0; 3]; TILE * TILE],
-                            w: vec![0; TILE * TILE],
-                            own: vec![0; TILE * TILE],
-                            own_w: vec![0; TILE * TILE],
-                            version: 0,
-                        });
+                        let tl = tile.get_or_insert_with(|| Tile { rgb: vec![[0; 3]; TILE * TILE], w: vec![0; TILE * TILE], version: 0 });
                         let wv = if near_edge { wv * chart_like(rgb.at(sx, sy)) as f32 } else { wv };
                         if wv <= 0.0 {
                             continue;
-                        }
-                        if !near_edge {
-                            interior += 1;
-                            if tl.own[idx] != 0 {
-                                *overlap.entry(root(&self.parent, tl.own[idx])).or_default() += 1;
-                            }
-                        }
-                        let wq = (wv * W_UNIT).round().min(u16::MAX as f32) as u16;
-                        if wq >= tl.own_w[idx] {
-                            tl.own[idx] = id;
-                            tl.own_w[idx] = wq;
                         }
                         let s = rgb.at(sx, sy);
                         let w0 = tl.w[idx] as f32 / W_UNIT;
@@ -607,35 +567,6 @@ impl Map {
                 }
             }
         }
-        // Join the pieces this view mostly repainted; outlines change, so
-        // every tile is redrawn.
-        let mut merged = false;
-        for (r, n) in overlap {
-            if n as f64 >= SAME_PIECE * interior as f64 {
-                let a = root(&self.parent, id);
-                if a != r {
-                    self.parent[a as usize] = r;
-                    merged = true;
-                }
-            }
-        }
-        if merged {
-            for t in self.tiles.values_mut() {
-                t.version = t.version.wrapping_add(1);
-            }
-        } else if written > 0 {
-            // A new view's outline can reach into neighboring tiles' edges.
-            let keys: Vec<(i32, i32)> = self.tiles.keys().copied().collect();
-            let (t0x, t0y, t1x, t1y) =
-                (g0x.div_euclid(TILE as i64) - 1, g0y.div_euclid(TILE as i64) - 1, g1x.div_euclid(TILE as i64) + 1, g1y.div_euclid(TILE as i64) + 1);
-            for k in keys {
-                if (t0x..=t1x).contains(&(k.0 as i64)) && (t0y..=t1y).contains(&(k.1 as i64)) {
-                    if let Some(t) = self.tiles.get_mut(&k) {
-                        t.version = t.version.wrapping_add(1);
-                    }
-                }
-            }
-        }
         self.rgb_buf = rgb.px;
         self.last_full = Some((now, self.solid_fraction(frame, m, fx, fy, r_max)));
         self.last_bounds = pb;
@@ -653,31 +584,6 @@ impl Map {
         let t = self.tiles.get(&(tx, ty))?;
         Some((0..TILE * TILE).map(|k| t.shown(k)).collect())
     }
-}
-
-/// Root of view `id` in the union-find `parent`.
-fn root(parent: &[u32], mut id: u32) -> u32 {
-    while parent[id as usize] != id {
-        id = parent[id as usize];
-    }
-    id
-}
-
-/// Inverse of a 3 × 3 matrix (row-major), or None if singular.
-fn invert3(m: &[f64; 9]) -> Option<[f64; 9]> {
-    let c = [
-        m[4] * m[8] - m[5] * m[7],
-        m[2] * m[7] - m[1] * m[8],
-        m[1] * m[5] - m[2] * m[4],
-        m[5] * m[6] - m[3] * m[8],
-        m[0] * m[8] - m[2] * m[6],
-        m[2] * m[3] - m[0] * m[5],
-        m[3] * m[7] - m[4] * m[6],
-        m[1] * m[6] - m[0] * m[7],
-        m[0] * m[4] - m[1] * m[3],
-    ];
-    let det = m[0] * c[0] + m[1] * c[3] + m[2] * c[6];
-    (det.abs() > 1e-300).then(|| c.map(|v| v / det))
 }
 
 #[cfg(test)]

@@ -69,10 +69,6 @@ class MainActivity : ComponentActivity() {
     private val outSide = 280
     private val searchCrops = intArrayOf(176, 440, 1080)
 
-    /** The code needs 13 cells along each chart axis; at an arbitrary angle
-     *  that means ~19 cells across the square. */
-    private val minCells = 19.0
-
     /** A lock is shown for this long after the last accepted frame, so a single
      *  missed frame doesn't make the overlay and text flicker. */
     private val holdMs = 600L
@@ -107,9 +103,7 @@ class MainActivity : ComponentActivity() {
     // UI-thread state.
     private var lastLock: Fix? = null
     private var lastLockAt = 0L
-    private var lastLockCrop = 0
     private var lastSearchTextAt = 0L
-    private val hintVotes = HashMap<String, Int>()
     private var msAvg = 0.0
 
     private lateinit var previewView: PreviewView
@@ -148,7 +142,6 @@ class MainActivity : ComponentActivity() {
      */
     private enum class Screen { FIX, CHART, PHOTO }
     @Volatile private var screen = Screen.FIX
-    private val mapMode get() = screen == Screen.CHART
     /** The chart cell last under the crosshair while locked (for the chart view's marker). */
     private var lastMark: Pair<Double, Double>? = null
     /** Region last painted (frame-pixel quads) and when, for the Sight view. */
@@ -558,7 +551,6 @@ class MainActivity : ComponentActivity() {
         if (map) {
             chartView.last = lastMark
             lastLock = null
-            chartView.update(null, false, 0, 0, 0, Long.MAX_VALUE / 2)
         }
         hudBottomWatch?.invoke()
         // The camera runs in Fix View only.
@@ -847,7 +839,7 @@ class MainActivity : ComponentActivity() {
                     code, crop, if (hadPrior) 1 else 0, fix?.cellPx ?: 0.0, fix?.confidence ?: 0.0,
                     if (fix?.accepted == true) 1 else 0, if (fix?.tracked == true) 1 else 0,
                     fix?.pose?.tiltDeg ?: -1.0, fix?.x ?: 0.0, fix?.y ?: 0.0, ms, paintMs, lastPaintMs, lastPaintPx, lastRings, center.first, center.second, frameExposureNs, frameIso, zoom))
-                runOnUiThread { onFrame(code, fix, ms, crop, Frame(sw, sh, rotation), zoom) }
+                runOnUiThread { onFrame(fix, ms, Frame(sw, sh, rotation)) }
             }
             // Photos to measure: the largest 4:3 frame, at the best JPEG quality.
             imageCapture = androidx.camera.core.ImageCapture.Builder()
@@ -946,46 +938,37 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun onFrame(code: Int, fix: Fix?, ms: Double, crop: Int, frame: Frame, zoom: Float) {
+    private fun onFrame(fix: Fix?, ms: Double, frame: Frame) {
         if (measuring || screen != Screen.FIX) return
         val now = SystemClock.elapsedRealtime()
         msAvg = if (msAvg == 0.0) ms else 0.9 * msAvg + 0.1 * ms
         if (fix != null && fix.accepted) {
             lastLock = fix
             lastLockAt = now
-            lastLockCrop = crop
         }
         val held = lastLock?.takeIf { now - lastLockAt <= holdMs }
-        reticle.update(frame, held, lastLockCrop, null)
+        reticle.update(frame, held)
         // The overlay shows the last fix moved on by the phone's motion (the
         // preview runs a frame or so ahead of decoding); fast moves fade it.
         chartOverlay.update(held, frame, trackVel.takeIf { track != null } ?: (0.0 to 0.0))
         chartThumb.mark(held?.x, held?.y)
         if (held != null) lastMark = held.x to held.y
-        if (mapMode) chartView.update(held ?: lastLock, held != null, lastLockCrop, frame.w, frame.h, now - lastLockAt - holdMs)
         // Camera settings, tracking mode, px/cell and tilt go to the telemetry log only.
         val diagnostics = String.format(Locale.US, "%.0f ms · %s", msAvg, versionLine)
         if (screen == Screen.FIX) askPayload(now, held != null)
         if (held != null) {
             if (now >= hudHoldUntil) hud.locked(String.format(Locale.US, "(%.1f, %.1f)", held.x, held.y), held.confidence, diagnostics)
-            hintVotes.clear()
             lastSearchTextAt = 0L
             return
         }
-        // Not locked: collect what the frames suggest and report the most
-        // common suggestion once a second, instead of flashing every frame.
-        val hint = searchHint(code, fix, crop)
-        hintVotes[hint] = (hintVotes[hint] ?: 0) + 1
         if (now - lastSearchTextAt >= searchTextPeriodMs) {
-            val best = hintVotes.maxByOrNull { it.value }?.key ?: hint
-            hintVotes.clear()
             lastSearchTextAt = now
-            if (now >= hudHoldUntil) hud.searching(best, diagnostics)
+            if (now >= hudHoldUntil) hud.searching("Cannot see chart", diagnostics)
         }
     }
 
     /*
-     * Experimental data payload. While locked, the payload thread asks the
+     * Data payload. While locked, the payload thread asks the
      * decoder for the chart's payload every payloadPeriodMs (the decoder
      * gathers evidence from every accepted frame). A found payload shows as
      * a chip above the HUD, like a QR code's link in the camera app, for as
@@ -1115,8 +1098,6 @@ class MainActivity : ComponentActivity() {
     // Guesses about why nothing locked ("move back", "move closer") fired on
     // scenes with no chart at all, so the app claims only what it knows.
     @Suppress("UNUSED_PARAMETER")
-    private fun searchHint(code: Int, fix: Fix?, crop: Int): String = "Cannot see chart"
-
     override fun onDestroy() {
         super.onDestroy()
         // No new frames; one already in analyze() finds the paint executor
@@ -1217,30 +1198,12 @@ class MainActivity : ComponentActivity() {
         private val crossShadow = Paint().apply {
             color = Color.BLACK; strokeWidth = 6f * resources.displayMetrics.density; isAntiAlias = true; style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND
         }
-        private fun stroke(c: Int, w: Float) = Paint().apply {
-            color = c; strokeWidth = w; isAntiAlias = true
-            style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
-        }
-        private val red = Color.rgb(255, 40, 40)
-        private val blue = Color.rgb(60, 140, 255)
-        private val shadow = Color.argb(200, 0, 0, 0)
-        private val xAxis = stroke(red, 10f)
-        private val yAxis = stroke(blue, 10f)
-        private val xNeg = stroke(red, 5f)
-        private val yNeg = stroke(blue, 5f)
-        private val outline = stroke(shadow, 16f)
-        private val outlineNeg = stroke(shadow, 10f)
-        private val square = stroke(Color.argb(220, 255, 255, 255), 3f)
-        private val squareShadow = stroke(shadow, 7f)
         private var frame: Frame? = null
         private var fix: Fix? = null
-        private var crop = 0
-        private var quads: FloatArray? = null
-        private val fill = Paint().apply { color = Color.argb(95, 80, 220, 120); style = Paint.Style.FILL; isAntiAlias = false }
 
-        fun update(f: Frame, lock: Fix?, cropPx: Int, region: FloatArray?) {
-            if (lock !== fix || f != frame || cropPx != crop || region !== quads) {
-                frame = f; fix = lock; crop = cropPx; quads = region
+        fun update(f: Frame, lock: Fix?) {
+            if (lock !== fix || f != frame) {
+                frame = f; fix = lock
                 invalidate()
             }
         }
@@ -1257,20 +1220,6 @@ class MainActivity : ComponentActivity() {
             val fr = frame ?: return
             // FIT_CENTER, as the preview: the upright frame is scaled to fit the view and centered.
             val s = minOf(width.toDouble() / fr.displayW, height.toDouble() / fr.displayH)
-            // What is being charted: the region the hatching confirmed, tinted green.
-            quads?.let { q ->
-                val path = android.graphics.Path()
-                for (k in 0 until q.size / 8) {
-                    for (c in 0 until 4) {
-                        val (dx, dy) = fr.toDisplay(q[8 * k + 2 * c].toDouble() to q[8 * k + 2 * c + 1].toDouble())
-                        val vx = ((dx - fr.displayW / 2.0) * s + width / 2.0).toFloat()
-                        val vy = ((dy - fr.displayH / 2.0) * s + height / 2.0).toFloat()
-                        if (c == 0) path.moveTo(vx, vy) else path.lineTo(vx, vy)
-                    }
-                    path.close()
-                }
-                canvas.drawPath(path, fill)
-            }
             val fx = fix ?: return
             // A small cross along the chart's axes at the decoded point, so it
             // turns with the chart and its arms skew with perspective.

@@ -32,7 +32,7 @@ fn codes() -> &'static CodeSet {
     CODES.get_or_init(CodeSet::chart)
 }
 
-/// EXPERIMENT (split). The position code read on address cells alone, for
+/// The position code read on address cells alone, for
 /// a chart whose data cells carry a payload not yet read.
 fn split_codes() -> &'static Arc<CodeSet> {
     static S: OnceLock<Arc<CodeSet>> = OnceLock::new();

@@ -1931,47 +1931,41 @@ fn pdf_info(t: &str) -> String {
     }
 }
 
-/// One-page PDF holding an RGB image (8 bits, lossless) at `dpi`, the page
-/// the image's size (plus a strip for a caption). `about` and the caption go in the document info, as in
-/// [`pdf_pages`].
-fn pdf_rgb(img: &image::RgbImage, dpi: u32, about: &str, caption: Option<&str>) -> Vec<u8> {
-    use std::io::Write;
-    let (w, h) = (img.width(), img.height());
-    let (pw, ph) = (w as f64 * 72.0 / dpi as f64, h as f64 * 72.0 / dpi as f64);
-    // A caption goes in a 14 pt strip under the image, as in [`pdf_pages`].
-    let pad = if caption.is_some() { 14.0 } else { 0.0 };
-    let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
-    z.write_all(img.as_raw()).unwrap();
-    let data = z.finish().unwrap();
-    let mut info = format!("<< /Producer (astrolabel, symbology {SYMBOLOGY_VERSION}) /Subject {}", pdf_info(about));
+/// A PDF's document info: `subject` (none if empty) and the caption.
+fn pdf_info_dict(subject: &str, caption: Option<&str>) -> Vec<u8> {
+    let mut info = format!("<< /Producer (astrolabel, symbology {SYMBOLOGY_VERSION})");
+    if !subject.is_empty() {
+        info += &format!(" /Subject {}", pdf_info(subject));
+    }
     if let Some(c) = caption {
         info += &format!(" /Copyright {}", pdf_info(c));
     }
-    info += " >>";
-    let mut content = format!("q {pw:.4} 0 0 {ph:.4} 0 {pad:.4} cm /Im0 Do Q\n");
-    if let Some(c) = caption {
-        content += &format!("BT /F1 6 Tf 0 g 2 {:.2} Td ({}) Tj ET\n", pad - 8.0, pdf_text(c));
-    }
-    let mut image = format!(
-        "<< /Type /XObject /Subtype /Image /Width {w} /Height {h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode /Length {} >>\nstream\n",
-        data.len()
-    )
-    .into_bytes();
-    image.extend_from_slice(&data);
-    image.extend_from_slice(b"\nendstream");
-    let objs: Vec<Vec<u8>> = vec![
-        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
-        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
-        format!(
-            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {pw:.2} {:.2}] /Resources << /XObject << /Im0 5 0 R >> /Font << /F1 7 0 R >> >> /Contents 4 0 R >>",
-            ph + pad
-        )
-        .into_bytes(),
-        format!("<< /Length {} >>\nstream\n{content}endstream", content.len()).into_bytes(),
-        image,
-        info.into_bytes(),
-        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>".to_vec(),
-    ];
+    (info + " >>").into_bytes()
+}
+
+/// `data` compressed for a PDF's /FlateDecode.
+fn zlib(data: &[u8]) -> Vec<u8> {
+    use std::io::Write;
+    let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+    z.write_all(data).unwrap();
+    z.finish().unwrap()
+}
+
+/// A PDF stream object: `data`, with `dict`'s entries and its length.
+fn pdf_stream(dict: &str, data: &[u8]) -> Vec<u8> {
+    let mut out = format!("<< {dict} /Length {} >>\nstream\n", data.len()).into_bytes();
+    out.extend_from_slice(data);
+    out.extend_from_slice(b"\nendstream");
+    out
+}
+
+/// A PDF page's drawing commands (ending in a newline) as a stream object.
+fn pdf_content(content: &str) -> Vec<u8> {
+    format!("<< /Length {} >>\nstream\n{content}endstream", content.len()).into_bytes()
+}
+
+/// The PDF file of `objs`, objects 1 up: 1 the catalog, `info` the document info.
+fn pdf_file(objs: &[Vec<u8>], info: usize) -> Vec<u8> {
     let mut out: Vec<u8> = b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n".to_vec();
     let mut offsets = Vec::new();
     for (i, body) in objs.iter().enumerate() {
@@ -1985,8 +1979,40 @@ fn pdf_rgb(img: &image::RgbImage, dpi: u32, about: &str, caption: Option<&str>) 
     for o in &offsets {
         out.extend_from_slice(format!("{o:010} 00000 n \n").as_bytes());
     }
-    out.extend_from_slice(format!("trailer\n<< /Size {} /Root 1 0 R /Info 6 0 R >>\nstartxref\n{xref}\n%%EOF\n", offsets.len() + 1).as_bytes());
+    out.extend_from_slice(format!("trailer\n<< /Size {} /Root 1 0 R /Info {info} 0 R >>\nstartxref\n{xref}\n%%EOF\n", offsets.len() + 1).as_bytes());
     out
+}
+
+/// One-page PDF holding an RGB image (8 bits, lossless) at `dpi`, the page
+/// the image's size (plus a strip for a caption). `about` and the caption go in the document info, as in
+/// [`pdf_pages`].
+fn pdf_rgb(img: &image::RgbImage, dpi: u32, about: &str, caption: Option<&str>) -> Vec<u8> {
+    let (w, h) = (img.width(), img.height());
+    let (pw, ph) = (w as f64 * 72.0 / dpi as f64, h as f64 * 72.0 / dpi as f64);
+    // A caption goes in a 14 pt strip under the image, as in [`pdf_pages`].
+    let pad = if caption.is_some() { 14.0 } else { 0.0 };
+    let mut content = format!("q {pw:.4} 0 0 {ph:.4} 0 {pad:.4} cm /Im0 Do Q\n");
+    if let Some(c) = caption {
+        content += &format!("BT /F1 6 Tf 0 g 2 {:.2} Td ({}) Tj ET\n", pad - 8.0, pdf_text(c));
+    }
+    let image = pdf_stream(
+        &format!("/Type /XObject /Subtype /Image /Width {w} /Height {h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode"),
+        &zlib(img.as_raw()),
+    );
+    let objs: Vec<Vec<u8>> = vec![
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+        format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {pw:.2} {:.2}] /Resources << /XObject << /Im0 5 0 R >> /Font << /F1 7 0 R >> >> /Contents 4 0 R >>",
+            ph + pad
+        )
+        .into_bytes(),
+        pdf_content(&content),
+        image,
+        pdf_info_dict(about, caption),
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>".to_vec(),
+    ];
+    pdf_file(&objs, 6)
 }
 
 /// A text label on a PDF page: device px (x, y) of the image where its
@@ -2023,26 +2049,17 @@ fn pdf_page(sep: &astrolabel_core::encode::Separations, dpi: u32, mono: bool, ab
 /// Subject. A caption goes there too, and is set small in the margin under
 /// each image, not on it.
 fn pdf_pages(pages: &[Page], dpi: u32, mono: bool, about: &str, caption: Option<&str>) -> Vec<u8> {
-    use std::io::Write;
     // Objects 1-5: catalog, page tree, fonts, info; then per page: page,
     // contents, image.
     let page_obj = |i: usize| 6 + 3 * i;
     let kids: Vec<String> = (0..pages.len()).map(|i| format!("{} 0 R", page_obj(i))).collect();
     let subject: Vec<String> = [about.to_string(), caption.map_or(String::new(), |c| format!("caption: {c}"))].into_iter().filter(|t| !t.is_empty()).collect();
-    let mut info = format!("<< /Producer (astrolabel, symbology {SYMBOLOGY_VERSION})");
-    if !subject.is_empty() {
-        info += &format!(" /Subject {}", pdf_info(&subject.join("; ")));
-    }
-    if let Some(c) = caption {
-        info += &format!(" /Copyright {}", pdf_info(c));
-    }
-    info += " >>";
     let mut objs: Vec<Vec<u8>> = vec![
         b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
         format!("<< /Type /Pages /Kids [{}] /Count {} >>", kids.join(" "), pages.len()).into_bytes(),
         b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>".to_vec(),
         b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>".to_vec(),
-        info.into_bytes(),
+        pdf_info_dict(&subject.join("; "), caption),
     ];
     for (i, (sep, rects, labels)) in pages.iter().enumerate() {
         let (w, h) = (sep.width, sep.height);
@@ -2058,10 +2075,6 @@ fn pdf_pages(pages: &[Page], dpi: u32, mono: bool, about: &str, caption: Option<
                 raw[y * row_bytes + bit / 8] |= v << (8 - bits - bit % 8);
             }
         }
-        let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
-        z.write_all(&raw).unwrap();
-        let data = z.finish().unwrap();
-
         let pt = |px: f64| px * 72.0 / dpi as f64;
         let (img_w, img_h) = (pt(w as f64), pt(h as f64));
         // A margin only for the caption; a chart without one may fill the page.
@@ -2100,9 +2113,9 @@ fn pdf_pages(pages: &[Page], dpi: u32, mono: bool, about: &str, caption: Option<
         }
         let palette: String = TONER_RGB.concat().iter().map(|v| format!("{v:02x}")).collect();
         let image_dict = if mono {
-            format!("<< /Type /XObject /Subtype /Image /Width {w} /Height {h} /ImageMask true /BitsPerComponent 1 /Decode [0 1] /Interpolate false /Filter /FlateDecode /Length {} >>", data.len())
+            format!("/Type /XObject /Subtype /Image /Width {w} /Height {h} /ImageMask true /BitsPerComponent 1 /Decode [0 1] /Interpolate false /Filter /FlateDecode")
         } else {
-            format!("<< /Type /XObject /Subtype /Image /Width {w} /Height {h} /ColorSpace [/Indexed /DeviceRGB 8 <{palette}>] /BitsPerComponent 4 /Interpolate false /Filter /FlateDecode /Length {} >>", data.len())
+            format!("/Type /XObject /Subtype /Image /Width {w} /Height {h} /ColorSpace [/Indexed /DeviceRGB 8 <{palette}>] /BitsPerComponent 4 /Interpolate false /Filter /FlateDecode")
         };
         let n = page_obj(i);
         objs.push(format!(
@@ -2110,28 +2123,11 @@ fn pdf_pages(pages: &[Page], dpi: u32, mono: bool, about: &str, caption: Option<
             n + 2,
             n + 1
         ).into_bytes());
-        objs.push(format!("<< /Length {} >>\nstream\n{content}endstream", content.len()).into_bytes());
-        let mut img = format!("{image_dict}\nstream\n").into_bytes();
-        img.extend_from_slice(&data);
-        img.extend_from_slice(b"\nendstream");
-        objs.push(img);
+        objs.push(pdf_content(&content));
+        objs.push(pdf_stream(&image_dict, &zlib(&raw)));
     }
 
-    let mut out: Vec<u8> = b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n".to_vec();
-    let mut offsets = Vec::new();
-    for (i, body) in objs.iter().enumerate() {
-        offsets.push(out.len());
-        out.extend_from_slice(format!("{} 0 obj\n", i + 1).as_bytes());
-        out.extend_from_slice(body);
-        out.extend_from_slice(b"\nendobj\n");
-    }
-    let xref = out.len();
-    out.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", offsets.len() + 1).as_bytes());
-    for o in &offsets {
-        out.extend_from_slice(format!("{o:010} 00000 n \n").as_bytes());
-    }
-    out.extend_from_slice(format!("trailer\n<< /Size {} /Root 1 0 R /Info 5 0 R >>\nstartxref\n{xref}\n%%EOF\n", offsets.len() + 1).as_bytes());
-    out
+    pdf_file(&objs, 5)
 }
 
 #[cfg(test)]
