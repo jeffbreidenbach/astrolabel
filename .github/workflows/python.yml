@@ -5,12 +5,16 @@
 
 name: python
 
-# Tags and manual runs only while the repository is private (Actions
-# minutes are metered there); add `branches: [main]` and `pull_request:`
-# back once it is public.
+# Every push to main and pull request that can change the package, so that
+# a packaging problem shows before a release. Tags always run: paths do not
+# filter them.
 on:
   push:
+    branches: [main]
     tags: ["v*"]
+    paths-ignore: ["**.md", "docs/**", "android/**", "ios/**"]
+  pull_request:
+    paths-ignore: ["**.md", "docs/**", "android/**", "ios/**"]
   workflow_dispatch:
 
 permissions:
@@ -43,7 +47,8 @@ jobs:
         if: matrix.test
         shell: bash
         run: |
-          python -m pip install --find-links dist --only-binary :all: astrolabel-chart pytest
+          # The wheel just built, not PyPI's of the same version.
+          python -m pip install --only-binary :all: dist/*.whl pytest
           python -m pytest -q astrolabel-python/tests
           astrolabel --version
       - uses: actions/upload-artifact@v4
