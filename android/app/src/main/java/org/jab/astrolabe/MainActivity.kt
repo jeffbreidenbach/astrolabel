@@ -826,7 +826,7 @@ class MainActivity : ComponentActivity() {
                     }
                     result
                 } finally {
-                    maybeCapture(image, null)
+                    maybeCapture(image)
                     image.close()
                 }
                 updateTrack(fix)
@@ -910,8 +910,7 @@ class MainActivity : ComponentActivity() {
      * running (one every 200 ms). Read them back with
      * `adb shell run-as org.jab.astrolabe.debug tar c files/frames`.
      */
-    @Suppress("UNUSED_PARAMETER")
-    private fun maybeCapture(image: androidx.camera.core.ImageProxy, result0: Any?) {
+    private fun maybeCapture(image: androidx.camera.core.ImageProxy) {
         if (captureLeft <= 0 || !Telemetry.enabled) return
         val now = SystemClock.elapsedRealtime()
         if (now < captureNext) return
@@ -972,6 +971,7 @@ class MainActivity : ComponentActivity() {
         }
         if (now - lastSearchTextAt >= searchTextPeriodMs) {
             lastSearchTextAt = now
+            // No guess why ("move closer"): there may be no chart at all.
             if (now >= hudHoldUntil) hud.searching("Cannot see chart", diagnostics)
         }
     }
@@ -1066,9 +1066,6 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** Bytes waiting for the Save dialog's answer. */
-    private var bytesToSave: ByteArray? = null
-
     /**
      * Bytes are never opened, only saved where the system Save dialog says
      * (no storage permission). The name states no type: the bytes do not.
@@ -1076,9 +1073,10 @@ class MainActivity : ComponentActivity() {
     private val saveBytes = registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
         val b = bytesToSave
         bytesToSave = null
-        if (uri == null || b == null) return@registerForActivityResult
+        if (uri == null) return@registerForActivityResult
         val ok = try {
-            contentResolver.openOutputStream(uri)?.use { it.write(b) } != null
+            // (No bytes: Android stopped the app while the dialog was up.)
+            b != null && contentResolver.openOutputStream(uri)?.use { it.write(b) } != null
         } catch (e: java.io.IOException) {
             false
         }
@@ -1104,9 +1102,6 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    // Guesses about why nothing locked ("move back", "move closer") fired on
-    // scenes with no chart at all, so the app claims only what it knows.
-    @Suppress("UNUSED_PARAMETER")
     override fun onDestroy() {
         super.onDestroy()
         // No new frames; one already in analyze() finds the paint executor
@@ -1141,14 +1136,11 @@ class MainActivity : ComponentActivity() {
     companion object {
         /** Set while the activity is recreated for a rotation; taken by the new one. */
         private var keptPhoto: Kept? = null
+        /** Bytes waiting for the Save dialog's answer, which a new activity gets if the phone was turned meanwhile. */
+        private var bytesToSave: ByteArray? = null
         const val SAMPLE_CHARTS_URL = "https://github.com/jeffbreidenbach/astrolabel/releases/tag/sample-charts"
     }
 
-    /**
-     * A small crosshair; while locked, a small cross along the chart's axes
-     * (it turns and skews with the chart), and the region being charted
-     * tinted green.
-     */
     /**
      * A ring where the preview was tapped, while the camera focuses; it fades
      * a second after. No success color: the camera reports "focused" even
@@ -1192,6 +1184,10 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /**
+     * A small crosshair; while locked, a small cross along the chart's axes
+     * (it turns and skews with the chart).
+     */
     private class Reticle(ctx: android.content.Context) : View(ctx) {
         // Searching: the HUD's amber, outlined in black so it shows on any picture.
         private val cross = Paint().apply {

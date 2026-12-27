@@ -239,6 +239,8 @@ impl Cursor<'_> {
         Some(v)
     }
 
+    /// A count; none if there are not that many bits in all, so no count
+    /// read overflows, whatever a payload claims.
     fn num(&mut self) -> Option<usize> {
         let mut top = 0;
         while self.read(1)? == 0 {
@@ -251,7 +253,7 @@ impl Cursor<'_> {
         for _ in 0..top {
             v = v << 1 | self.read(1)?;
         }
-        Some(v as usize - 1)
+        usize::try_from(v - 1).ok().filter(|&n| n <= self.max)
     }
 
     /// [`Writer::chars`]'s characters; none if a code is not in
@@ -1546,6 +1548,21 @@ mod tests {
     use crate::decode::{DecodeParams, Fix, Image};
     use crate::sim::{CameraModel, PrintModel};
     use std::collections::HashSet;
+
+    /// A payload that claims more characters or bytes than it has bits reads
+    /// as none, on 32-bit phones too, where such a count could overflow.
+    #[test]
+    fn huge_counts_read_as_none() {
+        for n in [1000, (1 << 29) + 7, u32::MAX as u64 / 5 + 1, (1 << 40) - 1] {
+            let mut w = Writer { bits: vec![], n: 0 };
+            let top = 63 - (n + 1).leading_zeros() as usize;
+            w.put(0, top);
+            (0..=top).rev().for_each(|b| w.put((n + 1) >> b & 1, 1));
+            w.put(0, 200);
+            let c = || Cursor { m: &w.bits, t: 0, max: w.n };
+            assert!(c().num().is_none() && c().chars().is_none() && c().bytes().is_none(), "{n}");
+        }
+    }
 
     #[test]
     fn prints_payload_tells_charts_apart() {

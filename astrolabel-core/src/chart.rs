@@ -1459,10 +1459,6 @@ pub fn decode_chart_tracked(img: &Image, codes: &CodeSet, p: &DecodeParams, prio
     Ok(fix)
 }
 
-/// The code alignment on one channel: for each rotation, the mask
-/// phase, then the alignment of h against the code. The code's length is a
-/// multiple of the mask side, so a mask phase fixes the address modulo the
-/// mask side, and only those addresses are scored.
 /// Candidate addresses the full search scores again against a payload as
 /// printed (see [`align_cells`]).
 const RESCORE: usize = 16;
@@ -1470,6 +1466,10 @@ const RESCORE: usize = 16;
 /// A scored address: (score, rotation, i0, j0, imin, jmin).
 type Scored = (f64, usize, usize, usize, i64, i64);
 
+/// The code alignment on one channel: for each rotation, the mask
+/// phase, then the alignment of h against the code. The code's length is a
+/// multiple of the mask side, so a mask phase fixes the address modulo the
+/// mask side, and only those addresses are scored.
 fn align_cells(lc: &HatchCells, img: &Image, codes: &CodeSet) -> Result<Fix, DecodeError> {
     let mut extent_err = None;
     let qc = lc.lat.to_lattice([img.width as f64 / 2.0, img.height as f64 / 2.0]);

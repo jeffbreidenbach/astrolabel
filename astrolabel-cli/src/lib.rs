@@ -354,7 +354,7 @@ fn print_view_hint(out: &str) {
 /// screen tone of --gray's coverage).
 fn picture_or_gray(input: Option<&str>, o: &Opts, w: u32, h: u32) -> Result<image::RgbImage, String> {
     match input {
-        Some(input) => Ok(image::open(input).map_err(|e| format!("{input}: {e}"))?.to_rgb8()),
+        Some(input) => calib::load_upright(input),
         None => {
             let v = ((1.0 - gray_opt(o)?) * 255.0).round() as u8;
             Ok(image::RgbImage::from_pixel(w.max(1), h.max(1), image::Rgb([v; 3])))
@@ -655,7 +655,7 @@ fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
     // A picture keeps its shape: the chart shrinks to it, to the nearest
     // whole cell (stretching it under half a cell).
     let src = match input {
-        Some(input) => Some(image::open(input).map_err(|e| format!("{input}: {e}"))?.to_rgb8()),
+        Some(input) => Some(calib::load_upright(input)?),
         None => None,
     };
     if let Some(src) = &src {
@@ -2140,6 +2140,24 @@ mod tests {
         let (pos, o) = parse(&args[0], &args[1..])?;
         check_opts(&args[0], &pos, &o)?;
         Ok(o)
+    }
+
+    /// A photo stored sideways, as phones store them, loads upright.
+    #[test]
+    fn photos_load_upright() {
+        use image::ImageEncoder;
+        let path = std::env::temp_dir().join(format!("astrolabel-upright-{}.png", std::process::id()));
+        // 3 x 2, its left column white; EXIF orientation 6: turn it a quarter clockwise.
+        let side = image::RgbImage::from_fn(3, 2, |x, _| image::Rgb([if x == 0 { 255 } else { 0 }; 3]));
+        let exif = [b'I', b'I', 42, 0, 8, 0, 0, 0, 1, 0, 0x12, 1, 3, 0, 1, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0];
+        let mut enc = image::codecs::png::PngEncoder::new(std::fs::File::create(&path).unwrap());
+        enc.set_exif_metadata(exif.to_vec()).unwrap();
+        enc.write_image(side.as_raw(), 3, 2, image::ExtendedColorType::Rgb8).unwrap();
+        let img = calib::load_upright(path.to_str().unwrap());
+        std::fs::remove_file(&path).unwrap();
+        let img = img.unwrap();
+        assert_eq!(img.dimensions(), (2, 3));
+        assert!((0..3).all(|y| (0..2).all(|x| img.get_pixel(x, y)[0] == if y == 0 { 255 } else { 0 })));
     }
 
     #[test]

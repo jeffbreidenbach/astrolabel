@@ -44,9 +44,10 @@ fn plain_codes() -> &'static Arc<CodeSet> {
     S.get_or_init(|| Arc::new(codes().clone()))
 }
 
-/// Whether the latest full search found a chart with data cells (until
-/// Clear): tracking, painting and the payload reader then use its address
-/// cells alone, until its payload is read.
+/// Whether the latest full search found a chart with data cells: tracking,
+/// painting and the payload reader then use its address cells alone, until
+/// its payload is read. Clear keeps it: tracking goes on without a search,
+/// and the chart in view is still the same kind.
 static SPLIT_SEEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// The code to track, paint and read against: as printed once a payload
@@ -490,7 +491,6 @@ pub fn clear() {
     p.tried = 0;
     // Back to the position code alone; Undo's reader finds its payload again.
     set_printed(None);
-    SPLIT_SEEN.store(false, std::sync::atomic::Ordering::Relaxed);
 }
 
 fn undo_slot() -> &'static Mutex<Option<map::Map>> {
@@ -558,9 +558,43 @@ mod tests {
         assert_eq!(left, vec![Content::Url("https://example.com/b".into())]);
     }
 
+    /// The chart state is one per process: its tests take turns.
+    static STATE_TEST: Mutex<()> = Mutex::new(());
+
+    /// Clear while a chart with a payload is being tracked: the next frame
+    /// still reads it as a chart with data cells, so it is painted.
+    #[test]
+    fn a_payload_chart_paints_after_a_clear() {
+        use astrolabel_core::payload::{Content, Payload};
+        let _turn = STATE_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        clear();
+        let link = Payload::new(&Content::Url("https://example.com/a".into())).unwrap();
+        let printed = CodeSet::chart().with_payload(link);
+        let cam = CameraModel { width: 400, height: 400, px_per_cell: 9.0, ..Default::default() };
+        let s = shoot_chart(&printed, &|_, _| 0.5, (700.3, 1200.6), &PrintModel::default(), &cam, &mut Rng::new(5));
+        let y: Vec<u8> = s.rgb.chunks(3).map(|p| ((299 * p[0] as u32 + 587 * p[1] as u32 + 114 * p[2] as u32 + 500) / 1000) as u8).collect();
+        let c = vec![128u8; 400 * 200];
+        let frame = DecodeFrame { w: 400, h: 400, y: &y, y_row: 400, u: &c, u_row: 400, u_pix: 2 };
+        let ask = |prior| DecodeAsk { crop: 320, cx: -1.0, cy: -1.0, out_side: 280, blue_weight: 0.0, f_px: 0.0, pitch_mm: 0.0, prior, radius: 12 };
+        let view = map::Frame { w: 400, h: 400, y: &y, y_row: 400, y_pix: 1, u: &c, u_row: 400, u_pix: 2, v: &c[1..], v_row: 400, v_pix: 2 };
+        let shown = |prior| {
+            let (code, o) = decode(&frame, &ask(prior)).expect("a fix");
+            assert_eq!(code, OK);
+            let h: [f64; 9] = o[6..15].try_into().unwrap();
+            (h, o[20], paint(&view, &h, o[0], o[1], 100.0).1[0])
+        };
+        let (h, tracked, blocks) = shown(None);
+        assert!(tracked == 0.0 && blocks > 10.0, "{blocks} blocks");
+        clear();
+        let (_, tracked, again) = shown(Some(h));
+        assert_eq!((tracked, again), (1.0, blocks));
+        clear();
+    }
+
     /// A payload whose decode began before a Clear, or its Undo, is dropped.
     #[test]
     fn a_payload_decoded_across_a_clear_is_dropped() {
+        let _turn = STATE_TEST.lock().unwrap_or_else(|e| e.into_inner());
         use astrolabel_core::payload::{Content, Decoded, Payload};
         let content = Content::Url("https://example.com/a".into());
         let printed = Payload::new(&content).unwrap();

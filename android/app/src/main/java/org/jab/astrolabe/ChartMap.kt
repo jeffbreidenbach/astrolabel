@@ -17,9 +17,8 @@ import kotlin.math.min
 /**
  * The chart as the camera has seen it, rebuilt in chart coordinates. The map
  * itself lives in Rust (astrolabel-live/src/map.rs): each accepted fix
- * paints what the camera sees through the fix's homography, and each map
- * pixel keeps how far from the decode center it was painted, so only a
- * closer view replaces it. This object is the Kotlin side of that.
+ * paints what the camera sees through the fix's homography, blended with
+ * the views before it. This object is the Kotlin side of that.
  */
 object ChartPainter {
     const val PPC = 6

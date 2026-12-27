@@ -67,6 +67,13 @@ pub struct Photo {
 
 /// Loads `path`, upright by its EXIF orientation.
 pub fn load(path: &str) -> Result<Photo, String> {
+    let img = load_upright(path)?;
+    Ok(Photo { w: img.width() as usize, h: img.height() as usize, rgb: img.into_raw() })
+}
+
+/// The picture `path` as viewers show it: turned upright by its EXIF
+/// orientation, as phones store photos sideways.
+pub fn load_upright(path: &str) -> Result<image::RgbImage, String> {
     use image::ImageDecoder;
     let err = |e: image::ImageError| format!("{path}: {e}");
     let mut dec = image::ImageReader::open(path)
@@ -78,8 +85,7 @@ pub fn load(path: &str) -> Result<Photo, String> {
     let orient = dec.orientation().map_err(err)?;
     let mut img = image::DynamicImage::from_decoder(dec).map_err(err)?;
     img.apply_orientation(orient);
-    let img = img.to_rgb8();
-    Ok(Photo { w: img.width() as usize, h: img.height() as usize, rgb: img.into_raw() })
+    Ok(img.to_rgb8())
 }
 
 /// A chart frame on the sheet, as `chart::tilted_map` draws it: turned

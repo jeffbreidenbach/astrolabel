@@ -53,9 +53,9 @@ sealed class Payload {
 /**
  * One image measured: cell pitch (px), RMS deviation (px), and per cell x, y
  * (px) and dx, dy: the deviation as long as it is in chart cells, pointing
- * the way it lies in the image.
+ * the way it lies in the image. [angle]: the chart's +x axis in the image,
+ * radians (image y down).
  */
-/** [angle]: the chart's +x axis in the image, radians (image y down). */
 class Measured(val cellPx: Double, val rmsPx: Double, val angle: Double, val cells: DoubleArray) {
     val count get() = cells.size / 4
     /** RMS deviation from the lattice, chart cells. */
