@@ -131,6 +131,9 @@ Or download a
 [prebuilt executable](https://github.com/jeffbreidenbach/astrolabel/releases/latest)
 for Linux, macOS or Windows.
 
+The Android app is on
+[Google Play](https://play.google.com/store/apps/details?id=org.jab.astrolabe).
+
 ## Encoding
 
 Encoding creates an Astrolabel chart.
