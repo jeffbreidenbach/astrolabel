@@ -41,12 +41,14 @@ pub struct RegionParams {
     /// Near the region's edge, a cell is kept if the correlation over its
     /// 3 × 3 neighborhood reaches this.
     pub cell_threshold: f64,
-    /// How far (cells) to look for the fix's own block around its predicted
-    /// position: small for a decoded fix, larger for one predicted from motion.
+    /// No longer used: the fix's own block is placed by the phase of its
+    /// strokes, not by a search.
+    #[deprecated(note = "no longer used")]
     pub seed_search: f64,
 }
 
 impl Default for RegionParams {
+    #[allow(deprecated)] // seed_search
     fn default() -> Self {
         RegionParams {
             block: 4,
@@ -421,18 +423,33 @@ pub fn verified_region<const C: usize>(
         signs[k].set(d as f32);
         d
     };
-    // A block's correlation at shift (du, dv), after removing its mean nudge.
-    let block_score = |c: usize, r: usize, du: f64, dv: f64| -> Option<(f64, f64)> {
+    // A block's correlation at shift (du, dv), after removing its mean nudge
+    // (normalized: 1 when every cell agrees), and the shift its strokes ask
+    // for. Every stroke of one direction lies at whole phases of one carrier,
+    // (x + y)/8 or (x - y)/8 in chart px, so the phases of the two carriers,
+    // each summed over the cells the code hatches that way, place the block.
+    // They repeat every half cell along x + y and x - y: the nearest place is
+    // the right one while the shift given is within a sixth of a cell or so.
+    // (Contrast can't place it: small or blurred cells have nearly as much
+    // half a stroke away.)
+    let block_at = |c: usize, r: usize, du: f64, dv: f64| -> Option<(f64, (f64, f64))> {
         let mut v = [(0.0, 0.0); 64];
         let mut len = 0;
+        // Per direction: the sum of its carrier (re, im) and of its size.
+        let mut z = [[0.0f64; 3]; 2];
         for dj in 0..bs {
             for di in 0..bs {
                 let (i, j) = ((bx0 + c as i64) * bs + di, (by0 + r as i64) * bs + dj);
-                if let Some((a, _, _)) = measure(i, j, du, dv) {
+                if let Some((a, _, q)) = measure(i, j, du, dv) {
                     let sg = sign(i, j);
                     if len < v.len() && sg != 0.0 {
                         v[len] = (a, sg);
                         len += 1;
+                        let dir = (sg < 0.0) as usize;
+                        let (re, im) = (q[2 * dir], q[2 * dir + 1]);
+                        z[dir][0] += re;
+                        z[dir][1] += im;
+                        z[dir][2] += re.hypot(im);
                     }
                 }
             }
@@ -441,40 +458,36 @@ pub fn verified_region<const C: usize>(
             return None;
         }
         let v = &v[..len];
-        let n = len as f64;
-        let ma = v.iter().map(|t| t.0).sum::<f64>() / n;
+        let ma = v.iter().map(|t| t.0).sum::<f64>() / len as f64;
         let (mut num, mut den) = (0.0, 0.0);
         for &(a, s) in v {
             let a = a - ma;
             num += a * s;
             den += a.abs();
         }
-        // The score (normalized: 1 when every cell agrees) decides whether
-        // the block is chart. It saturates within about a third of a cell of
-        // the true shift, so the shift is chosen by the strength (the mean
-        // agreement, weighted by each cell's contrast), which peaks there.
-        Some((if den > 0.0 { num / den } else { 0.0 }, num / n))
+        // Cells that disagree on the phase (table, glare) place nothing.
+        const COHERENT: f64 = 0.6;
+        let placed = z.iter().all(|z| z[0].hypot(z[1]) > COHERENT * z[2]);
+        let shift = if placed {
+            // In periods; x + y is sampled a quarter period on (see lphase).
+            let phase = |z: [f64; 3]| z[1].atan2(z[0]) / std::f64::consts::TAU;
+            let (p, m) = (0.25 - phase(z[0]), -phase(z[1]));
+            let (p, m) = (p - p.round(), m - m.round());
+            // Half a cell a period: dx + dy = p/2, dx - dy = m/2.
+            (du + 0.25 * (p + m), dv + 0.25 * (p - m))
+        } else {
+            (du, dv)
+        };
+        Some((if den > 0.0 { num / den } else { 0.0 }, shift))
     };
-    // Best shift around (du, dv): on a 3 × 3 grid of `step`, or (`cross`)
-    // just the center and its four neighbors.
-    let search = |c: usize, r: usize, du: f64, dv: f64, step: f64, cross: bool| -> (f64, (f64, f64)) {
-        let mut best = (f64::NEG_INFINITY, (du, dv));
-        let mut strongest = f64::NEG_INFINITY;
-        for a in -1i32..=1 {
-            for b in -1i32..=1 {
-                if cross && a != 0 && b != 0 {
-                    continue;
-                }
-                let (u, v) = (du + a as f64 * step, dv + b as f64 * step);
-                if let Some((s, g)) = block_score(c, r, u, v) {
-                    if g > strongest {
-                        strongest = g;
-                        best = (s, (u, v));
-                    }
-                }
-            }
+    // A block near shift (du, dv): its correlation and its own shift. Where
+    // it fails, it is judged again at its own shift.
+    let place = |c: usize, r: usize, du: f64, dv: f64| -> Option<(f64, (f64, f64))> {
+        let (s, o) = block_at(c, r, du, dv)?;
+        if s >= p.threshold || o == (du, dv) {
+            return Some((s, o));
         }
-        best
+        Some(block_at(c, r, o.0, o.1).filter(|n| n.0 > s).unwrap_or((s, (du, dv))))
     };
 
     let mut region = Region {
@@ -495,24 +508,8 @@ pub fn verified_region<const C: usize>(
     let mut done = vec![false; cols * rows];
     if let Some(k0) = region.index(start, start_y) {
         let (c0, r0) = (k0 % cols, k0 / cols);
-        // The fix's own block: a coarse look around zero shift, then finer.
-        let (mut s1, mut g1) = (f64::NEG_INFINITY, f64::NEG_INFINITY);
-        let mut o1 = (0.0, 0.0);
-        let n = (p.seed_search / 0.25).round().max(1.0) as i32;
-        for a in -n..=n {
-            for b in -n..=n {
-                let (u, v) = (a as f64 * 0.25, b as f64 * 0.25);
-                if let Some((s, g)) = block_score(c0, r0, u, v) {
-                    if g > g1 {
-                        (s1, g1) = (s, g);
-                        o1 = (u, v);
-                    }
-                }
-            }
-        }
-        // The finer search includes o1 itself, so it keeps o1 unless a
-        // neighbor is stronger.
-        let (s0, o0) = if s1.is_finite() { search(c0, r0, o1.0, o1.1, 0.08, false) } else { (s1, o1) };
+        // The fix's own block, where the fix puts it.
+        let (s0, o0) = place(c0, r0, 0.0, 0.0).unwrap_or((f64::NEG_INFINITY, (0.0, 0.0)));
         done[k0] = true;
         if s0.is_finite() {
             score[k0] = s0 as f32;
@@ -536,21 +533,23 @@ pub fn verified_region<const C: usize>(
                         continue;
                     }
                     done[kk] = true;
-                    // Predicted shift: the mean of its region neighbors'.
+                    // Predicted shift: the mean of what its region neighbors
+                    // say, each going on as from the block behind it to it
+                    // (bent paper, or a homography drifting far from the fix).
+                    let known = |r: i64, c: i64| -> Option<(f64, f64)> {
+                        let k = (r >= 0 && c >= 0 && r < rows as i64 && c < cols as i64).then(|| r as usize * cols + c as usize)?;
+                        region.inside[k].then(|| (region.offset[k].0 as f64, region.offset[k].1 as f64))
+                    };
                     let (mut su, mut sv, mut n) = (0.0, 0.0, 0.0);
                     for (er, ec) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
-                        let (r2, c2) = (rr + er, cc + ec);
-                        if r2 >= 0 && c2 >= 0 && r2 < rows as i64 && c2 < cols as i64 && region.inside[r2 as usize * cols + c2 as usize] {
-                            let o = region.offset[r2 as usize * cols + c2 as usize];
-                            su += o.0 as f64;
-                            sv += o.1 as f64;
+                        if let Some(o) = known(rr + er, cc + ec) {
+                            let behind = known(rr + 2 * er, cc + 2 * ec).unwrap_or(o);
+                            su += 2.0 * o.0 - behind.0;
+                            sv += 2.0 * o.1 - behind.1;
                             n += 1.0;
                         }
                     }
-                    let (s, o) = search(cc as usize, rr as usize, su / n, sv / n, 0.06, true);
-                    if !s.is_finite() {
-                        continue;
-                    }
+                    let Some((s, o)) = place(cc as usize, rr as usize, su / n, sv / n) else { continue };
                     score[kk] = s as f32;
                     region.offset[kk] = (o.0 as f32, o.1 as f32);
                     if s >= p.threshold {
@@ -1413,6 +1412,31 @@ fn solve8(mut a: [[f64; 8]; 8], mut b: [f64; 8]) -> Option<[f64; 8]> {
 mod tests {
     use super::*;
     use crate::chart::{hatch_at, CELL, PERIOD};
+
+    /// Small cells land where they are, not half a stroke away: with cells
+    /// of 7 or 8 px, contrast hardly tells the two apart.
+    #[test]
+    fn small_cells_located() {
+        use crate::chart::shoot_chart;
+        use crate::sim::{CameraModel, PrintModel};
+        let codes = CodeSet::chart();
+        for (seed, px) in [(1, 7.0), (2, 8.0), (3, 8.0)] {
+            let mut rng = crate::codes::Rng::new(seed);
+            let at = (700.25, 1200.5);
+            let cam = CameraModel { width: 400, height: 400, px_per_cell: px, angle: 0.39, blur_px: 0.6, noise: 3.0, ..Default::default() };
+            let s = shoot_chart(&codes, &|_, _| 0.35, at, &PrintModel::default(), &cam, &mut rng);
+            let (_, cells) = locate_cells(s.width, s.height, Pixels::Rgb(&s.rgb), &codes).expect("a fix");
+            assert!(cells.len() > 1000, "{px} px: {} cells", cells.len());
+            // Chart position of each cell's image position, less its own.
+            let (sn, cs) = cam.angle.sin_cos();
+            let off = |c: &LocatedCell| {
+                let (x, y) = (c.x + 0.5 - 200.0, c.y + 0.5 - 200.0);
+                (at.0 + (cs * x - sn * y) / px - c.i as f64).hypot(at.1 + (sn * x + cs * y) / px - c.j as f64)
+            };
+            let far = cells.iter().filter(|c| off(c) > 0.15).count();
+            assert!(far * 100 < cells.len(), "{px} px: {far} of {} cells out of place", cells.len());
+        }
+    }
 
     /// Under strong perspective, the lattice maps image points back to the
     /// cells they came from, and a cell moved by a known amount in chart

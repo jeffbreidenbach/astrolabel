@@ -407,7 +407,7 @@ impl Map {
         }
         let rgb = RgbFrame::from(frame, std::mem::take(&mut self.rgb_buf));
         let sample = |x: f64, y: f64| rgb.at(x, y);
-        let params = RegionParams { max_cells: r_max, seed_search: 0.25, ..Default::default() };
+        let params = RegionParams { max_cells: r_max, ..Default::default() };
         let region = verified_region(frame.w, frame.h, sample, m, codes, fx, fy, &params);
         self.last_blocks = region.count();
         self.last_reads = region.cell_carriers();
