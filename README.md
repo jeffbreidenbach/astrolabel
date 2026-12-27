@@ -229,10 +229,11 @@ astrolabel encode pictures/pillars-of-creation.jpg --screen --out screen/pillars
 
 <img src="docs/puzzle.png" alt="Astrolabel chart cut into nine jigsaw pieces">
 
-Astrolabel jigsaw puzzles help demonstrate self-location. A square chart is 
-cut into 3 x 3 jigsaw pieces, and scattered. One can decode them a single
-piece at a time, effectively reassembling the chart and identifying where
-each piece belongs in context of the whole.
+Astrolabel jigsaw puzzles are a demonstration feature to help illustrate
+self-location. A square chart is cut into 3 x 3 jigsaw pieces, and 
+scattered. One can decode them a single piece at a time, effectively
+reassembling the chart and identifying where each piece belongs in context
+of the whole.
 
 ```bash
 astrolabel encode pictures/pillars-of-creation-square.jpg --screen --puzzle 3x3 --out screen/puzzle.png --origin 700,300
