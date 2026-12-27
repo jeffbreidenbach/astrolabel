@@ -283,9 +283,9 @@ cell's numbers on hover. Name the output `.csv` for a table instead: each
 cell's position `x,y` and deviation `dx,dy` in image pixels, and its address
 `i,j`.
 
-In simulation (`jitterbench`), a default chart (1.355 mm cells) scanned at
-300 dpi, 16 pixels per cell, is measured to about 1/2000 cell RMS, under
-1 µm on paper. Use at least 8 pixels per cell. Remember that measurement is
+At best, a default chart scanned at 300 dpi is measured to within about
+1 µm (1/2000 of a 1.355 mm cell, RMS). That is from simulation
+(`jitterbench`), with a perfect print and scanner. Real measurements are
 only as good as the weakest link: measuring print requires high quality
 imaging, and measuring imaging requires high quality print.
 
