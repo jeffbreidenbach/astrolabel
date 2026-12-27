@@ -48,8 +48,7 @@ def encode(width, height, origin, coverage, turn=TILT_DEG, dpi=600):
     `origin` (i, j) is the chart cell at the corner of the turned sheet's
     bounding box. `coverage` is each toner's hatch coverage, 0 to 1, in
     C, M, Y, K order: four numbers for the whole chart, or a
-    (height, width, 4) array. Cells are 16 px at 600 dpi at any `dpi`,
-    which must be at least 225 for the chart to be readable.
+    (height, width, 4) array. Cells are 16 px at 600 dpi at any `dpi`.
 
     Returns four (height, width) uint8 arrays, C, M, Y, K, 1 where that toner prints.
     """

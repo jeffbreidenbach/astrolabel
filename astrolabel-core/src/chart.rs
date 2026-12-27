@@ -41,9 +41,6 @@ pub const CELL: usize = 16;
 /// an ordinary phone held in an unsteady hand decodes. CELL's own size
 /// (0.677 mm) looks finer but wants a good phone held steady.
 pub const PRINT_CELL: usize = 2 * CELL;
-/// Smallest cell, px, whose hatching pixels can still show: below it a
-/// chart does not read, however large it is shown.
-pub const MIN_CELL_PX: f64 = 6.0;
 /// Least and most hatch coverage. At 1/8, a hatch line is exactly one device pixel
 /// per row: an unbroken 45° staircase of single pixels, the thinnest hatch line the
 /// grid can draw. Thinner, rows must drop pixels and the hatch line breaks into

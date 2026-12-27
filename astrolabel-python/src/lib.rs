@@ -6,7 +6,7 @@
 // The core's DecodeError carries a whole Fix; it is returned once per call.
 #![allow(clippy::result_large_err)]
 
-use astrolabel_core::chart::{decode_chart_tracked, decode_photo, encode_chart_cmyk_scaled, CELL, MIN_CELL_PX, SYMBOLOGY_VERSION, TILT_DEG};
+use astrolabel_core::chart::{decode_chart_tracked, decode_photo, encode_chart_cmyk_scaled, CELL, SYMBOLOGY_VERSION, TILT_DEG};
 use astrolabel_core::codes::CodeSet;
 use astrolabel_core::decode::{DecodeError, DecodeParams, Fix as CoreFix, Image};
 use astrolabel_core::region::{lattice_residuals, locate_cells, LocatedCell, Pixels};
@@ -110,8 +110,8 @@ fn encode<'py>(
     dpi: f64,
 ) -> PyResult<[Bound<'py, PyArray2<u8>>; 4]> {
     // Cells are CELL px at 600 dpi. (Not `<`, which NaN would pass.)
-    if !(CELL as f64 * dpi / 600.0 >= MIN_CELL_PX && dpi.is_finite()) {
-        return Err(PyValueError::new_err(format!("dpi must be at least {}: below it a chart can't be read", 600.0 * MIN_CELL_PX / CELL as f64)));
+    if !(CELL as f64 * dpi / 600.0 >= 1.0 && dpi.is_finite()) {
+        return Err(PyValueError::new_err(format!("dpi must be at least {}: below it cells are under a pixel", 600.0 / CELL as f64)));
     }
     if !turn.is_finite() {
         return Err(PyValueError::new_err("turn must be finite"));

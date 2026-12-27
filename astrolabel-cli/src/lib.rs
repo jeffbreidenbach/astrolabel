@@ -476,12 +476,11 @@ fn cell_px(o: &Opts, dpi: u32, default: f64) -> Result<f64, String> {
     }
 }
 
-/// `px` in whole device px, if a chart with such cells can be read.
+/// `px` in whole device px, at least one.
 fn whole_cell(px: f64) -> Result<f64, String> {
-    use astrolabel_core::chart::MIN_CELL_PX;
     let whole = px.round();
-    if whole < MIN_CELL_PX {
-        return Err(format!("cells would be {whole} px: under {MIN_CELL_PX} px a chart can't be read; use larger cells or a higher --dpi"));
+    if whole < 1.0 {
+        return Err("cells would be under 1 px: use larger cells or a higher --dpi".into());
     }
     Ok(whole)
 }
@@ -2171,12 +2170,12 @@ mod tests {
         assert_eq!(img.unwrap().as_raw()[..], [255, 255, 255, 127, 127, 127, 0, 0, 0]);
     }
 
-    /// Cells too small to read are refused, not drawn.
+    /// Cells under a pixel are refused, not drawn larger than asked.
     #[test]
     fn tiny_cells_are_refused() {
         let cell = |k: &str, v: &str| chart_cell(&HashMap::from([(k.to_string(), v.to_string())]), 600);
-        assert!(cell("cell-px", "5").is_err() && cell("cell-mm", "0.1").is_err());
-        assert_eq!(cell("cell-px", "6").unwrap(), 6.0);
+        assert!(cell("cell-px", "0.4").is_err() && cell("cell-mm", "0.01").is_err());
+        assert_eq!((cell("cell-px", "3").unwrap(), cell("cell-px", "5.5").unwrap()), (3.0, 6.0));
     }
 
     /// A tone file nested past any profile is an error, not a stack overflow.
