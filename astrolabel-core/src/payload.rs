@@ -1558,7 +1558,7 @@ mod tests {
             let top = 63 - (n + 1).leading_zeros() as usize;
             w.put(0, top);
             (0..=top).rev().for_each(|b| w.put((n + 1) >> b & 1, 1));
-            w.put(0, 200);
+            (0..200).for_each(|_| w.put(0, 1));
             let c = || Cursor { m: &w.bits, t: 0, max: w.n };
             assert!(c().num().is_none() && c().chars().is_none() && c().bytes().is_none(), "{n}");
         }

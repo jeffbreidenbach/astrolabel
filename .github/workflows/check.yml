@@ -38,6 +38,8 @@ jobs:
         run: |
           rustup toolchain install stable --profile minimal
           rustup default stable
-      # Optimized: unoptimized, the simulated photos take many times longer.
+      # Not --release: this way overflowing arithmetic fails, as it does where
+      # Debian runs these tests. Cargo.toml has these builds optimized too, as
+      # the simulated photos would take many times longer otherwise.
       - name: Tests
-        run: cargo test --workspace --release
+        run: cargo test --workspace
