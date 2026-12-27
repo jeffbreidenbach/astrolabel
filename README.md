@@ -131,7 +131,7 @@ Or download a
 [prebuilt executable](https://github.com/jeffbreidenbach/astrolabel/releases/latest)
 for Linux, macOS or Windows.
 
-Or get the Android app
+Or your phone's app store
 
 <a href="https://play.google.com/store/apps/details?id=org.jab.astrolabe"><img src="https://play.google.com/intl/en_us/badges/static/images/badges/en_badge_web_generic.png" alt="Get it on Google Play" height="80"></a>
 
