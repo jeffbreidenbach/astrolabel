@@ -6,7 +6,7 @@
 // The core's DecodeError carries a whole Fix; it is returned once per call.
 #![allow(clippy::result_large_err)]
 
-use astrolabel_core::{Cell, Chart, DecodeError, Fix as CoreFix, Image, Payload, PayloadReader as CoreReader};
+use astrolabel_core::{Cell, Chart, DecodeError, Fix as CoreFix, Image, Payload, PayloadReader as CoreReader, ToneCurves as CoreTones};
 use numpy::{PyArray1, PyArray2, PyArrayMethods, PyReadonlyArray1, PyReadonlyArray2, PyUntypedArrayMethods};
 use pyo3::create_exception;
 use pyo3::exceptions::{PyException, PyValueError};
@@ -106,11 +106,40 @@ fn image<'a>(shape: &[usize], px: &'a [u8]) -> PyResult<Image<'a>> {
 /// A picture's flat bytes and its shape.
 type Picture<'py> = (PyReadonlyArray1<'py, u8>, Vec<usize>);
 
+/// How a printer's hatching looks, so pictures print in their right tones.
+///
+/// `ToneCurves()` is a color laser printer, which suits others roughly; it is
+/// what `encode` uses unless told otherwise. To measure yours, print and
+/// photograph the sheet that the `astrolabel calibrate` command makes; it
+/// writes a file for `ToneCurves.from_json`.
+#[pyclass(frozen, module = "astrolabel_chart")]
+struct ToneCurves(CoreTones);
+
+#[pymethods]
+impl ToneCurves {
+    #[new]
+    fn new() -> Self {
+        ToneCurves(CoreTones::default())
+    }
+
+    /// No correction: the coverage is the tone.
+    #[staticmethod]
+    fn linear() -> Self {
+        ToneCurves(CoreTones::linear())
+    }
+
+    /// Curves from the text of a file that `astrolabel calibrate --tones` wrote.
+    #[staticmethod]
+    fn from_json(text: &str) -> PyResult<Self> {
+        CoreTones::from_json(text).map(ToneCurves).map_err(|e| PyValueError::new_err(e.to_string()))
+    }
+}
+
 /// Encodes a chart: four planes (C, M, Y, K), height × width, 1 where that
 /// toner prints. One of `coverage` ((4,) or (height, width, 4) float32) and
 /// `picture`; at most one of `url`, `text` and `data`.
 #[pyfunction]
-#[pyo3(signature = (width, height, coverage, picture, origin, turn, cell_px, url, text, data))]
+#[pyo3(signature = (width, height, coverage, picture, origin, dpi, cell_px, turn, tones, url, text, data))]
 #[allow(clippy::too_many_arguments)]
 fn encode<'py>(
     py: Python<'py>,
@@ -119,13 +148,24 @@ fn encode<'py>(
     coverage: Option<PyReadonlyArray1<'py, f32>>,
     picture: Option<Picture<'py>>,
     origin: (i64, i64),
-    turn: f64,
-    cell_px: f64,
+    dpi: f64,
+    cell_px: Option<f64>,
+    turn: Option<f64>,
+    tones: Option<&ToneCurves>,
     url: Option<String>,
     text: Option<String>,
     data: Option<Vec<u8>>,
 ) -> PyResult<[Bound<'py, PyArray2<u8>>; 4]> {
-    let mut chart = Chart::new(width, height).origin(origin.0, origin.1).turn(turn).cell_px(cell_px);
+    let mut chart = Chart::new(width, height).origin(origin.0, origin.1).dpi(dpi);
+    if let Some(px) = cell_px {
+        chart = chart.cell_px(px);
+    }
+    if let Some(degrees) = turn {
+        chart = chart.turn(degrees);
+    }
+    if let Some(curves) = tones {
+        chart = chart.tones(&curves.0);
+    }
     match (url, text, data) {
         (None, None, None) => {}
         (Some(url), None, None) => chart = chart.payload(Payload::Url(url)),
@@ -252,11 +292,11 @@ fn _astrolabel(m: &Bound<'_, PyModule>) -> PyResult<()> {
     let py = m.py();
     m.add("SYMBOLOGY_VERSION", astrolabel_core::SYMBOLOGY_VERSION)?;
     m.add("CHART_CELLS", astrolabel_core::CHART_CELLS)?;
-    m.add("DEFAULT_CELL_PX", astrolabel_core::DEFAULT_CELL_PX)?;
     m.add("DEFAULT_TURN", astrolabel_core::DEFAULT_TURN)?;
     m.add("NoFixError", py.get_type::<NoFixError>())?;
     m.add("LowConfidenceError", py.get_type::<LowConfidenceError>())?;
     m.add_class::<Fix>()?;
+    m.add_class::<ToneCurves>()?;
     m.add_class::<RawReader>()?;
     m.add_function(wrap_pyfunction!(encode, m)?)?;
     m.add_function(wrap_pyfunction!(decode, m)?)?;

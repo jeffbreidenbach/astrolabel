@@ -32,8 +32,16 @@ In place of one, give each toner's coverage, 0 to 1, C, M, Y, K: four numbers
 for the whole chart, or a (height, width, 4) array. A chart can carry
 `text="..."` or `data=b"..."` instead of a link.
 
-Cells are 32 px, 1.355 mm at 600 dpi; `cell_px` sets another size, such as
-64 for the same cells at 1200 dpi.
+Cells are 1.355 mm, or `cell_px` printer px. Give `dpi` if the printer's
+resolution is not 600.
+
+Tone curves are those of a Brother HL-3170CDW laser printer. For your own,
+use the file that `astrolabel calibrate` writes:
+
+```python
+tones = ac.ToneCurves.from_json(open("my-printer.json").read())
+c, m, y, k = ac.encode(5100, 6600, picture=rgb, tones=tones)
+```
 
 ## Decode
 

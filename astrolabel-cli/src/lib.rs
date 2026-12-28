@@ -1030,7 +1030,7 @@ fn tones(o: &Opts, cell_mm: f64) -> Result<Option<Tones>, String> {
         return Ok(None);
     }
     let Some(path) = o.get("tones") else { return Ok(Some(Tones::brother(cell_mm))) };
-    Ok(Some(calib::read_tones(path)?.tones(cell_mm)))
+    Ok(calib::read_tones(path)?.at(cell_mm))
 }
 
 /// A printed chart's turn: --turn; else the turn its --tones were measured
@@ -1041,7 +1041,7 @@ fn chart_turn(o: &Opts) -> Result<f64, String> {
         return turn_opt(o, default);
     }
     if let Some(path) = o.get("tones") {
-        if let Some(t) = calib::read_tones(path)?.turn {
+        if let Some(t) = calib::read_tones(path)?.turn() {
             println!("turn {t} deg (from {path})");
             return Ok(t);
         }

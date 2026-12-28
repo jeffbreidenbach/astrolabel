@@ -13,12 +13,12 @@ import numpy as np
 
 from ._astrolabel import (
     CHART_CELLS,
-    DEFAULT_CELL_PX,
     DEFAULT_TURN,
     SYMBOLOGY_VERSION,
     Fix,
     LowConfidenceError,
     NoFixError,
+    ToneCurves,
     run_cli as _run_cli,
 )
 from . import _astrolabel
@@ -33,11 +33,11 @@ __all__ = [
     "Fix",
     "Payload",
     "PayloadReader",
+    "ToneCurves",
     "NoFixError",
     "LowConfidenceError",
     "CELL_DTYPE",
     "CHART_CELLS",
-    "DEFAULT_CELL_PX",
     "DEFAULT_TURN",
     "SYMBOLOGY_VERSION",
 ]
@@ -58,8 +58,10 @@ def encode(
     *,
     picture=None,
     origin=(0, 0),
-    cell_px=DEFAULT_CELL_PX,
-    turn=DEFAULT_TURN,
+    dpi=600,
+    cell_px=None,
+    turn=None,
+    tones=None,
     url=None,
     text=None,
     data=None,
@@ -70,8 +72,7 @@ def encode(
 
     - `picture`: (H, W, 3) RGB, printed in color, or (H, W) gray, printed
       with black toner alone; uint8. RGBA is put on white. It is scaled to cover the chart, what
-      sticks out trimmed evenly. Tones follow curves measured on a color
-      laser printer.
+      sticks out trimmed evenly. Tones follow the printer's curves, `tones`.
     - `coverage`: the share of the paper each toner covers, 0 to 1, in C, M,
       Y, K order: four numbers for the whole chart, or a (height, width, 4)
       array. To be read, some toner needs 0.125 or more; black should stay
@@ -82,9 +83,12 @@ def encode(
     `CHART_CELLS`, past which the code repeats. Charts to tell apart need
     parts that don't overlap.
 
-    `cell_px` is the cell size in printer px. The default, 32, is 1.355 mm at
-    600 dpi; for the same at another resolution, scale it (64 at 1200 dpi).
-    `turn` is how many degrees the pattern (not the picture) is turned.
+    `dpi` is the printer's resolution. `cell_px` is the cell size in printer
+    px, by default 1.355 mm to the nearest px: 32 at 600 dpi. `turn` is how
+    many degrees the pattern (not the picture) is turned, by default 22.5.
+
+    `tones` is a `ToneCurves`, by default those of a color laser printer. The
+    cell size and turn that curves were measured at become the defaults.
 
     `url` (an https link), `text` (str) or `data` (bytes), at most one, is
     what the chart carries.
@@ -104,7 +108,8 @@ def encode(
             raise ValueError(f"coverage must be (4,) or ({height}, {width}, 4), not {coverage.shape}")
         coverage = np.ascontiguousarray(coverage).reshape(-1)
     x, y = origin
-    return tuple(_astrolabel.encode(width, height, coverage, picture, (int(x), int(y)), float(turn), float(cell_px), url, text, data))
+    opt = lambda v: None if v is None else float(v)
+    return tuple(_astrolabel.encode(width, height, coverage, picture, (int(x), int(y)), float(dpi), opt(cell_px), opt(turn), tones, url, text, data))
 
 
 def _pixels(image):

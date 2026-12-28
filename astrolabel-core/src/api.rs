@@ -1,15 +1,14 @@
 //! The library's public face: [`Chart`] encodes; [`Image`] decodes, and
 //! reads the payload and every cell. The other modules are the workings.
 
-use crate::chart::{decode_chart_tracked, decode_photo, encode_chart_cmyk_sized, hatch_color, luma_coverage, Tones, PRINT_CELL, TILT_DEG};
+use crate::chart::{decode_chart_tracked, decode_photo, encode_chart_cmyk_sized, hatch_color, luma_coverage, TILT_DEG};
 use crate::codes::CodeSet;
 use crate::decode::{DecodeError, DecodeParams, Fix, Image as Darkness};
 use crate::payload::{Message, Payload, Reader};
 use crate::region::{locate_cells_at, Cell, Pixels};
+use crate::tones::ToneCurves;
 use std::sync::OnceLock;
 
-/// Default cell size of a [`Chart`], px: 1.355 mm at 600 dpi.
-pub const DEFAULT_CELL_PX: f64 = PRINT_CELL as f64;
 /// Default turn of a [`Chart`] on the paper, degrees.
 pub const DEFAULT_TURN: f64 = TILT_DEG;
 /// Cells across and down before a chart repeats. Every address decoded is
@@ -54,16 +53,18 @@ pub struct Chart {
     width: usize,
     height: usize,
     origin: (i64, i64),
-    turn: f64,
-    cell_px: f64,
+    dpi: f64,
+    // As the tone curves have them, unless set.
+    turn: Option<f64>,
+    cell_px: Option<f64>,
+    tones: ToneCurves,
     payload: Option<Payload>,
 }
 
 impl Chart {
-    /// A chart of `width × height` printer px, with 1.355 mm cells if the
-    /// printer has 600 dpi.
+    /// A chart of `width × height` printer px.
     pub fn new(width: usize, height: usize) -> Self {
-        Chart { width, height, origin: (0, 0), turn: DEFAULT_TURN, cell_px: DEFAULT_CELL_PX, payload: None }
+        Chart { width, height, origin: (0, 0), dpi: 600.0, turn: None, cell_px: None, tones: ToneCurves::default(), payload: None }
     }
 
     /// The part of the position code to print: (x, y) is the cell at the
@@ -75,17 +76,31 @@ impl Chart {
         self
     }
 
-    /// Cell size in printer px; default 32. For 1.355 mm at another
-    /// resolution, scale it: 64 at 1200 dpi.
+    /// The printer's resolution, px per inch; default 600. It sets the
+    /// default cell size in px, and which tone curves fit the cells.
+    pub fn dpi(mut self, dpi: f64) -> Self {
+        self.dpi = dpi;
+        self
+    }
+
+    /// Cell size in printer px. By default 1.355 mm, to the nearest px: 32 at
+    /// 600 dpi.
     pub fn cell_px(mut self, px: f64) -> Self {
-        self.cell_px = px;
+        self.cell_px = Some(px);
         self
     }
 
     /// Degrees the pattern is turned on the paper (the picture is not);
     /// default 22.5, which keeps the hatching away from the printer's grid.
     pub fn turn(mut self, degrees: f64) -> Self {
-        self.turn = degrees;
+        self.turn = Some(degrees);
+        self
+    }
+
+    /// The printer's tone curves, which [`Chart::picture`] applies. The cell
+    /// size and turn they were measured at become the chart's defaults.
+    pub fn tones(mut self, curves: &ToneCurves) -> Self {
+        self.tones = curves.clone();
         self
     }
 
@@ -112,25 +127,26 @@ impl Chart {
 
     /// Encodes a picture, scaled to cover the chart (what sticks out is
     /// trimmed evenly). RGB prints in color, gray with black toner alone.
-    /// Tones follow curves measured on a color laser printer.
+    /// Tones follow the printer's curves ([`Chart::tones`]).
     pub fn picture(&self, picture: &Image) -> Result<[Vec<u8>; 4], EncodeError> {
         let codes = self.check()?;
         if picture.width == 0 || picture.height == 0 {
             return Err(EncodeError::Size);
         }
         let (w, h) = (self.width, self.height);
-        let tones = Tones::brother(self.cell_px / 600.0 * 25.4);
+        let tones = self.tones.at(self.cell() / self.dpi * 25.4);
+        let tones = tones.as_ref();
         Ok(match picture.pixels {
             Pixels::Rgb(rgb) => {
                 let px = crate::picture::cover::<3>(rgb, picture.width, picture.height, w, h);
                 self.draw(&codes, &|x, y| {
                     let p = &px[3 * (y * w + x)..];
-                    hatch_color(p[0] as f32 / 255.0, p[1] as f32 / 255.0, p[2] as f32 / 255.0, Some(&tones))
+                    hatch_color(p[0] as f32 / 255.0, p[1] as f32 / 255.0, p[2] as f32 / 255.0, tones)
                 })
             }
             Pixels::Gray(gray) => {
                 let px = crate::picture::cover::<1>(gray, picture.width, picture.height, w, h);
-                self.draw(&codes, &|x, y| [0.0, 0.0, 0.0, luma_coverage(1.0 - px[y * w + x] as f32 / 255.0, Some(&tones))])
+                self.draw(&codes, &|x, y| [0.0, 0.0, 0.0, luma_coverage(1.0 - px[y * w + x] as f32 / 255.0, tones)])
             }
         })
     }
@@ -143,13 +159,23 @@ impl Chart {
     }
 
     /// Encodes toners' coverage as [`Chart::flat`] takes it, for each printer
-    /// px (x, y). The library's own tone curves are not applied.
+    /// px (x, y). Tone curves are not applied.
     pub fn coverage(&self, toners: impl Fn(usize, usize) -> [f32; 4] + Sync) -> Result<[Vec<u8>; 4], EncodeError> {
         Ok(self.draw(&self.check()?, &toners))
     }
 
     fn draw(&self, codes: &CodeSet, cov: &(dyn Fn(usize, usize) -> [f32; 4] + Sync)) -> [Vec<u8>; 4] {
-        encode_chart_cmyk_sized(self.width, self.height, self.origin, self.turn, self.cell_px, codes, cov)
+        encode_chart_cmyk_sized(self.width, self.height, self.origin, self.angle(), self.cell(), codes, cov)
+    }
+
+    /// Cell size, printer px.
+    fn cell(&self) -> f64 {
+        self.cell_px.unwrap_or_else(|| (self.tones.cell_mm() / 25.4 * self.dpi).round())
+    }
+
+    /// The turn, degrees.
+    fn angle(&self) -> f64 {
+        self.turn.or(self.tones.turn()).unwrap_or(DEFAULT_TURN)
     }
 
     /// The code to print, if the chart can be drawn.
@@ -161,16 +187,20 @@ impl Chart {
         if !(0..CHART_CELLS.0).contains(&self.origin.0) || !(0..CHART_CELLS.1).contains(&self.origin.1) {
             return Err(EncodeError::Origin);
         }
-        // (Not `<`, which NaN would pass.)
-        if !(self.cell_px >= 1.0 && self.cell_px.is_finite()) {
+        // (Not `<` and `<=`, which NaN would pass.)
+        if !(self.dpi > 0.0 && self.dpi.is_finite()) {
+            return Err(EncodeError::Dpi);
+        }
+        let cell = self.cell();
+        if !(cell >= 1.0 && cell.is_finite()) {
             return Err(EncodeError::CellSize);
         }
-        if !self.turn.is_finite() {
+        if !self.angle().is_finite() {
             return Err(EncodeError::Turn);
         }
         let Some(payload) = &self.payload else { return Ok(codes().clone()) };
         let message = Message::new(payload).map_err(EncodeError::Payload)?;
-        let (needed, available) = (message.cells(), (w / self.cell_px * (h / self.cell_px)) as usize);
+        let (needed, available) = (message.cells(), (w / cell * (h / cell)) as usize);
         if needed > available {
             return Err(EncodeError::PayloadTooLong { needed, available });
         }
@@ -186,10 +216,14 @@ pub enum EncodeError {
     Size,
     /// The origin is outside [`CHART_CELLS`].
     Origin,
+    /// The resolution is not a positive number.
+    Dpi,
     /// Cells are under 1 px.
     CellSize,
     /// The turn is not a finite number.
     Turn,
+    /// The tone curves can't be read.
+    Tones(String),
     /// The payload is not one a chart can carry (a link must be https, say).
     Payload(String),
     /// The payload needs more cells than the chart has.
@@ -201,9 +235,10 @@ impl std::fmt::Display for EncodeError {
         match self {
             EncodeError::Size => write!(f, "the chart or picture is empty, or too large"),
             EncodeError::Origin => write!(f, "the origin must be within 0 to {} by 0 to {}", CHART_CELLS.0 - 1, CHART_CELLS.1 - 1),
+            EncodeError::Dpi => write!(f, "the dpi must be a positive number"),
             EncodeError::CellSize => write!(f, "cells must be at least 1 px"),
             EncodeError::Turn => write!(f, "the turn must be a finite number of degrees"),
-            EncodeError::Payload(why) => write!(f, "{why}"),
+            EncodeError::Payload(why) | EncodeError::Tones(why) => write!(f, "{why}"),
             EncodeError::PayloadTooLong { needed, available } => write!(f, "the payload needs {needed} cells, the chart has {available}"),
         }
     }
@@ -348,7 +383,7 @@ mod tests {
         let k = printed(&Chart::new(n, n).origin(100, 200).flat(BLACK).unwrap()[3]);
         let image = Image::gray(n, n, &k);
         let fix = image.decode().unwrap();
-        assert!((fix.cell_px - DEFAULT_CELL_PX).abs() < 0.2 && !fix.has_payload, "{fix:?}");
+        assert!((fix.cell_px - 32.0).abs() < 0.2 && !fix.has_payload, "{fix:?}");
         let again = image.track(&fix).unwrap();
         assert!((again.x - fix.x).abs() < 0.05 && (again.y - fix.y).abs() < 0.05);
         assert_eq!(image.payload(&fix), None);
@@ -388,6 +423,42 @@ mod tests {
         assert!(side(0) > side(n - 100));
     }
 
+    /// Cells keep their size on paper at any resolution, and so their tones.
+    #[test]
+    fn dpi_scales_cells_and_tones() {
+        let pic = [128u8];
+        let pic = Image::gray(1, 1, &pic);
+        let c = Chart::new(256, 256);
+        let k = |c: Chart| c.picture(&pic).unwrap()[3].clone();
+        assert_eq!(k(c.clone().dpi(1200.0)), k(c.clone().dpi(1200.0).cell_px(64.0)));
+        assert_eq!(k(c.clone().dpi(300.0)), k(c.clone().dpi(300.0).cell_px(16.0)));
+        // 32 px cells are half the size at 1200 dpi, where toner fills more.
+        assert_ne!(k(c.clone().cell_px(32.0)), k(c.dpi(1200.0).cell_px(32.0)));
+    }
+
+    #[test]
+    fn tone_curves() {
+        let pic = [128u8];
+        let pic = Image::gray(1, 1, &pic);
+        let c = Chart::new(640, 640);
+        let toner = |c: &Chart| c.picture(&pic).unwrap()[3].iter().map(|&v| v as f64).sum::<f64>() / 640.0 / 640.0;
+        let line = "[[0, 0], [100, 100]]";
+        let file = |k: &str, more: &str| format!("{{{more}\"c\": {line}, \"m\": {line}, \"y\": {line}, \"k\": {k}}}");
+        // Linear: half black is half covered. Light-printing: more.
+        assert!((toner(&c.clone().tones(&ToneCurves::linear())) - 0.5).abs() < 0.01);
+        let light = ToneCurves::from_json(&file("[[0, 0], [70, 50], [100, 100]]", "")).unwrap();
+        assert!((toner(&c.clone().tones(&light)) - 0.7).abs() < 0.01);
+        assert_eq!(c.picture(&pic), c.clone().tones(&ToneCurves::default()).picture(&pic));
+        // The chart takes on the size and turn they were measured at, unless told.
+        let own = ToneCurves::from_json(&file(line, "\"turn\": 10, \"cell mm\": 0.677, ")).unwrap();
+        let same = |c: Chart, d: Chart| assert_eq!(c.flat(BLACK), d.flat(BLACK));
+        same(c.clone().tones(&own), c.clone().turn(10.0).cell_px(16.0));
+        same(c.clone().turn(5.0).cell_px(20.0).tones(&own), c.clone().turn(5.0).cell_px(20.0));
+        for bad in ["", "[]", "{}", &file("[[0, 0], [50, 60], [100, 40]]", "")] {
+            assert!(matches!(ToneCurves::from_json(bad), Err(EncodeError::Tones(_))), "{bad}");
+        }
+    }
+
     #[test]
     fn bad_charts_are_refused() {
         let c = || Chart::new(256, 256);
@@ -401,6 +472,10 @@ mod tests {
         for px in [0.5, f64::NAN, f64::INFINITY] {
             assert_eq!(c().cell_px(px).flat(BLACK), Err(EncodeError::CellSize));
         }
+        for dpi in [0.0, -600.0, f64::NAN, f64::INFINITY] {
+            assert_eq!(c().dpi(dpi).flat(BLACK), Err(EncodeError::Dpi));
+        }
+        assert_eq!(c().dpi(5.0).flat(BLACK), Err(EncodeError::CellSize));
         assert_eq!(c().turn(f64::NAN).flat(BLACK), Err(EncodeError::Turn));
         assert!(matches!(c().url("http://example.com").flat(BLACK), Err(EncodeError::Payload(_))));
         assert!(matches!(c().data(&[0; 1000]).flat(BLACK), Err(EncodeError::PayloadTooLong { .. })));

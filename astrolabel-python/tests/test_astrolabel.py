@@ -101,7 +101,7 @@ def test_locate_cells():
 
 def test_odd_arguments():
     k = (0, 0, 0, 0.25)
-    for bad in (dict(cell_px=0.5), dict(cell_px=np.nan), dict(cell_px=np.inf), dict(turn=np.nan), dict(turn=np.inf)):
+    for bad in (dict(cell_px=0.5), dict(cell_px=np.nan), dict(cell_px=np.inf), dict(turn=np.nan), dict(turn=np.inf), dict(dpi=0), dict(dpi=np.nan)):
         with pytest.raises(ValueError):
             ac.encode(64, 64, k, **bad)
     with pytest.raises(ValueError):
@@ -122,9 +122,23 @@ def test_transparent_is_white():
 
 
 def test_cell_px():
-    assert ac.DEFAULT_CELL_PX == CELL
     fix = ac.decode(render(ac.encode(600, 600, [0, 0, 0, 0.3], origin=ORIGIN, cell_px=16)))
     assert abs(fix.cell_px - 16) < 0.2
+
+
+def test_dpi_and_tones():
+    pic = np.full((8, 8), 128, np.uint8)
+    k = lambda **kw: ac.encode(640, 640, picture=pic, **kw)[3]
+    assert (k(dpi=1200) == k(dpi=1200, cell_px=64)).all() and (k(dpi=1200) != k()).any()
+    assert (k(tones=ac.ToneCurves()) == k()).all()
+    assert abs(k(tones=ac.ToneCurves.linear()).mean() - 0.5) < 0.01
+    line = "[[0, 0], [100, 100]]"
+    text = f'{{"turn": 10, "cell mm": 0.677, "c": {line}, "m": {line}, "y": {line}, "k": [[0, 0], [70, 50], [100, 100]]}}'
+    mine = ac.ToneCurves.from_json(text)
+    assert abs(k(tones=mine).mean() - 0.7) < 0.01
+    assert (k(tones=mine) == k(tones=mine, turn=10, cell_px=16)).all()
+    with pytest.raises(ValueError):
+        ac.ToneCurves.from_json("{}")
 
 
 def save_gray(path, a):

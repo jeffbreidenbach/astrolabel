@@ -364,9 +364,22 @@ c, m, y, k = ac.encode(5100, 6600, picture=rgb, origin=(540, 512), url="https://
 
 The picture is scaled to cover the chart. In place of one, `flat` draws a
 single tone and `coverage` takes each pixel's coverage per toner, from 0 to 1
-(in Python, both are `coverage`). Cells are 32 px, 1.355 mm at 600 dpi, and
-turned 22.5°; `cell_px` and `turn` change that. A chart can carry `text` or
-`data` instead of a link.
+(in Python, both are `coverage`). Cells are 1.355 mm and turned 22.5°;
+`cell_px` and `turn` change that, and `dpi` is for printers other than
+600 dpi. A chart can carry `text` or `data` instead of a link.
+
+Tone curves are those of a Brother HL-3170CDW laser printer. For your own,
+give `tones` the file that `astrolabel calibrate` writes:
+
+```rust
+let tones = ToneCurves::from_json(&std::fs::read_to_string("my-printer.json")?)?;
+let chart = Chart::new(5100, 6600).tones(&tones);
+```
+
+```python
+tones = ac.ToneCurves.from_json(open("my-printer.json").read())
+c, m, y, k = ac.encode(5100, 6600, picture=rgb, tones=tones)
+```
 
 **Decode.** The chart must cover the center of the image:
 

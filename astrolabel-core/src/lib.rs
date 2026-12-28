@@ -27,11 +27,13 @@
 #![allow(clippy::result_large_err)]
 
 mod api;
-pub use api::{Chart, EncodeError, Image, PayloadReader, CHART_CELLS, DEFAULT_CELL_PX, DEFAULT_TURN};
+mod tones;
+pub use api::{Chart, EncodeError, Image, PayloadReader, CHART_CELLS, DEFAULT_TURN};
 pub use chart::SYMBOLOGY_VERSION;
 pub use decode::{DecodeError, Fix};
 pub use payload::Payload;
 pub use region::{lattice_residuals, Cell};
+pub use tones::ToneCurves;
 
 // The workings, public only for this project's own command, apps and
 // benchmarks: they may change in any release.
