@@ -371,8 +371,13 @@ Cells are 1.355 mm and turned 22.5°; `cell_px` and `turn` change that, and
 `dpi` is for printers other than 600 dpi. A chart can carry `text` or `data`
 instead of a link.
 
-For a screen rather than paper, `screen` takes a picture and gives one RGB
-image, to show at its own size.
+For a screen rather than paper, `screen` gives one RGB image. Show it at its
+own size, one image pixel per screen pixel:
+
+```rust
+let chart = Chart::new(3840, 2160).url("https://example.com");
+let rgb = chart.screen(&Image::rgb(width, height, &rgb_bytes))?;
+```
 
 Tone curves are those of a Brother HL-3170CDW laser printer. For your own,
 give `tones` the file that `astrolabel calibrate` writes:
