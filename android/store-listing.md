@@ -1,7 +1,9 @@
 # Astrolabel: Google Play store listing
 
 As saved in Play Console. Graphics are in `store/`; the icon and feature
-graphic are labeled as AI-generated/edited there, the screenshots are not.
+graphic are labeled as AI-generated/edited there, the screenshots are not. Play
+crops the feature graphic to 16:9 in search and on phones, 67 px off each
+side.
 
 ## App name (30 max)
 
@@ -9,11 +11,15 @@ Astrolabel
 
 ## Short description (80 max)
 
-Astrolabel self locating halftone decoder
+For engineers and engineers-at-heart. Only works with Astrolabel charts.
 
 ## Full description (4000 max)
 
-Astrolabel reads Astrolabel charts: printed pictures whose halftone is also a position code. Show the camera a patch about the size of a thumbnail and Astrolabel knows exactly where on the picture it is looking.
+The picture is the code. Point your camera at any small patch of an Astrolabel chart to find your exact position on it, and extract any data it carries.
+
+You need a chart to use this app. Sample charts, to print or show on a computer screen, are linked from the app's menu and at https://jeffbreidenbach.github.io/astrolabel/
+
+Astrolabel charts are printed pictures whose halftone is also a position code. The app is made for engineers and engineers-at-heart who are interested in spatial registration: knowing exactly where a camera is relative to a real surface.
 
 FIX VIEW
 Aim the crosshair at a chart. Once the app has a fix, the status line says Locked and shows the cell under the crosshair, live, as you move.
@@ -25,7 +31,7 @@ MEASURE
 Tap the shutter for a full-resolution photo. Astrolabel measures every cell against the lattice that best fits them all and plots the deviations in color, so lens distortion and print errors show at a glance.
 
 PAYLOADS
-A chart can also carry a short link or text in its halftone. Astrolabel gathers it as you sweep: tap a link to open it in your browser, or copy text to the clipboard.
+A chart can also carry a short link, text or file in its halftone. Astrolabel gathers it as you sweep: tap a link to open it in your browser, copy text to the clipboard, or save a file.
 
 WORKS WITH
 • Charts printed on an ordinary laser printer, in black or color
