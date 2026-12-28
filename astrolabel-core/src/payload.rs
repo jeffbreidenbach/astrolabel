@@ -39,7 +39,7 @@
 
 use crate::codes::CodeSet;
 use crate::decode::Fix;
-use crate::region::{image_region, CellRead, Pixels};
+use crate::region::{image_region, CellRead, Pixels, RegionParams};
 use std::collections::HashMap;
 
 /// Seed of the data cells' parity vectors and scrambling bits.
@@ -144,7 +144,7 @@ const MIN_BITS: usize = 3 + 1 + CRC;
 
 /// A message as bits.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Payload {
+pub struct Message {
     bits: Vec<u64>,
     k: usize,
     /// The span: `k` padded to the next span ([`span_for`]).
@@ -328,13 +328,13 @@ pub fn check_url(url: &str) -> Result<(), String> {
     Ok(())
 }
 
-impl Payload {
+impl Message {
     /// The payload of `content`, or why a link cannot be one: not https,
     /// empty, or not RFC 3986 ([`check_url`]).
-    pub fn new(content: &Content) -> Result<Self, String> {
+    pub fn new(content: &Payload) -> Result<Self, String> {
         let mut w = Writer::default();
         match content {
-            Content::Url(url) => {
+            Payload::Url(url) => {
                 check_url(url)?;
                 if !url.get(..HTTPS.len()).is_some_and(|p| p.eq_ignore_ascii_case(HTTPS)) {
                     return Err(format!("links start with {HTTPS}; other links go in as text"));
@@ -347,18 +347,18 @@ impl Payload {
                 w.num(TYPE_URL);
                 w.chars(&url[HTTPS.len()..]);
             }
-            Content::Text(text) => {
+            Payload::Text(text) => {
                 w.num(TYPE_TEXT);
                 w.bytes(text.as_bytes());
             }
-            Content::Binary(data) => {
+            Payload::Data(data) => {
                 w.num(TYPE_BINARY);
                 w.bytes(data);
             }
         }
         let c = crc16(&w.bits, w.n);
         w.put(c, CRC);
-        Ok(Payload::of_bits(&w.bits, w.n))
+        Ok(Message::of_bits(&w.bits, w.n))
     }
 
     /// The payload whose message is the first `k` bits of `m`.
@@ -369,7 +369,7 @@ impl Payload {
         }
         let span = span_for(k);
         let inter = SparseCode::new(span).encode(&bits);
-        Payload { bits, k, span, inter }
+        Message { bits, k, span, inter }
     }
 
     /// Message length, bits.
@@ -405,20 +405,20 @@ impl Payload {
     }
 }
 
-/// What a payload says.
+/// What a chart can carry besides its position.
 #[derive(Clone, Debug, PartialEq)]
-pub enum Content {
-    /// A link.
+pub enum Payload {
+    /// An https link.
     Url(String),
     /// Text.
     Text(String),
-    /// Bytes with no stated meaning.
-    Binary(Vec<u8>),
+    /// Bytes.
+    Data(Vec<u8>),
 }
 
 #[derive(Clone, Debug)]
 pub struct Decoded {
-    pub content: Content,
+    pub content: Payload,
     /// How likely the other messages the decoder weighed are, together,
     /// under its channel model.
     pub p_wrong: f64,
@@ -428,7 +428,7 @@ pub struct Decoded {
     pub at: (i64, i64),
     /// The payload as printed: with it, the decoder expects every data
     /// cell ([`CodeSet::with_payload`]) and the fix gets every cell back.
-    pub printed: Payload,
+    pub printed: Message,
 }
 
 /// Accumulates soft cell evidence over frames and decodes the payload of
@@ -477,8 +477,8 @@ impl Reader {
     ///
     /// Panics if `pixels` is shorter than the image.
     pub fn add_image(&mut self, width: usize, height: usize, pixels: Pixels, fix: &Fix, codes: &CodeSet) -> usize {
-        let region = image_region(width, height, pixels, fix, codes);
-        self.add_carriers((fix.x, fix.y), &region.cell_carriers(), &codes.found(fix.data_cells))
+        let region = image_region(width, height, pixels, fix, codes, &RegionParams::default());
+        self.add_carriers((fix.x, fix.y), &region.cell_carriers(), &codes.found(fix.has_payload))
     }
 
     /// Adds the cells of a region verified around a fix at address `at`
@@ -1047,7 +1047,7 @@ fn decode_span(eqs: &[(i64, i64, f64)], s: usize, at: (i64, i64)) -> Option<Deco
     if !(bits..s).all(|t| get(&o.m, t) == 0) || !code.checks_hold(&o.m) {
         return None;
     }
-    Some(Decoded { content, p_wrong: o.p_other, bits, at, printed: Payload::of_bits(&o.m, bits) })
+    Some(Decoded { content, p_wrong: o.p_other, bits, at, printed: Message::of_bits(&o.m, bits) })
 }
 
 /// What [`decode_long`] found.
@@ -1103,7 +1103,7 @@ fn decode_long(eqs: &[(i64, i64, f64)], candidates: &[usize], at: (i64, i64)) ->
             eprintln!("span {s}: {} edges, {sweeps} sweeps, {:?}, read {}", graph.var.len(), t.elapsed(), found.is_some());
         }
         let (content, bits, p_wrong, m) = found?;
-        Some(Decoded { content, p_wrong, bits, at, printed: Payload::of_bits(&m, bits) })
+        Some(Decoded { content, p_wrong, bits, at, printed: Message::of_bits(&m, bits) })
     };
     let mut scored: Vec<(f64, usize)> = Vec::new();
     let mut shown = Vec::new();
@@ -1385,16 +1385,16 @@ fn log_sum_exp(v: &[f64]) -> f64 {
 
 /// The message in `m` (zeros past its end), and its length in bits, if it
 /// is well formed, at most `max_bits` long, and its CRC is good.
-fn parse(m: &[u64], max_bits: usize) -> Option<(Content, usize)> {
+fn parse(m: &[u64], max_bits: usize) -> Option<(Payload, usize)> {
     let mut c = Cursor { m, t: 0, max: max_bits };
     let content = match c.num()? {
         TYPE_URL => {
             let url = format!("{HTTPS}{}", c.chars()?);
             check_url(&url).ok()?;
-            Content::Url(url)
+            Payload::Url(url)
         }
-        TYPE_TEXT => Content::Text(String::from_utf8(c.bytes()?).ok()?),
-        TYPE_BINARY => Content::Binary(c.bytes()?),
+        TYPE_TEXT => Payload::Text(String::from_utf8(c.bytes()?).ok()?),
+        TYPE_BINARY => Payload::Data(c.bytes()?),
         _ => return None,
     };
     let len = c.t;
@@ -1604,18 +1604,18 @@ mod tests {
         assert!(seen >= 4 && on_a == seen, "{on_a} of {seen} fixes on a matched a");
     }
 
-    fn link(u: &str) -> Payload {
-        Payload::new(&Content::Url(u.into())).unwrap()
+    fn link(u: &str) -> Message {
+        Message::new(&Payload::Url(u.into())).unwrap()
     }
 
     /// Every message the encoder makes is one the decoder looks for: none
     /// shorter than MIN_BITS, so no empty link.
     #[test]
     fn shortest_messages() {
-        assert!(Payload::new(&Content::Url("https://".into())).is_err());
-        assert!(Payload::new(&Content::Url("HTTPS://".into())).is_err());
-        for c in [Content::Url("https://Z".into()), Content::Text("".into()), Content::Binary(vec![])] {
-            assert!(Payload::new(&c).unwrap().k >= MIN_BITS, "{c:?}");
+        assert!(Message::new(&Payload::Url("https://".into())).is_err());
+        assert!(Message::new(&Payload::Url("HTTPS://".into())).is_err());
+        for c in [Payload::Url("https://Z".into()), Payload::Text("".into()), Payload::Data(vec![])] {
+            assert!(Message::new(&c).unwrap().k >= MIN_BITS, "{c:?}");
         }
     }
 
@@ -1626,20 +1626,20 @@ mod tests {
     #[test]
     fn round_trip() {
         let contents = [
-            Content::Url("https://example.com/moon".into()),
-            Content::Url("https://example.com/Moon".into()),
-            Content::Url("https://www.Example.org/a?b=1&c=%20".into()),
-            Content::Url("https://x.y/%C3%9Cn%c3%af~[]".into()),
-            Content::Url("https://Z".into()),
-            Content::Text("Ad Astra Per Astrolabel ✶".into()),
-            Content::Text("".into()),
-            Content::Text("BEGIN:VCARD".into()),
-            Content::Binary(vec![]),
-            Content::Binary(data(1)),
-            Content::Binary(data(1000)),
+            Payload::Url("https://example.com/moon".into()),
+            Payload::Url("https://example.com/Moon".into()),
+            Payload::Url("https://www.Example.org/a?b=1&c=%20".into()),
+            Payload::Url("https://x.y/%C3%9Cn%c3%af~[]".into()),
+            Payload::Url("https://Z".into()),
+            Payload::Text("Ad Astra Per Astrolabel ✶".into()),
+            Payload::Text("".into()),
+            Payload::Text("BEGIN:VCARD".into()),
+            Payload::Data(vec![]),
+            Payload::Data(data(1)),
+            Payload::Data(data(1000)),
         ];
         for c in contents {
-            let p = Payload::new(&c).unwrap();
+            let p = Message::new(&c).unwrap();
             assert_eq!(parse(&p.bits, p.k), Some((c.clone(), p.k)), "{c:?}");
             assert_eq!(parse(&p.bits, p.k - 1), None, "{c:?}, cut short");
         }
@@ -1673,7 +1673,7 @@ mod tests {
             "a^b",
             "a`b",
         ] {
-            assert!(Payload::new(&Content::Url(bad.into())).is_err(), "{bad:?}");
+            assert!(Message::new(&Payload::Url(bad.into())).is_err(), "{bad:?}");
         }
     }
 
@@ -1711,7 +1711,7 @@ mod tests {
             let c = crc16(&w.bits, w.n);
             w.put(c, CRC);
             let r = parse(&w.bits, w.n).map(|r| r.0);
-            assert_eq!(r, ok.then(|| Content::Url("https://a1".into())), "code {code:#x}");
+            assert_eq!(r, ok.then(|| Payload::Url("https://a1".into())), "code {code:#x}");
         }
     }
 
@@ -1733,7 +1733,7 @@ mod tests {
         assert_eq!(link("https://github.com/jeffbreidenbach/astrolabel").k, 235);
         // The scheme in any case reads back as https://.
         let p = link("HTTPS://example.com/Moon");
-        assert_eq!(parse(&p.bits, p.k).map(|r| r.0), Some(Content::Url("https://example.com/Moon".into())));
+        assert_eq!(parse(&p.bits, p.k).map(|r| r.0), Some(Payload::Url("https://example.com/Moon".into())));
     }
 
     #[test]
@@ -1748,12 +1748,12 @@ mod tests {
     /// a row, 32 cells a row, from (700, 300).
     #[test]
     fn printed_bits_are_fixed() {
-        let rows = |p: &Payload| -> Vec<String> {
+        let rows = |p: &Message| -> Vec<String> {
             (300..306).map(|j| (0..8).map(|n| format!("{:x}", (0..4).fold(0, |v, c| v << 1 | p.flip(700 + 4 * n + c, j)))).collect()).collect()
         };
         let url = link("https://example.com/moon");
         assert_eq!(rows(&url), ["22003120", "12210321", "7eb62d03", "daaa351c", "02222301", "20233202"]);
-        let long = Payload::new(&Content::Binary((0..=255).collect())).unwrap();
+        let long = Message::new(&Payload::Data((0..=255).collect())).unwrap();
         assert_eq!(rows(&long), ["31302202", "20222332", "812e8890", "04e72eba", "03232330", "22133132"]);
     }
 
@@ -1794,7 +1794,7 @@ mod tests {
     /// carrying `payload` (or none), the cells it saw, and the time the
     /// decode took. The frames sweep the chart back and forth in rows, 22
     /// cells apart, as a hand might.
-    fn read_frames(payload: Option<Payload>, frames: usize, seed: u64) -> (Option<Decoded>, usize, std::time::Duration) {
+    fn read_frames(payload: Option<Message>, frames: usize, seed: u64) -> (Option<Decoded>, usize, std::time::Duration) {
         // A decoder reads a chart with data cells on its address cells.
         let (codes, plain) = match payload {
             Some(p) => (CodeSet::chart().with_payload(p), CodeSet::chart().splitting()),
@@ -1849,7 +1849,7 @@ mod tests {
             let (a, b, c, d) = (px(x0, y0), px(x0 + 1, y0), px(x0, y0 + 1), px(x0 + 1, y0 + 1));
             std::array::from_fn(|k| (a[k] * (1.0 - tx) + b[k] * tx) * (1.0 - ty) + (c[k] * (1.0 - tx) + d[k] * tx) * ty)
         };
-        verified_region(w, h, sample, &fix.h, plain, fix.x, fix.y, &RegionParams::default()).cell_carriers()
+        verified_region(w, h, sample, &fix.homography, plain, fix.x, fix.y, &RegionParams::default()).cell_carriers()
     }
 
     /// Once its payload is known, a chart with data cells still fixes by
@@ -1894,7 +1894,7 @@ mod tests {
             let d = r.decode();
             eprintln!("seed {seed}: window {} cells, region {added} cells, {:?}", fix.soft.len(), d.as_ref().map(|d| d.p_wrong));
             if let Some(d) = d {
-                assert_eq!(d.content, Content::Url(url.into()), "seed {seed}");
+                assert_eq!(d.content, Payload::Url(url.into()), "seed {seed}");
                 ok += 1;
             }
         }
@@ -1933,7 +1933,7 @@ mod tests {
             let (x, y) = (x.clamp(0.0, (w - 1) as f64) as usize, y.clamp(0.0, (h - 1) as f64) as usize);
             std::array::from_fn(|k| s.rgb[3 * (y * w + x) + k] as f64)
         };
-        let reads = verified_region(w, h, sample, &fix.h, &codes, fix.x, fix.y, &RegionParams::default()).cell_carriers();
+        let reads = verified_region(w, h, sample, &fix.homography, &codes, fix.x, fix.y, &RegionParams::default()).cell_carriers();
         let m = carrier_llrs(&reads, &codes).unwrap();
         let (px, py) = (codes.period_x() as i64, codes.period_y() as i64);
         let (mut n, mut wrong) = (0, 0);
@@ -1960,7 +1960,7 @@ mod tests {
             let (d, cells, t) = read_frames(Some(link(url)), 1, seed + 300);
             eprintln!("seed {seed}: {cells} cells, decode {t:?}, {:?}", d.as_ref().map(|d| d.p_wrong));
             if let Some(d) = d {
-                assert_eq!(d.content, Content::Url(url.into()), "seed {seed}");
+                assert_eq!(d.content, Payload::Url(url.into()), "seed {seed}");
                 ok += 1;
             }
         }
@@ -1982,10 +1982,10 @@ mod tests {
         let data = data(64);
         let mut ok = 0;
         for seed in 0..3 {
-            let (d, cells, _) = read_frames(Some(Payload::new(&Content::Binary(data.clone())).unwrap()), 9, seed + 1100);
+            let (d, cells, _) = read_frames(Some(Message::new(&Payload::Data(data.clone())).unwrap()), 9, seed + 1100);
             eprintln!("seed {seed}: {cells} cells, {:?}", d.as_ref().map(|d| (d.p_wrong, d.bits)));
             if let Some(d) = d {
-                assert_eq!(d.content, Content::Binary(data.clone()), "seed {seed}");
+                assert_eq!(d.content, Payload::Data(data.clone()), "seed {seed}");
                 ok += 1;
             }
         }
@@ -2001,8 +2001,8 @@ mod tests {
             let data = data(n);
             // Frames enough for 1.5 times the cells the encoder plans for
             // (484 new cells a frame).
-            let content = Content::Binary(data);
-            let p = Payload::new(&content).unwrap();
+            let content = Payload::Data(data);
+            let p = Message::new(&content).unwrap();
             let (k, need) = (p.k, p.cells() as f64);
             let frames = (need * 1.5 / 484.0).ceil() as usize;
             let (d, cells, t) = read_frames(Some(p), frames, 1300 + n as u64);
@@ -2045,11 +2045,11 @@ mod tests {
             p += 20 * n;
         }
         let content = match (std::env::var("URL"), std::env::var("TEXT")) {
-            (Ok(u), _) => Content::Url(u),
-            (_, Ok(t)) => Content::Text(t),
-            _ => Content::Url("https://bit.ly/4AP1D99".into()),
+            (Ok(u), _) => Payload::Url(u),
+            (_, Ok(t)) => Payload::Text(t),
+            _ => Payload::Url("https://bit.ly/4AP1D99".into()),
         };
-        let payload = Payload::new(&content).unwrap();
+        let payload = Message::new(&content).unwrap();
         let k = payload.len_bits();
         let sum: usize = std::env::var("SUM").ok().and_then(|v| v.parse().ok()).unwrap_or(1);
         let ratios: Vec<f64> = std::env::var("RATIOS").unwrap_or("1.2,1.3,1.4,1.5,1.7,2.0".into()).split(',').map(|t| t.parse().unwrap()).collect();
@@ -2157,7 +2157,7 @@ mod tests {
             st.3 += kept;
             let t = std::time::Instant::now();
             match one.decode() {
-                Some(d) if d.content == Content::Url("https://bit.ly/4AP1D99".into()) => st.1 += 1,
+                Some(d) if d.content == Payload::Url("https://bit.ly/4AP1D99".into()) => st.1 += 1,
                 Some(_) => wrong += 1,
                 None => {}
             }
@@ -2195,8 +2195,8 @@ mod tests {
         let b = std::fs::read(std::env::var("LOG").unwrap()).unwrap();
         let after: u64 = std::env::var("AFTER").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
         let codes = CodeSet::chart();
-        let content = Content::Url("https://bit.ly/4AP1D99".into());
-        let truth = Payload::new(&content).unwrap();
+        let content = Payload::Url("https://bit.ly/4AP1D99".into());
+        let truth = Message::new(&content).unwrap();
         let k = truth.len_bits();
         let mut readers: Vec<Reader> = Vec::new();
         let mut p = 0;
@@ -2232,7 +2232,7 @@ mod tests {
         }
         // The link's characters: after type (1) and the count.
         let syms = match &content {
-            Content::Url(u) => u.len() - HTTPS.len(),
+            Payload::Url(u) => u.len() - HTTPS.len(),
             _ => unreachable!(),
         };
         let count_bits = 2 * (usize::BITS - (syms + 1).leading_zeros()) as usize - 1;
@@ -2281,7 +2281,7 @@ mod tests {
                         m[t / 64] ^= 1 << (t % 64);
                     }
                 }
-                let near = Payload::of_bits(&m, k);
+                let near = Message::of_bits(&m, k);
                 let near_content = parse(&near.bits, k).map(|c| c.0);
                 let mut d: Vec<(i64, i64)> = r.acc.keys().copied().filter(|&(i, j)| truth.flip(i, j) != near.flip(i, j)).collect();
                 d.sort();

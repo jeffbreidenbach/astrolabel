@@ -25,7 +25,7 @@ fn main() {
     let fix = decode_chart(&Image::darkness_from_rgb8(s, s, &crop), &codes, &DecodeParams::default()).expect("decodes");
     // Crop pixels → frame pixels.
     let t = [1.0, 0.0, cx as f64, 0.0, 1.0, cy as f64, 0.0, 0.0, 1.0];
-    let m = astrolabel_core::decode::mat3_mul(&t, &fix.h);
+    let m = astrolabel_core::decode::mat3_mul(&t, &fix.homography);
     // RGB → YUV 4:2:0, full-range BT.601, planar.
     let (mut yp, mut up, mut vp) = (vec![0u8; w * h], vec![128u8; w * h / 4], vec![128u8; w * h / 4]);
     for y in 0..h {

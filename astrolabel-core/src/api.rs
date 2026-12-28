@@ -1,0 +1,403 @@
+//! The library's public face: [`Chart`] encodes; [`Image`] decodes, and
+//! reads the payload and every cell. The other modules are the workings.
+
+use crate::chart::{decode_chart_tracked, decode_photo, encode_chart_cmyk_sized, hatch_color, luma_coverage, Tones, PRINT_CELL, TILT_DEG};
+use crate::codes::CodeSet;
+use crate::decode::{DecodeError, DecodeParams, Fix, Image as Darkness};
+use crate::payload::{Message, Payload, Reader};
+use crate::region::{locate_cells_at, Cell, Pixels};
+use std::sync::OnceLock;
+
+/// Default cell size of a [`Chart`], px: 1.355 mm at 600 dpi.
+pub const DEFAULT_CELL_PX: f64 = PRINT_CELL as f64;
+/// Default turn of a [`Chart`] on the paper, degrees.
+pub const DEFAULT_TURN: f64 = TILT_DEG;
+/// Cells across and down before a chart repeats. Every address decoded is
+/// in 0..3556, 0..4572.
+pub const CHART_CELLS: (i64, i64) = (3556, 4572);
+/// The most px a chart may have: a full sheet at 4800 dpi.
+const MAX_PX: f64 = 2e9;
+/// How far (cells) from where the previous fix puts it [`Image::track`]
+/// looks for the chart.
+const TRACK_RADIUS: i64 = 12;
+
+fn codes() -> &'static CodeSet {
+    static CODES: OnceLock<CodeSet> = OnceLock::new();
+    CODES.get_or_init(CodeSet::chart)
+}
+
+/// A chart to encode.
+///
+/// Set what it shows and how large it is, then encode a [`picture`], a
+/// [`flat`] tone, or toner [`coverage`] of your own. Each gives four planes,
+/// cyan, magenta, yellow and black, of `width × height` bytes, row-major, 1
+/// where the printer puts that toner. Print them without scaling.
+///
+/// ```
+/// # fn main() -> Result<(), astrolabel_core::EncodeError> {
+/// use astrolabel_core::Chart;
+///
+/// // A US Letter sheet at 600 dpi, 25 % black, that carries a link.
+/// # let small = Chart::new(1024, 1024).url("https://example.com").flat([0.0, 0.0, 0.0, 0.25])?;
+/// # if false {
+/// let [c, m, y, k] = Chart::new(5100, 6600).url("https://example.com").flat([0.0, 0.0, 0.0, 0.25])?;
+/// # }
+/// # Ok(())
+/// # }
+/// ```
+///
+/// [`picture`]: Chart::picture
+/// [`flat`]: Chart::flat
+/// [`coverage`]: Chart::coverage
+#[derive(Clone, Debug)]
+pub struct Chart {
+    width: usize,
+    height: usize,
+    origin: (i64, i64),
+    turn: f64,
+    cell_px: f64,
+    payload: Option<Payload>,
+}
+
+impl Chart {
+    /// A chart of `width × height` printer px, with 1.355 mm cells if the
+    /// printer has 600 dpi.
+    pub fn new(width: usize, height: usize) -> Self {
+        Chart { width, height, origin: (0, 0), turn: DEFAULT_TURN, cell_px: DEFAULT_CELL_PX, payload: None }
+    }
+
+    /// The part of the position code to print: (x, y) is the cell at the
+    /// corner of the turned sheet's bounding box, so no cell on the sheet is
+    /// before it. Default (0, 0). Charts to tell apart need parts that don't
+    /// overlap, within [`CHART_CELLS`].
+    pub fn origin(mut self, x: i64, y: i64) -> Self {
+        self.origin = (x, y);
+        self
+    }
+
+    /// Cell size in printer px; default 32. For 1.355 mm at another
+    /// resolution, scale it: 64 at 1200 dpi.
+    pub fn cell_px(mut self, px: f64) -> Self {
+        self.cell_px = px;
+        self
+    }
+
+    /// Degrees the pattern is turned on the paper (the picture is not);
+    /// default 22.5, which keeps the hatching away from the printer's grid.
+    pub fn turn(mut self, degrees: f64) -> Self {
+        self.turn = degrees;
+        self
+    }
+
+    /// What the chart carries besides its position. By default nothing.
+    pub fn payload(mut self, payload: Payload) -> Self {
+        self.payload = Some(payload);
+        self
+    }
+
+    /// Carries an https link. Short for [`Chart::payload`].
+    pub fn url(self, url: &str) -> Self {
+        self.payload(Payload::Url(url.into()))
+    }
+
+    /// Carries text. Short for [`Chart::payload`].
+    pub fn text(self, text: &str) -> Self {
+        self.payload(Payload::Text(text.into()))
+    }
+
+    /// Carries bytes. Short for [`Chart::payload`].
+    pub fn data(self, data: &[u8]) -> Self {
+        self.payload(Payload::Data(data.into()))
+    }
+
+    /// Encodes a picture, scaled to cover the chart (what sticks out is
+    /// trimmed evenly). RGB prints in color, gray with black toner alone.
+    /// Tones follow curves measured on a color laser printer.
+    pub fn picture(&self, picture: &Image) -> Result<[Vec<u8>; 4], EncodeError> {
+        let codes = self.check()?;
+        if picture.width == 0 || picture.height == 0 {
+            return Err(EncodeError::Size);
+        }
+        let (w, h) = (self.width, self.height);
+        let tones = Tones::brother(self.cell_px / 600.0 * 25.4);
+        Ok(match picture.pixels {
+            Pixels::Rgb(rgb) => {
+                let px = crate::picture::cover::<3>(rgb, picture.width, picture.height, w, h);
+                self.draw(&codes, &|x, y| {
+                    let p = &px[3 * (y * w + x)..];
+                    hatch_color(p[0] as f32 / 255.0, p[1] as f32 / 255.0, p[2] as f32 / 255.0, Some(&tones))
+                })
+            }
+            Pixels::Gray(gray) => {
+                let px = crate::picture::cover::<1>(gray, picture.width, picture.height, w, h);
+                self.draw(&codes, &|x, y| [0.0, 0.0, 0.0, luma_coverage(1.0 - px[y * w + x] as f32 / 255.0, Some(&tones))])
+            }
+        })
+    }
+
+    /// Encodes one tone all over: the share of the paper each toner covers
+    /// (cyan, magenta, yellow, black), 0 to 1. To be read, some toner needs
+    /// 0.125 or more; black should stay at 0.75 or less.
+    pub fn flat(&self, toners: [f32; 4]) -> Result<[Vec<u8>; 4], EncodeError> {
+        self.coverage(|_, _| toners)
+    }
+
+    /// Encodes toners' coverage as [`Chart::flat`] takes it, for each printer
+    /// px (x, y). The library's own tone curves are not applied.
+    pub fn coverage(&self, toners: impl Fn(usize, usize) -> [f32; 4] + Sync) -> Result<[Vec<u8>; 4], EncodeError> {
+        Ok(self.draw(&self.check()?, &toners))
+    }
+
+    fn draw(&self, codes: &CodeSet, cov: &(dyn Fn(usize, usize) -> [f32; 4] + Sync)) -> [Vec<u8>; 4] {
+        // The same cells, whatever multiple of the period the origin is off by.
+        let origin = (self.origin.0.rem_euclid(CHART_CELLS.0), self.origin.1.rem_euclid(CHART_CELLS.1));
+        encode_chart_cmyk_sized(self.width, self.height, origin, self.turn, self.cell_px, codes, cov)
+    }
+
+    /// The code to print, if the chart can be drawn.
+    fn check(&self) -> Result<CodeSet, EncodeError> {
+        let (w, h) = (self.width as f64, self.height as f64);
+        if w < 1.0 || h < 1.0 || w * h > MAX_PX {
+            return Err(EncodeError::Size);
+        }
+        // (Not `<`, which NaN would pass.)
+        if !(self.cell_px >= 1.0 && self.cell_px.is_finite()) {
+            return Err(EncodeError::CellSize);
+        }
+        if !self.turn.is_finite() {
+            return Err(EncodeError::Turn);
+        }
+        let Some(payload) = &self.payload else { return Ok(codes().clone()) };
+        let message = Message::new(payload).map_err(EncodeError::Payload)?;
+        let (needed, available) = (message.cells(), (w / self.cell_px * (h / self.cell_px)) as usize);
+        if needed > available {
+            return Err(EncodeError::PayloadTooLong { needed, available });
+        }
+        Ok(codes().clone().with_payload(message))
+    }
+}
+
+/// Why a [`Chart`] can't be encoded.
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub enum EncodeError {
+    /// The chart or the picture is empty, or the chart over 2 billion px.
+    Size,
+    /// Cells are under 1 px.
+    CellSize,
+    /// The turn is not a finite number.
+    Turn,
+    /// The payload is not one a chart can carry (a link must be https, say).
+    Payload(String),
+    /// The payload needs more cells than the chart has.
+    PayloadTooLong { needed: usize, available: usize },
+}
+
+impl std::fmt::Display for EncodeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            EncodeError::Size => write!(f, "the chart or picture is empty, or too large"),
+            EncodeError::CellSize => write!(f, "cells must be at least 1 px"),
+            EncodeError::Turn => write!(f, "the turn must be a finite number of degrees"),
+            EncodeError::Payload(why) => write!(f, "{why}"),
+            EncodeError::PayloadTooLong { needed, available } => write!(f, "the payload needs {needed} cells, the chart has {available}"),
+        }
+    }
+}
+
+impl std::error::Error for EncodeError {}
+
+/// An image: a photo, scan or video frame to decode, or a picture to encode.
+///
+/// ```no_run
+/// # fn main() -> Result<(), astrolabel_core::DecodeError> {
+/// # let (width, height, rgb) = (0, 0, vec![0u8; 0]);
+/// use astrolabel_core::Image;
+///
+/// let photo = Image::rgb(width, height, &rgb);
+/// let fix = photo.decode()?;
+/// println!("cell ({:.2}, {:.2}) at the center", fix.x, fix.y);
+/// println!("payload: {:?}", photo.payload(&fix));
+/// for c in photo.locate_cells(&fix) {
+///     println!("cell ({}, {}) at pixel ({:.1}, {:.1})", c.i, c.j, c.x, c.y);
+/// }
+/// # Ok(())
+/// # }
+/// ```
+#[derive(Clone, Copy, Debug)]
+pub struct Image<'a> {
+    width: usize,
+    height: usize,
+    pixels: Pixels<'a>,
+}
+
+impl<'a> Image<'a> {
+    /// 3 bytes per pixel (red, green, blue), row by row.
+    ///
+    /// Panics unless there are 3 · `width` · `height`.
+    pub fn rgb(width: usize, height: usize, bytes: &'a [u8]) -> Self {
+        assert_eq!(Some(bytes.len()), width.checked_mul(height).and_then(|n| n.checked_mul(3)), "bytes in a {width} × {height} RGB image");
+        Image { width, height, pixels: Pixels::Rgb(bytes) }
+    }
+
+    /// 1 byte per pixel, 0 (black) to 255 (white), row by row. Faster than
+    /// RGB, but yellow hatching hardly shows in it.
+    ///
+    /// Panics unless there are `width` · `height`.
+    pub fn gray(width: usize, height: usize, bytes: &'a [u8]) -> Self {
+        assert_eq!(Some(bytes.len()), width.checked_mul(height), "bytes in a {width} × {height} gray image");
+        Image { width, height, pixels: Pixels::Gray(bytes) }
+    }
+
+    fn darkness(&self) -> Darkness {
+        match self.pixels {
+            Pixels::Rgb(rgb) => Darkness::darkness_from_rgb8(self.width, self.height, rgb),
+            Pixels::Gray(gray) => Darkness::darkness_from_luma8(self.width, self.height, self.width, gray),
+        }
+    }
+
+    /// Finds the chart at the image's center, which it must cover.
+    pub fn decode(&self) -> Result<Fix, DecodeError> {
+        decode_photo(&self.darkness(), codes(), &DecodeParams::default())
+    }
+
+    /// [`Image::decode`] for the next frame of a video, faster and with less
+    /// of the chart in view: looks only near where `previous`, a fix of a
+    /// frame of this same size, puts the chart. If it fails, `decode` the
+    /// frame. If you know how the camera moved, move
+    /// [`Fix::homography`] along first.
+    pub fn track(&self, previous: &Fix) -> Result<Fix, DecodeError> {
+        // On a payload chart only the address cells follow the position code.
+        let codes = codes().found(previous.has_payload);
+        decode_chart_tracked(&self.darkness(), &codes, &DecodeParams::default(), &previous.homography, TRACK_RADIUS)
+    }
+
+    /// The payload of the chart that `fix`, this image's own, found. None if
+    /// it has none, or the image shows too little of it: a [`PayloadReader`]
+    /// adds up several images.
+    pub fn payload(&self, fix: &Fix) -> Option<Payload> {
+        let mut reader = PayloadReader::new();
+        reader.add(self, fix);
+        reader.decode()
+    }
+
+    /// Every cell the image shows of the chart that `fix`, this image's own,
+    /// found, each measured from its own hatching to about 1/2000 cell. Only
+    /// the surface the fix is on: another piece or chart in the same image
+    /// needs its own, cropped around it.
+    pub fn locate_cells(&self, fix: &Fix) -> Vec<Cell> {
+        locate_cells_at(self.width, self.height, self.pixels, fix, codes())
+    }
+}
+
+/// Reads a payload that takes more than one image. What the images show adds
+/// up, wherever on the chart they were taken.
+#[derive(Clone, Default)]
+pub struct PayloadReader(Reader);
+
+impl PayloadReader {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Adds every cell `image` shows of the chart that `fix`, that image's
+    /// own, found. Returns how many.
+    pub fn add(&mut self, image: &Image, fix: &Fix) -> usize {
+        self.0.add_image(image.width, image.height, image.pixels, fix, codes())
+    }
+
+    /// The payload, once enough of it has been seen.
+    pub fn decode(&self) -> Option<Payload> {
+        self.0.decode().map(|d| d.content)
+    }
+
+    /// How many different cells have been seen.
+    pub fn cells(&self) -> usize {
+        self.0.cells()
+    }
+
+    /// Forgets everything, for another chart.
+    pub fn clear(&mut self) {
+        self.0.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const BLACK: [f32; 4] = [0.0, 0.0, 0.0, 0.3];
+
+    /// One toner's plane as a gray image: black where it prints.
+    fn printed(plane: &[u8]) -> Vec<u8> {
+        plane.iter().map(|&v| 255 * (1 - v)).collect()
+    }
+
+    #[test]
+    fn chart_cells_is_the_codes_period() {
+        assert_eq!(CHART_CELLS, (codes().period_x() as i64, codes().period_y() as i64));
+    }
+
+    #[test]
+    fn encodes_tracks_and_locates() {
+        let n = 1024;
+        let k = printed(&Chart::new(n, n).origin(100, 200).flat(BLACK).unwrap()[3]);
+        let image = Image::gray(n, n, &k);
+        let fix = image.decode().unwrap();
+        assert!((fix.cell_px - DEFAULT_CELL_PX).abs() < 0.2 && !fix.has_payload, "{fix:?}");
+        let again = image.track(&fix).unwrap();
+        assert!((again.x - fix.x).abs() < 0.05 && (again.y - fix.y).abs() < 0.05);
+        assert_eq!(image.payload(&fix), None);
+        assert!(image.locate_cells(&fix).len() > 500);
+        // A period away: the same chart.
+        let far = Chart::new(n, n).origin(100 - CHART_CELLS.0, 200 + CHART_CELLS.1).flat(BLACK).unwrap();
+        assert_eq!(k, printed(&far[3]));
+    }
+
+    #[test]
+    fn payloads_come_back() {
+        let n = 1024;
+        for p in [Payload::Url("https://example.com/a".into()), Payload::Text("héllo".into()), Payload::Data(vec![1, 255])] {
+            let k = printed(&Chart::new(n, n).payload(p.clone()).flat(BLACK).unwrap()[3]);
+            let image = Image::gray(n, n, &k);
+            let fix = image.decode().unwrap();
+            assert!(fix.has_payload);
+            assert_eq!(image.payload(&fix), Some(p.clone()));
+            let again = image.track(&fix).unwrap();
+            assert!(again.has_payload && again.confidence > 0.9 * fix.confidence, "{} after {}", again.confidence, fix.confidence);
+            assert_eq!(image.payload(&again), Some(p));
+        }
+    }
+
+    /// Color pictures use every toner, gray ones black alone, and both decode.
+    #[test]
+    fn pictures_encode() {
+        let (n, w, h) = (1024, 300, 200);
+        let rgb: Vec<u8> = (0..w * h).flat_map(|k| [200, (k % w * 160 / w) as u8 + 40, 90]).collect();
+        let planes = Chart::new(n, n).picture(&Image::rgb(w, h, &rgb)).unwrap();
+        assert!(planes[1].contains(&1) && planes[2].contains(&1));
+        let paper: Vec<u8> = (0..n * n).flat_map(|i| [0, 1, 2].map(|c| 255 * (1 - planes[c][i].max(planes[3][i])))).collect();
+        assert!(Image::rgb(n, n, &paper).decode().is_ok());
+        let gray: Vec<u8> = (0..w * h).map(|k| (k % w * 160 / w) as u8 + 40).collect();
+        let planes = Chart::new(n, n).picture(&Image::gray(w, h, &gray)).unwrap();
+        assert!(planes[..3].iter().all(|p| !p.contains(&1)));
+        assert!(Image::gray(n, n, &printed(&planes[3])).decode().is_ok());
+        // Dark at the left, light at the right.
+        let side = |x0: usize| (0..n).map(|y| planes[3][y * n + x0..][..100].iter().map(|&v| v as usize).sum::<usize>()).sum::<usize>();
+        assert!(side(0) > side(n - 100));
+    }
+
+    #[test]
+    fn bad_charts_are_refused() {
+        let c = || Chart::new(256, 256);
+        assert_eq!(Chart::new(0, 5).flat(BLACK), Err(EncodeError::Size));
+        assert_eq!(Chart::new(1 << 31, 1 << 31).flat(BLACK), Err(EncodeError::Size));
+        assert_eq!(c().picture(&Image::gray(0, 0, &[])), Err(EncodeError::Size));
+        for px in [0.5, f64::NAN, f64::INFINITY] {
+            assert_eq!(c().cell_px(px).flat(BLACK), Err(EncodeError::CellSize));
+        }
+        assert_eq!(c().turn(f64::NAN).flat(BLACK), Err(EncodeError::Turn));
+        assert!(matches!(c().url("http://example.com").flat(BLACK), Err(EncodeError::Payload(_))));
+        assert!(matches!(c().data(&[0; 1000]).flat(BLACK), Err(EncodeError::PayloadTooLong { .. })));
+    }
+}

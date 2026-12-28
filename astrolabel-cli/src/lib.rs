@@ -4,10 +4,10 @@
 
 #![forbid(unsafe_code)]
 
-use astrolabel_core::chart::{decode_photo, Tones, SYMBOLOGY_VERSION};
+use astrolabel_core::chart::{decode_photo, hatch_color, luma_coverage, Tones, SYMBOLOGY_VERSION};
 use astrolabel_core::codes::{CodeSet, Rng};
-use astrolabel_core::decode::{DecodeError, DecodeParams, Image};
-use astrolabel_core::encode::{rgb_to_cmyk, CHANNELS};
+use astrolabel_core::decode::{DecodeParams, Image};
+use astrolabel_core::encode::CHANNELS;
 use std::collections::HashMap;
 
 mod calib;
@@ -690,7 +690,7 @@ fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
         |cov: &(dyn Fn(usize, usize) -> [f32; 4] + Sync)| astrolabel_core::chart::encode_chart_cmyk_sized(w, h, origin, turn, cell_dev, &codes, cov);
     let planes = match &src {
         Some(src) => {
-            let big = resize_triangle(src, w as u32, h as u32);
+            let big = resize(src, w as u32, h as u32);
             let raw = big.as_raw();
             let px = |x: usize, y: usize| {
                 let k = (y * w + x) * 3;
@@ -764,16 +764,6 @@ fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
     }
     print!("wrote {}\n{meta}", wrote.join(", "));
     Ok(())
-}
-
-/// Hatch coverages (C, M, Y, K) for a color in color charts: its toner
-/// tones, through the printer's measured curves (unless `linear`), then
-/// [`astrolabel_core::chart::color_coverage`].
-fn hatch_color(r: f32, g: f32, b: f32, tones: Option<&Tones>) -> [f32; 4] {
-    use astrolabel_core::chart::{color_coverage, HATCH_GCR};
-    let t = rgb_to_cmyk(r, g, b, HATCH_GCR);
-    let t = tones.map_or(t, |c| c.coverages(t));
-    color_coverage(t, astrolabel_core::encode::YELLOW)
 }
 
 /// Today's date as YYYY-MM-DD, for labeling test sheets: local, from
@@ -1027,11 +1017,10 @@ fn deep_gain(mut dark: Vec<f32>) -> f32 {
 /// `deep`, darks past the ceiling also get cyan and magenta hatch lines that fill
 /// the gaps (narrower ones would lie hidden under the black).
 fn deep_coverage(dark: f32, deep: bool, tones: Option<&Tones>) -> [f32; 4] {
-    use astrolabel_core::chart::{coverage_for, CEILING};
+    use astrolabel_core::chart::CEILING;
     let dark = dark.clamp(0.0, 1.0);
     let fill = if deep && dark > CEILING { dark } else { 0.0 };
-    let k = tones.map_or(dark, |c| c.coverage(3, dark));
-    [fill, fill, 0.0, coverage_for(k)]
+    [fill, fill, 0.0, luma_coverage(dark, tones)]
 }
 
 /// The printer's tone curves: --tones, or the built-in ones for cells of
@@ -1089,98 +1078,10 @@ const GRAY_DEFAULT: f32 = 0.25;
 /// Black coverage of calibrate's Astrolabel patches.
 const MARK_GRAY: f32 = 0.45;
 
-/// `image::imageops::resize` with `FilterType::Triangle`, the same to the
-/// bit, its rows spread over all cores: a vertical pass to f32, then a
-/// horizontal pass rounded to bytes.
-fn resize_triangle(src: &image::RgbImage, w: u32, h: u32) -> image::RgbImage {
+/// `src` at `w` × `h` px.
+fn resize(src: &image::RgbImage, w: u32, h: u32) -> image::RgbImage {
     let (sw, sh) = (src.width() as usize, src.height() as usize);
-    let (w, h) = (w as usize, h as usize);
-    if (w, h) == (sw, sh) {
-        return src.clone();
-    }
-    let tmp_rows = resize_taps(sh, h);
-    let mut tmp = vec![0f32; sw * h * 3];
-    par_rows(&mut tmp, sw * 3, |y, row| {
-        let (left, ws) = &tmp_rows[y];
-        for x in 0..sw {
-            let mut t = [0f32; 3];
-            for (i, &wt) in ws.iter().enumerate() {
-                let p = src.get_pixel(x as u32, (left + i) as u32).0;
-                for c in 0..3 {
-                    t[c] += p[c] as f32 * wt;
-                }
-            }
-            row[x * 3..x * 3 + 3].copy_from_slice(&t);
-        }
-    });
-    let cols = resize_taps(sw, w);
-    let mut out = vec![0u8; w * h * 3];
-    par_rows(&mut out, w * 3, |y, row| {
-        let line = &tmp[y * sw * 3..(y + 1) * sw * 3];
-        for (x, (left, ws)) in cols.iter().enumerate() {
-            let mut t = [0f32; 3];
-            for (i, &wt) in ws.iter().enumerate() {
-                let k = (left + i) * 3;
-                for c in 0..3 {
-                    t[c] += line[k + c] * wt;
-                }
-            }
-            for c in 0..3 {
-                row[x * 3 + c] = t[c].clamp(0.0, 255.0).round() as u8;
-            }
-        }
-    });
-    image::RgbImage::from_raw(w as u32, h as u32, out).unwrap()
-}
-
-/// For each of `n` output samples from `len` input ones: the first input
-/// sample used and the normalized triangle weights, as `image` computes them.
-fn resize_taps(len: usize, n: usize) -> Vec<(usize, Vec<f32>)> {
-    let ratio = len as f32 / n as f32;
-    let sratio = if ratio < 1.0 { 1.0 } else { ratio };
-    let support = sratio;
-    (0..n)
-        .map(|o| {
-            let at = (o as f32 + 0.5) * ratio;
-            let left = ((at - support).floor() as i64).clamp(0, len as i64 - 1);
-            let right = ((at + support).ceil() as i64).clamp(left + 1, len as i64);
-            let at = at - 0.5;
-            let mut ws: Vec<f32> = (left..right)
-                .map(|i| {
-                    let x = ((i as f32 - at) / sratio).abs();
-                    if x < 1.0 {
-                        1.0 - x
-                    } else {
-                        0.0
-                    }
-                })
-                .collect();
-            let sum: f32 = ws.iter().sum();
-            for v in &mut ws {
-                *v /= sum;
-            }
-            (left as usize, ws)
-        })
-        .collect()
-}
-
-/// Runs `f(y, row)` over every `row_len`-long row of `out`, in bands of
-/// rows on all cores.
-fn par_rows<T: Send>(out: &mut [T], row_len: usize, f: impl Fn(usize, &mut [T]) + Sync) {
-    let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
-    let rows = out.len() / row_len;
-    let band = rows.div_ceil(threads * 4).max(1);
-    let next = std::sync::Mutex::new(out.chunks_mut(band * row_len).enumerate());
-    std::thread::scope(|s| {
-        for _ in 0..threads {
-            s.spawn(|| loop {
-                let Some((b, chunk)) = next.lock().unwrap().next() else { break };
-                for (dy, row) in chunk.chunks_mut(row_len).enumerate() {
-                    f(b * band + dy, row);
-                }
-            });
-        }
-    });
+    image::RgbImage::from_raw(w, h, astrolabel_core::picture::resize::<3>(src.as_raw(), sw, sh, w as usize, h as usize)).unwrap()
 }
 
 /// Default printed size (mm) of a chart: US Letter (215.9 × 279.4 mm) to
@@ -1204,16 +1105,16 @@ fn payload_fits(codes: &CodeSet, cells: usize) -> Result<(), String> {
 
 /// The chart code, carrying the payload of --url, --text or --data if given.
 fn chart_codes(o: &Opts) -> Result<CodeSet, String> {
-    use astrolabel_core::payload::{Content, Payload};
+    use astrolabel_core::payload::{Message, Payload};
     let codes = CodeSet::chart();
     let content = match (o.get("url"), o.get("text"), o.get("data")) {
         (None, None, None) => return Ok(codes),
-        (Some(url), None, None) => Content::Url(url.clone()),
-        (None, Some(text), None) => Content::Text(text.clone()),
-        (None, None, Some(file)) => Content::Binary(std::fs::read(file).map_err(|e| format!("{file}: {e}"))?),
+        (Some(url), None, None) => Payload::Url(url.clone()),
+        (None, Some(text), None) => Payload::Text(text.clone()),
+        (None, None, Some(file)) => Payload::Data(std::fs::read(file).map_err(|e| format!("{file}: {e}"))?),
         _ => return Err("give one of --url, --text and --data".into()),
     };
-    let p = Payload::new(&content)?;
+    let p = Message::new(&content)?;
     println!("payload: {} ({} bits, {}, read from a view {} cells across)", payload_text(&content), p.len_bits(), p.describe(), p.view());
     Ok(codes.with_payload(p))
 }
@@ -1221,28 +1122,16 @@ fn chart_codes(o: &Opts) -> Result<CodeSet, String> {
 /// A payload for a terminal: a link as is (RFC 3986 characters only, so
 /// nothing in it acts on the terminal), text quoted and escaped, bytes by
 /// type and count with the first 32 in hex.
-fn payload_text(c: &astrolabel_core::payload::Content) -> String {
-    use astrolabel_core::payload::Content;
+fn payload_text(c: &astrolabel_core::payload::Payload) -> String {
+    use astrolabel_core::payload::Payload;
     let bytes = |what: &str, b: &[u8]| {
         let hex: String = b.iter().take(32).map(|x| format!("{x:02x}")).collect();
         format!("{what}, {} bytes: {hex}{}", b.len(), if b.len() > 32 { "..." } else { "" })
     };
     match c {
-        Content::Url(u) => u.clone(),
-        Content::Text(t) => format!("{t:?}"),
-        Content::Binary(data) => bytes("binary", data),
-    }
-}
-
-/// Why an image gave no position, in words.
-fn no_fix(e: &DecodeError) -> String {
-    match e {
-        DecodeError::TooSmall => "image too small (at least 32 x 32 px)".into(),
-        DecodeError::NoLattice => "no chart found at the image center".into(),
-        DecodeError::TooFewCells { cols, rows, need } => format!("too few cells read ({cols} x {rows}, {need} needed)"),
-        DecodeError::LowConfidence(f) => {
-            format!("rejected: confidence {:.2}, strength {:.1} (best guess x {:.1} y {:.1})", f.confidence, f.strength, f.x, f.y)
-        }
+        Payload::Url(u) => u.clone(),
+        Payload::Text(t) => format!("{t:?}"),
+        Payload::Data(data) => bytes("binary", data),
     }
 }
 
@@ -1254,7 +1143,7 @@ fn cmd_decode(pos: &[String], o: &Opts) -> Result<(), String> {
     let t = std::time::Instant::now();
     // Either kind of chart: the fix says which.
     let r = decode_photo(&img, &CodeSet::chart(), &p);
-    let codes = CodeSet::chart().found(r.as_ref().is_ok_and(|f| f.data_cells));
+    let codes = CodeSet::chart().found(r.as_ref().is_ok_and(|f| f.has_payload));
     if codes.split {
         println!("data cells: fix from the address cells");
     }
@@ -1282,10 +1171,10 @@ fn cmd_decode(pos: &[String], o: &Opts) -> Result<(), String> {
                     let ms = t.elapsed().as_secs_f64() * 1e3;
                     println!("payload: {}  ({} bits, {}, p wrong {:.0e}, {ms:.1} ms)", payload_text(&d.content), d.bits, d.printed.describe(), d.p_wrong);
                     if let Some(out) = o.get("data") {
-                        use astrolabel_core::payload::Content;
+                        use astrolabel_core::payload::Payload;
                         let b = match &d.content {
-                            Content::Url(s) | Content::Text(s) => s.as_bytes(),
-                            Content::Binary(data) => data,
+                            Payload::Url(s) | Payload::Text(s) => s.as_bytes(),
+                            Payload::Data(data) => data,
                         };
                         std::fs::write(out, b).map_err(|e| format!("{out}: {e}"))?;
                         println!("wrote {out}");
@@ -1294,7 +1183,7 @@ fn cmd_decode(pos: &[String], o: &Opts) -> Result<(), String> {
                 None => println!("payload: none found in {} cells", reader.cells()),
             }
             if o.contains_key("homography") {
-                let m = f.h.map(|v| v / f.h[8]);
+                let m = f.homography.map(|v| v / f.homography[8]);
                 println!("homography");
                 for r in m.chunks(3) {
                     println!("{:>13.5e} {:>13.5e} {:>13.5e}", r[0], r[1], r[2]);
@@ -1305,7 +1194,7 @@ fn cmd_decode(pos: &[String], o: &Opts) -> Result<(), String> {
             }
             Ok(())
         }
-        Err(e) => Err(no_fix(&e)),
+        Err(e) => Err(e.to_string()),
     }
 }
 
@@ -1319,7 +1208,7 @@ fn write_cell_plot(name: &str, src: &image::RgbImage, codes: &CodeSet, out: &str
     let (w, h) = (src.width() as usize, src.height() as usize);
     let gray: Vec<u8> = src.pixels().map(|p| ((299 * p[0] as u32 + 587 * p[1] as u32 + 114 * p[2] as u32 + 500) / 1000) as u8).collect();
     let t = std::time::Instant::now();
-    let (fix, cells) = locate_cells(w, h, Pixels::Gray(&gray), codes).map_err(|e| no_fix(&e))?;
+    let (fix, cells) = locate_cells(w, h, Pixels::Gray(&gray), codes).map_err(|e| e.to_string())?;
     let secs = t.elapsed().as_secs_f64();
     if cells.len() < 8 {
         return Err(format!("only {} cells found", cells.len()));

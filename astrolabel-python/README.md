@@ -19,27 +19,31 @@ This installs the Python module `astrolabel_chart` and the `astrolabel` command
 ```python
 import astrolabel_chart as ac
 
-# 2048 x 2048 px, 30 % black, origin cell (100, 200), turned 22.5°.
-c, m, y, k = ac.encode(2048, 2048, (100, 200), [0, 0, 0, 0.3])
+# A US Letter sheet at 600 dpi that shows a picture and carries a link.
+c, m, y, k = ac.encode(5100, 6600, picture=rgb, url="https://example.com")
 
-# The same, carrying a link. Or text="...", or data=b"...".
-c, m, y, k = ac.encode(2048, 2048, (100, 200), [0, 0, 0, 0.3], url="https://example.com")
+# A plain gray one: 25 % black, from origin cell (540, 512).
+c, m, y, k = ac.encode(5100, 6600, [0, 0, 0, 0.25], origin=(540, 512))
 ```
 
-Each plane is a (height, width) uint8 array, 1 where that toner prints.
-Coverage is each toner's hatch coverage, 0 to 1, C, M, Y, K: four numbers
-for the whole chart, or a (height, width, 4) array.
+Each plane is a (height, width) uint8 array, 1 where that toner prints. A
+picture, (H, W, 3) RGB or (H, W) gray uint8, is scaled to cover the chart.
+In place of one, give each toner's coverage, 0 to 1, C, M, Y, K: four numbers
+for the whole chart, or a (height, width, 4) array. A chart can carry
+`text="..."` or `data=b"..."` instead of a link.
+
 Cells are 32 px, 1.355 mm at 600 dpi; `cell_px` sets another size, such as
 64 for the same cells at 1200 dpi.
 
 ## Decode
 
 ```python
-fix = ac.decode(rgb)            # (H, W, 3) RGB or (H, W) gray uint8
+fix = ac.decode(photo)          # (H, W, 3) RGB or (H, W) gray uint8
 fix.x, fix.y                    # chart cell at the image center
 fix.angle, fix.cell_px          # rotation (radians) and cell pitch (px)
 fix.homography                  # 3 x 3, chart cells to image pixels
-ac.decode(next_rgb, prior=fix.homography)   # faster near a previous fix
+
+fix = ac.track(next_frame, fix) # in a video: faster, near the last fix
 ```
 
 The chart must cover the image center. `NoFixError` means no chart there;
@@ -48,25 +52,29 @@ its subclass `LowConfidenceError` carries the uncertain guess in `.fix`.
 ## Read a payload
 
 ```python
-reader = ac.PayloadReader()
-reader.add(rgb, fix)            # every cell this image shows, with its fix
-payload = reader.decode()       # None if there is none, or too little of it
-payload.kind, payload.content   # "url", "text" or "data"; str, or bytes
+payload = ac.read_payload(photo, fix)   # None if there is none, or too little of it
+payload.kind, payload.content           # "url", "text" or "data"; str, or bytes
 ```
 
-One image is often enough. For a long payload, `add` more images of the same
-chart, each with its own fix; what they show adds up.
+One image is often enough. For a long payload, add up several images of the
+same chart, each with its own fix:
+
+```python
+reader = ac.PayloadReader()
+reader.add(photo, fix)
+payload = reader.decode()
+```
 
 ## Locate every cell
 
 ```python
-fix, cells = ac.locate_cells(rgb)
+cells = ac.locate_cells(photo, fix)
 cells["i"], cells["j"]          # chart cell
 cells["x"], cells["y"]          # image position of its center, px
 ac.lattice_residuals(cells)     # (N, 2) offsets from the best-fit lattice
 ```
 
-Cell positions are measured from each cell's own hatching to about 1/1000
+Cell positions are measured from each cell's own hatching to about 1/2000
 cell. Only the surface the fix is on is returned.
 
 ## License

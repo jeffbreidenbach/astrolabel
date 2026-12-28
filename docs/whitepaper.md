@@ -1076,7 +1076,7 @@ Every stage, and where to read it in
 | Address cells | payload.rs | `is_address`, `SPLIT_PERIOD` |
 | Tracking | chart.rs | `decode_chart_tracked` |
 | Soft reads | payload.rs | `carrier_llrs`, `with_outliers` |
-| Payload format | payload.rs | `Payload::new`, `parse`, `LINK_CODES` |
+| Payload format | payload.rs | `Message::new`, `parse`, `LINK_CODES` |
 | Payload code | payload.rs | `SparseCode`, `DEGREES` |
 | Payload decoders | payload.rs | `checks_hold`; `decode_span` and `osd`; `decode_long`, `Graph::propagate`, `span_score`, `Graph::peel_score` |
 

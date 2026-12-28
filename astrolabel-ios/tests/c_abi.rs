@@ -4,7 +4,7 @@
 
 use astrolabel_core::chart::shoot_chart;
 use astrolabel_core::codes::{CodeSet, Rng};
-use astrolabel_core::payload::{Content, Payload};
+use astrolabel_core::payload::{Message, Payload};
 use astrolabel_core::sim::{CameraModel, PrintModel};
 use std::process::Command;
 
@@ -28,7 +28,7 @@ fn nv12(rgb: &[u8], w: usize, h: usize, row: usize) -> Vec<u8> {
 
 #[test]
 fn works_from_c() {
-    let codes = CodeSet::chart().with_payload(Payload::new(&Content::Url("https://example.com/a".into())).unwrap());
+    let codes = CodeSet::chart().with_payload(Message::new(&Payload::Url("https://example.com/a".into())).unwrap());
     let (w, h, row) = (960usize, 720usize, 1024usize);
     let cam = CameraModel { width: w, height: h, px_per_cell: 9.0, angle: 0.3, blur_px: 0.8, noise: 4.0, ..Default::default() };
     let tone = |i: i64, j: i64| 0.45 + 0.25 * ((i as f32) * 0.05).sin() * ((j as f32) * 0.04).cos();

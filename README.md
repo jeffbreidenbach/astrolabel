@@ -341,79 +341,62 @@ chart needs no **Clear**.
 
 ## API
 
-`astrolabel-core` is a Rust library with no dependencies.
+The Rust library, `astrolabel-core`, has no dependencies. The Python package,
+`astrolabel-chart`, has the same calls.
 
-One call encodes a chart, as four binary bitmaps, one each for cyan,
-magenta, yellow and black toner, marking every printer pixel that gets that
-toner. You give it each pixel's coverage per
-toner, from 0 to 1:
+**Encode.** You get four binary bitmaps, one each for cyan, magenta, yellow
+and black toner, marking every printer pixel that gets that toner:
 
 ```rust
-use astrolabel_core::{chart::{encode_chart_cmyk_tilted, TILT_DEG}, codes::CodeSet};
+use astrolabel_core::{Chart, Image};
 
-// A US Letter sheet at 600 dpi, 25 % black, turned 22.5°, origin (540, 512),
-// with 1.355 mm cells.
-let codes = CodeSet::chart();
-let [c, m, y, k] = encode_chart_cmyk_tilted(5100, 6600, (540, 512), TILT_DEG, &codes, &|_x, _y| [0.0, 0.0, 0.0, 0.25]);
+// A US Letter sheet at 600 dpi that shows a picture and carries a link.
+let chart = Chart::new(5100, 6600).origin(540, 512).url("https://example.com");
+let [c, m, y, k] = chart.picture(&Image::rgb(width, height, &rgb_bytes))?;
 ```
 
-`encode_chart_cmyk_sized` draws cells of another size, or for another
-resolution. `CodeSet::with_payload` adds a payload.
-`chart::color_coverage` and `chart::Tones::coverages` turn a color into
-hatch coverages and apply the tone curves, as `encode` does.
+```python
+import astrolabel_chart as ac
 
-One call decodes a frame:
-
-```rust
-use astrolabel_core::{codes::CodeSet, decode::{DecodeParams, Image}, chart::decode_chart};
-
-let codes = CodeSet::chart();
-let img = Image::darkness_from_rgb8(width, height, &rgb_bytes);
-match decode_chart(&img, &codes, &DecodeParams::default()) {
-    Ok(fix) => println!("chart cell ({:.2}, {:.2})", fix.x, fix.y),
-    Err(e) => println!("no fix: {e:?}"),
-}
+c, m, y, k = ac.encode(5100, 6600, picture=rgb, origin=(540, 512), url="https://example.com")
 ```
 
-The decoder reads the cells around the image center, so the chart must cover
-it; `fix.x`, `fix.y` is the cell there. `Fix` also has the angle, scale and
-`h`, the homography from chart cells to image pixels, which locates any
-other pixel; `decode_chart_tracked` decodes faster near a previous fix.
+The picture is scaled to cover the chart. In place of one, `flat` draws a
+single tone and `coverage` takes each pixel's coverage per toner, from 0 to 1
+(in Python, both are `coverage`). Cells are 32 px, 1.355 mm at 600 dpi, and
+turned 22.5°; `cell_px` and `turn` change that. A chart can carry `text` or
+`data` instead of a link.
 
-A payload is read from every cell the image shows, or several images do:
-
-```rust
-use astrolabel_core::{payload::{Content, Reader}, region::Pixels};
-
-let mut reader = Reader::default();
-reader.add_image(width, height, Pixels::Rgb(&rgb_bytes), &fix, &codes);
-if let Some(payload) = reader.decode() {
-    match payload.content {
-        Content::Url(s) | Content::Text(s) => println!("{s}"),
-        Content::Binary(bytes) => println!("{} bytes", bytes.len()),
-    }
-}
-```
-
-To find every cell in an image, with its position:
+**Decode.** The chart must cover the center of the image:
 
 ```rust
-use astrolabel_core::{codes::CodeSet, region::{locate_cells, Pixels}};
+use astrolabel_core::Image;
 
-let (fix, cells) = locate_cells(width, height, Pixels::Rgb(&rgb_bytes), &CodeSet::chart())?;
-for c in &cells {
+let photo = Image::rgb(width, height, &rgb_bytes);
+let fix = photo.decode()?;
+println!("cell ({:.2}, {:.2}) at the center", fix.x, fix.y);
+println!("payload: {:?}", photo.payload(&fix));
+for c in photo.locate_cells(&fix) {
     println!("cell ({}, {}) at pixel ({:.1}, {:.1})", c.i, c.j, c.x, c.y);
 }
 ```
 
-It decodes the fix, then checks the code cell by cell outward from it, and
-returns the cells that agree, each with the image position of its center,
-measured from its own hatching to about 1/2000 cell (see `--measure`). It 
-returns only the surface the fix is on; another piece or chart
-in the same image needs its own call, cropped around it.
-`region::lattice_residuals` gives each cell's offset from the lattice that
-best fits them all. `Pixels::Gray` is
-faster than `Pixels::Rgb`; color charts read best in RGB.
+```python
+fix = ac.decode(rgb)
+payload = ac.read_payload(rgb, fix)
+cells = ac.locate_cells(rgb, fix)
+```
+
+* The fix also has the angle, the scale and the homography from chart cells
+  to image pixels, which locates any other pixel.
+* In a video, `track` finds the chart faster near the previous frame's fix.
+* A long payload may need several images: `PayloadReader` adds them up.
+* `locate_cells` returns every cell the image shows, each measured from its
+  own hatching to about 1/2000 cell (see `--measure`). It covers only the
+  surface the fix is on; another piece or chart in the same image needs its
+  own call, cropped around it. `lattice_residuals` gives each cell's offset
+  from the lattice that best fits them all.
+* Images can be gray too, which is faster; color charts read best in RGB.
 
 ## Building
 

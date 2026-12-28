@@ -193,36 +193,37 @@ impl Default for DecodeParams {
 
 /// A decoded position.
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct Fix {
-    /// Global cell coordinates of the image center (cell centers are integers).
+    /// The chart cell at the image's center, across. Cell centers are
+    /// integers.
     pub x: f64,
+    /// The chart cell at the image's center, down.
     pub y: f64,
     /// Direction of the chart's +x axis in the image, radians (image y down).
     pub angle: f64,
-    /// Cell pitch in camera pixels.
+    /// Cell pitch in image pixels.
     pub cell_px: f64,
-    /// Decision margin as a z-score (bigger is better); min of both channels.
+    /// Decision margin as a z-score (bigger is better).
     pub confidence: f64,
-    /// Best alignment score in noise units; min of both channels.
+    /// Best alignment score in noise units.
     pub strength: f64,
-    /// Number of cells that contributed.
+    /// Number of cells read.
     pub cells: usize,
     /// Homography from global chart coordinates (cells, centers at integers)
     /// to image pixels, row-major: [x y w]ᵀ = H [X Y 1]ᵀ. Pixel (x, y) is
-    /// centered at (x, y), as in [`crate::region`]; so the image center is
+    /// centered at (x, y), so the image center is
     /// ((width − 1)/2, (height − 1)/2). Carries rotation, scale and
-    /// perspective; see [`pose_from_homography`] for the 3-D camera pose.
-    /// A prior for [`crate::chart::decode_chart_tracked`] uses the same
-    /// convention.
-    pub h: [f64; 9],
+    /// perspective.
+    pub homography: [f64; 9],
     /// Every cell the alignment read: global address (in the same period as
     /// `x`, `y`) and soft h value, positive for hatch lines along x + y
     /// (h-bit 1). Cells that disagree with the position code carry a
     /// payload, if the chart has one (see [`crate::payload`]).
+    #[doc(hidden)]
     pub soft: Vec<(i64, i64, f32)>,
-    /// The chart has data cells (see [`crate::payload`]): only its address
-    /// cells follow the position code, until its payload is known.
-    pub data_cells: bool,
+    /// The chart carries a payload.
+    pub has_payload: bool,
 }
 
 impl Fix {
@@ -230,14 +231,14 @@ impl Fix {
     /// period_x, 0 ≤ y < period_y): addresses repeat every period, and the
     /// decoders' arithmetic (a window's start plus an offset, a tracked
     /// position following its prior) can land on any repeat.
-    pub fn wrapped(mut self, codes: &CodeSet) -> Self {
+    pub(crate) fn wrapped(mut self, codes: &CodeSet) -> Self {
         let (px, py) = (codes.period_x() as f64, codes.period_y() as f64);
         let (dx, dy) = (self.x.div_euclid(px) * px, self.y.div_euclid(py) * py);
         if dx != 0.0 || dy != 0.0 {
             self.x -= dx;
             self.y -= dy;
             // Chart point X now is X + d before: H' = H · T(d).
-            self.h = mat3_mul(&self.h, &[1.0, 0.0, dx, 0.0, 1.0, dy, 0.0, 0.0, 1.0]);
+            self.homography = mat3_mul(&self.homography, &[1.0, 0.0, dx, 0.0, 1.0, dy, 0.0, 0.0, 1.0]);
             let (di, dj) = (dx as i64, dy as i64);
             self.soft.iter_mut().for_each(|c| {
                 c.0 -= di;
@@ -249,10 +250,12 @@ impl Fix {
 
     /// This fix of an [`Image::halved`], in the `width` × `height` one's px.
     pub(crate) fn at_twice(mut self, width: usize, height: usize) -> Self {
-        self.h = mul3(&HALF_TO_FULL, &self.h);
+        self.homography = mul3(&HALF_TO_FULL, &self.homography);
         self.cell_px *= 2.0;
         // The halved image's center is up to half a px off the full one's.
-        if let Some((x, y)) = crate::region::invert(&self.h).and_then(|m| crate::region::apply(&m, (width as f64 - 1.0) / 2.0, (height as f64 - 1.0) / 2.0)) {
+        if let Some((x, y)) =
+            crate::region::invert(&self.homography).and_then(|m| crate::region::apply(&m, (width as f64 - 1.0) / 2.0, (height as f64 - 1.0) / 2.0))
+        {
             (self.x, self.y) = (x, y);
         }
         self
@@ -344,13 +347,34 @@ pub fn pose_from_homography(h: &[f64; 9], f_px: f64, cx: f64, cy: f64) -> Option
     })
 }
 
+/// Why an image gave no position.
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub enum DecodeError {
+    /// The image is under 32 × 32 px.
     TooSmall,
-    NoLattice,
+    /// No chart hatching at the image's center.
+    NoChart,
+    /// The chart shows too few cells.
     TooFewCells { cols: usize, rows: usize, need: usize },
+    /// The position is uncertain; this is the best guess.
     LowConfidence(Fix),
 }
+
+impl std::fmt::Display for DecodeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            DecodeError::TooSmall => write!(f, "image too small (at least 32 x 32 px)"),
+            DecodeError::NoChart => write!(f, "no chart found at the image center"),
+            DecodeError::TooFewCells { cols, rows, need } => write!(f, "too few cells read ({cols} x {rows}, {need} needed)"),
+            DecodeError::LowConfidence(x) => {
+                write!(f, "rejected: confidence {:.2}, strength {:.1} (best guess x {:.1} y {:.1})", x.confidence, x.strength, x.x, x.y)
+            }
+        }
+    }
+}
+
+impl std::error::Error for DecodeError {}
 
 /// Projective map between lattice coordinates q = (m, n) and pixels p
 /// (cell centers at integer q). Starts affine, refined to a homography so it

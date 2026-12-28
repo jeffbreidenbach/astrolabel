@@ -156,7 +156,7 @@ pub struct CodeSet {
     /// [`crate::payload`]), or none. Decoders leave it empty until they have
     /// read it: they read the position code, and the payload from the data
     /// cells against it.
-    pub payload: Option<std::sync::Arc<crate::payload::Payload>>,
+    pub payload: Option<std::sync::Arc<crate::payload::Message>>,
     /// The chart's data cells carry a payload: without it known, only the
     /// address cells ([`crate::payload::is_address`]) can be read against
     /// the code.
@@ -303,7 +303,7 @@ impl CodeSet {
 
     /// This code set carrying `payload`. The address cells' pattern tiles
     /// the code's period, so it must be a multiple of the pattern's.
-    pub fn with_payload(mut self, payload: crate::payload::Payload) -> Self {
+    pub fn with_payload(mut self, payload: crate::payload::Message) -> Self {
         let p = crate::payload::SPLIT_PERIOD as usize;
         assert!(self.period_x().is_multiple_of(p) && self.period_y().is_multiple_of(p));
         self.split = true;
@@ -318,11 +318,11 @@ impl CodeSet {
         self
     }
 
-    /// This code set for a chart found with data cells, if `data_cells`
-    /// ([`crate::decode::Fix::data_cells`]): its address cells alone, until
+    /// This code set for a chart found with data cells, if `has_payload`
+    /// ([`crate::decode::Fix::has_payload`]): its address cells alone, until
     /// its payload is known.
-    pub fn found(&self, data_cells: bool) -> CodeSet {
-        if data_cells && !self.split {
+    pub fn found(&self, has_payload: bool) -> CodeSet {
+        if has_payload && !self.split {
             self.clone().splitting()
         } else {
             self.clone()

@@ -345,6 +345,22 @@ pub fn color_coverage(cmyk: [f32; 4], floor_ink: usize) -> [f32; 4] {
 /// own screening (thin black hatch lines, colored toner in the gaps).
 pub const HATCH_GCR: f32 = 0.4;
 
+/// Hatch coverages (C, M, Y, K) for a color in color charts: its toner
+/// tones, through the printer's measured curves (unless `linear`), then
+/// [`color_coverage`].
+pub fn hatch_color(r: f32, g: f32, b: f32, tones: Option<&Tones>) -> [f32; 4] {
+    let t = crate::encode::rgb_to_cmyk(r, g, b, HATCH_GCR);
+    let t = tones.map_or(t, |c| c.coverages(t));
+    color_coverage(t, crate::encode::YELLOW)
+}
+
+/// Black's hatch coverage for a darkness (0 to 1) in black-only charts:
+/// through its measured curve (unless `linear`), within [`coverage_for`].
+pub fn luma_coverage(dark: f32, tones: Option<&Tones>) -> f32 {
+    let dark = dark.clamp(0.0, 1.0);
+    coverage_for(tones.map_or(dark, |c| c.coverage(3, dark)))
+}
+
 /// How far printed charts are turned on the paper by default
 /// (counterclockwise as seen, degrees): the chart's 45° hatch lines print at 22.5°
 /// and 112.5°. The turn is a parameter of the encoder; this is its default. On a
@@ -1208,7 +1224,7 @@ const FIT_REACH: f64 = 40.0;
 const FIT_SCHEDULE: [(f64, bool, usize); 5] = [(4.0, false, 1), (7.0, true, 1), (12.0, true, 2), (20.0, true, 2), (FIT_REACH, true, 2)];
 
 /// A homography to the decoder's image px (pixel k centered at k + 0.5)
-/// as one to the convention of [`Fix::h`] (pixel k centered at k).
+/// as one to the convention of [`Fix::homography`] (pixel k centered at k).
 fn centers_at_integers(h: &[f64; 9]) -> [f64; 9] {
     mul3(&[1.0, 0.0, -0.5, 0.0, 1.0, -0.5, 0.0, 0.0, 1.0], h)
 }
@@ -1234,7 +1250,7 @@ pub fn decode_chart(img: &Image, codes: &CodeSet, p: &DecodeParams) -> Result<Fi
     if img.width < 32 || img.height < 32 {
         return Err(DecodeError::TooSmall);
     }
-    let (g1, g2) = find_carriers(img, p).ok_or(DecodeError::NoLattice)?;
+    let (g1, g2) = find_carriers(img, p).ok_or(DecodeError::NoChart)?;
     // Cell size in image px: a 16 px cell spans 2·√2 periods of a carrier.
     let gm = 0.5 * (g1[0].hypot(g1[1]) + g2[0].hypot(g2[1]));
     let cell_px = 2.0 * std::f64::consts::SQRT_2 / gm;
@@ -1246,13 +1262,13 @@ pub fn decode_chart(img: &Image, codes: &CodeSet, p: &DecodeParams) -> Result<Fi
         scale: s,
     };
     for &(r, projective, stride) in &FIT_SCHEDULE {
-        let b = accumulate(img, &pm, r * cell_px, stride).ok_or(DecodeError::NoLattice)?;
-        pm = refit(&b, &pm, projective).ok_or(DecodeError::NoLattice)?;
+        let b = accumulate(img, &pm, r * cell_px, stride).ok_or(DecodeError::NoChart)?;
+        pm = refit(&b, &pm, projective).ok_or(DecodeError::NoChart)?;
     }
-    let b = accumulate(img, &pm, FIT_REACH * cell_px, 1).ok_or(DecodeError::NoLattice)?;
-    let lc = read_cells(&b, &pm, center).ok_or(DecodeError::NoLattice)?;
+    let b = accumulate(img, &pm, FIT_REACH * cell_px, 1).ok_or(DecodeError::NoChart)?;
+    let lc = read_cells(&b, &pm, center).ok_or(DecodeError::NoChart)?;
     let mut fix = align_cells(&lc, img, codes)?;
-    fix.h = centers_at_integers(&fix.h);
+    fix.homography = centers_at_integers(&fix.homography);
     let fix = fix.wrapped(codes);
     if fix.confidence < p.min_confidence || fix.strength < p.min_strength {
         return Err(DecodeError::LowConfidence(fix));
@@ -1328,10 +1344,10 @@ pub fn decode_chart_tracked(img: &Image, codes: &CodeSet, p: &DecodeParams, prio
     // Less than half the period: farther, the same addresses come again.
     let radius = radius.clamp(1, (codes.period_x().min(codes.period_y()) as i64 / 2 - 1).max(1));
     let center = [img.width as f64 / 2.0, img.height as f64 / 2.0];
-    // The prior has pixel centers at integers (as [`Fix::h`]); inside the
+    // The prior has pixel centers at integers (as [`Fix::homography`]); inside the
     // decoder they are at +0.5.
     let prior = &mul3(&[1.0, 0.0, 0.5, 0.0, 1.0, 0.5, 0.0, 0.0, 1.0], prior);
-    let to_chart = invert(prior).ok_or(DecodeError::NoLattice)?;
+    let to_chart = invert(prior).ok_or(DecodeError::NoChart)?;
     // Cell size at the center: √|det| of the prior's local Jacobian.
     let pc = |x: f64, y: f64| {
         let w = prior[6] * x + prior[7] * y + prior[8];
@@ -1345,7 +1361,7 @@ pub fn decode_chart_tracked(img: &Image, codes: &CodeSet, p: &DecodeParams, prio
     let (ax, ay, bx, by) = (b[0] - a[0], b[1] - a[1], c[0] - a[0], c[1] - a[1]);
     let cell_px = (ax * by - ay * bx).abs().sqrt();
     if !(3.0..200.0).contains(&cell_px) {
-        return Err(DecodeError::NoLattice);
+        return Err(DecodeError::NoChart);
     }
     // Chart cell (x, y) (centers at integers) → phases: chart px X = 16x + 8,
     // u1 = (X + Y)/8, u2 = (X − Y)/8.
@@ -1355,16 +1371,16 @@ pub fn decode_chart_tracked(img: &Image, codes: &CodeSet, p: &DecodeParams, prio
     let mut m = mul3(&u, &mul3(&to_chart, &d));
     let k = m[8];
     if k.abs() < 1e-12 {
-        return Err(DecodeError::NoLattice);
+        return Err(DecodeError::NoChart);
     }
     m.iter_mut().for_each(|v| *v /= k);
     let mut pm = PhaseMap { m, center, scale: s };
     for _ in 0..2 {
-        let b = accumulate(img, &pm, FIT_REACH * s, 2).ok_or(DecodeError::NoLattice)?;
-        pm = refit(&b, &pm, true).ok_or(DecodeError::NoLattice)?;
+        let b = accumulate(img, &pm, FIT_REACH * s, 2).ok_or(DecodeError::NoChart)?;
+        pm = refit(&b, &pm, true).ok_or(DecodeError::NoChart)?;
     }
-    let b = accumulate(img, &pm, FIT_REACH * s, 1).ok_or(DecodeError::NoLattice)?;
-    let lc = read_cells(&b, &pm, center).ok_or(DecodeError::NoLattice)?;
+    let b = accumulate(img, &pm, FIT_REACH * s, 1).ok_or(DecodeError::NoChart)?;
+    let lc = read_cells(&b, &pm, center).ok_or(DecodeError::NoChart)?;
     // The rotation and shift that take this frame's cells to the prior's:
     // global ≈ rotate(rot, m, n) + t.
     let qc = lc.lat.to_lattice(center);
@@ -1453,7 +1469,7 @@ pub fn decode_chart_tracked(img: &Image, codes: &CodeSet, p: &DecodeParams, prio
         _ => [-a2[0], -a2[1]],
     };
     let fix = Fix {
-        h: centers_at_integers(&chart_homography(&lc.lat, rot, ti as f64, tj as f64)),
+        homography: centers_at_integers(&chart_homography(&lc.lat, rot, ti as f64, tj as f64)),
         x: ri + ti as f64,
         y: rj + tj as f64,
         angle: ei[1].atan2(ei[0]),
@@ -1462,7 +1478,7 @@ pub fn decode_chart_tracked(img: &Image, codes: &CodeSet, p: &DecodeParams, prio
         strength: best / noise,
         cells: lc.cells,
         soft: cells.iter().map(|&(i, j, v)| (i + ti, j + tj, v as f32)).collect(),
-        data_cells: codes.split,
+        has_payload: codes.split,
     };
     let fix = fix.wrapped(codes);
     if fix.confidence < p.min_confidence || fix.strength < p.min_strength {
@@ -1535,7 +1551,7 @@ fn align_cells(lc: &HatchCells, img: &Image, codes: &CodeSet) -> Result<Fix, Dec
             }
         }
         if used.is_empty() {
-            return Err(DecodeError::NoLattice);
+            return Err(DecodeError::NoChart);
         }
         let cols = (imax - imin + 1) as usize;
         let rows = (jmax - jmin + 1) as usize;
@@ -1639,13 +1655,13 @@ fn align_cells(lc: &HatchCells, img: &Image, codes: &CodeSet) -> Result<Fix, Dec
     };
     // The hypothesis that explains the reads better: the stronger best.
     let strength_of = |h: usize| best[h].map_or(f64::NEG_INFINITY, |b| b.0 / energy(b.1, b.2, b.3, h == 0));
-    let data_cells = hyps.iter().copied().max_by(|&x, &y| strength_of(x).total_cmp(&strength_of(y))) == Some(1);
-    let h = data_cells as usize;
+    let has_payload = hyps.iter().copied().max_by(|&x, &y| strength_of(x).total_cmp(&strength_of(y))) == Some(1);
+    let h = has_payload as usize;
     let mut second = second[h];
     let Some((mut hb, mut rot, mut hi, mut hj, mut imin, mut jmin)) = best[h] else {
-        return Err(extent_err.unwrap_or(DecodeError::NoLattice));
+        return Err(extent_err.unwrap_or(DecodeError::NoChart));
     };
-    let mut noise = energy(rot, hi, hj, !data_cells);
+    let mut noise = energy(rot, hi, hj, !has_payload);
     if printed {
         // Each candidate's score as printed: Σ read · (±1 of the cell's bit).
         let exact = |t: &(f64, usize, usize, usize, i64, i64)| -> f64 {
@@ -1698,7 +1714,7 @@ fn align_cells(lc: &HatchCells, img: &Image, codes: &CodeSet) -> Result<Fix, Dec
         _ => [-a2[0], -a2[1]],
     };
     Ok(Fix {
-        h: chart_homography(&lc.lat, rot, gi - imin as f64, gj - jmin as f64),
+        homography: chart_homography(&lc.lat, rot, gi - imin as f64, gj - jmin as f64),
         x: gi + (ci - imin as f64),
         y: gj + (cj - jmin as f64),
         angle: ei[1].atan2(ei[0]),
@@ -1707,7 +1723,7 @@ fn align_cells(lc: &HatchCells, img: &Image, codes: &CodeSet) -> Result<Fix, Dec
         strength,
         cells: lc.cells,
         soft,
-        data_cells,
+        has_payload,
     })
 }
 
@@ -1753,7 +1769,7 @@ mod tests {
             let (cx, cy) = ((w as f64 - 1.0) / 2.0, (h as f64 - 1.0) / 2.0);
             assert!((f.x - want(cx, 600.0)).abs() < 0.03 && (f.y - want(cy, 700.0)).abs() < 0.03, "{w} x {h}: at ({:.3}, {:.3})", f.x, f.y);
             assert!((f.cell_px - 32.0).abs() < 0.1, "cell {:.2} px", f.cell_px);
-            let m = &f.h;
+            let m = &f.homography;
             let (x, y) = (m[0] * 610.0 + m[1] * 705.0 + m[2], m[3] * 610.0 + m[4] * 705.0 + m[5]);
             let d = m[6] * 610.0 + m[7] * 705.0 + m[8];
             assert!((want(x / d, 600.0) - 610.0).abs() < 0.03 && (want(y / d, 700.0) - 705.0).abs() < 0.03, "cell (610, 705) at ({x:.2}, {y:.2})");
@@ -1888,7 +1904,7 @@ mod tests {
             let b = shoot_chart(&codes, &tone, c2, &PrintModel::default(), &cam, &mut rng);
             let img = Image::darkness_from_rgb8(b.width, b.height, &b.rgb);
             let t = std::time::Instant::now();
-            let r = decode_chart_tracked(&img, &codes, &p, &fa.h, 12);
+            let r = decode_chart_tracked(&img, &codes, &p, &fa.homography, 12);
             fast += t.elapsed();
             match r {
                 Ok(f) if near(&f, &b, 0.2) => ok += 1,

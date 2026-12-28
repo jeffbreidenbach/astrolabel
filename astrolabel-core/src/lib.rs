@@ -1,29 +1,22 @@
-//! Self-locating halftone charts: the position code, the chart encoder and
-//! decoder (`chart`), the region check and a print/camera simulator.
+//! Self-locating halftone charts: printed pictures whose every small patch
+//! says where on the picture it is, and which can carry a link, text or data.
 //!
-//! ```no_run
-//! use astrolabel_core::{codes::CodeSet, decode::{DecodeParams, Image}, chart::decode_chart};
+//! [`Chart`] encodes one. [`Image`] decodes a photo of one: where it looks,
+//! what the chart carries, and every cell it shows.
 //!
-//! # let (width, height, rgb_bytes) = (0usize, 0usize, Vec::<u8>::new());
-//! let codes = CodeSet::chart();
-//! let img = Image::darkness_from_rgb8(width, height, &rgb_bytes);
-//! match decode_chart(&img, &codes, &DecodeParams::default()) {
-//!     Ok(fix) => println!("chart cell ({:.2}, {:.2}), {:.1} px per cell", fix.x, fix.y, fix.cell_px),
-//!     Err(e) => println!("no fix: {e:?}"),
-//! }
 //! ```
+//! use astrolabel_core::{Chart, Image, Payload};
 //!
-//! Every cell in an image, with the image position of its center:
+//! # fn main() -> Result<(), Box<dyn std::error::Error>> {
+//! let chart = Chart::new(1024, 1024).origin(100, 200).url("https://example.com");
+//! let [_c, _m, _y, k] = chart.flat([0.0, 0.0, 0.0, 0.25])?;
 //!
-//! ```no_run
-//! # fn main() -> Result<(), astrolabel_core::decode::DecodeError> {
-//! use astrolabel_core::{codes::CodeSet, region::{locate_cells, Pixels}};
-//!
-//! # let (width, height, rgb_bytes) = (0usize, 0usize, Vec::<u8>::new());
-//! let (fix, cells) = locate_cells(width, height, Pixels::Rgb(&rgb_bytes), &CodeSet::chart())?;
-//! for c in &cells {
-//!     println!("cell ({}, {}) at pixel ({:.1}, {:.1})", c.i, c.j, c.x, c.y);
-//! }
+//! // Black where the printer puts toner: as good as a photo.
+//! let photo: Vec<u8> = k.iter().map(|&toner| 255 * (1 - toner)).collect();
+//! let photo = Image::gray(1024, 1024, &photo);
+//! let fix = photo.decode()?;
+//! println!("cell ({:.2}, {:.2}), {:.1} px per cell", fix.x, fix.y, fix.cell_px);
+//! assert_eq!(photo.payload(&fix), Some(Payload::Url("https://example.com".into())));
 //! # Ok(())
 //! # }
 //! ```
@@ -33,11 +26,30 @@
 // one error per camera frame its size does not matter.
 #![allow(clippy::result_large_err)]
 
+mod api;
+pub use api::{Chart, EncodeError, Image, PayloadReader, CHART_CELLS, DEFAULT_CELL_PX, DEFAULT_TURN};
+pub use chart::SYMBOLOGY_VERSION;
+pub use decode::{DecodeError, Fix};
+pub use payload::Payload;
+pub use region::{lattice_residuals, Cell};
+
+// The workings, public only for this project's own command, apps and
+// benchmarks: they may change in any release.
+#[doc(hidden)]
 pub mod chart;
+#[doc(hidden)]
 pub mod codes;
+#[doc(hidden)]
 pub mod decode;
+#[doc(hidden)]
 pub mod encode;
+#[doc(hidden)]
 pub mod fft;
+#[doc(hidden)]
 pub mod payload;
+#[doc(hidden)]
+pub mod picture;
+#[doc(hidden)]
 pub mod region;
+#[doc(hidden)]
 pub mod sim;

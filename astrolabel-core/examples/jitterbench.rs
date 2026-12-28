@@ -15,7 +15,7 @@
 //! left, across and along each cell's strokes.
 use astrolabel_core::chart::{encode_chart_cmyk_tilted, tilted_map, CELL, PRINT_CELL, TILT_DEG};
 use astrolabel_core::codes::{CodeSet, Rng};
-use astrolabel_core::region::{lattice_residuals, locate_cells, LocatedCell, Pixels};
+use astrolabel_core::region::{lattice_residuals, locate_cells, Cell, Pixels};
 use astrolabel_core::sim::gaussian_blur;
 
 /// Chart px per device px: cells of the default printed size, 1.355 mm.
@@ -158,7 +158,7 @@ fn jitter_main(specs: &str) {
                 // Fit the lattice to the cells less their true shifts: what is
                 // left of each is its measurement error; the measured shift is
                 // the cell's offset from that lattice.
-                let corrected: Vec<LocatedCell> = cells.iter().zip(&truth).map(|(c, t)| LocatedCell { i: c.i, j: c.j, x: c.x - t.0, y: c.y - t.1 }).collect();
+                let corrected: Vec<Cell> = cells.iter().zip(&truth).map(|(c, t)| Cell { i: c.i, j: c.j, x: c.x - t.0, y: c.y - t.1 }).collect();
                 let err = lattice_residuals(&corrected);
                 let meas: Vec<(f64, f64)> = err.iter().zip(&truth).map(|(e, t)| (e.0 + t.0, e.1 + t.1)).collect();
                 let rms = |v: &mut dyn Iterator<Item = f64>| {
@@ -238,7 +238,7 @@ fn main() {
                     std::fs::write(p, f).unwrap();
                 }
                 let cell = PRINT_CELL as f64 * dpi / 600.0;
-                let stats = |cells: &[LocatedCell]| {
+                let stats = |cells: &[Cell]| {
                     let mut r: Vec<f64> = lattice_residuals(cells).iter().map(|d| d.0.hypot(d.1)).collect();
                     r.sort_by(f64::total_cmp);
                     let rms = (r.iter().map(|v| v * v).sum::<f64>() / r.len() as f64).sqrt();

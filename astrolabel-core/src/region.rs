@@ -987,13 +987,16 @@ pub fn verified_region<const C: usize>(
     region
 }
 
-/// A chart cell found in an image: its chart coordinates (i, j) and the
-/// image position (x, y) of its center, in pixels.
+/// A chart cell found in an image.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct LocatedCell {
+pub struct Cell {
+    /// Its place on the chart, across.
     pub i: i64,
+    /// Its place on the chart, down.
     pub j: i64,
+    /// Image position of its center, px across. Pixel k is centered at k.
     pub x: f64,
+    /// Image position of its center, px down.
     pub y: f64,
 }
 
@@ -1006,14 +1009,27 @@ pub enum Pixels<'a> {
     Gray(&'a [u8]),
 }
 
-/// Decodes an image and returns the fix and every chart cell the image
-/// shows, each with the image position of its center.
+/// Decodes an image and returns the fix ([`decode_photo`]'s) and every chart
+/// cell the image shows ([`locate_cells_at`]).
 ///
-/// The fix comes from the cells around the image center, so the chart must
-/// cover it. The cells are those of the surface that fix is on, checked
-/// against the code block by block ([`verified_region`]) across the whole
-/// image; another piece or chart in the same image needs its own call, with
-/// the image cropped around it.
+/// Panics if `pixels` is shorter than the image.
+pub fn locate_cells(width: usize, height: usize, pixels: Pixels, codes: &CodeSet) -> Result<(Fix, Vec<Cell>), DecodeError> {
+    let img = match pixels {
+        Pixels::Rgb(rgb) => Image::darkness_from_rgb8(width, height, &rgb[..3 * width * height]),
+        Pixels::Gray(gray) => Image::darkness_from_luma8(width, height, width, gray),
+    };
+    let fix = decode_photo(&img, codes, &DecodeParams::default())?;
+    let cells = locate_cells_at(width, height, pixels, &fix, codes);
+    Ok((fix, cells))
+}
+
+/// Every chart cell an image shows, each with the image position of its
+/// center.
+///
+/// The cells are those of the surface that `fix`, a fix of this image, is on,
+/// checked against the code block by block ([`verified_region`]) across the
+/// whole image; another piece or chart in the same image needs its own call,
+/// with the image cropped around it.
 ///
 /// Each cell is then measured on its own. Its hatch strokes lie at whole
 /// phases of one carrier, (x ± y)/8 in chart px, so that carrier's phase over
@@ -1024,39 +1040,40 @@ pub enum Pixels<'a> {
 /// for a whole window are left out. Gray is faster than RGB and as accurate
 /// for black charts; color charts read better in RGB.
 ///
-/// The fix is [`decode_photo`]'s, found on a smaller copy of the image if it
-/// takes one; the cells are always measured in the image as given.
-///
 /// Panics if `pixels` is shorter than the image.
-pub fn locate_cells(width: usize, height: usize, pixels: Pixels, codes: &CodeSet) -> Result<(Fix, Vec<LocatedCell>), DecodeError> {
-    let (fix, cells) = match pixels {
-        Pixels::Rgb(rgb) => {
-            assert!(rgb.len() >= 3 * width * height, "RGB image too short");
-            let img = Image::darkness_from_rgb8(width, height, rgb);
-            locate::<3>(width, height, &img, |x, y, k| rgb[3 * (y * width + x) + k], codes)?
+pub fn locate_cells_at(width: usize, height: usize, pixels: Pixels, fix: &Fix, codes: &CodeSet) -> Vec<Cell> {
+    // Reach the whole image: no cell in it is farther from the fix than this.
+    let reach = (width + height) as f64 / fix.cell_px.max(1.0) + 2.0;
+    let region = image_region(width, height, pixels, fix, codes, &RegionParams { max_cells: reach, ..Default::default() });
+    let mut cells = Vec::new();
+    if let Some((i0, j0, i1, j1)) = region.cell_bounds() {
+        for j in j0..=j1 {
+            for i in i0..=i1 {
+                if !region.contains(i, j) {
+                    continue;
+                }
+                if let Some((x, y)) = region.to_image(&fix.homography, i as f64, j as f64) {
+                    if (0.0..width as f64).contains(&x) && (0.0..height as f64).contains(&y) {
+                        cells.push(Cell { i, j, x, y });
+                    }
+                }
+            }
         }
-        Pixels::Gray(gray) => {
-            assert!(gray.len() >= width * height, "gray image too short");
-            let img = Image::darkness_from_luma8(width, height, width, gray);
-            locate::<1>(width, height, &img, |x, y, _| gray[y * width + x], codes)?
-        }
-    };
-    let cells = measure(width, height, pixels, &codes.found(fix.data_cells), cells);
-    Ok((fix, cells))
+    }
+    measure(width, height, pixels, &codes.found(fix.has_payload), cells)
 }
 
 /// Where `fix` holds in an image: the chart surface it is on, checked against
 /// the code block by block ([`verified_region`]).
-pub(crate) fn image_region(width: usize, height: usize, pixels: Pixels, fix: &Fix, codes: &CodeSet) -> Region {
-    let p = RegionParams::default();
+pub(crate) fn image_region(width: usize, height: usize, pixels: Pixels, fix: &Fix, codes: &CodeSet, p: &RegionParams) -> Region {
     match pixels {
         Pixels::Rgb(rgb) => {
             assert!(rgb.len() >= 3 * width * height, "RGB image too short");
-            region_in::<3>(width, height, |x, y, k| rgb[3 * (y * width + x) + k], fix, codes, &p)
+            region_in::<3>(width, height, |x, y, k| rgb[3 * (y * width + x) + k], fix, codes, p)
         }
         Pixels::Gray(gray) => {
             assert!(gray.len() >= width * height, "gray image too short");
-            region_in::<1>(width, height, |x, y, _| gray[y * width + x], fix, codes, &p)
+            region_in::<1>(width, height, |x, y, _| gray[y * width + x], fix, codes, p)
         }
     }
 }
@@ -1064,7 +1081,7 @@ pub(crate) fn image_region(width: usize, height: usize, pixels: Pixels, fix: &Fi
 /// [`image_region`] for `C` channels; `px(x, y, k)` is channel k at pixel (x, y).
 fn region_in<const C: usize>(width: usize, height: usize, px: impl Fn(usize, usize, usize) -> u8, fix: &Fix, codes: &CodeSet, p: &RegionParams) -> Region {
     // A chart found with data cells: its address cells alone follow the code.
-    let codes = &codes.found(fix.data_cells);
+    let codes = &codes.found(fix.has_payload);
     let sample = |x: f64, y: f64| -> [f64; C] {
         let (x, y) = (x.clamp(0.0, width as f64 - 1.0), y.clamp(0.0, height as f64 - 1.0));
         // Not negative, so truncating is flooring (and much cheaper than
@@ -1075,46 +1092,14 @@ fn region_in<const C: usize>(width: usize, height: usize, px: impl Fn(usize, usi
         let at = |xx: usize, yy: usize, k: usize| px(xx, yy, k) as f64;
         std::array::from_fn(|k| (at(x0, y0, k) * (1.0 - tx) + at(x1, y0, k) * tx) * (1.0 - ty) + (at(x0, y1, k) * (1.0 - tx) + at(x1, y1, k) * tx) * ty)
     };
-    verified_region(width, height, sample, &fix.h, codes, fix.x, fix.y, p)
-}
-
-/// The cells of [`locate_cells`] where the region check puts them (to about
-/// a hundredth of a cell), for `C` channels; `px(x, y, k)` is channel k at
-/// pixel (x, y).
-fn locate<const C: usize>(
-    width: usize,
-    height: usize,
-    img: &Image,
-    px: impl Fn(usize, usize, usize) -> u8,
-    codes: &CodeSet,
-) -> Result<(Fix, Vec<LocatedCell>), DecodeError> {
-    let fix = decode_photo(img, codes, &DecodeParams::default())?;
-    // Reach the whole image: no cell in it is farther from the fix than this.
-    let reach = (width + height) as f64 / fix.cell_px.max(1.0) + 2.0;
-    let region = region_in::<C>(width, height, px, &fix, codes, &RegionParams { max_cells: reach, ..Default::default() });
-    let mut cells = Vec::new();
-    if let Some((i0, j0, i1, j1)) = region.cell_bounds() {
-        for j in j0..=j1 {
-            for i in i0..=i1 {
-                if !region.contains(i, j) {
-                    continue;
-                }
-                if let Some((x, y)) = region.to_image(&fix.h, i as f64, j as f64) {
-                    if (0.0..width as f64).contains(&x) && (0.0..height as f64).contains(&y) {
-                        cells.push(LocatedCell { i, j, x, y });
-                    }
-                }
-            }
-        }
-    }
-    Ok((fix, cells))
+    verified_region(width, height, sample, &fix.homography, codes, fix.x, fix.y, p)
 }
 
 /// Each cell's offset (image px) from the projective lattice, chart cells to
 /// image pixels, that best fits all of `cells` (least squares). On a flat
 /// chart, scanned or photographed, what is left is the jitter of the print,
 /// the scan and the measurement.
-pub fn lattice_residuals(cells: &[LocatedCell]) -> Vec<(f64, f64)> {
+pub fn lattice_residuals(cells: &[Cell]) -> Vec<(f64, f64)> {
     if cells.len() < 8 {
         return vec![(f64::NAN, f64::NAN); cells.len()];
     }
@@ -1132,7 +1117,7 @@ pub fn lattice_residuals(cells: &[LocatedCell]) -> Vec<(f64, f64)> {
 /// [`lattice_residuals`]: where the lattice maps the cell's image position,
 /// less its address. Unlike image px, it does not depend on the camera's
 /// resolution or distance, or on where perspective puts the cell.
-pub fn lattice_residuals_cells(cells: &[LocatedCell]) -> Vec<(f64, f64)> {
+pub fn lattice_residuals_cells(cells: &[Cell]) -> Vec<(f64, f64)> {
     if cells.len() < 8 {
         return vec![(f64::NAN, f64::NAN); cells.len()];
     }
@@ -1147,7 +1132,7 @@ pub fn lattice_residuals_cells(cells: &[LocatedCell]) -> Vec<(f64, f64)> {
 }
 
 /// Each located cell measured on its own (see [`locate_cells`]).
-fn measure(width: usize, height: usize, pixels: Pixels, codes: &CodeSet, cells: Vec<LocatedCell>) -> Vec<LocatedCell> {
+fn measure(width: usize, height: usize, pixels: Pixels, codes: &CodeSet, cells: Vec<Cell>) -> Vec<Cell> {
     use std::f64::consts::TAU;
     if cells.len() < 8 {
         return vec![];
@@ -1329,7 +1314,7 @@ fn measure(width: usize, height: usize, pixels: Pixels, codes: &CodeSet, cells: 
         let last = pass == 1;
         pos = next.iter().zip(&pos).map(|(n, o)| if n.0.is_nan() && !last { *o } else { *n }).collect();
     }
-    cells.iter().zip(&pos).filter(|(_, p)| p.0.is_finite() && p.1.is_finite()).map(|(c, p)| LocatedCell { i: c.i, j: c.j, x: p.0, y: p.1 }).collect()
+    cells.iter().zip(&pos).filter(|(_, p)| p.0.is_finite() && p.1.is_finite()).map(|(c, p)| Cell { i: c.i, j: c.j, x: p.0, y: p.1 }).collect()
 }
 
 /// The projective map from chart cells (i, j) to image pixels that best fits
@@ -1344,7 +1329,7 @@ struct LatticeFit {
 }
 
 impl LatticeFit {
-    fn new(cells: &[LocatedCell]) -> Self {
+    fn new(cells: &[Cell]) -> Self {
         let n = cells.len() as f64;
         let norm = |v: &mut dyn Iterator<Item = (f64, f64)>| {
             let pts: Vec<(f64, f64)> = v.collect();
@@ -1452,7 +1437,7 @@ mod tests {
             assert!(cells.len() > 1000, "{px} px: {} cells", cells.len());
             // Chart position of each cell's image position, less its own.
             let (sn, cs) = cam.angle.sin_cos();
-            let off = |c: &LocatedCell| {
+            let off = |c: &Cell| {
                 let (x, y) = (c.x + 0.5 - 200.0, c.y + 0.5 - 200.0);
                 (at.0 + (cs * x - sn * y) / px - c.i as f64).hypot(at.1 + (sn * x + cs * y) / px - c.j as f64)
             };
@@ -1477,7 +1462,7 @@ mod tests {
             for i in 0..20 {
                 let d = moved.iter().find(|m| m.0 == (i, j)).map_or((0.0, 0.0), |m| m.1);
                 let (x, y) = h(i as f64 + d.0, j as f64 + d.1);
-                cells.push(LocatedCell { i, j, x, y });
+                cells.push(Cell { i, j, x, y });
             }
         }
         let lat = LatticeFit::new(&cells);
@@ -1710,12 +1695,12 @@ mod tests {
             let s = crate::chart::shoot_chart(&codes, &|_, _| 0.45, (500.3 + seed as f64 * 13.1, 700.7), &PrintModel::default(), &cam, &mut rng);
             let (fix, cells) = locate_cells(s.width, s.height, Pixels::Rgb(&s.rgb), &codes).expect("fix");
             assert!(cells.len() > 1000, "{} cells", cells.len());
-            let (cx, cy) = apply(&fix.h, fix.x, fix.y).unwrap();
+            let (cx, cy) = apply(&fix.homography, fix.x, fix.y).unwrap();
             assert!((cx - (s.width as f64 - 1.0) / 2.0).hypot(cy - (s.height as f64 - 1.0) / 2.0) < 1e-6, "center ({cx:.3}, {cy:.3})");
             let n = cells.len() as f64;
             let (mut dx, mut dy) = (0.0, 0.0);
             for c in &cells {
-                let (x, y) = apply(&fix.h, c.i as f64, c.j as f64).unwrap();
+                let (x, y) = apply(&fix.homography, c.i as f64, c.j as f64).unwrap();
                 dx += (c.x - x) / n;
                 dy += (c.y - y) / n;
             }

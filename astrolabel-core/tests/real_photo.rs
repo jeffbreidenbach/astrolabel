@@ -28,7 +28,7 @@ fn pgm(bytes: &[u8]) -> Image {
 /// A whole Pixel 8a photo of a printed chart, held nearly flat, scaled down
 /// 12× to 385 × 289 px and turned to gray ((R + G + B) / 3). Its phase map's
 /// horizon falls inside a block strip, where the decoder once summed no
-/// pixels and failed with NoLattice. Neighboring photos of the same session
+/// pixels and failed with NoChart. Neighboring photos of the same session
 /// decode to x 48 to 267, y 734 to 943.
 #[test]
 fn decodes_phone_photo() {

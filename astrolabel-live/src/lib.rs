@@ -168,12 +168,12 @@ pub fn decode(frame: &DecodeFrame, ask: &DecodeAsk) -> Result<(i32, [f64; OUT_LE
             // One search finds either kind of chart, and says which.
             let r = decode_chart(&img, plain_codes(), &params);
             if let Ok(f) = &r {
-                SPLIT_SEEN.store(f.data_cells, std::sync::atomic::Ordering::Relaxed);
+                SPLIT_SEEN.store(f.has_payload, std::sync::atomic::Ordering::Relaxed);
                 // A chart that does not print the payload read: another
                 // chart is in view (or one set aside is back).
-                if printed && (!f.data_cells || astrolabel_core::payload::prints_payload(f, cs) == Some(false)) {
+                if printed && (!f.has_payload || astrolabel_core::payload::prints_payload(f, cs) == Some(false)) {
                     new_payload_chart(f);
-                } else if !printed && f.data_cells {
+                } else if !printed && f.has_payload {
                     let mut p = lock(payload_state());
                     if let Some(k) = p.aside.iter().position(|a| astrolabel_core::payload::prints_payload(f, &a.codes) == Some(true)) {
                         restore(&mut p, k);
@@ -185,7 +185,7 @@ pub fn decode(frame: &DecodeFrame, ask: &DecodeAsk) -> Result<(i32, [f64; OUT_LE
     };
     let to_frame = [scale, 0.0, x0 as f64 + off, 0.0, scale, y0 as f64 + off, 0.0, 0.0, 1.0];
     let pack = |f: &astrolabel_core::decode::Fix| {
-        let hf = mat3_mul(&to_frame, &f.h);
+        let hf = mat3_mul(&to_frame, &f.homography);
         let mut o = [f64::NAN; OUT_LEN];
         o[..6].copy_from_slice(&[f.x, f.y, f.angle, f.cell_px * scale, f.confidence, f.cells as f64]);
         o[6..15].copy_from_slice(&hf);
@@ -211,7 +211,7 @@ pub fn decode(frame: &DecodeFrame, ask: &DecodeAsk) -> Result<(i32, [f64; OUT_LE
         Err(DecodeError::LowConfidence(f)) => Ok((LOW_CONFIDENCE, pack(&f))),
         Err(DecodeError::TooFewCells { .. }) => Err(TOO_FEW_CELLS),
         Err(DecodeError::TooSmall) => Err(BAD_INPUT),
-        Err(DecodeError::NoLattice) => Err(NO_LATTICE),
+        Err(_) => Err(NO_LATTICE),
     }
 }
 
@@ -331,7 +331,7 @@ fn payload_state() -> &'static Mutex<PayloadState> {
 /// cells and all, until Clear. Decoding and painting against it give the
 /// fix every cell back: once the payload is known, its data cells are
 /// expected rather than unknown.
-type Printed = Option<(astrolabel_core::payload::Payload, Arc<CodeSet>)>;
+type Printed = Option<(astrolabel_core::payload::Message, Arc<CodeSet>)>;
 
 fn printed_slot() -> &'static Mutex<Printed> {
     static S: OnceLock<Mutex<Printed>> = OnceLock::new();
@@ -342,7 +342,7 @@ fn printed_codes() -> Option<Arc<CodeSet>> {
     lock(printed_slot()).as_ref().map(|(_, c)| c.clone())
 }
 
-fn set_printed(p: Option<&astrolabel_core::payload::Payload>) {
+fn set_printed(p: Option<&astrolabel_core::payload::Message>) {
     let mut s = lock(printed_slot());
     if s.as_ref().map(|(q, _)| q) == p {
         return;
@@ -363,7 +363,7 @@ fn new_payload_chart(f: &astrolabel_core::decode::Fix) {
         p.aside.insert(0, Aside { codes, reader });
         p.aside.truncate(ASIDE_MAX);
     }
-    let back = if f.data_cells { p.aside.iter().position(|a| astrolabel_core::payload::prints_payload(f, &a.codes) == Some(true)) } else { None };
+    let back = if f.has_payload { p.aside.iter().position(|a| astrolabel_core::payload::prints_payload(f, &a.codes) == Some(true)) } else { None };
     match back {
         Some(k) => restore(&mut p, k),
         None => set_printed(None),
@@ -373,7 +373,7 @@ fn new_payload_chart(f: &astrolabel_core::decode::Fix) {
 /// A payload just read: a copy of it set aside earlier goes, since the
 /// reader in use now holds the freshest evidence for its chart. One entry
 /// per payload, so repeats don't push others out.
-fn forget_aside(p: &mut PayloadState, printed: &astrolabel_core::payload::Payload) {
+fn forget_aside(p: &mut PayloadState, printed: &astrolabel_core::payload::Message) {
     p.aside.retain(|a| a.reader.found().is_none_or(|d| d.printed != *printed));
 }
 
@@ -391,12 +391,12 @@ fn restore(p: &mut PayloadState, k: usize) {
 
 /// A payload for the apps: its kind (b'U' link, b'T' text, b'B' bytes),
 /// then the link or text in UTF-8, or the bytes as they are.
-fn payload_bytes(c: astrolabel_core::payload::Content) -> Vec<u8> {
-    use astrolabel_core::payload::Content;
+fn payload_bytes(c: astrolabel_core::payload::Payload) -> Vec<u8> {
+    use astrolabel_core::payload::Payload;
     let (kind, body) = match c {
-        Content::Url(u) => (b'U', u.into_bytes()),
-        Content::Text(t) => (b'T', t.into_bytes()),
-        Content::Binary(data) => (b'B', data),
+        Payload::Url(u) => (b'U', u.into_bytes()),
+        Payload::Text(t) => (b'T', t.into_bytes()),
+        Payload::Data(data) => (b'B', data),
     };
     std::iter::once(kind).chain(body).collect()
 }
@@ -545,17 +545,17 @@ mod tests {
 
     #[test]
     fn a_payload_read_again_is_set_aside_once() {
-        use astrolabel_core::payload::{Content, Decoded, Payload, Reader};
-        let link = |u: &str| Payload::new(&Content::Url(u.into())).unwrap();
+        use astrolabel_core::payload::{Decoded, Message, Payload, Reader};
+        let link = |u: &str| Message::new(&Payload::Url(u.into())).unwrap();
         let aside = |u: &str| {
             let mut reader = Reader::default();
-            reader.keep(Decoded { content: Content::Url(u.into()), p_wrong: 0.0, bits: 0, at: (0, 0), printed: link(u) });
+            reader.keep(Decoded { content: Payload::Url(u.into()), p_wrong: 0.0, bits: 0, at: (0, 0), printed: link(u) });
             Aside { codes: Arc::new(CodeSet::chart().with_payload(link(u))), reader }
         };
         let mut p = PayloadState { aside: vec![aside("https://example.com/a"), aside("https://example.com/b")], ..Default::default() };
         forget_aside(&mut p, &link("https://example.com/a"));
         let left: Vec<_> = p.aside.iter().map(|a| a.reader.found().unwrap().content.clone()).collect();
-        assert_eq!(left, vec![Content::Url("https://example.com/b".into())]);
+        assert_eq!(left, vec![Payload::Url("https://example.com/b".into())]);
     }
 
     /// The chart state is one per process: its tests take turns.
@@ -565,10 +565,10 @@ mod tests {
     /// still reads it as a chart with data cells, so it is painted.
     #[test]
     fn a_payload_chart_paints_after_a_clear() {
-        use astrolabel_core::payload::{Content, Payload};
+        use astrolabel_core::payload::{Message, Payload};
         let _turn = STATE_TEST.lock().unwrap_or_else(|e| e.into_inner());
         clear();
-        let link = Payload::new(&Content::Url("https://example.com/a".into())).unwrap();
+        let link = Message::new(&Payload::Url("https://example.com/a".into())).unwrap();
         let printed = CodeSet::chart().with_payload(link);
         let cam = CameraModel { width: 400, height: 400, px_per_cell: 9.0, ..Default::default() };
         let s = shoot_chart(&printed, &|_, _| 0.5, (700.3, 1200.6), &PrintModel::default(), &cam, &mut Rng::new(5));
@@ -595,9 +595,9 @@ mod tests {
     #[test]
     fn a_payload_decoded_across_a_clear_is_dropped() {
         let _turn = STATE_TEST.lock().unwrap_or_else(|e| e.into_inner());
-        use astrolabel_core::payload::{Content, Decoded, Payload};
-        let content = Content::Url("https://example.com/a".into());
-        let printed = Payload::new(&content).unwrap();
+        use astrolabel_core::payload::{Decoded, Message, Payload};
+        let content = Payload::Url("https://example.com/a".into());
+        let printed = Message::new(&content).unwrap();
         let read = || Decoded { content: content.clone(), p_wrong: 0.0, bits: 0, at: (0, 0), printed: printed.clone() };
         let now = || lock(payload_state()).swaps;
         let before = now();

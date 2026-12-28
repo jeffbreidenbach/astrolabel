@@ -252,7 +252,7 @@ pub fn locate(p: &Photo, marks: &Marks) -> Result<([f64; 9], f64, i64, String), 
         }
         let f = decode_chart(&sub, &codes, &DecodeParams::default()).ok()?;
         let (ox, oy) = (x0 as f64, y0 as f64);
-        let h = f.h;
+        let h = f.homography;
         let h = [h[0] + ox * h[6], h[1] + ox * h[7], h[2] + ox * h[8], h[3] + oy * h[6], h[4] + oy * h[7], h[5] + oy * h[8], h[6], h[7], h[8]];
         Some((f.x, f.y, f.confidence * f.cells as f64, h))
     };

@@ -33,9 +33,9 @@ def test_version():
     assert ac.SYMBOLOGY_VERSION == "0.6"
 
 
-@pytest.mark.parametrize("turn", [0.0, ac.TILT_DEG])
+@pytest.mark.parametrize("turn", [0.0, ac.DEFAULT_TURN])
 def test_encode_decode(turn):
-    planes = ac.encode(SIZE, SIZE, ORIGIN, [0, 0, 0, 0.3], turn=turn)
+    planes = ac.encode(SIZE, SIZE, [0, 0, 0, 0.3], origin=ORIGIN, turn=turn)
     assert len(planes) == 4
     for p in planes:
         assert p.shape == (SIZE, SIZE) and p.dtype == np.uint8
@@ -51,10 +51,10 @@ def test_encode_decode(turn):
     assert np.allclose(p[:2] / p[2], [SIZE / 2, SIZE / 2], atol=0.5)
 
 
-def test_decode_gray_and_prior():
-    gray = render(ac.encode(SIZE, SIZE, ORIGIN, [0, 0, 0, 0.3]))[..., 0]
+def test_decode_gray_and_track():
+    gray = render(ac.encode(SIZE, SIZE, [0, 0, 0, 0.3], origin=ORIGIN))[..., 0]
     fix = ac.decode(gray)
-    again = ac.decode(gray, prior=fix.homography)
+    again = ac.track(gray, fix)
     assert abs(again.x - fix.x) < 0.05 and abs(again.y - fix.y) < 0.05
 
 
@@ -62,17 +62,34 @@ def test_coverage_array():
     cov = np.zeros((SIZE, SIZE, 4), np.float32)
     cov[..., 1] = 0.25
     cov[..., 3] = np.linspace(0.1, 0.4, SIZE)[None, :]
-    planes = ac.encode(SIZE, SIZE, ORIGIN, cov)
+    planes = ac.encode(SIZE, SIZE, cov, origin=ORIGIN)
     assert planes[0].max() == 0 and planes[1].mean() > 0.15
     assert planes[3][:, :64].mean() < planes[3][:, -64:].mean()
-    ex, ey = expected_center(ac.TILT_DEG)
+    ex, ey = expected_center(ac.DEFAULT_TURN)
     fix = ac.decode(render(planes))
     assert abs(fix.x - ex) < 0.1 and abs(fix.y - ey) < 0.1
 
 
+def test_picture():
+    ramp = np.linspace(40, 200, 300).astype(np.uint8)
+    gray = np.tile(ramp, (200, 1))
+    planes = ac.encode(SIZE, SIZE, picture=gray, origin=ORIGIN)
+    assert all(p.max() == 0 for p in planes[:3])
+    assert planes[3][:, :100].mean() > planes[3][:, -100:].mean()
+    ex, ey = expected_center(ac.DEFAULT_TURN)
+    color = ac.encode(SIZE, SIZE, picture=np.dstack([gray, gray[:, ::-1], gray]), origin=ORIGIN)
+    assert color[1].max() == 1
+    for p in (planes, color):
+        fix = ac.decode(render(p))
+        assert abs(fix.x - ex) < 0.1 and abs(fix.y - ey) < 0.1
+    for bad in (dict(), dict(coverage=[0, 0, 0, 0.3], picture=gray), dict(picture=gray[:0])):
+        with pytest.raises(ValueError):
+            ac.encode(SIZE, SIZE, **bad)
+
+
 def test_locate_cells():
-    image = render(ac.encode(SIZE, SIZE, ORIGIN, [0, 0, 0, 0.3], turn=0.0))
-    fix, cells = ac.locate_cells(image)
+    image = render(ac.encode(SIZE, SIZE, [0, 0, 0, 0.3], origin=ORIGIN, turn=0.0))
+    cells = ac.locate_cells(image, ac.decode(image))
     assert cells.dtype == ac.CELL_DTYPE
     assert len(cells) > 500
     # Turned 0: cell (i, j) spans px CELL (i - origin) to CELL (i - origin + 1); pixel centers are integers.
@@ -86,21 +103,17 @@ def test_odd_arguments():
     k = (0, 0, 0, 0.25)
     for bad in (dict(cell_px=0.5), dict(cell_px=np.nan), dict(cell_px=np.inf), dict(turn=np.nan), dict(turn=np.inf)):
         with pytest.raises(ValueError):
-            ac.encode(64, 64, (0, 0), k, **bad)
+            ac.encode(64, 64, k, **bad)
     with pytest.raises(ValueError):
-        ac.encode(2**40, 2**40, (0, 0), k)
+        ac.encode(2**40, 2**40, k)
     # An origin a period away draws the same cells.
-    a, b = (ac.encode(200, 200, o, k)[3] for o in ((5, 6), (5 - 3556, 6 + 4572)))
+    a, b = (ac.encode(200, 200, k, origin=o)[3] for o in ((5, 6), (5 - 3556, 6 + 4572)))
     assert (a == b).all()
-    im = (255 * (1 - ac.encode(400, 400, (100, 200), k, cell_px=12)[3])).astype(np.uint8)
-    fix = ac.decode(im)
-    near = ac.decode(im, prior=fix.homography, radius=10**12)
-    assert abs(near.x - fix.x) < 0.1 and abs(near.y - fix.y) < 0.1
 
 
 def test_cell_px():
-    assert ac.PRINT_CELL == CELL
-    fix = ac.decode(render(ac.encode(600, 600, ORIGIN, [0, 0, 0, 0.3], cell_px=16)))
+    assert ac.DEFAULT_CELL_PX == CELL
+    fix = ac.decode(render(ac.encode(600, 600, [0, 0, 0, 0.3], origin=ORIGIN, cell_px=16)))
     assert abs(fix.cell_px - 16) < 0.2
 
 
@@ -119,37 +132,38 @@ def save_gray(path, a):
 )
 def test_payload(payload, want, tmp_path, capfd):
     k = (0, 0, 0, 0.3)
-    planes = ac.encode(SIZE, SIZE, ORIGIN, k, **payload)
-    assert (planes[3] != ac.encode(SIZE, SIZE, ORIGIN, k)[3]).any()
+    planes = ac.encode(SIZE, SIZE, k, origin=ORIGIN, **payload)
+    assert (planes[3] != ac.encode(SIZE, SIZE, k, origin=ORIGIN)[3]).any()
     save_gray(tmp_path / "chart.png", 255 * (1 - planes[3]))
     assert ac._run_cli(["decode", str(tmp_path / "chart.png")]) == 0
     assert want in capfd.readouterr().out
     # The same from Python, in gray and RGB.
     for image in (255 * (1 - planes[3]), render(planes)):
         fix = ac.decode(image)
-        assert fix.data_cells
+        assert fix.has_payload
         reader = ac.PayloadReader()
+        assert ac.read_payload(image, ac.track(image, fix)) == ac.read_payload(image, fix)
         assert reader.decode() is None and reader.cells == 0
         assert reader.add(image, fix) > 300 and reader.cells > 300
         p = reader.decode()
-        assert {p.kind: p.content} == payload and p.p_wrong < 1e-3
+        assert {p.kind: p.content} == payload and p == ac.read_payload(image, fix)
         reader.clear()
         assert reader.decode() is None and reader.cells == 0
 
 
 def test_no_payload():
-    image = render(ac.encode(SIZE, SIZE, ORIGIN, [0, 0, 0, 0.3]))
+    image = render(ac.encode(SIZE, SIZE, [0, 0, 0, 0.3], origin=ORIGIN))
     fix = ac.decode(image)
     reader = ac.PayloadReader()
-    assert not fix.data_cells and reader.add(image, fix) > 300
-    assert reader.decode() is None
+    assert not fix.has_payload and reader.add(image, fix) > 300
+    assert reader.decode() is None and ac.read_payload(image, fix) is None
 
 
 def test_payload_adds_up():
     """Four quarters of a chart, none enough alone, together give the text."""
     text = "The opening of a longer text, too long for a quarter of this chart. " * 2
     n = 2 * SIZE
-    image = 255 * (1 - ac.encode(n, n, ORIGIN, (0, 0, 0, 0.3), text=text)[3])
+    image = 255 * (1 - ac.encode(n, n, (0, 0, 0, 0.3), origin=ORIGIN, text=text)[3])
     reader = ac.PayloadReader()
     for x, y in ((0, 0), (SIZE, 0), (0, SIZE), (SIZE, SIZE)):
         quarter = image[y : y + SIZE, x : x + SIZE]
@@ -165,7 +179,7 @@ def test_bad_payloads():
     k = (0, 0, 0, 0.3)
     for bad in (dict(url="https://a.com", text="b"), dict(url="not a link"), dict(data=bytes(100000))):
         with pytest.raises(ValueError):
-            ac.encode(SIZE, SIZE, ORIGIN, k, **bad)
+            ac.encode(SIZE, SIZE, k, origin=ORIGIN, **bad)
 
 
 def test_no_fix():
