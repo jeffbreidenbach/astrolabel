@@ -342,8 +342,8 @@ chart needs no **Clear**.
 
 ## API
 
-The Rust library, `astrolabel-core`, has no dependencies. The Python package,
-`astrolabel-chart`, has the same calls.
+The Rust library, `astrolabel-core`, has no dependencies. The Python package
+can do all the same things; see [its README](astrolabel-python/README.md).
 
 **Encode.** You get four binary bitmaps, one each for cyan, magenta, yellow
 and black toner, marking every printer pixel that gets that toner:
@@ -356,39 +356,28 @@ let chart = Chart::new(5100, 6600).origin(540, 512).url("https://example.com");
 let [c, m, y, k] = chart.picture(&Image::rgb(width, height, &rgb_bytes))?;
 ```
 
-```python
-import astrolabel_chart as ac
-
-c, m, y, k = ac.encode(5100, 6600, picture=rgb, origin=(540, 512), url="https://example.com")
-```
-
 The picture is scaled to cover the chart. In place of one, `flat` draws a
-single tone and `coverage` takes each pixel's coverage per toner, from 0 to 1
-(in Python, both are `coverage`). Cells are 1.355 mm and turned 22.5°;
-`cell_px` and `turn` change that, and `dpi` is for printers other than
-600 dpi. A chart can carry `text` or `data` instead of a link.
+single tone and `coverage` takes each pixel's coverage per toner, from 0 to 1.
+Cells are 1.355 mm and turned 22.5°; `cell_px` and `turn` change that, and
+`dpi` is for printers other than 600 dpi. A chart can carry `text` or `data`
+instead of a link.
 
-For a screen rather than paper, `screen` (`encode_screen` in Python) gives one
-RGB image, to show at its own size.
+For a screen rather than paper, `screen` takes a picture and gives one RGB
+image, to show at its own size.
 
 Tone curves are those of a Brother HL-3170CDW laser printer. For your own,
 give `tones` the file that `astrolabel calibrate` writes:
 
 ```rust
+use astrolabel_core::ToneCurves;
+
 let tones = ToneCurves::from_json(&std::fs::read_to_string("my-printer.json")?)?;
 let chart = Chart::new(5100, 6600).tones(&tones);
-```
-
-```python
-tones = ac.ToneCurves.from_json(open("my-printer.json").read())
-c, m, y, k = ac.encode(5100, 6600, picture=rgb, tones=tones)
 ```
 
 **Decode.** The chart must cover the center of the image:
 
 ```rust
-use astrolabel_core::Image;
-
 let photo = Image::rgb(width, height, &rgb_bytes);
 let fix = photo.decode()?;
 println!("cell ({:.2}, {:.2}) at the center", fix.x, fix.y);
@@ -396,12 +385,6 @@ println!("payload: {:?}", photo.payload(&fix));
 for c in photo.locate_cells(&fix) {
     println!("cell ({}, {}) at pixel ({:.1}, {:.1})", c.i, c.j, c.x, c.y);
 }
-```
-
-```python
-fix = ac.decode(rgb)
-payload = ac.read_payload(rgb, fix)
-cells = ac.locate_cells(rgb, fix)
 ```
 
 * The fix also has the angle, the scale and the homography from chart cells
