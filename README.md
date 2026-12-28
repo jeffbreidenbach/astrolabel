@@ -352,8 +352,8 @@ toner:
 ```rust
 use astrolabel_core::{Chart, Image};
 
-// A US Letter sheet at 600 dpi that shows a picture and carries a link.
-let chart = Chart::new(5100, 6600).url("https://example.com");
+let chart = Chart::new(5100, 6600)  // US Letter at 600 dpi
+    .url("https://example.com");
 let [c, m, y, k] = chart.picture(&Image::rgb(width, height, &rgb_bytes))?;
 ```
 
