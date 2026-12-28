@@ -381,8 +381,8 @@ let [c, m, y, k] = chart.coverage(|_x, _y| [0.0, 0.0, 0.0, 0.25])?;
 let [c, m, y, k] = chart.coverage(|x, _y| [0.0, 0.0, 0.0, 0.2 + 0.5 * x as f32 / 5100.0])?;
 ```
 
-For a screen rather than paper, `screen` gives one RGB image. Show it at its
-own size, one image pixel per screen pixel:
+For a screen rather than paper, `screen` gives one RGB image. Display it
+without rescaling, one image pixel per screen pixel:
 
 ```rust
 let chart = Chart::new(3840, 2160).url("https://example.com");

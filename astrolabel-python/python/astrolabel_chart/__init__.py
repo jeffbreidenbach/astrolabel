@@ -121,8 +121,8 @@ def encode_screen(width, height, picture, *, origin=(0, 0), cell_px=12, turn=DEF
     darkens it softly. The other arguments are as for `encode`, with cells
     of 12 px.
 
-    Returns a (height, width, 3) RGB uint8 array. Show it at its own size,
-    one image px per screen px.
+    Returns a (height, width, 3) RGB uint8 array. Display it without
+    rescaling, one image px per screen px.
     """
     width, height = int(width), int(height)
     if width <= 0 or height <= 0:

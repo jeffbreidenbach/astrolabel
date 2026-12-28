@@ -43,8 +43,8 @@ tones = ac.ToneCurves.from_json(open("my-printer.json").read())
 c, m, y, k = ac.encode(5100, 6600, picture=rgb, tones=tones)
 ```
 
-For a screen rather than paper, `encode_screen` gives one RGB image, to show
-at its own size:
+For a screen rather than paper, `encode_screen` gives one RGB image. Display
+it without rescaling, one image pixel per screen pixel:
 
 ```python
 image = ac.encode_screen(3840, 2160, rgb, url="https://example.com")
