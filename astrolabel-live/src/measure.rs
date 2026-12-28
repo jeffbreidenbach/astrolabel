@@ -3,13 +3,13 @@
 //! It takes a plain luma buffer, not a camera frame, so any image (an
 //! analysis frame, a full-resolution still) can be measured.
 
-use astrolabel_core::region::{lattice_residuals, lattice_residuals_cells, locate_cells, Pixels};
+use astrolabel_core::region::{lattice_residuals, lattice_residuals_px, locate_cells, Pixels};
 
 /// One image measured: the fix's cell pitch (image px), the RMS deviation
 /// (image px), the chart's +x axis in the image (radians, image y down) and,
 /// per cell, its position x, y (image px) and its deviation
 /// dx, dy from the projective lattice that best fits all of them: as long
-/// as its offset in chart cells ([`lattice_residuals_cells`]), pointing the
+/// as its offset in chart cells ([`lattice_residuals`]), pointing the
 /// way it lies in the image. None without an accepted fix or with fewer
 /// than 8 cells.
 ///
@@ -31,7 +31,7 @@ pub fn measure_luma(width: usize, height: usize, row_stride: usize, luma: &[u8])
     if cells.len() < 8 {
         return None;
     }
-    let (px, cl) = (lattice_residuals(&cells), lattice_residuals_cells(&cells));
+    let (px, cl) = (lattice_residuals_px(&cells), lattice_residuals(&cells));
     let rms_px = (px.iter().map(|d| d.0 * d.0 + d.1 * d.1).sum::<f64>() / px.len() as f64).sqrt();
     let dev = px.iter().zip(&cl).map(|(p, c)| {
         let (lp, lc) = (p.0.hypot(p.1), c.0.hypot(c.1));

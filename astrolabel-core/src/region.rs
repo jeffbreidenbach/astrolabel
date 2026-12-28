@@ -1099,7 +1099,7 @@ fn region_in<const C: usize>(width: usize, height: usize, px: impl Fn(usize, usi
 /// image pixels, that best fits all of `cells` (least squares). On a flat
 /// chart, scanned or photographed, what is left is the jitter of the print,
 /// the scan and the measurement.
-pub fn lattice_residuals(cells: &[Cell]) -> Vec<(f64, f64)> {
+pub fn lattice_residuals_px(cells: &[Cell]) -> Vec<(f64, f64)> {
     if cells.len() < 8 {
         return vec![(f64::NAN, f64::NAN); cells.len()];
     }
@@ -1113,11 +1113,13 @@ pub fn lattice_residuals(cells: &[Cell]) -> Vec<(f64, f64)> {
         .collect()
 }
 
-/// Each cell's offset in chart cells from the same lattice as
-/// [`lattice_residuals`]: where the lattice maps the cell's image position,
-/// less its address. Unlike image px, it does not depend on the camera's
-/// resolution or distance, or on where perspective puts the cell.
-pub fn lattice_residuals_cells(cells: &[Cell]) -> Vec<(f64, f64)> {
+/// Each cell's offset, in chart cells, from the projective lattice that best
+/// fits all of `cells` (least squares): where the lattice maps the cell's
+/// image position, less its address. Unlike image px, it does not depend on
+/// the camera's resolution or distance, or on where perspective puts the
+/// cell. On a flat chart, what is left is the jitter of the print, the camera
+/// and the measurement. All NaN for fewer than 8 cells.
+pub fn lattice_residuals(cells: &[Cell]) -> Vec<(f64, f64)> {
     if cells.len() < 8 {
         return vec![(f64::NAN, f64::NAN); cells.len()];
     }
@@ -1468,7 +1470,7 @@ mod tests {
         let lat = LatticeFit::new(&cells);
         let (i, j) = lat.cell_at(lat.at(7.25, 61.5).0, lat.at(7.25, 61.5).1);
         assert!((i - 7.25).abs() < 1e-9 && (j - 61.5).abs() < 1e-9, "{i} {j}");
-        let r = lattice_residuals_cells(&cells);
+        let r = lattice_residuals(&cells);
         for (c, d) in cells.iter().zip(&r) {
             let want = moved.iter().find(|m| m.0 == (c.i, c.j)).map_or((0.0, 0.0), |m| m.1);
             assert!((d.0 - want.0).abs() < 0.01 && (d.1 - want.1).abs() < 0.01, "cell {} {}: {d:?}, want {want:?}", c.i, c.j);

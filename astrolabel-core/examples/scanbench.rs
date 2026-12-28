@@ -6,7 +6,7 @@
 //! cargo run --release -p astrolabel-core --example scanbench -- scan.pgm
 use astrolabel_core::{
     codes::CodeSet,
-    region::{lattice_residuals, locate_cells, Pixels},
+    region::{lattice_residuals_px, locate_cells, Pixels},
 };
 
 /// A binary PPM (P6, RGB) or PGM (P5, gray).
@@ -46,7 +46,7 @@ fn main() {
     let t = std::time::Instant::now();
     let (fix, cells) = locate_cells(w, h, pixels, &codes).expect("fix");
     let ms = t.elapsed().as_secs_f64() * 1e3;
-    let mut r: Vec<f64> = lattice_residuals(&cells).iter().map(|d| d.0.hypot(d.1)).collect();
+    let mut r: Vec<f64> = lattice_residuals_px(&cells).iter().map(|d| d.0.hypot(d.1)).collect();
     r.sort_by(f64::total_cmp);
     let n = r.len();
     let rms = (r.iter().map(|v| v * v).sum::<f64>() / n as f64).sqrt();

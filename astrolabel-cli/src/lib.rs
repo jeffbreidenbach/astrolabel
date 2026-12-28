@@ -1204,7 +1204,7 @@ fn cmd_decode(pos: &[String], o: &Opts) -> Result<(), String> {
 /// for a `.csv` `out`, a table: each cell's position (x, y), deviation
 /// (dx, dy), both image px, and address (i, j).
 fn write_cell_plot(name: &str, src: &image::RgbImage, codes: &CodeSet, out: &str) -> Result<(), String> {
-    use astrolabel_core::region::{lattice_residuals, lattice_residuals_cells, locate_cells, Pixels};
+    use astrolabel_core::region::{lattice_residuals, lattice_residuals_px, locate_cells, Pixels};
     let (w, h) = (src.width() as usize, src.height() as usize);
     let gray: Vec<u8> = src.pixels().map(|p| ((299 * p[0] as u32 + 587 * p[1] as u32 + 114 * p[2] as u32 + 500) / 1000) as u8).collect();
     let t = std::time::Instant::now();
@@ -1213,7 +1213,7 @@ fn write_cell_plot(name: &str, src: &image::RgbImage, codes: &CodeSet, out: &str
     if cells.len() < 8 {
         return Err(format!("only {} cells found", cells.len()));
     }
-    let dev = lattice_residuals(&cells);
+    let dev = lattice_residuals_px(&cells);
     let mut mags: Vec<f64> = dev.iter().map(|d| d.0.hypot(d.1)).collect();
     let rms = (mags.iter().map(|m| m * m).sum::<f64>() / mags.len() as f64).sqrt();
     mags.sort_by(f64::total_cmp);
@@ -1231,7 +1231,7 @@ fn write_cell_plot(name: &str, src: &image::RgbImage, codes: &CodeSet, out: &str
     }
     // As the app's Measure: each deviation also in chart cells, pointing the
     // way it lies in the image, and the photo itself under the plot.
-    let cl = lattice_residuals_cells(&cells);
+    let cl = lattice_residuals(&cells);
     let in_cells: Vec<(f64, f64)> = dev
         .iter()
         .zip(&cl)

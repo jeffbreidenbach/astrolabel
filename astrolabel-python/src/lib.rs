@@ -186,7 +186,7 @@ fn locate<'py>(py: Python<'py>, image_bytes: PyReadonlyArray1<'py, u8>, shape: V
     Ok((PyArray1::from_vec(py, ij).reshape([n, 2])?, PyArray1::from_vec(py, xy).reshape([n, 2])?))
 }
 
-/// Each cell's offset (image px) from the projective lattice that best fits
+/// Each cell's offset (chart cells) from the projective lattice that best fits
 /// them all: (N, 2). NaN if fewer than 8 cells.
 #[pyfunction]
 fn residuals<'py>(py: Python<'py>, ij: PyReadonlyArray2<'py, i64>, xy: PyReadonlyArray2<'py, f64>) -> PyResult<Bound<'py, PyArray2<f64>>> {
@@ -195,7 +195,7 @@ fn residuals<'py>(py: Python<'py>, ij: PyReadonlyArray2<'py, i64>, xy: PyReadonl
     }
     let (ij, xy) = (ij.as_slice()?, xy.as_slice()?);
     let cells: Vec<Cell> = ij.chunks(2).zip(xy.chunks(2)).map(|(a, b)| Cell { i: a[0], j: a[1], x: b[0], y: b[1] }).collect();
-    let r: Vec<f64> = py.detach(|| astrolabel_core::lattice_residuals(&cells)).into_iter().flat_map(|(dx, dy)| [dx, dy]).collect();
+    let r: Vec<f64> = py.detach(|| astrolabel_core::lattice_residuals(&cells)).into_iter().flat_map(|(di, dj)| [di, dj]).collect();
     PyArray1::from_vec(py, r).reshape([cells.len(), 2])
 }
 

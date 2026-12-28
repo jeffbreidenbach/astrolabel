@@ -71,7 +71,7 @@ payload = reader.decode()
 cells = ac.locate_cells(photo, fix)
 cells["i"], cells["j"]          # chart cell
 cells["x"], cells["y"]          # image position of its center, px
-ac.lattice_residuals(cells)     # (N, 2) offsets from the best-fit lattice
+ac.lattice_residuals(cells)     # (N, 2) offsets from the best-fit lattice, in cells
 ```
 
 Cell positions are measured from each cell's own hatching to about 1/2000

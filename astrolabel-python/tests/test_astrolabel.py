@@ -96,7 +96,7 @@ def test_locate_cells():
     assert np.allclose(cells["x"], CELL * (cells["i"] - ORIGIN[0]) + 15.5, atol=0.01)
     assert np.allclose(cells["y"], CELL * (cells["j"] - ORIGIN[1]) + 15.5, atol=0.01)
     r = ac.lattice_residuals(cells)
-    assert r.shape == (len(cells), 2) and np.abs(r).max() < 0.1
+    assert r.shape == (len(cells), 2) and np.abs(r).max() < 0.1 / CELL
 
 
 def test_odd_arguments():

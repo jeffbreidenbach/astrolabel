@@ -208,9 +208,9 @@ def locate_cells(image, fix):
 
 
 def lattice_residuals(cells):
-    """Each cell's offset (image px) from the projective lattice that best fits them all.
+    """Each cell's offset, in chart cells, from the projective lattice that best fits them all.
 
-    `cells` is `locate_cells`'s array. Returns (N, 2) float64 (dx, dy);
+    `cells` is `locate_cells`'s array. Returns (N, 2) float64 (di, dj);
     all NaN for fewer than 8 cells.
     """
     cells = np.asarray(cells)

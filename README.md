@@ -395,7 +395,7 @@ cells = ac.locate_cells(rgb, fix)
   own hatching to about 1/2000 cell (see `--measure`). It covers only the
   surface the fix is on; another piece or chart in the same image needs its
   own call, cropped around it. `lattice_residuals` gives each cell's offset
-  from the lattice that best fits them all.
+  from the lattice that best fits them all, in cells.
 * Images can be gray too, which is faster; color charts read best in RGB.
 
 ## Building
