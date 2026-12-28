@@ -540,7 +540,7 @@ pub fn rings() -> Option<Vec<i32>> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -559,7 +559,7 @@ mod tests {
     }
 
     /// The chart state is one per process: its tests take turns.
-    static STATE_TEST: Mutex<()> = Mutex::new(());
+    pub(crate) static STATE_TEST: Mutex<()> = Mutex::new(());
 
     /// Clear while a chart with a payload is being tracked: the next frame
     /// still reads it as a chart with data cells, so it is painted.

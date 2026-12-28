@@ -4,7 +4,7 @@
 use crate::chart::{decode_chart_tracked, decode_photo, encode_chart_cmyk_sized, hatch_color, luma_coverage, TILT_DEG};
 use crate::codes::CodeSet;
 use crate::decode::{DecodeError, DecodeParams, Fix, Image as Darkness};
-use crate::payload::{Message, Payload, Reader};
+use crate::payload::{cells_for, len_bits, Message, Payload, Reader};
 use crate::region::{locate_cells_at, Cell, Pixels};
 use crate::tones::ToneCurves;
 use std::sync::OnceLock;
@@ -222,12 +222,13 @@ impl Chart {
             return Err(EncodeError::Turn);
         }
         let Some(payload) = &self.payload else { return Ok(codes().clone()) };
-        let message = Message::new(payload).map_err(EncodeError::Payload)?;
-        let (needed, available) = (message.cells(), (w / cell * (h / cell)) as usize);
+        // (Before the message is made, which takes long for a huge one.)
+        let bits = len_bits(payload).map_err(EncodeError::Payload)?;
+        let (needed, available) = (cells_for(bits), (w / cell * (h / cell)) as usize);
         if needed > available {
             return Err(EncodeError::PayloadTooLong { needed, available });
         }
-        Ok(codes().clone().with_payload(message))
+        Ok(codes().clone().with_payload(Message::new(payload).map_err(EncodeError::Payload)?))
     }
 }
 

@@ -1,4 +1,4 @@
-//! `astrolabel` — command-line encoder / decoder / benchmark for
+//! `astrolabel` — command-line encoder and decoder for
 //! self-locating halftone charts. A library so the Python package can run
 //! it too (see `astrolabel-python`); `main.rs` only passes the arguments.
 
@@ -1064,8 +1064,8 @@ fn payload_opt(o: &Opts) -> Result<Option<Payload>, String> {
         (None, None, Some(file)) => Payload::Data(std::fs::read(file).map_err(|e| format!("{file}: {e}"))?),
         _ => return Err("give one of --url, --text and --data".into()),
     };
-    let p = astrolabel_core::payload::Message::new(&content)?;
-    println!("payload: {} ({} bits, {}, read from a view {} cells across)", payload_text(&content), p.len_bits(), p.describe(), p.view());
+    let bits = astrolabel_core::payload::len_bits(&content)?;
+    println!("payload: {} ({bits} bits, read from a view {} cells across)", payload_text(&content), astrolabel_core::payload::view_for(bits));
     Ok(Some(content))
 }
 
@@ -1275,7 +1275,7 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
     // (The library checks the payload against the turned chart below, which is
     // larger: only the picture is cut out.)
     let needed = match &payload {
-        Some(p) => astrolabel_core::payload::Message::new(p)?.cells(),
+        Some(p) => astrolabel_core::payload::cells_for(astrolabel_core::payload::len_bits(p)?),
         None => 0,
     };
     if needed > nx * ny {
@@ -1287,9 +1287,10 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
     let (sn, cs) = turn.to_radians().sin_cos();
     let extent = |x: f64, y: f64| (cs.abs() * x + sn.abs() * y, sn.abs() * x + cs.abs() * y);
     let (ex, ey) = extent(nx as f64, ny as f64);
-    let (tx, ty) = (ex.ceil() + 2.0, ey.ceil() + 2.0); // cells
-                                                       // The chart's cells start at the corner of its own turned bounding box. The
-                                                       // picture starts a whole number of them (mx, my) in, about centered.
+    // Its sides, in cells.
+    let (tx, ty) = (ex.ceil() + 2.0, ey.ceil() + 2.0);
+    // The chart's cells start at the corner of its own turned bounding box. The
+    // picture starts a whole number of them (mx, my) in, about centered.
     let (bx, by) = extent(tx, ty);
     let (mx, my) = (((bx - nx as f64) / 2.0).round(), ((by - ny as f64) / 2.0).round());
     let c = cell as f64;

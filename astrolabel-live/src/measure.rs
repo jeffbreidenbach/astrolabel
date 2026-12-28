@@ -24,10 +24,9 @@ pub fn measure_luma(width: usize, height: usize, row_stride: usize, luma: &[u8])
     } else {
         luma.chunks(row_stride).take(height).flat_map(|r| &r[..width]).copied().collect::<Vec<u8>>().into()
     };
-    // Either kind of chart (the fix says which); the printed code once a
-    // payload is known.
-    let cs = super::printed_codes().unwrap_or_else(|| super::plain_codes().clone());
-    let (fix, cells) = locate_cells(width, height, Pixels::Gray(&packed), &cs).ok()?;
+    // Either kind of chart (the fix says which). The position code alone,
+    // whatever payload was read last: this may be another chart.
+    let (fix, cells) = locate_cells(width, height, Pixels::Gray(&packed), super::codes()).ok()?;
     if cells.len() < 8 {
         return None;
     }
@@ -80,6 +79,20 @@ mod tests {
         assert_eq!(measure_luma(s.width, s.height, stride, &padded).expect("padded").3, cells);
         // No chart: nothing.
         assert!(measure_luma(s.width, s.height, s.width, &vec![200u8; s.width * s.height]).is_none());
+    }
+
+    /// A chart measures whatever payload was read before it, off another chart.
+    #[test]
+    fn measures_after_another_payload() {
+        use astrolabel_core::payload::{Message, Payload};
+        let _turn = super::super::tests::STATE_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        super::super::set_printed(Some(&Message::new(&Payload::Url("https://example.com/a".into())).unwrap()));
+        let cam = CameraModel { width: 400, height: 300, px_per_cell: 9.0, ..Default::default() };
+        let s = shoot_chart(super::super::codes(), &|_, _| 0.5, (900.4, 600.7), &PrintModel::default(), &cam, &mut Rng::new(7));
+        let gray: Vec<u8> = s.rgb.chunks(3).map(|p| p[1]).collect();
+        let measured = measure_luma(s.width, s.height, s.width, &gray);
+        super::super::set_printed(None);
+        assert!(measured.expect("measured").3.len() > 400);
     }
 
     /// A close-up whose cells are too large for the chart search measures all

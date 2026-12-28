@@ -41,25 +41,11 @@ pub struct RegionParams {
     /// Near the region's edge, a cell is kept if the correlation over its
     /// 3 × 3 neighborhood reaches this.
     pub cell_threshold: f64,
-    /// No longer used: the fix's own block is placed by the phase of its
-    /// strokes, not by a search.
-    #[deprecated(note = "no longer used")]
-    pub seed_search: f64,
 }
 
 impl Default for RegionParams {
-    #[allow(deprecated)] // seed_search
     fn default() -> Self {
-        RegionParams {
-            block: 4,
-            threshold: 0.3,
-            weak_threshold: 0.12,
-            max_cells: 200.0,
-            min_cells: 10,
-            edge_threshold: 0.5,
-            cell_threshold: 0.3,
-            seed_search: 0.25,
-        }
+        RegionParams { block: 4, threshold: 0.3, weak_threshold: 0.12, max_cells: 200.0, min_cells: 10, edge_threshold: 0.5, cell_threshold: 0.3 }
     }
 }
 
@@ -1045,7 +1031,13 @@ pub fn locate_cells_at(width: usize, height: usize, pixels: Pixels, fix: &Fix, c
     // Reach the whole image: no cell in it is farther from the fix than this.
     let reach = (width + height) as f64 / fix.cell_px.max(1.0) + 2.0;
     let region = image_region(width, height, pixels, fix, codes, &RegionParams { max_cells: reach, ..Default::default() });
-    let mut cells = Vec::new();
+    // Which way each cell's strokes run (true: along x + y). On a payload
+    // chart the position code says so for its address cells alone; the other
+    // cells' own reads say it for them.
+    let codes = &codes.found(fix.has_payload);
+    let (ci0, cj0, cw) = (region.bx0 * region.block, region.by0 * region.block, region.cols as i64 * region.block);
+    let along = |i: i64, j: i64| if codes.known(i, j) { codes.cell_bit(i, j) == 1 } else { region.reads[((j - cj0) * cw + i - ci0) as usize] > 0.0 };
+    let (mut cells, mut plus) = (Vec::new(), Vec::new());
     if let Some((i0, j0, i1, j1)) = region.cell_bounds() {
         for j in j0..=j1 {
             for i in i0..=i1 {
@@ -1055,12 +1047,13 @@ pub fn locate_cells_at(width: usize, height: usize, pixels: Pixels, fix: &Fix, c
                 if let Some((x, y)) = region.to_image(&fix.homography, i as f64, j as f64) {
                     if (0.0..width as f64).contains(&x) && (0.0..height as f64).contains(&y) {
                         cells.push(Cell { i, j, x, y });
+                        plus.push(along(i, j));
                     }
                 }
             }
         }
     }
-    measure(width, height, pixels, &codes.found(fix.has_payload), cells)
+    measure(width, height, pixels, &plus, cells)
 }
 
 /// Where `fix` holds in an image: the chart surface it is on, checked against
@@ -1133,8 +1126,9 @@ pub fn lattice_residuals(cells: &[Cell]) -> Vec<(f64, f64)> {
         .collect()
 }
 
-/// Each located cell measured on its own (see [`locate_cells`]).
-fn measure(width: usize, height: usize, pixels: Pixels, codes: &CodeSet, cells: Vec<Cell>) -> Vec<Cell> {
+/// Each located cell measured on its own (see [`locate_cells`]); `plus`:
+/// whether its strokes run along x + y.
+fn measure(width: usize, height: usize, pixels: Pixels, plus: &[bool], cells: Vec<Cell>) -> Vec<Cell> {
     use std::f64::consts::TAU;
     if cells.len() < 8 {
         return vec![];
@@ -1162,7 +1156,6 @@ fn measure(width: usize, height: usize, pixels: Pixels, codes: &CodeSet, cells: 
             [p.0 - m.0, p.1 - m.1, q.0 - n.0, q.1 - n.1]
         })
         .collect();
-    let plus: Vec<bool> = cells.iter().map(|c| codes.position_bit(c.i, c.j) == 1).collect();
     let mut pos: Vec<(f64, f64)> = cells.iter().map(|c| (c.x, c.y)).collect();
     // Per cell: its shift across its strokes (chart px, Dx ± Dy: + for
     // strokes whose phase is (x + y)/8) and that measurement's weight.
@@ -1446,6 +1439,26 @@ mod tests {
             let far = cells.iter().filter(|c| off(c) > 0.15).count();
             assert!(far * 100 < cells.len(), "{px} px: {far} of {} cells out of place", cells.len());
         }
+    }
+
+    /// A payload chart's cells are measured as well as a plain chart's, though
+    /// its data cells don't follow the position code.
+    #[test]
+    fn payload_charts_measure_as_well() {
+        use crate::chart::shoot_chart;
+        use crate::payload::{Message, Payload};
+        use crate::sim::{CameraModel, PrintModel};
+        let plain = CodeSet::chart();
+        let link = plain.clone().with_payload(Message::new(&Payload::Url("https://example.com/a".into())).unwrap());
+        let cam = CameraModel { width: 480, height: 360, px_per_cell: 9.0, noise: 8.0, ..Default::default() };
+        let measured = |printed: &CodeSet| {
+            let s = shoot_chart(printed, &|_, _| 0.5, (700.3, 1200.6), &PrintModel::default(), &cam, &mut crate::codes::Rng::new(1));
+            let (_, cells) = locate_cells(s.width, s.height, Pixels::Rgb(&s.rgb), &plain).expect("a fix");
+            let off = lattice_residuals(&cells);
+            (cells.len() as f64, (off.iter().map(|d| d.0 * d.0 + d.1 * d.1).sum::<f64>() / off.len() as f64).sqrt())
+        };
+        let ((n0, rms0), (n, rms)) = (measured(&plain), measured(&link));
+        assert!(n > 0.95 * n0 && rms < 1.2 * rms0, "{n} cells, RMS {rms}; plain {n0}, {rms0}");
     }
 
     /// Under strong perspective, the lattice maps image points back to the

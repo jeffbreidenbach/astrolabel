@@ -328,22 +328,51 @@ pub fn check_url(url: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The length (bits) of `content`'s message, without making it; or why a
+/// link cannot be one: not https, empty, or not RFC 3986 ([`check_url`]).
+pub fn len_bits(content: &Payload) -> Result<usize, String> {
+    // [`Writer::num`]'s bits.
+    let num = |x: usize| 2 * (x + 1).ilog2() as usize + 1;
+    let bytes = |kind: usize, n: usize| num(kind) + num(n) + 8 * n + CRC;
+    Ok(match content {
+        Payload::Url(url) => {
+            check_url(url)?;
+            if !url.get(..HTTPS.len()).is_some_and(|p| p.eq_ignore_ascii_case(HTTPS)) {
+                return Err(format!("links start with {HTTPS}; other links go in as text"));
+            }
+            // An empty link (18 bits) would also be shorter than any
+            // message the decoder looks for ([`MIN_BITS`]).
+            let rest = &url[HTTPS.len()..];
+            if rest.is_empty() {
+                return Err(format!("the link is empty after {HTTPS}"));
+            }
+            let codes: usize = rest.bytes().filter_map(|b| LINK_CODES.iter().find(|e| e.0 == b)).map(|e| e.2 as usize).sum();
+            num(TYPE_URL) + num(rest.len()) + codes + CRC
+        }
+        Payload::Text(text) => bytes(TYPE_TEXT, text.len()),
+        Payload::Data(data) => bytes(TYPE_BINARY, data.len()),
+    })
+}
+
+/// Cells a reader must see to read a message of `bits` bits ([`SPARE`]
+/// equations per bit).
+pub fn cells_for(bits: usize) -> usize {
+    (SPARE * bits as f64 / SPLIT_DATA).ceil() as usize
+}
+
+/// Side (cells) of the smallest square view that reads a message of `bits`
+/// bits.
+pub fn view_for(bits: usize) -> usize {
+    (cells_for(bits) as f64).sqrt().ceil() as usize
+}
+
 impl Message {
-    /// The payload of `content`, or why a link cannot be one: not https,
-    /// empty, or not RFC 3986 ([`check_url`]).
+    /// The payload of `content`, or why it cannot be one ([`len_bits`]).
     pub fn new(content: &Payload) -> Result<Self, String> {
+        let bits = len_bits(content)?;
         let mut w = Writer::default();
         match content {
             Payload::Url(url) => {
-                check_url(url)?;
-                if !url.get(..HTTPS.len()).is_some_and(|p| p.eq_ignore_ascii_case(HTTPS)) {
-                    return Err(format!("links start with {HTTPS}; other links go in as text"));
-                }
-                // An empty link (18 bits) would also be shorter than any
-                // message the decoder looks for ([`MIN_BITS`]).
-                if url.len() == HTTPS.len() {
-                    return Err(format!("the link is empty after {HTTPS}"));
-                }
                 w.num(TYPE_URL);
                 w.chars(&url[HTTPS.len()..]);
             }
@@ -358,6 +387,7 @@ impl Message {
         }
         let c = crc16(&w.bits, w.n);
         w.put(c, CRC);
+        debug_assert_eq!(w.n, bits);
         Ok(Message::of_bits(&w.bits, w.n))
     }
 
@@ -370,26 +400,6 @@ impl Message {
         let span = span_for(k);
         let inter = SparseCode::new(span).encode(&bits);
         Message { bits, k, span, inter }
-    }
-
-    /// Message length, bits.
-    pub fn len_bits(&self) -> usize {
-        self.k
-    }
-
-    /// Cells a reader must see ([`SPARE`] equations per bit).
-    pub fn cells(&self) -> usize {
-        (SPARE * self.k as f64 / SPLIT_DATA).ceil() as usize
-    }
-
-    /// Side (cells) of the smallest square view that reads the payload.
-    pub fn view(&self) -> usize {
-        (self.cells() as f64).sqrt().ceil() as usize
-    }
-
-    /// How the payload is printed, in words.
-    pub fn describe(&self) -> String {
-        format!("data cells, {:.0}% of cells, sparse code over {} bits", 100.0 * SPLIT_DATA, self.span)
     }
 
     /// 1 where cell (i, j) (address within the code's period) is printed
@@ -1739,7 +1749,7 @@ mod tests {
     #[test]
     fn view_follows_message() {
         // 116 bits: 198 equations, 263 cells, a 17-cell view.
-        assert_eq!((link("https://example.com/moon").cells(), link("https://example.com/moon").view()), (263, 17));
+        assert_eq!((cells_for(link("https://example.com/moon").k), view_for(116)), (263, 17));
     }
 
     /// The bits printed for known messages, one short and one long: a change
@@ -2003,7 +2013,7 @@ mod tests {
             // (484 new cells a frame).
             let content = Payload::Data(data);
             let p = Message::new(&content).unwrap();
-            let (k, need) = (p.k, p.cells() as f64);
+            let (k, need) = (p.k, cells_for(p.k) as f64);
             let frames = (need * 1.5 / 484.0).ceil() as usize;
             let (d, cells, t) = read_frames(Some(p), frames, 1300 + n as u64);
             let ok = d.is_some_and(|d| d.content == content);
@@ -2050,7 +2060,7 @@ mod tests {
             _ => Payload::Url("https://bit.ly/4AP1D99".into()),
         };
         let payload = Message::new(&content).unwrap();
-        let k = payload.len_bits();
+        let k = payload.k;
         let sum: usize = std::env::var("SUM").ok().and_then(|v| v.parse().ok()).unwrap_or(1);
         let ratios: Vec<f64> = std::env::var("RATIOS").unwrap_or("1.2,1.3,1.4,1.5,1.7,2.0".into()).split(',').map(|t| t.parse().unwrap()).collect();
         for ratio in ratios {
@@ -2197,7 +2207,7 @@ mod tests {
         let codes = CodeSet::chart();
         let content = Payload::Url("https://bit.ly/4AP1D99".into());
         let truth = Message::new(&content).unwrap();
-        let k = truth.len_bits();
+        let k = truth.k;
         let mut readers: Vec<Reader> = Vec::new();
         let mut p = 0;
         let u16_at = |p: usize| u16::from_le_bytes([b[p], b[p + 1]]);
