@@ -1149,9 +1149,13 @@ fn write_cell_plot(name: &str, src: &image::RgbImage, fix: &Fix, out: &str) -> R
     let dev = astrolabel_core::lattice_residuals(&cells);
     let mut mags: Vec<f64> = dev.iter().map(|d| d.0.hypot(d.1)).collect();
     let rms = (mags.iter().map(|m| m * m).sum::<f64>() / mags.len() as f64).sqrt();
+    // In px too, as the app gives it: a lens's distortion is a matter of px,
+    // whatever the distance.
+    let px = astrolabel_core::region::lattice_residuals_px(&cells);
+    let rms_px = (px.iter().map(|d| d.0 * d.0 + d.1 * d.1).sum::<f64>() / px.len() as f64).sqrt();
     mags.sort_by(f64::total_cmp);
     let p95 = mags[(mags.len() - 1) * 95 / 100];
-    let summary = format!("{} cells in {secs:.1} s; off the lattice: RMS {rms:.5} cell, 95% under {p95:.5} cell\nwrote {out}", cells.len());
+    let summary = format!("{} cells in {secs:.1} s; off the lattice: RMS {rms:.5} cell ({rms_px:.3} px), 95% under {p95:.5} cell\nwrote {out}", cells.len());
     if std::path::Path::new(out).extension().is_some_and(|e| e.eq_ignore_ascii_case("csv")) {
         let mut t = String::with_capacity(cells.len() * 48 + 16);
         t += "i,j,x,y,di,dj\n";
@@ -1192,7 +1196,7 @@ fn write_cell_plot(name: &str, src: &image::RgbImage, fix: &Fix, out: &str) -> R
     }
     data.pop();
     let json = format!(
-        "{{\"name\":{},\"width\":{w},\"height\":{h},\"cell_px\":{:.3},\"rms\":{rms:.5},\"p95\":{p95:.5},\"photo\":{photo},\"cells\":[{data}]}}",
+        "{{\"name\":{},\"width\":{w},\"height\":{h},\"cell_px\":{:.3},\"rms\":{rms:.5},\"rms_px\":{rms_px:.5},\"p95\":{p95:.5},\"photo\":{photo},\"cells\":[{data}]}}",
         js_string(&std::path::Path::new(name).file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default()),
         fix.cell_px,
     );

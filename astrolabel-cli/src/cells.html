@@ -128,7 +128,7 @@ const g3 = v => +v.toPrecision(3);
 const sgn = (v, d) => (v < 0 ? '−' : '+') + Math.abs(v).toFixed(d);
 const esc = t => t.replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);
 document.getElementById('info').innerHTML =
-  `${N.toLocaleString('en-US')} cells · RMS ${g3(D.rms)} cell<br>` +
+  `${N.toLocaleString('en-US')} cells · RMS ${g3(D.rms)} cell · ${g3(D.rms_px)} px<br>` +
   `<span class="name">${esc(D.name)} · ${D.width}×${D.height} · cell ${D.cell_px.toFixed(1)} px · 95% under ${g3(D.p95)} cell</span>`;
 
 // The color wheel: its colors are the same at any scale.
