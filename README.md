@@ -368,6 +368,9 @@ single tone and `coverage` takes each pixel's coverage per toner, from 0 to 1
 `cell_px` and `turn` change that, and `dpi` is for printers other than
 600 dpi. A chart can carry `text` or `data` instead of a link.
 
+For a screen rather than paper, `screen` (`encode_screen` in Python) gives one
+RGB image, to show at its own size.
+
 Tone curves are those of a Brother HL-3170CDW laser printer. For your own,
 give `tones` the file that `astrolabel calibrate` writes:
 

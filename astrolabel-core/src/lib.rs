@@ -27,6 +27,7 @@
 #![allow(clippy::result_large_err)]
 
 mod api;
+mod screen;
 mod tones;
 pub use api::{Chart, EncodeError, Image, PayloadReader, CHART_CELLS, DEFAULT_TURN};
 pub use chart::SYMBOLOGY_VERSION;

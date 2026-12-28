@@ -126,6 +126,19 @@ def test_cell_px():
     assert abs(fix.cell_px - 16) < 0.2
 
 
+def test_screen():
+    blue = np.full((4, 6, 3), (60, 90, 200), np.uint8)
+    rgb = ac.encode_screen(640, 480, blue, origin=ORIGIN, url="https://example.com/a")
+    assert rgb.shape == (480, 640, 3) and rgb.dtype == np.uint8
+    fix = ac.decode(rgb)
+    assert abs(fix.cell_px - 12) < 0.1 and ac.read_payload(rgb, fix).content == "https://example.com/a"
+    gray = ac.encode_screen(64, 48, blue[..., 0], cell_px=9, turn=0)
+    assert (gray[..., 0] == gray[..., 2]).all()
+    for bad in (dict(cell_px=0), dict(turn=np.nan), dict(origin=(-1, 0)), dict(url="x"), dict(text="a", data=b"b")):
+        with pytest.raises(ValueError):
+            ac.encode_screen(64, 48, blue, **bad)
+
+
 def test_dpi_and_tones():
     pic = np.full((8, 8), 128, np.uint8)
     k = lambda **kw: ac.encode(640, 640, picture=pic, **kw)[3]

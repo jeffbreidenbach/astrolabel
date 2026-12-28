@@ -7,7 +7,7 @@
 #![allow(clippy::result_large_err)]
 
 use astrolabel_core::{Cell, Chart, DecodeError, Fix as CoreFix, Image, Payload, PayloadReader as CoreReader, ToneCurves as CoreTones};
-use numpy::{PyArray1, PyArray2, PyArrayMethods, PyReadonlyArray1, PyReadonlyArray2, PyUntypedArrayMethods};
+use numpy::{PyArray1, PyArray2, PyArray3, PyArrayMethods, PyReadonlyArray1, PyReadonlyArray2, PyUntypedArrayMethods};
 use pyo3::create_exception;
 use pyo3::exceptions::{PyException, PyValueError};
 use pyo3::prelude::*;
@@ -135,6 +135,17 @@ impl ToneCurves {
     }
 }
 
+/// `chart` with at most one of `url`, `text` and `data` as its payload.
+fn carrying(chart: Chart, url: Option<String>, text: Option<String>, data: Option<Vec<u8>>) -> PyResult<Chart> {
+    Ok(match (url, text, data) {
+        (None, None, None) => chart,
+        (Some(url), None, None) => chart.payload(Payload::Url(url)),
+        (None, Some(text), None) => chart.payload(Payload::Text(text)),
+        (None, None, Some(data)) => chart.payload(Payload::Data(data)),
+        _ => return Err(PyValueError::new_err("give one of url, text and data")),
+    })
+}
+
 /// Encodes a chart: four planes (C, M, Y, K), height × width, 1 where that
 /// toner prints. One of `coverage` ((4,) or (height, width, 4) float32) and
 /// `picture`; at most one of `url`, `text` and `data`.
@@ -166,13 +177,7 @@ fn encode<'py>(
     if let Some(curves) = tones {
         chart = chart.tones(&curves.0);
     }
-    match (url, text, data) {
-        (None, None, None) => {}
-        (Some(url), None, None) => chart = chart.payload(Payload::Url(url)),
-        (None, Some(text), None) => chart = chart.payload(Payload::Text(text)),
-        (None, None, Some(data)) => chart = chart.payload(Payload::Data(data)),
-        _ => return Err(PyValueError::new_err("give one of url, text and data")),
-    }
+    chart = carrying(chart, url, text, data)?;
     let planes = match (&coverage, &picture) {
         (None, Some((px, shape))) => {
             let picture = image(shape, px.as_slice()?)?;
@@ -196,6 +201,28 @@ fn encode<'py>(
     let [c, m, y, k] = planes.map_err(|e| PyValueError::new_err(e.to_string()))?;
     let arr = |v: Vec<u8>| PyArray1::from_vec(py, v).reshape([height, width]);
     Ok([arr(c)?, arr(m)?, arr(y)?, arr(k)?])
+}
+
+/// Encodes a chart for a screen: RGB, height × width × 3.
+#[pyfunction]
+#[pyo3(signature = (width, height, picture, origin, cell_px, turn, url, text, data))]
+#[allow(clippy::too_many_arguments)]
+fn encode_screen<'py>(
+    py: Python<'py>,
+    width: usize,
+    height: usize,
+    picture: Picture<'py>,
+    origin: (i64, i64),
+    cell_px: f64,
+    turn: f64,
+    url: Option<String>,
+    text: Option<String>,
+    data: Option<Vec<u8>>,
+) -> PyResult<Bound<'py, PyArray3<u8>>> {
+    let chart = carrying(Chart::new(width, height).origin(origin.0, origin.1).cell_px(cell_px).turn(turn), url, text, data)?;
+    let picture = image(&picture.1, picture.0.as_slice()?)?;
+    let rgb = py.detach(|| chart.screen(&picture)).map_err(|e| PyValueError::new_err(e.to_string()))?;
+    PyArray1::from_vec(py, rgb).reshape([height, width, 3])
 }
 
 /// Decodes the chart at the image center.
@@ -299,6 +326,7 @@ fn _astrolabel(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<ToneCurves>()?;
     m.add_class::<RawReader>()?;
     m.add_function(wrap_pyfunction!(encode, m)?)?;
+    m.add_function(wrap_pyfunction!(encode_screen, m)?)?;
     m.add_function(wrap_pyfunction!(decode, m)?)?;
     m.add_function(wrap_pyfunction!(track, m)?)?;
     m.add_function(wrap_pyfunction!(locate, m)?)?;

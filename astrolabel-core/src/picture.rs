@@ -10,7 +10,7 @@ pub fn resize<const C: usize>(src: &[u8], sw: usize, sh: usize, w: usize, h: usi
 
 /// [`resize`], the picture trimmed evenly to the new shape rather than
 /// stretched.
-pub(crate) fn cover<const C: usize>(src: &[u8], sw: usize, sh: usize, w: usize, h: usize) -> Vec<u8> {
+pub fn cover<const C: usize>(src: &[u8], sw: usize, sh: usize, w: usize, h: usize) -> Vec<u8> {
     let aspect = w as f64 / h as f64;
     let pw = ((sh as f64 * aspect).round() as usize).clamp(1, sw);
     let ph = ((sw as f64 / aspect).round() as usize).clamp(1, sh);
@@ -87,7 +87,7 @@ fn resize_taps(len: usize, n: usize) -> Vec<(usize, Vec<f32>)> {
 
 /// Runs `f(y, row)` over every `row_len`-long row of `out`, in bands of
 /// rows on all cores.
-fn par_rows<T: Send>(out: &mut [T], row_len: usize, f: impl Fn(usize, &mut [T]) + Sync) {
+pub(crate) fn par_rows<T: Send>(out: &mut [T], row_len: usize, f: impl Fn(usize, &mut [T]) + Sync) {
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
     let rows = out.len() / row_len;
     let band = rows.div_ceil(threads * 4).max(1);

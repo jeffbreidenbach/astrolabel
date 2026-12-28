@@ -16,6 +16,8 @@ pub const DEFAULT_TURN: f64 = TILT_DEG;
 pub const CHART_CELLS: (i64, i64) = (3556, 4572);
 /// The most px a chart may have: a full sheet at 4800 dpi.
 const MAX_PX: f64 = 2e9;
+/// A screen chart's cell size, px, unless set.
+const SCREEN_CELL_PX: f64 = 12.0;
 /// How far (cells) from where the previous fix puts it [`Image::track`]
 /// looks for the chart.
 const TRACK_RADIUS: i64 = 12;
@@ -30,7 +32,8 @@ fn codes() -> &'static CodeSet {
 /// Set what it shows and how large it is, then encode a [`picture`], a
 /// [`flat`] tone, or toner [`coverage`] of your own. Each gives four planes,
 /// cyan, magenta, yellow and black, of `width × height` bytes, row-major, 1
-/// where the printer puts that toner. Print them without scaling.
+/// where the printer puts that toner. Print them without scaling. For a
+/// screen rather than paper, [`screen`] gives an image to show.
 ///
 /// ```
 /// # fn main() -> Result<(), astrolabel_core::EncodeError> {
@@ -48,6 +51,7 @@ fn codes() -> &'static CodeSet {
 /// [`picture`]: Chart::picture
 /// [`flat`]: Chart::flat
 /// [`coverage`]: Chart::coverage
+/// [`screen`]: Chart::screen
 #[derive(Clone, Debug)]
 pub struct Chart {
     width: usize,
@@ -84,7 +88,7 @@ impl Chart {
     }
 
     /// Cell size in printer px. By default 1.355 mm, to the nearest px: 32 at
-    /// 600 dpi.
+    /// 600 dpi. For a screen, 12.
     pub fn cell_px(mut self, px: f64) -> Self {
         self.cell_px = Some(px);
         self
@@ -129,7 +133,7 @@ impl Chart {
     /// trimmed evenly). RGB prints in color, gray with black toner alone.
     /// Tones follow the printer's curves ([`Chart::tones`]).
     pub fn picture(&self, picture: &Image) -> Result<[Vec<u8>; 4], EncodeError> {
-        let codes = self.check()?;
+        let codes = self.check_print()?;
         if picture.width == 0 || picture.height == 0 {
             return Err(EncodeError::Size);
         }
@@ -161,7 +165,27 @@ impl Chart {
     /// Encodes toners' coverage as [`Chart::flat`] takes it, for each printer
     /// px (x, y). Tone curves are not applied.
     pub fn coverage(&self, toners: impl Fn(usize, usize) -> [f32; 4] + Sync) -> Result<[Vec<u8>; 4], EncodeError> {
-        Ok(self.draw(&self.check()?, &toners))
+        Ok(self.draw(&self.check_print()?, &toners))
+    }
+
+    /// Draws the chart for a screen, over a picture scaled to cover it (what
+    /// sticks out is trimmed evenly): one RGB image, `width × height × 3` bytes,
+    /// row-major, to show at its own size, unscaled. The hatching darkens the
+    /// picture softly, and cells are 12 px unless [`Chart::cell_px`] is set.
+    /// [`Chart::dpi`] and [`Chart::tones`] are for paper, and change nothing.
+    pub fn screen(&self, picture: &Image) -> Result<Vec<u8>, EncodeError> {
+        let (cell, turn) = (self.cell_px.unwrap_or(SCREEN_CELL_PX), self.turn.unwrap_or(DEFAULT_TURN));
+        let codes = self.check(cell, turn)?;
+        if picture.width == 0 || picture.height == 0 {
+            return Err(EncodeError::Size);
+        }
+        let rgb = match picture.pixels {
+            Pixels::Rgb(rgb) => crate::picture::cover::<3>(rgb, picture.width, picture.height, self.width, self.height),
+            Pixels::Gray(gray) => {
+                crate::picture::cover::<1>(gray, picture.width, picture.height, self.width, self.height).iter().flat_map(|&v| [v; 3]).collect()
+            }
+        };
+        Ok(crate::screen::draw(&rgb, self.width, self.origin, turn, cell, &codes))
     }
 
     fn draw(&self, codes: &CodeSet, cov: &(dyn Fn(usize, usize) -> [f32; 4] + Sync)) -> [Vec<u8>; 4] {
@@ -178,8 +202,17 @@ impl Chart {
         self.turn.or(self.tones.turn()).unwrap_or(DEFAULT_TURN)
     }
 
-    /// The code to print, if the chart can be drawn.
-    fn check(&self) -> Result<CodeSet, EncodeError> {
+    /// The code to print, if the chart can be printed.
+    fn check_print(&self) -> Result<CodeSet, EncodeError> {
+        // (Not `<=`, which NaN would pass.)
+        if !(self.dpi > 0.0 && self.dpi.is_finite()) {
+            return Err(EncodeError::Dpi);
+        }
+        self.check(self.cell(), self.angle())
+    }
+
+    /// The code to draw, if the chart can be, with these cells and turn.
+    fn check(&self, cell: f64, turn: f64) -> Result<CodeSet, EncodeError> {
         let (w, h) = (self.width as f64, self.height as f64);
         if w < 1.0 || h < 1.0 || w * h > MAX_PX {
             return Err(EncodeError::Size);
@@ -187,15 +220,11 @@ impl Chart {
         if !(0..CHART_CELLS.0).contains(&self.origin.0) || !(0..CHART_CELLS.1).contains(&self.origin.1) {
             return Err(EncodeError::Origin);
         }
-        // (Not `<` and `<=`, which NaN would pass.)
-        if !(self.dpi > 0.0 && self.dpi.is_finite()) {
-            return Err(EncodeError::Dpi);
-        }
-        let cell = self.cell();
+        // (Not `<`, which NaN would pass.)
         if !(cell >= 1.0 && cell.is_finite()) {
             return Err(EncodeError::CellSize);
         }
-        if !self.angle().is_finite() {
+        if !turn.is_finite() {
             return Err(EncodeError::Turn);
         }
         let Some(payload) = &self.payload else { return Ok(codes().clone()) };
@@ -434,6 +463,25 @@ mod tests {
         assert_eq!(k(c.clone().dpi(300.0)), k(c.clone().dpi(300.0).cell_px(16.0)));
         // 32 px cells are half the size at 1200 dpi, where toner fills more.
         assert_ne!(k(c.clone().cell_px(32.0)), k(c.dpi(1200.0).cell_px(32.0)));
+    }
+
+    #[test]
+    fn screen_charts() {
+        let (w, h) = (640, 480);
+        let blue = Image::rgb(1, 1, &[60, 90, 200]);
+        let rgb = Chart::new(w, h).origin(100, 200).url("https://example.com/a").screen(&blue).unwrap();
+        assert_eq!(rgb.len(), w * h * 3);
+        assert!(rgb.chunks(3).all(|p| p[2] > p[0]), "keeps its color");
+        let shown = Image::rgb(w, h, &rgb);
+        let fix = shown.decode().unwrap();
+        assert!((fix.cell_px - 12.0).abs() < 0.1);
+        assert_eq!(shown.payload(&fix), Some(Payload::Url("https://example.com/a".into())));
+        // Paper's settings change nothing.
+        let gray = Image::gray(1, 1, &[128]);
+        let c = Chart::new(w, h);
+        assert_eq!(c.screen(&gray), c.clone().dpi(1200.0).tones(&ToneCurves::linear()).screen(&gray));
+        assert_eq!(c.screen(&Image::gray(0, 0, &[])), Err(EncodeError::Size));
+        assert_eq!(c.cell_px(0.0).screen(&gray), Err(EncodeError::CellSize));
     }
 
     #[test]

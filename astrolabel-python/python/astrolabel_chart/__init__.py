@@ -25,6 +25,7 @@ from . import _astrolabel
 
 __all__ = [
     "encode",
+    "encode_screen",
     "decode",
     "track",
     "read_payload",
@@ -110,6 +111,24 @@ def encode(
     x, y = origin
     opt = lambda v: None if v is None else float(v)
     return tuple(_astrolabel.encode(width, height, coverage, picture, (int(x), int(y)), float(dpi), opt(cell_px), opt(turn), tones, url, text, data))
+
+
+def encode_screen(width, height, picture, *, origin=(0, 0), cell_px=12, turn=DEFAULT_TURN, url=None, text=None, data=None):
+    """Encodes a chart to show on a screen, `width` x `height` px.
+
+    `picture` is (H, W, 3) RGB or (H, W) gray uint8 (RGBA is put on white),
+    scaled to cover the chart, what sticks out trimmed evenly. The hatching
+    darkens it softly. The other arguments are as for `encode`, with cells
+    of 12 px.
+
+    Returns a (height, width, 3) RGB uint8 array. Show it at its own size,
+    one image px per screen px.
+    """
+    width, height = int(width), int(height)
+    if width <= 0 or height <= 0:
+        raise ValueError("width and height must be positive")
+    x, y = origin
+    return _astrolabel.encode_screen(width, height, _pixels(picture), (int(x), int(y)), float(cell_px), float(turn), url, text, data)
 
 
 def _pixels(image):

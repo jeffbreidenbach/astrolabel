@@ -4,10 +4,10 @@
 
 #![forbid(unsafe_code)]
 
-use astrolabel_core::chart::{hatch_color, luma_coverage, Tones, SYMBOLOGY_VERSION};
+use astrolabel_core::chart::{coverage_for, luma_coverage, Tones, SYMBOLOGY_VERSION};
 use astrolabel_core::codes::{CodeSet, Rng};
-use astrolabel_core::encode::CHANNELS;
-use astrolabel_core::{Cell, Fix, Image, Payload, PayloadReader};
+use astrolabel_core::encode::{Separations, CHANNELS};
+use astrolabel_core::{Cell, Chart, EncodeError, Fix, Image, Payload, PayloadReader, ToneCurves, CHART_CELLS, DEFAULT_TURN};
 use std::collections::HashMap;
 
 mod calib;
@@ -401,13 +401,13 @@ fn caption_opt(input: Option<&str>, o: &Opts) -> Result<Option<String>, String> 
     Ok(caption)
 }
 
-/// A chart for a screen (see `screen_chart`): the picture (or plain gray)
+/// A chart for a screen ([`Chart::screen`]): the picture (or plain gray)
 /// scaled to the largest whole-cell size that fits --size-px (default
 /// 3840x2160).
 fn cmd_screen(pos: &[String], o: &Opts) -> Result<(), String> {
     let input = picture_arg(pos)?;
     want_output(o)?;
-    let codes = chart_codes(o)?;
+    let payload = payload_opt(o)?;
     let origin = parse_origin(o)?;
     let dpi = dpi_opt(o, SCREEN_DPI)?;
     let cell = screen_cell(o, dpi)?;
@@ -420,15 +420,27 @@ fn cmd_screen(pos: &[String], o: &Opts) -> Result<(), String> {
         return Err("output would be empty".into());
     }
     let src = fit_picture(&src, cw, ch, cell);
-    let (cols, rows) = (src.width() as usize / cell, src.height() as usize / cell);
-    payload_fits(&codes, cols * rows)?;
-    let (w, h) = (cols * cell, rows * cell);
-    let mut img = image::RgbImage::new(w as u32, h as u32);
-    screen_chart(&src, &mut img, cell, origin, &codes, o)?;
+    let mut chart = Chart::new(src.width() as usize, src.height() as usize).origin(origin.0, origin.1).cell_px(cell as f64).turn(turn_opt(o, DEFAULT_TURN)?);
+    if let Some(p) = payload {
+        chart = chart.payload(p);
+    }
+    let img = on_screen(&chart, &src)?;
+    let (cols, rows) = (img.width() as usize / cell, img.height() as usize / cell);
     let about = format!("Astrolabel screen chart; {cols} x {rows} cells of {cell} px; origin {} {}", origin.0, origin.1);
     let wrote = save_screen(&img, o, dpi, &about, caption.as_deref())?;
     println!("wrote {}: {about}", wrote.join(", "));
     Ok(())
+}
+
+/// `chart` drawn for a screen over `src`, a picture of its size.
+fn on_screen(chart: &Chart, src: &image::RgbImage) -> Result<image::RgbImage, String> {
+    let rgb = chart.screen(&picture(src)).map_err(|e| e.to_string())?;
+    Ok(image::RgbImage::from_raw(src.width(), src.height(), rgb).unwrap())
+}
+
+/// `img` as the library takes it.
+fn picture(img: &image::RgbImage) -> Image<'_> {
+    Image::rgb(img.width() as usize, img.height() as usize, img.as_raw())
 }
 
 /// The most device px an output may have: a full sheet at 4800 dpi.
@@ -499,14 +511,6 @@ fn want_output(o: &Opts) -> Result<(), String> {
     }
 }
 
-/// How much a screen chart's hatch lines darken it.
-const SCREEN_STRENGTH: f64 = 0.5;
-/// A screen chart's hatch line, as a share of its period.
-const SCREEN_HATCH_WIDTH: f32 = 0.5;
-/// How far a screen chart lifts pure black, so the deepest shadows still
-/// carry hatch lines.
-const SCREEN_BLACK: f64 = 0.06;
-
 /// --dpi of screen charts: CSS px, so a PDF viewer at 100 % shows them
 /// about 1:1, and --size-mm means about what it says.
 const SCREEN_DPI: u32 = 96;
@@ -554,54 +558,6 @@ fn parse_origin(o: &Opts) -> Result<(i64, i64), String> {
     Ok((x, y))
 }
 
-/// Screen chart: the picture in continuous tone, each cell's
-/// hatch lines darkening it softly (by [`SCREEN_STRENGTH`], each line
-/// [`SCREEN_HATCH_WIDTH`] of the period), drawn as charts draw them, turned
-/// --turn (default as printed, so the app shows the picture upright), and
-/// anti-aliased from 4 x 4 samples per screen pixel. A screen shows any
-/// tone exactly, so nothing is screened and the hatch lines need no fixed pixel
-/// widths. Darkening is proportional to the pixel's value, keeping the
-/// picture's color; [`SCREEN_BLACK`] lifts pure black so the deepest
-/// shadows still carry hatch lines.
-fn screen_chart(src: &image::RgbImage, img: &mut image::RgbImage, cell: usize, origin: (i64, i64), codes: &CodeSet, o: &Opts) -> Result<(), String> {
-    use astrolabel_core::chart::{hatch_at, tilted_map, CELL, PERIOD, TILT_DEG};
-    let (strength, width, black) = (SCREEN_STRENGTH, SCREEN_HATCH_WIDTH, SCREEN_BLACK);
-    let turn = turn_opt(o, TILT_DEG)?;
-    let (w, h) = (img.width() as usize, img.height() as usize);
-    // Chart px per screen px.
-    let scale = CELL as f64 / cell as f64;
-    let map = tilted_map((w as f64 * scale).round() as usize, (h as f64 * scale).round() as usize, turn);
-    let (gx0, gy0) = ((origin.0 * CELL as i64) as f64, (origin.1 * CELL as i64) as f64);
-    let mut cache = HashMap::new();
-    const SS: usize = 4;
-    for y in 0..h {
-        for x in 0..w {
-            let mut on = 0usize;
-            for sy in 0..SS {
-                for sx in 0..SS {
-                    let (px, py) = ((x as f64 + (sx as f64 + 0.5) / SS as f64) * scale, (y as f64 + (sy as f64 + 0.5) / SS as f64) * scale);
-                    let (mx, my) = map(px, py);
-                    let (cx, cy) = (gx0 + mx, gy0 + my);
-                    let c = ((cx / CELL as f64).floor() as i64, (cy / CELL as f64).floor() as i64);
-                    let bit = *cache.entry(c).or_insert_with(|| codes.cell_bit(c.0, c.1));
-                    on += hatch_at(cx, cy, bit, width * PERIOD as f32) as usize;
-                }
-            }
-            let dark = strength * on as f64 / (SS * SS) as f64;
-            let p = src.get_pixel(x as u32, y as u32).0;
-            let q = p.map(|c| {
-                let c = c as f64 / 255.0;
-                ((black + (1.0 - black) * c) * (1.0 - dark) * 255.0).round().clamp(0.0, 255.0) as u8
-            });
-            img.put_pixel(x as u32, y as u32, image::Rgb(q));
-        }
-        if cache.len() > 1 << 16 {
-            cache.clear();
-        }
-    }
-    Ok(())
-}
-
 /// Scale `src` to the largest size that fits `cw` x `ch` in whole cells.
 /// Enlargements get an unsharp mask (sigma 2 px, 60 %, threshold 2 levels).
 fn fit_picture(src: &image::RgbImage, cw: u32, ch: u32, cell: usize) -> image::RgbImage {
@@ -635,7 +591,6 @@ fn fit_picture(src: &image::RgbImage, cw: u32, ch: u32, cell: usize) -> image::R
 /// colors as toner hatch lines, black only with --mono; without a picture, a flat
 /// gray chart in black toner (--gray).
 fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
-    use astrolabel_core::chart::{coverage_for, CELL};
     if o.contains_key("puzzle") {
         return cmd_puzzle(pos, o);
     }
@@ -644,19 +599,13 @@ fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
     }
     let input = picture_arg(pos)?;
     want_output(o)?;
-    let (pdf, png, tiff) = (o.get("out.pdf"), o.get("out.png"), o.get("out.tiff"));
-    let codes = chart_codes(o)?;
-    let deep = o.contains_key("mono-deep");
+    let payload = payload_opt(o)?;
     let dpi = dpi_opt(o, 600)?;
     let origin = parse_origin(o)?;
     let caption = caption_opt(input, o)?;
-    // Cells keep their size on paper at any --dpi: PRINT_CELL px at 600 dpi
-    // (1.355 mm), or --cell-px, --cell-mm or the --tones' (chart_cell). `scale`:
-    // chart px per device px.
+    // Cells keep their size on paper at any --dpi: 1.355 mm, or --cell-px,
+    // --cell-mm or the --tones' (chart_cell).
     let cell_dev = chart_cell(o, dpi)?;
-    let scale = CELL as f64 / cell_dev;
-    let tones = tones(o, cell_dev / dpi as f64 * 25.4)?;
-    let tones = tones.as_ref();
     let mm = |v: f64| (v / 25.4 * dpi as f64).round() as u32;
     let (sw, sh) = size_px(o, dpi, (mm(FILL_MM.0), mm(FILL_MM.1)))?;
     let cells = |px: u32| ((px as f64 / cell_dev + 1e-9).floor() * cell_dev).round() as usize;
@@ -680,47 +629,16 @@ fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
     if w == 0 || h == 0 {
         return Err("output would be empty".into());
     }
-    payload_fits(&codes, ((w as f64 * scale / CELL as f64) * (h as f64 * scale / CELL as f64)) as usize)?;
-    // Toner coverage per device pixel: black only with --mono (or without a
-    // picture), else the picture's colors as CMYK hatch lines, yellow lifting the
-    // highlights to the floor.
-    let mono = is_mono(o) || input.is_none();
     let turn = chart_turn(o)?;
-    let fill_planes =
-        |cov: &(dyn Fn(usize, usize) -> [f32; 4] + Sync)| astrolabel_core::chart::encode_chart_cmyk_sized(w, h, origin, turn, cell_dev, &codes, cov);
-    let planes = match &src {
-        Some(src) => {
-            let big = resize(src, w as u32, h as u32);
-            let raw = big.as_raw();
-            let px = |x: usize, y: usize| {
-                let k = (y * w + x) * 3;
-                [raw[k], raw[k + 1], raw[k + 2]].map(|v| v as f32 / 255.0)
-            };
-            let luma = |x: usize, y: usize| {
-                let [r, g, b] = px(x, y);
-                0.299 * r + 0.587 * g + 0.114 * b
-            };
-            // With --mono-deep, the picture's darkest tone (its 99.5th
-            // percentile) becomes solid, so its darks reach past the ceiling.
-            let gain = if deep { deep_gain((0..w * h).step_by(7).map(|n| 1.0 - luma(n % w, n / w)).collect()) } else { 1.0 };
-            if mono {
-                fill_planes(&|x, y| deep_coverage((1.0 - luma(x, y)) * gain, deep, tones))
-            } else {
-                fill_planes(&|x, y| {
-                    let [r, g, b] = px(x, y);
-                    hatch_color(r, g, b, tones)
-                })
-            }
-        }
-        None => {
-            let g = coverage_for(gray_opt(o)?);
-            fill_planes(&|_, _| [0.0, 0.0, 0.0, g])
-        }
-    };
+    let chart = paper_chart(o, (w, h), origin, cell_dev, turn, payload)?;
+    let src = src.map(|src| resize(&src, w as u32, h as u32));
+    let sep = on_paper(&chart, (w, h), src.as_ref(), deep_gain(src.as_ref(), o), cell_dev / dpi as f64 * 25.4, o)?;
     // Turned, the sheet covers more chart than its size: warn if it runs
     // past the end of the code's period, where addresses wrap to its start.
-    let (ex, ey) = astrolabel_core::chart::tilted_extent((w as f64 * scale).round() as usize, (h as f64 * scale).round() as usize, turn);
-    let (px, py) = (codes.period_x() as f64, codes.period_y() as f64);
+    let (sn, cs) = turn.to_radians().sin_cos();
+    let (nx, ny) = (w as f64 / cell_dev, h as f64 / cell_dev);
+    let (ex, ey) = (cs.abs() * nx + sn.abs() * ny, sn.abs() * nx + cs.abs() * ny);
+    let (px, py) = (CHART_CELLS.0 as f64, CHART_CELLS.1 as f64);
     let (endx, endy) = (origin.0 as f64 + ex, origin.1 as f64 + ey);
     if origin.0 < 0 || origin.1 < 0 || endx > px || endy > py {
         eprintln!(
@@ -728,7 +646,6 @@ fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
             origin.0, endx, origin.1, endy
         );
     }
-    let sep = astrolabel_core::encode::Separations { width: w, height: h, planes };
     let names = ["cyan", "magenta", "yellow", "black"];
     let cov = (0..4)
         .map(|c| format!("{} {:.1}%", names[c], 100.0 * sep.planes[c].iter().map(|&v| v as f64).sum::<f64>() / (w * h) as f64))
@@ -737,8 +654,8 @@ fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
     let meta = format!(
         "Astrolabel chart\nsymbology {SYMBOLOGY_VERSION}\nturned {} deg\ncells {} x {} (turned: chart cells {} to {:.0} x {} to {:.0})\norigin {} {}\ncell_px {cell_dev:.2}\ndpi {dpi}\nsize_mm {:.2} x {:.2}\ncoverage {cov}\n",
         turn,
-        (w as f64 * scale / CELL as f64).round(),
-        (h as f64 * scale / CELL as f64).round(),
+        nx.round(),
+        ny.round(),
         origin.0,
         endx,
         origin.1,
@@ -748,22 +665,52 @@ fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
         w as f64 / dpi as f64 * 25.4,
         h as f64 / dpi as f64 * 25.4,
     );
-    let about = one_line(&meta);
-    let mut wrote = vec![];
-    if let Some(path) = pdf {
-        std::fs::write(path, pdf_page(&sep, dpi, mono && !deep, &about, caption.as_deref(), &[])).map_err(|e| format!("{path}: {e}"))?;
-        wrote.push(path.as_str());
-    }
-    if let Some(path) = png {
-        save_sheet_png(&sep, dpi, mono && !deep, path, &about, caption.as_deref())?;
-        wrote.push(path);
-    }
-    if let Some(path) = tiff {
-        write_cmyk_tiff(&sep, dpi, &about, caption.as_deref(), path)?;
-        wrote.push(path);
-    }
+    let wrote = save_sheet(&sep, black_only(input, o), o, dpi, &one_line(&meta), caption.as_deref())?;
     print!("wrote {}\n{meta}", wrote.join(", "));
     Ok(())
+}
+
+/// A chart to print, `size` device px, with --tones' curves (the built-in
+/// ones by default, none with --linear).
+fn paper_chart(o: &Opts, size: (usize, usize), origin: (i64, i64), cell: f64, turn: f64, payload: Option<Payload>) -> Result<Chart, String> {
+    let chart = Chart::new(size.0, size.1).origin(origin.0, origin.1).dpi(dpi_opt(o, 600)? as f64).cell_px(cell).turn(turn).tones(&tones(o)?);
+    Ok(match payload {
+        Some(p) => chart.payload(p),
+        None => chart,
+    })
+}
+
+/// `chart`, with cells of `cell_mm`, printed over `src`, a picture of its
+/// size, or plain --gray: in color, or black only with --mono. With
+/// --mono-deep, `gain` ([`deep_gain`]) reaches past the ceiling.
+fn on_paper(chart: &Chart, (width, height): (usize, usize), src: Option<&image::RgbImage>, gain: f32, cell_mm: f64, o: &Opts) -> Result<Separations, String> {
+    let gray = gray_opt(o)?;
+    let (deep, tones) = (o.contains_key("mono-deep"), tones(o)?.at(cell_mm));
+    let planes = match src {
+        None => chart.flat([0.0, 0.0, 0.0, coverage_for(gray)]),
+        Some(src) if is_mono(o) => chart.coverage(|x, y| deep_coverage(darkness(src.get_pixel(x as u32, y as u32)) * gain, deep, tones.as_ref())),
+        Some(src) => chart.picture(&picture(src)),
+    };
+    let planes = planes.map_err(|e| e.to_string())?;
+    Ok(Separations { width, height, planes })
+}
+
+/// Writes a printed sheet (`gray`: black toner alone) to every --out file; returns their paths.
+fn save_sheet<'a>(sep: &Separations, gray: bool, o: &'a Opts, dpi: u32, about: &str, caption: Option<&str>) -> Result<Vec<&'a str>, String> {
+    let mut wrote = vec![];
+    if let Some(path) = o.get("out.pdf") {
+        std::fs::write(path, pdf_page(sep, dpi, gray, about, caption, &[])).map_err(|e| format!("{path}: {e}"))?;
+        wrote.push(path.as_str());
+    }
+    if let Some(path) = o.get("out.png") {
+        save_sheet_png(sep, dpi, gray, path, about, caption)?;
+        wrote.push(path.as_str());
+    }
+    if let Some(path) = o.get("out.tiff") {
+        write_cmyk_tiff(sep, dpi, about, caption, path)?;
+        wrote.push(path.as_str());
+    }
+    Ok(wrote)
 }
 
 /// Today's date as YYYY-MM-DD, for labeling test sheets: local, from
@@ -1005,11 +952,24 @@ fn cmd_calibrate(pos: &[String], o: &Opts) -> Result<(), String> {
     Ok(())
 }
 
-/// For --mono-deep: the gain that makes a picture's darkest tone (the
-/// 99.5th percentile of `dark`) solid.
-fn deep_gain(mut dark: Vec<f32>) -> f32 {
+/// How dark a picture's px is, 0 to 1.
+fn darkness(p: &image::Rgb<u8>) -> f32 {
+    let [r, g, b] = p.0.map(|v| v as f32 / 255.0);
+    1.0 - (0.299 * r + 0.587 * g + 0.114 * b)
+}
+
+/// With --mono-deep, the gain that makes the picture's darkest tone (its
+/// 99.5th percentile) solid, so its darks reach past the ceiling; else 1.
+fn deep_gain(src: Option<&image::RgbImage>, o: &Opts) -> f32 {
+    let Some(src) = src.filter(|_| o.contains_key("mono-deep")) else { return 1.0 };
+    let mut dark: Vec<f32> = src.pixels().step_by(7).map(darkness).collect();
     dark.sort_by(f32::total_cmp);
     1.0 / dark[dark.len() * 995 / 1000].max(0.05)
+}
+
+/// Whether a printed chart is of black toner alone.
+fn black_only(input: Option<&str>, o: &Opts) -> bool {
+    (is_mono(o) || input.is_none()) && !o.contains_key("mono-deep")
 }
 
 /// Hatch coverages (C, M, Y, K) for a black-only darkness: black hatch lines
@@ -1023,14 +983,14 @@ fn deep_coverage(dark: f32, deep: bool, tones: Option<&Tones>) -> [f32; 4] {
     [fill, fill, 0.0, luma_coverage(dark, tones)]
 }
 
-/// The printer's tone curves: --tones, or the built-in ones for cells of
-/// `cell_mm`; none with --linear.
-fn tones(o: &Opts, cell_mm: f64) -> Result<Option<Tones>, String> {
-    if o.contains_key("linear") {
-        return Ok(None);
+/// The printer's tone curves: --tones, or the built-in ones; none with
+/// --linear.
+fn tones(o: &Opts) -> Result<ToneCurves, String> {
+    match o.get("tones") {
+        _ if o.contains_key("linear") => Ok(ToneCurves::linear()),
+        Some(path) => calib::read_tones(path),
+        None => Ok(ToneCurves::default()),
     }
-    let Some(path) = o.get("tones") else { return Ok(Some(Tones::brother(cell_mm))) };
-    Ok(calib::read_tones(path)?.at(cell_mm))
 }
 
 /// A printed chart's turn: --turn; else the turn its --tones were measured
@@ -1095,28 +1055,18 @@ const FILL_MM: (f64, f64) = (207.0, 262.0);
 /// sheet with room between them.
 const SHEET_SHARE: f64 = 0.52;
 
-/// Fails if the chart, `cells` in all, is too small to read its payload.
-fn payload_fits(codes: &CodeSet, cells: usize) -> Result<(), String> {
-    match &codes.payload {
-        Some(p) if p.cells() > cells => Err(format!("the payload ({} bits) needs {} cells, the chart has {cells}", p.len_bits(), p.cells())),
-        _ => Ok(()),
-    }
-}
-
-/// The chart code, carrying the payload of --url, --text or --data if given.
-fn chart_codes(o: &Opts) -> Result<CodeSet, String> {
-    use astrolabel_core::payload::Message;
-    let codes = CodeSet::chart();
+/// The payload --url, --text or --data gives, if any; says what it takes.
+fn payload_opt(o: &Opts) -> Result<Option<Payload>, String> {
     let content = match (o.get("url"), o.get("text"), o.get("data")) {
-        (None, None, None) => return Ok(codes),
+        (None, None, None) => return Ok(None),
         (Some(url), None, None) => Payload::Url(url.clone()),
         (None, Some(text), None) => Payload::Text(text.clone()),
         (None, None, Some(file)) => Payload::Data(std::fs::read(file).map_err(|e| format!("{file}: {e}"))?),
         _ => return Err("give one of --url, --text and --data".into()),
     };
-    let p = Message::new(&content)?;
+    let p = astrolabel_core::payload::Message::new(&content)?;
     println!("payload: {} ({} bits, {}, read from a view {} cells across)", payload_text(&content), p.len_bits(), p.describe(), p.view());
-    Ok(codes.with_payload(p))
+    Ok(Some(content))
 }
 
 /// A payload for a terminal: a link as is (RFC 3986 characters only, so
@@ -1283,399 +1233,268 @@ fn js_string(v: &str) -> String {
 }
 
 /// A chart cut into jigsaw pieces and scattered, for testing the app's map:
-/// on a sheet (toner hatch lines, as `encode` prints them) or, with --screen, on
-/// a --size-px screen over black (soft hatch lines, as `encode --screen` draws
-/// them). The picture becomes a chart of its own shape (sized to the output), cut into --puzzle CxR
-/// pieces with tabs and blanks, each placed at a random spot (fixed seed)
-/// and turned --turn plus a random quarter turn. Every pixel is drawn from
-/// its chart point, so turned pieces keep straight hatch lines. Writes the image
-/// (PDF, PNG or TIFF), its metadata listing each piece's cells, center and
-/// angle.
+/// on a sheet to print or, with --screen, on a black screen. The picture,
+/// turned as far as the chart is, is drawn as one chart, its edges along the
+/// cells'; the pieces are cut from that and turned by quarter turns alone, so
+/// every hatch line keeps the angle and the px it was drawn with. Writes the
+/// image (PDF, PNG or TIFF), its metadata listing each piece's cells, center
+/// and angle.
 fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
     let input = picture_arg(pos)?;
     want_output(o)?;
     let caption = caption_opt(input, o)?;
-    let codes = chart_codes(o)?;
+    let payload = payload_opt(o)?;
     let print = !o.contains_key("screen");
-    let (pdf, png, tiff) = (o.get("out.pdf"), o.get("out.png"), o.get("out.tiff"));
     let dpi = dpi_opt(o, if print { 600 } else { SCREEN_DPI })?;
-    let hatch_turn = chart_turn(o)?;
-    let deep = o.contains_key("mono-deep");
-    let mono = is_mono(o) || input.is_none();
-    // `cell`: picture px per cell, CELL printed (chart px, as hatch lines
-    // are drawn). `cellf`: device px per cell on the output, --cell-px or
-    // --cell-mm (printed default 1.355 mm, as encode).
-    let chart_cell = astrolabel_core::chart::CELL;
-    let (cell, cellf) = if print {
-        (chart_cell, self::chart_cell(o, dpi)?)
-    } else {
-        let c = screen_cell(o, dpi)?;
-        (c, c as f64)
-    };
-    let (strength, width, black) = (SCREEN_STRENGTH, SCREEN_HATCH_WIDTH, SCREEN_BLACK);
-    let seed: u64 = 1;
-    let wh = |k: &str, d: (u32, u32)| -> Result<(u32, u32), String> {
-        match o.get(k) {
-            None => Ok(d),
-            Some(s) => {
-                let (a, b) = s.split_once('x').ok_or(format!("--{k} wants AxB"))?;
-                Ok((a.parse().map_err(|_| format!("bad --{k}"))?, b.parse().map_err(|_| format!("bad --{k}"))?))
-            }
-        }
-    };
-    // Printed: the default chart size, as encode fills the sheet.
-    let print_canvas = {
-        let mm = |v: f64| (v / 25.4 * dpi as f64).round() as u32;
-        (mm(FILL_MM.0), mm(FILL_MM.1))
-    };
-    let (cw, ch) = size_px(o, dpi, if print { print_canvas } else { (3840, 2160) })?;
-    let (pc, pr) = wh("puzzle", (3, 3))?;
-    let (pc, pr) = (pc.max(1) as usize, pr.max(1) as usize);
+    let turn = chart_turn(o)?;
+    let cell = if print { chart_cell(o, dpi)? as usize } else { screen_cell(o, dpi)? };
+    // The sheet, by default as large as encode's.
+    let mm = |v: f64| (v / 25.4 * dpi as f64).round() as u32;
+    let (cw, ch) = size_px(o, dpi, if print { (mm(FILL_MM.0), mm(FILL_MM.1)) } else { (3840, 2160) })?;
+    let grid = &o["puzzle"];
+    let count = |v: &str| v.parse::<usize>().ok().filter(|&n| n > 0);
+    let (pc, pr) = grid.split_once('x').and_then(|(c, r)| Some((count(c)?, count(r)?))).ok_or(format!("--puzzle wants <c>x<r>, not {grid}"))?;
     let origin = parse_origin(o)?;
-    // The chart's longer side: a share of the output's shorter side (79
-    // cells on the default sheet, 120 on a 3840x2160 screen); the other side
-    // follows the picture's shape.
-    // Without a picture, a square of plain gray.
+    // The chart takes the picture's shape, its longer side a share of the
+    // output's shorter side (79 cells on the default sheet, 120 on a
+    // 3840x2160 screen). Without a picture, a square of plain gray.
     let src = picture_or_gray(input, o, 1000, 1000)?;
     let src = if print { src } else { mono_screen(src, o) };
     let share = if print { SHEET_SHARE } else { 2.0 / 3.0 };
-    let n = (share * cw.min(ch) as f64 / cellf).floor() as usize;
+    let n = (share * cw.min(ch) as f64 / cell as f64).floor() as usize;
     if n < pc.max(pr) {
         return Err(format!("--puzzle {pc}x{pr}: the chart is only {n} cells across"));
     }
     let aspect = src.width() as f64 / src.height() as f64;
     let (nx, ny) = if aspect >= 1.0 { (n, ((n as f64 / aspect).round() as usize).max(pr)) } else { (((n as f64 * aspect).round() as usize).max(pc), n) };
-    payload_fits(&codes, nx * ny)?;
-
-    // The picture as an nx × ny-cell chart, scaled to cover it (trimming
-    // under a cell of rounding).
-    let (sw, sh) = ((nx * cell) as u32, (ny * cell) as u32);
-    let s = (sw as f64 / src.width() as f64).max(sh as f64 / src.height() as f64);
-    let big = fit_picture(
-        &src,
-        ((src.width() as f64 * s).ceil() as u32).div_ceil(cell as u32) * cell as u32,
-        ((src.height() as f64 * s).ceil() as u32).div_ceil(cell as u32) * cell as u32,
-        cell,
-    );
-    let pic = image::imageops::crop_imm(&big, (big.width() - sw) / 2, (big.height() - sh) / 2, sw, sh).to_image();
-    let pic_at = |x: f64, y: f64| -> [f64; 3] {
-        let (x, y) = (x.clamp(0.0, sw as f64 - 1.001), y.clamp(0.0, sh as f64 - 1.001));
-        let (ix, iy) = (x as u32, y as u32);
-        let (fx, fy) = (x - ix as f64, y - iy as f64);
-        let p = |a: u32, b: u32| pic.get_pixel(a.min(sw - 1), b.min(sh - 1)).0;
-        let (a, b, c, d) = (p(ix, iy), p(ix + 1, iy), p(ix, iy + 1), p(ix + 1, iy + 1));
-        std::array::from_fn(|k| ((1.0 - fy) * ((1.0 - fx) * a[k] as f64 + fx * b[k] as f64) + fy * ((1.0 - fx) * c[k] as f64 + fx * d[k] as f64)) / 255.0)
+    let (w, h) = (nx * cell, ny * cell);
+    // (The library checks the payload against the turned chart below, which is
+    // larger: only the picture is cut out.)
+    let needed = match &payload {
+        Some(p) => astrolabel_core::payload::Message::new(p)?.cells(),
+        None => 0,
     };
-    // Screen color at continuous chart point (x, y), cells (cell centers at
-    // integers): the picture, darkened where a hatch line runs (as printed).
-    let chart_at = |x: f64, y: f64| -> [f64; 3] {
-        let cf = astrolabel_core::chart::CELL as f64;
-        let (cx, cy) = ((x + 0.5 + origin.0 as f64) * cf, (y + 0.5 + origin.1 as f64) * cf);
-        let bit = codes.cell_bit((cx / cf).floor() as i64, (cy / cf).floor() as i64);
-        let dark = strength * astrolabel_core::chart::hatch_at(cx, cy, bit, width * astrolabel_core::chart::PERIOD as f32) as u8 as f64;
-        let c = pic_at((x + 0.5) * cell as f64 - 0.5, (y + 0.5) * cell as f64 - 0.5);
-        c.map(|c| (black + (1.0 - black) * c) * (1.0 - dark))
-    };
+    if needed > nx * ny {
+        return Err(EncodeError::PayloadTooLong { needed, available: nx * ny }.to_string());
+    }
 
-    // Printed hatch lines: each toner's hatch coverage per chart pixel, following
-    // the picture pixel by pixel. The hatch lines themselves are drawn per sheet
-    // pixel, at the piece's turn (see the scatter below).
-    let tones = tones(o, cellf / dpi as f64 * 25.4)?;
-    let gray = gray_opt(o)?;
-    let hatch_cov: Option<Vec<[f32; 4]>> = print.then(|| {
-        if input.is_none() {
-            // As encode prints plain gray: black toner at --gray's coverage.
-            let g = astrolabel_core::chart::coverage_for(gray);
-            return vec![[0.0, 0.0, 0.0, g]; pic.width() as usize * pic.height() as usize];
-        }
-        let dark: Vec<f32> = pic.pixels().map(|p| 1.0 - (0.299 * p[0] as f32 + 0.587 * p[1] as f32 + 0.114 * p[2] as f32) / 255.0).collect();
-        let gain = if deep { deep_gain(dark.iter().step_by(7).copied().collect()) } else { 1.0 };
-        let tones = tones.as_ref();
-        pic.pixels()
-            .zip(&dark)
-            .map(|(p, &d)| {
-                if mono {
-                    return deep_coverage(d * gain, deep, tones);
-                }
-                let [r, g, b] = p.0.map(|v| v as f32 / 255.0);
-                hatch_color(r, g, b, tones)
-            })
-            .collect()
+    // One chart, large enough for the turned picture, and the picture on it:
+    // `place` takes chart cells, from the picture's corner, to chart px.
+    let (sn, cs) = turn.to_radians().sin_cos();
+    let extent = |x: f64, y: f64| (cs.abs() * x + sn.abs() * y, sn.abs() * x + cs.abs() * y);
+    let (ex, ey) = extent(nx as f64, ny as f64);
+    let (tx, ty) = (ex.ceil() + 2.0, ey.ceil() + 2.0); // cells
+                                                       // The chart's cells start at the corner of its own turned bounding box. The
+                                                       // picture starts a whole number of them (mx, my) in, about centered.
+    let (bx, by) = extent(tx, ty);
+    let (mx, my) = (((bx - nx as f64) / 2.0).round(), ((by - ny as f64) / 2.0).round());
+    let c = cell as f64;
+    let place = |x: f64, y: f64| {
+        let (x, y) = (x + mx - bx / 2.0, y + my - by / 2.0);
+        ((tx / 2.0 + cs * x - sn * y) * c, (ty / 2.0 + sn * x + cs * y) * c)
+    };
+    let fitted = astrolabel_core::picture::cover::<3>(src.as_raw(), src.width() as usize, src.height() as usize, w, h);
+    let fitted = image::RgbImage::from_raw(w as u32, h as u32, fitted).unwrap();
+    let (tw, th) = (tx as usize * cell, ty as usize * cell);
+    let (left, top) = place(0.0, 0.0);
+    let turned = image::RgbImage::from_fn(tw as u32, th as u32, |x, y| {
+        let (x, y) = (x as f64 + 0.5 - left, y as f64 + 0.5 - top);
+        let (x, y) = (cs * x + sn * y - 0.5, -sn * x + cs * y - 0.5);
+        image::imageops::interpolate_bilinear(&fitted, x.clamp(0.0, w as f64 - 1.0) as f32, y.clamp(0.0, h as f64 - 1.0) as f32).unwrap()
     });
-    let mut sheet = print.then(|| astrolabel_core::encode::Separations {
-        width: cw as usize,
-        height: ch as usize,
-        planes: std::array::from_fn(|_| vec![0u8; cw as usize * ch as usize]),
-    });
+    // So that the picture's corner is at --origin. (The code repeats without a
+    // seam, so cells before 0 are those at its end.)
+    let start = ((origin.0 - mx as i64).rem_euclid(CHART_CELLS.0), (origin.1 - my as i64).rem_euclid(CHART_CELLS.1));
 
-    // Jigsaw cut: piece (a, b) covers cells [a·pw, (a+1)·pw) × [b·ph, (b+1)·ph)
-    // of the chart, with classic tabs on inner edges (see jigsaw_edge). Pieces
-    // are polygons in chart cells, filled into a label map at LR samples per
-    // cell so membership is a lookup.
-    let (pw, ph) = (nx as f64 / pc as f64, ny as f64 / pr as f64);
-    let mut rng = Rng::new(seed);
-    let corner = |a: usize, b: usize| (a as f64 * pw - 0.5, b as f64 * ph - 0.5);
-    let mut edge = |rng: &mut Rng, p: (f64, f64), q: (f64, f64), inner: bool| {
-        if inner {
-            jigsaw_edge(rng, p, q)
-        } else {
-            vec![p, q]
-        }
-    };
-    let mut hedge = HashMap::new(); // (a, b): top edge of row b at column a, left → right
-    let mut vedge = HashMap::new(); // (a, b): left edge of column a at row b, top → bottom
-    for b in 0..=pr {
-        for a in 0..pc {
-            hedge.insert((a, b), edge(&mut rng, corner(a, b), corner(a + 1, b), b > 0 && b < pr));
-        }
+    let mut rng = Rng::new(1);
+    let mut pieces = jigsaw(&mut rng, (pc, pr), (nx as f64 / pc as f64, ny as f64 / pr as f64), place);
+    for i in (1..pieces.len()).rev() {
+        pieces.swap(i, (rng.next_u64() % (i as u64 + 1)) as usize);
     }
-    for a in 0..=pc {
-        for b in 0..pr {
-            vedge.insert((a, b), edge(&mut rng, corner(a, b), corner(a, b + 1), a > 0 && a < pc));
-        }
-    }
-    const LR: usize = 8;
-    let (lw, lh) = (nx * LR, ny * LR);
-    // Piece ids, u32::MAX where no piece is: any number of pieces.
-    let mut label = vec![u32::MAX; lw * lh];
-    for b in 0..pr {
-        for a in 0..pc {
-            // Clockwise: top, right, bottom (reversed), left (reversed); each list
-            // includes both ends, so drop the last point of each.
-            let mut poly: Vec<(f64, f64)> = Vec::new();
-            let mut push = |v: &[(f64, f64)], rev: bool| {
-                let mut v = v.to_vec();
-                if rev {
-                    v.reverse();
-                }
-                v.pop();
-                poly.extend(v);
-            };
-            push(&hedge[&(a, b)], false);
-            push(&vedge[&(a + 1, b)], false);
-            push(&hedge[&(a, b + 1)], true);
-            push(&vedge[&(a, b)], true);
-            let id = (b * pc + a) as u32;
-            let to_l = |c: f64| (c + 0.5) * LR as f64 - 0.5;
-            let (ymin, ymax) = poly.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |m, p| (m.0.min(p.1), m.1.max(p.1)));
-            let (r0, r1) = (to_l(ymin).floor().max(0.0) as usize, (to_l(ymax).ceil() as usize).min(lh - 1));
-            let mut xs = Vec::new();
-            for row in r0..=r1 {
-                let y = (row as f64 + 0.5) / LR as f64 - 0.5;
-                xs.clear();
-                for k in 0..poly.len() {
-                    let (p, q) = (poly[k], poly[(k + 1) % poly.len()]);
-                    if (p.1 <= y) != (q.1 <= y) {
-                        xs.push(p.0 + (y - p.1) / (q.1 - p.1) * (q.0 - p.0));
-                    }
-                }
-                xs.sort_by(|u, v| u.total_cmp(v));
-                for pair in xs.chunks(2) {
-                    if pair.len() < 2 {
-                        break;
-                    }
-                    let c0 = to_l(pair[0]).ceil().max(0.0) as usize;
-                    let c1 = (to_l(pair[1]).floor() as i64).min(lw as i64 - 1);
-                    for c in c0 as i64..=c1 {
-                        label[row * lw + c as usize] = id;
-                    }
-                }
-            }
-        }
-    }
-    let _ = &mut edge;
-    // Which piece chart point (x, y) belongs to.
-    let owner = |x: f64, y: f64| -> Option<(usize, usize)> {
-        let (c, r) = (((x + 0.5) * LR as f64).floor(), ((y + 0.5) * LR as f64).floor());
-        if c < 0.0 || r < 0.0 || c >= lw as f64 || r >= lh as f64 {
-            return None;
-        }
-        let id = label[r as usize * lw + c as usize];
-        (id != u32::MAX).then(|| (id as usize % pc, id as usize / pc))
-    };
+    // Printed, pieces lie 2 mm apart at least; on a screen, where a mm is a few
+    // px, the most of 8 to 1 cells that fits, so the camera sees one piece at a
+    // time.
+    let mm_px = (dpi as f64 / 25.4).round().max(1.0) as i64;
+    let (clears, tries) = if print { (vec![2], 100) } else { ([8, 6, 5, 4, 3, 2, 1].map(|n| (n * cell as i64 + mm_px - 1) / mm_px).to_vec(), 10) };
+    let spots = clears
+        .iter()
+        .flat_map(|&clear| std::iter::repeat_n(clear, tries))
+        .find_map(|clear| scatter(&mut rng, &pieces, (cw as i64, ch as i64), mm_px, clear))
+        .ok_or("the pieces don't fit on the sheet")?;
 
-    // Scatter: random spots and turns, each piece (tabs included) inside the
-    // sheet and clear of those placed, as far from them as can be. Shapes are
-    // kept on a grid of 1 mm samples, a placed piece grown by its clearance:
-    // printed, 2 mm; on a screen, where a mm is a few px, the widest of 8 to
-    // 1 cells that fits, so the camera sees one piece at a time.
-    let reach = pw.max(ph) * cellf * 1.05; // half-diagonal plus a tab, px
-    let mut places: Vec<(f64, f64, f64)> = Vec::new();
-    let order: Vec<(usize, usize)> = {
-        let mut v: Vec<_> = (0..pr).flat_map(|b| (0..pc).map(move |a| (a, b))).collect();
-        for i in (1..v.len()).rev() {
-            v.swap(i, (rng.next_u64() % (i as u64 + 1)) as usize);
-        }
-        v
-    };
-    let gap = dpi as f64 / 25.4;
-    let (gw, gh) = ((cw as f64 / gap) as i64, (ch as f64 / gap) as i64);
-    let (clears, tries): (Vec<i64>, usize) =
-        if print { (vec![2], 100) } else { ([8.0, 6.0, 5.0, 4.0, 3.0, 2.0, 1.0].iter().map(|c: &f64| (c * cellf / gap).ceil() as i64).collect(), 10) };
-    // Tries again from a new start when a piece finds no room, then with
-    // less clearance.
-    'clear: for &grow in &clears {
-        for _ in 0..tries {
-            let mut taken = vec![false; (gw * gh) as usize];
-            for &(a, b) in &order {
-                let (ccx, ccy) = ((a as f64 + 0.5) * pw - 0.5, (b as f64 + 0.5) * ph - 0.5);
-                // The samples piece (a, b) covers, centered at (x, y) px and turned by
-                // ang; None if it leaves the sheet or meets a placed piece.
-                let cover = |x: f64, y: f64, ang: f64| -> Option<Vec<i64>> {
-                    let (cs, sn) = (ang.cos(), ang.sin());
-                    let r = (reach / gap).ceil() as i64;
-                    let (gx, gy) = ((x / gap) as i64, (y / gap) as i64);
-                    let mut v = Vec::new();
-                    for qy in gy - r..=gy + r {
-                        for qx in gx - r..=gx + r {
-                            let (dx, dy) = ((qx as f64 + 0.5) * gap - x, (qy as f64 + 0.5) * gap - y);
-                            if owner(ccx + (cs * dx + sn * dy) / cellf, ccy + (-sn * dx + cs * dy) / cellf) != Some((a, b)) {
-                                continue;
-                            }
-                            if qx < 0 || qy < 0 || qx >= gw || qy >= gh || taken[(qy * gw + qx) as usize] {
-                                return None;
-                            }
-                            v.push(qy * gw + qx);
-                        }
-                    }
-                    Some(v)
-                };
-                let mut best: Option<(f64, f64, f64, Vec<i64>)> = None;
-                let mut far = -1.0;
-                for _ in 0..600 {
-                    let (x, y) = (rng.f64() * cw as f64, rng.f64() * ch as f64);
-                    // Pieces turn by --turn plus quarter turns, so their hatch lines print
-                    // at the chart's angles (see chart::TILT_DEG).
-                    let ang = (hatch_turn + 90.0 * (rng.next_u64() % 4) as f64).to_radians();
-                    let d = places.iter().map(|p| ((p.0 - x).powi(2) + (p.1 - y).powi(2)).sqrt()).fold(f64::INFINITY, f64::min);
-                    if d <= far {
-                        continue;
-                    }
-                    if let Some(v) = cover(x, y, ang) {
-                        (far, best) = (d, Some((x, y, ang, v)));
-                    }
-                }
-                let Some((x, y, ang, v)) = best else {
-                    places.clear();
-                    break;
-                };
-                for k in v {
-                    let (qx, qy) = (k % gw, k / gw);
-                    for sy in (qy - grow).max(0)..=(qy + grow).min(gh - 1) {
-                        for sx in (qx - grow).max(0)..=(qx + grow).min(gw - 1) {
-                            taken[(sy * gw + sx) as usize] = true;
-                        }
-                    }
-                }
-                places.push((x, y, ang));
-            }
-            if places.len() == order.len() {
-                break 'clear;
-            }
-        }
-    }
-    if places.len() < order.len() {
-        return Err("the pieces don't fit on the sheet".into());
-    }
-
-    let mut img = if print { image::RgbImage::new(1, 1) } else { image::RgbImage::new(cw, ch) };
     let mut listing = format!("Astrolabel puzzle\nsymbology {SYMBOLOGY_VERSION}\n");
-    const SS: usize = 3;
-    for (k, &(a, b)) in order.iter().enumerate() {
-        let (px, py, ang) = places[k];
-        // Piece center in chart cells, and canvas px → chart cells.
-        let (ccx, ccy) = ((a as f64 + 0.5) * pw - 0.5, (b as f64 + 0.5) * ph - 0.5);
-        let (cs, sn) = (ang.cos(), ang.sin());
-        let to_chart = |x: f64, y: f64| {
-            let (dx, dy) = (x - px, y - py);
-            (ccx + (cs * dx + sn * dy) / cellf, ccy + (-sn * dx + cs * dy) / cellf)
-        };
-        let (x0, x1) = ((px - reach).max(0.0) as u32, ((px + reach) as u32).min(cw - 1));
-        let (y0, y1) = ((py - reach).max(0.0) as u32, ((py + reach) as u32).min(ch - 1));
-        for y in y0..=y1 {
-            for x in x0..=x1 {
-                if let (Some(sheet), Some(lc)) = (sheet.as_mut(), hatch_cov.as_ref()) {
-                    // Printed hatch lines: drawn from the hatch line at this pixel's
-                    // chart point, so they stay straight at any turn.
-                    let (u, v) = to_chart(x as f64, y as f64);
-                    if owner(u, v) != Some((a, b)) {
-                        continue;
-                    }
-                    let ccf = chart_cell as f64;
-                    let (lx, ly) = ((u + 0.5) * ccf, (v + 0.5) * ccf);
-                    let (sx, sy) = ((lx.floor().max(0.0) as usize).min(sw as usize - 1), (ly.floor().max(0.0) as usize).min(sh as usize - 1));
-                    let (cx, cy) = (lx + origin.0 as f64 * ccf, ly + origin.1 as f64 * ccf);
-                    let bit = codes.cell_bit((cx / ccf).floor() as i64, (cy / ccf).floor() as i64);
-                    let di = y as usize * cw as usize + x as usize;
-                    for (q, &c) in lc[sy * sw as usize + sx].iter().enumerate() {
-                        if astrolabel_core::chart::hatch_at(cx, cy, bit, c * astrolabel_core::chart::PERIOD as f32) {
-                            sheet.planes[q][di] = 1;
-                        }
-                    }
-                    continue;
-                }
-                let (mut acc, mut hits) = ([0.0f64; 3], 0);
-                for sy in 0..SS {
-                    for sx in 0..SS {
-                        let (fx, fy) = (x as f64 + (sx as f64 + 0.5) / SS as f64 - 0.5, y as f64 + (sy as f64 + 0.5) / SS as f64 - 0.5);
-                        let (u, v) = to_chart(fx, fy);
-                        if owner(u, v) == Some((a, b)) {
-                            let c = chart_at(u, v);
-                            for q in 0..3 {
-                                acc[q] += c[q];
-                            }
-                            hits += 1;
-                        }
-                    }
-                }
-                if hits == 0 {
-                    continue;
-                }
-                // Edge pixels blend with what is underneath (antialiased cut).
-                let wgt = hits as f64 / (SS * SS) as f64;
-                let p = img.get_pixel_mut(x, y);
-                for q in 0..3 {
-                    let v = acc[q] / hits as f64 * 255.0;
-                    p.0[q] = (wgt * v + (1.0 - wgt) * p.0[q] as f64).round().clamp(0.0, 255.0) as u8;
-                }
-            }
-        }
-        let (i0, j0) = ((a as f64 * pw).round() as i64 + origin.0, (b as f64 * ph).round() as i64 + origin.1);
+    for (k, (p, &(x, y, quarter))) in pieces.iter().zip(&spots).enumerate() {
+        let [i0, i1] = [p.col, p.col + 1].map(|a| (a as f64 * nx as f64 / pc as f64).round() as i64 + origin.0);
+        let [j0, j1] = [p.row, p.row + 1].map(|b| (b as f64 * ny as f64 / pr as f64).round() as i64 + origin.1);
         listing += &format!(
-            "piece {k}: chart cells x {i0}..{} y {j0}..{} (+ tabs), center px ({px:.0}, {py:.0}), angle {:.1} deg, center cell ({:.1}, {:.1})\n",
-            ((a + 1) as f64 * pw).round() as i64 + origin.0 - 1,
-            ((b + 1) as f64 * ph).round() as i64 + origin.1 - 1,
-            ang.to_degrees(),
-            ccx + origin.0 as f64,
-            ccy + origin.1 as f64
+            "piece {k}: chart cells x {i0}..{} y {j0}..{} (+ tabs), center px ({x}, {y}), angle {:.1} deg, center cell ({:.1}, {:.1})\n",
+            i1 - 1,
+            j1 - 1,
+            turn + 90.0 * quarter as f64,
+            (p.col as f64 + 0.5) * nx as f64 / pc as f64 - 0.5 + origin.0 as f64,
+            (p.row as f64 + 0.5) * ny as f64 / pr as f64 - 0.5 + origin.1 as f64
         );
     }
-    if let Some(sheet) = &sheet {
+    let lay = |chart: &[u8], channels: usize| {
+        let mut sheet = vec![0u8; cw as usize * ch as usize * channels];
+        for (p, &spot) in pieces.iter().zip(&spots) {
+            p.paste(chart, tw, &mut sheet, cw as usize, channels, spot);
+        }
+        sheet
+    };
+    let wrote = if print {
+        let chart = paper_chart(o, (tw, th), start, c, turn, payload)?;
+        let src = input.map(|_| &turned);
+        let whole = on_paper(&chart, (tw, th), src, deep_gain(input.map(|_| &fitted), o), c / dpi as f64 * 25.4, o)?;
+        let sheet = Separations { width: cw as usize, height: ch as usize, planes: whole.planes.map(|p| lay(&p, 1)) };
         let coverage: Vec<String> =
             sheet.planes.iter().zip(CHANNELS).map(|(p, n)| format!("{n} {:.1}%", 100.0 * p.iter().map(|&v| v as f64).sum::<f64>() / p.len() as f64)).collect();
-        listing += &format!("cell_px {cellf}\ndpi {dpi}\ncoverage {}\n", coverage.join(", "));
-        let about = one_line(&listing);
-        let mut wrote = vec![];
-        if let Some(path) = pdf {
-            std::fs::write(path, pdf_page(sheet, dpi, mono && !deep, &about, caption.as_deref(), &[])).map_err(|e| format!("{path}: {e}"))?;
-            wrote.push(path.as_str());
-        }
-        if let Some(path) = png {
-            save_sheet_png(sheet, dpi, mono && !deep, path, &about, caption.as_deref())?;
-            wrote.push(path);
-        }
-        if let Some(path) = tiff {
-            write_cmyk_tiff(sheet, dpi, &about, caption.as_deref(), path)?;
-            wrote.push(path);
-        }
+        listing += &format!("cell_px {cell}\ndpi {dpi}\ncoverage {}\n", coverage.join(", "));
         print!("{listing}");
-        println!("wrote {}", wrote.join(", "));
-        return Ok(());
-    }
-    print!("{listing}");
-    let wrote = save_screen(&img, o, dpi, &one_line(&listing), caption.as_deref())?;
+        save_sheet(&sheet, black_only(input, o), o, dpi, &one_line(&listing), caption.as_deref())?
+    } else {
+        let mut chart = Chart::new(tw, th).origin(start.0, start.1).cell_px(c).turn(turn);
+        if let Some(p) = payload {
+            chart = chart.payload(p);
+        }
+        let img = image::RgbImage::from_raw(cw, ch, lay(on_screen(&chart, &turned)?.as_raw(), 3)).unwrap();
+        print!("{listing}");
+        save_screen(&img, o, dpi, &one_line(&listing), caption.as_deref())?
+    };
     println!("wrote {}", wrote.join(", "));
     Ok(())
+}
+
+/// A jigsaw piece, as the px it takes from the chart.
+struct Piece {
+    col: usize,
+    row: usize,
+    /// Its middle (tabs aside), chart px.
+    center: (i64, i64),
+    /// Runs of px from its middle: row, first, one past the last.
+    runs: Vec<(i64, i64, i64)>,
+}
+
+/// Where a piece lies: its middle on the sheet, px, and clockwise quarter
+/// turns.
+type Spot = (i64, i64, u8);
+
+/// (x, y) turned `quarter` quarter turns clockwise.
+fn quarter_turn((x, y): (i64, i64), quarter: u8) -> (i64, i64) {
+    match quarter {
+        0 => (x, y),
+        1 => (-y, x),
+        2 => (-x, -y),
+        _ => (y, -x),
+    }
+}
+
+impl Piece {
+    /// Copies the piece from `chart` (rows of `cw` px of `channels` bytes)
+    /// onto `sheet` (rows of `sw`).
+    fn paste(&self, chart: &[u8], cw: usize, sheet: &mut [u8], sw: usize, channels: usize, (x, y, quarter): Spot) {
+        for &(dy, x0, x1) in &self.runs {
+            for dx in x0..x1 {
+                let (tx, ty) = quarter_turn((dx, dy), quarter);
+                let from = ((self.center.1 + dy) as usize * cw + (self.center.0 + dx) as usize) * channels;
+                let to = ((y + ty) as usize * sw + (x + tx) as usize) * channels;
+                sheet[to..to + channels].copy_from_slice(&chart[from..from + channels]);
+            }
+        }
+    }
+}
+
+/// Cuts a chart into `cols` × `rows` pieces of `size` cells, with classic tabs
+/// on inner edges ([`jigsaw_edge`]). `place` takes cells to chart px. Pieces
+/// share their edges, so every px falls in one piece.
+fn jigsaw(rng: &mut Rng, (cols, rows): (usize, usize), size: (f64, f64), place: impl Fn(f64, f64) -> (f64, f64)) -> Vec<Piece> {
+    let corner = |a: usize, b: usize| (a as f64 * size.0, b as f64 * size.1);
+    let mut edge = |p, q, inner| if inner { jigsaw_edge(rng, p, q) } else { vec![p, q] };
+    // Top edges (left to right) of each row, and left edges (down) of each
+    // column, and the last ones' far sides.
+    let across: Vec<Vec<_>> = (0..=rows).map(|b| (0..cols).map(|a| edge(corner(a, b), corner(a + 1, b), b > 0 && b < rows)).collect()).collect();
+    let down: Vec<Vec<_>> = (0..=cols).map(|a| (0..rows).map(|b| edge(corner(a, b), corner(a, b + 1), a > 0 && a < cols)).collect()).collect();
+    let mut pieces = Vec::new();
+    for row in 0..rows {
+        for col in 0..cols {
+            let (top, right) = (across[row][col].iter(), down[col + 1][row].iter());
+            let (bottom, left) = (across[row + 1][col].iter().rev(), down[col][row].iter().rev());
+            let outline: Vec<_> = top.chain(right).chain(bottom).chain(left).map(|&(x, y)| place(x, y)).collect();
+            let (x, y) = place((col as f64 + 0.5) * size.0, (row as f64 + 0.5) * size.1);
+            let center = (x.round() as i64, y.round() as i64);
+            pieces.push(Piece { col, row, center, runs: fill(&outline, center) });
+        }
+    }
+    pieces
+}
+
+/// The px whose centers are inside `outline`, as a [`Piece`]'s runs.
+fn fill(outline: &[(f64, f64)], center: (i64, i64)) -> Vec<(i64, i64, i64)> {
+    let (top, bottom) = outline.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |m, p| (m.0.min(p.1), m.1.max(p.1)));
+    let mut runs = Vec::new();
+    for row in top.floor() as i64..bottom.ceil() as i64 {
+        let y = row as f64 + 0.5;
+        let sides = outline.iter().zip(outline.iter().cycle().skip(1));
+        // (Each side from its upper end, so both pieces it parts round alike.)
+        let mut xs: Vec<f64> = sides
+            .filter(|(p, q)| (p.1 <= y) != (q.1 <= y))
+            .map(|(p, q)| if p.1 <= q.1 { (p, q) } else { (q, p) })
+            .map(|(p, q)| p.0 + (y - p.1) / (q.1 - p.1) * (q.0 - p.0))
+            .collect();
+        xs.sort_by(f64::total_cmp);
+        let px = |x: f64| (x - 0.5).ceil() as i64 - center.0;
+        runs.extend(xs.as_chunks().0.iter().map(|&[a, b]| (row - center.1, px(a), px(b))));
+    }
+    runs
+}
+
+/// Random spots and quarter turns for the pieces on a `sheet` (px): each
+/// wholly on it, `clear` mm from the others, and as far from them as can be.
+/// None if a piece finds no room.
+fn scatter(rng: &mut Rng, pieces: &[Piece], sheet: (i64, i64), mm_px: i64, clear: i64) -> Option<Vec<Spot>> {
+    // The sheet in squares of 1 mm, and which are taken.
+    let (gw, gh) = (sheet.0 / mm_px + 1, sheet.1 / mm_px + 1);
+    let mut taken = vec![false; (gw * gh) as usize];
+    let mut spots: Vec<Spot> = Vec::new();
+    for p in pieces {
+        // A px of the piece in each square, and its extent.
+        let samples: Vec<(i64, i64)> = p
+            .runs
+            .iter()
+            .filter(|r| r.0.rem_euclid(mm_px) == 0)
+            .flat_map(|&(y, x0, x1)| (x0..x1).filter(|x| x.rem_euclid(mm_px) == 0).map(move |x| (x, y)))
+            .collect();
+        let ends = p.runs.iter().flat_map(|&(y, x0, x1)| [(x0, y), (x1 - 1, y)]);
+        let (lo, hi) = ends.fold(((0, 0), (0, 0)), |(lo, hi), (x, y)| ((x.min(lo.0), y.min(lo.1)), (x.max(hi.0), y.max(hi.1))));
+        let mut best = None;
+        let mut far = -1.0;
+        for _ in 0..600 {
+            let (x, y) = ((rng.f64() * sheet.0 as f64) as i64, (rng.f64() * sheet.1 as f64) as i64);
+            let quarter = (rng.next_u64() % 4) as u8;
+            let d = spots.iter().map(|s| ((s.0 - x) as f64).hypot((s.1 - y) as f64)).fold(f64::INFINITY, f64::min);
+            let on_sheet = [lo, hi].map(|c| quarter_turn(c, quarter)).iter().all(|c| (0..sheet.0).contains(&(x + c.0)) && (0..sheet.1).contains(&(y + c.1)));
+            if d <= far || !on_sheet {
+                continue;
+            }
+            let square = |&s: &(i64, i64)| {
+                let (dx, dy) = quarter_turn(s, quarter);
+                ((x + dx) / mm_px, (y + dy) / mm_px)
+            };
+            if samples.iter().map(square).all(|(i, j)| !taken[(j * gw + i) as usize]) {
+                (far, best) = (d, Some(((x, y, quarter), samples.iter().map(square).collect::<Vec<_>>())));
+            }
+        }
+        let (spot, squares) = best?;
+        for (i, j) in squares {
+            for j in (j - clear).max(0)..=(j + clear).min(gh - 1) {
+                for i in (i - clear).max(0)..=(i + clear).min(gw - 1) {
+                    taken[(j * gw + i) as usize] = true;
+                }
+            }
+        }
+        spots.push(spot);
+    }
+    Some(spots)
 }
 
 /// One jigsaw edge from p to q (chart cells): the classic tab profile of three
@@ -2018,6 +1837,38 @@ mod tests {
         let (pos, o) = parse(&args[0], &args[1..])?;
         check_opts(&args[0], &pos, &o)?;
         Ok(o)
+    }
+
+    /// Jigsaw pieces together take every px of the picture, each once, and keep
+    /// apart on the sheet, wherever they are turned.
+    #[test]
+    fn jigsaw_pieces() {
+        let (w, h) = (600usize, 400usize);
+        let (sn, cs) = 22.5f64.to_radians().sin_cos();
+        let place = |x: f64, y: f64| (200.0 + 10.0 * (cs * x - sn * y), 20.0 + 10.0 * (sn * x + cs * y));
+        let mut rng = Rng::new(3);
+        let pieces = jigsaw(&mut rng, (3, 2), (10.0, 10.0), place);
+        let mut taken = vec![0u8; w * h];
+        for p in &pieces {
+            for &(y, x0, x1) in &p.runs {
+                for x in x0..x1 {
+                    taken[(p.center.1 + y) as usize * w + (p.center.0 + x) as usize] += 1;
+                }
+            }
+        }
+        for (k, &n) in taken.iter().enumerate() {
+            let (x, y) = ((k % w) as f64 + 0.5 - 200.0, (k / w) as f64 + 0.5 - 20.0);
+            let (u, v) = ((cs * x + sn * y) / 10.0, (-sn * x + cs * y) / 10.0);
+            assert_eq!(n, ((0.0..30.0).contains(&u) && (0.0..20.0).contains(&v)) as u8, "at ({u}, {v})");
+        }
+        let sheet = (700, 700);
+        let spots = (0..50).find_map(|_| scatter(&mut rng, &pieces, sheet, 5, 2)).unwrap();
+        let mut laid = vec![0u8; 700 * 700];
+        for (p, &spot) in pieces.iter().zip(&spots) {
+            p.paste(&vec![1; w * h], w, &mut laid, 700, 1, spot);
+        }
+        let px = |v: &[u8]| v.iter().filter(|&&v| v == 1).count();
+        assert_eq!(px(&laid), px(&taken));
     }
 
     /// Transparent parts of a picture are white, half-transparent black gray.
