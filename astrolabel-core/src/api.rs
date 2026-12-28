@@ -29,10 +29,10 @@ fn codes() -> &'static CodeSet {
 
 /// A chart to encode.
 ///
-/// Set what it shows and how large it is, then encode a [`picture`], a
-/// [`flat`] tone, or toner [`coverage`] of your own. Each gives four planes,
-/// cyan, magenta, yellow and black, of `width × height` bytes, row-major, 1
-/// where the printer puts that toner. Print them without scaling. For a
+/// Set what it shows and how large it is, then encode a [`picture`] or
+/// toner [`coverage`] of your own. Each gives four planes, cyan, magenta,
+/// yellow and black, of `width × height` bytes, row-major, 1 where the
+/// printer puts that toner. Print them without scaling. For a
 /// screen rather than paper, [`screen`] gives an image to show.
 ///
 /// ```
@@ -40,16 +40,15 @@ fn codes() -> &'static CodeSet {
 /// use astrolabel_core::Chart;
 ///
 /// // A US Letter sheet at 600 dpi, 25 % black, that carries a link.
-/// # let small = Chart::new(1024, 1024).url("https://example.com").flat([0.0, 0.0, 0.0, 0.25])?;
+/// # let small = Chart::new(1024, 1024).url("https://example.com").coverage(|_x, _y| [0.0, 0.0, 0.0, 0.25])?;
 /// # if false {
-/// let [c, m, y, k] = Chart::new(5100, 6600).url("https://example.com").flat([0.0, 0.0, 0.0, 0.25])?;
+/// let [c, m, y, k] = Chart::new(5100, 6600).url("https://example.com").coverage(|_x, _y| [0.0, 0.0, 0.0, 0.25])?;
 /// # }
 /// # Ok(())
 /// # }
 /// ```
 ///
 /// [`picture`]: Chart::picture
-/// [`flat`]: Chart::flat
 /// [`coverage`]: Chart::coverage
 /// [`screen`]: Chart::screen
 #[derive(Clone, Debug)]
@@ -155,15 +154,10 @@ impl Chart {
         })
     }
 
-    /// Encodes one tone all over: the share of the paper each toner covers
-    /// (cyan, magenta, yellow, black), 0 to 1. To be read, some toner needs
-    /// 0.125 or more; black should stay at 0.75 or less.
-    pub fn flat(&self, toners: [f32; 4]) -> Result<[Vec<u8>; 4], EncodeError> {
-        self.coverage(|_, _| toners)
-    }
-
-    /// Encodes toners' coverage as [`Chart::flat`] takes it, for each printer
-    /// px (x, y). Tone curves are not applied.
+    /// Encodes toners as you give them: the share of the paper each covers
+    /// (cyan, magenta, yellow, black), 0 to 1, at each printer px (x, y). To be
+    /// read, some toner needs 0.125 or more; black should stay at 0.75 or less.
+    /// Tone curves are not applied.
     pub fn coverage(&self, toners: impl Fn(usize, usize) -> [f32; 4] + Sync) -> Result<[Vec<u8>; 4], EncodeError> {
         Ok(self.draw(&self.check_print()?, &toners))
     }
@@ -394,7 +388,7 @@ impl PayloadReader {
 mod tests {
     use super::*;
 
-    const BLACK: [f32; 4] = [0.0, 0.0, 0.0, 0.3];
+    const BLACK: fn(usize, usize) -> [f32; 4] = |_, _| [0.0, 0.0, 0.0, 0.3];
 
     /// One toner's plane as a gray image: black where it prints.
     fn printed(plane: &[u8]) -> Vec<u8> {
@@ -409,7 +403,7 @@ mod tests {
     #[test]
     fn encodes_tracks_and_locates() {
         let n = 1024;
-        let k = printed(&Chart::new(n, n).origin(100, 200).flat(BLACK).unwrap()[3]);
+        let k = printed(&Chart::new(n, n).origin(100, 200).coverage(BLACK).unwrap()[3]);
         let image = Image::gray(n, n, &k);
         let fix = image.decode().unwrap();
         assert!((fix.cell_px - 32.0).abs() < 0.2 && !fix.has_payload, "{fix:?}");
@@ -423,7 +417,7 @@ mod tests {
     fn payloads_come_back() {
         let n = 1024;
         for p in [Payload::Url("https://example.com/a".into()), Payload::Text("héllo".into()), Payload::Data(vec![1, 255])] {
-            let k = printed(&Chart::new(n, n).payload(p.clone()).flat(BLACK).unwrap()[3]);
+            let k = printed(&Chart::new(n, n).payload(p.clone()).coverage(BLACK).unwrap()[3]);
             let image = Image::gray(n, n, &k);
             let fix = image.decode().unwrap();
             assert!(fix.has_payload);
@@ -499,7 +493,7 @@ mod tests {
         assert_eq!(c.picture(&pic), c.clone().tones(&ToneCurves::default()).picture(&pic));
         // The chart takes on the size and turn they were measured at, unless told.
         let own = ToneCurves::from_json(&file(line, "\"turn\": 10, \"cell mm\": 0.677, ")).unwrap();
-        let same = |c: Chart, d: Chart| assert_eq!(c.flat(BLACK), d.flat(BLACK));
+        let same = |c: Chart, d: Chart| assert_eq!(c.coverage(BLACK), d.coverage(BLACK));
         same(c.clone().tones(&own), c.clone().turn(10.0).cell_px(16.0));
         same(c.clone().turn(5.0).cell_px(20.0).tones(&own), c.clone().turn(5.0).cell_px(20.0));
         for bad in ["", "[]", "{}", &file("[[0, 0], [50, 60], [100, 40]]", "")] {
@@ -510,22 +504,22 @@ mod tests {
     #[test]
     fn bad_charts_are_refused() {
         let c = || Chart::new(256, 256);
-        assert_eq!(Chart::new(0, 5).flat(BLACK), Err(EncodeError::Size));
-        assert_eq!(Chart::new(1 << 31, 1 << 31).flat(BLACK), Err(EncodeError::Size));
+        assert_eq!(Chart::new(0, 5).coverage(BLACK), Err(EncodeError::Size));
+        assert_eq!(Chart::new(1 << 31, 1 << 31).coverage(BLACK), Err(EncodeError::Size));
         assert_eq!(c().picture(&Image::gray(0, 0, &[])), Err(EncodeError::Size));
         for (x, y) in [(-1, 0), (0, -1), (CHART_CELLS.0, 0), (0, CHART_CELLS.1), (i64::MAX, 0)] {
-            assert_eq!(c().origin(x, y).flat(BLACK), Err(EncodeError::Origin));
+            assert_eq!(c().origin(x, y).coverage(BLACK), Err(EncodeError::Origin));
         }
-        assert!(c().origin(CHART_CELLS.0 - 1, CHART_CELLS.1 - 1).flat(BLACK).is_ok());
+        assert!(c().origin(CHART_CELLS.0 - 1, CHART_CELLS.1 - 1).coverage(BLACK).is_ok());
         for px in [0.5, f64::NAN, f64::INFINITY] {
-            assert_eq!(c().cell_px(px).flat(BLACK), Err(EncodeError::CellSize));
+            assert_eq!(c().cell_px(px).coverage(BLACK), Err(EncodeError::CellSize));
         }
         for dpi in [0.0, -600.0, f64::NAN, f64::INFINITY] {
-            assert_eq!(c().dpi(dpi).flat(BLACK), Err(EncodeError::Dpi));
+            assert_eq!(c().dpi(dpi).coverage(BLACK), Err(EncodeError::Dpi));
         }
-        assert_eq!(c().dpi(5.0).flat(BLACK), Err(EncodeError::CellSize));
-        assert_eq!(c().turn(f64::NAN).flat(BLACK), Err(EncodeError::Turn));
-        assert!(matches!(c().url("http://example.com").flat(BLACK), Err(EncodeError::Payload(_))));
-        assert!(matches!(c().data(&[0; 1000]).flat(BLACK), Err(EncodeError::PayloadTooLong { .. })));
+        assert_eq!(c().dpi(5.0).coverage(BLACK), Err(EncodeError::CellSize));
+        assert_eq!(c().turn(f64::NAN).coverage(BLACK), Err(EncodeError::Turn));
+        assert!(matches!(c().url("http://example.com").coverage(BLACK), Err(EncodeError::Payload(_))));
+        assert!(matches!(c().data(&[0; 1000]).coverage(BLACK), Err(EncodeError::PayloadTooLong { .. })));
     }
 }

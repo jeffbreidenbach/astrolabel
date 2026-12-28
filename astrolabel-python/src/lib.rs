@@ -186,7 +186,7 @@ fn encode<'py>(
         (Some(cov), None) => {
             let cov = cov.as_slice()?;
             match <[f32; 4]>::try_from(cov) {
-                Ok(c) => py.detach(|| chart.flat(c)),
+                Ok(c) => py.detach(|| chart.coverage(|_, _| c)),
                 Err(_) if Some(cov.len()) == width.checked_mul(height).and_then(|n| n.checked_mul(4)) => py.detach(|| {
                     chart.coverage(|x, y| {
                         let i = 4 * (y * width + x);

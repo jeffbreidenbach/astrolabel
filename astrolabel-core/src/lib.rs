@@ -9,7 +9,7 @@
 //!
 //! # fn main() -> Result<(), Box<dyn std::error::Error>> {
 //! let chart = Chart::new(1024, 1024).origin(100, 200).url("https://example.com");
-//! let [_c, _m, _y, k] = chart.flat([0.0, 0.0, 0.0, 0.25])?;
+//! let [_c, _m, _y, k] = chart.coverage(|_x, _y| [0.0, 0.0, 0.0, 0.25])?;
 //!
 //! // Black where the printer puts toner: as good as a photo.
 //! let photo: Vec<u8> = k.iter().map(|&toner| 255 * (1 - toner)).collect();

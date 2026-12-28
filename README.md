@@ -361,7 +361,7 @@ as the share of the paper each color covers, from 0 to 1:
 
 ```rust
 // 25% black all over.
-let [c, m, y, k] = chart.flat([0.0, 0.0, 0.0, 0.25])?;
+let [c, m, y, k] = chart.coverage(|_x, _y| [0.0, 0.0, 0.0, 0.25])?;
 
 // Black fading from 20% on the left to 70% on the right.
 let [c, m, y, k] = chart.coverage(|x, _y| [0.0, 0.0, 0.0, 0.2 + 0.5 * x as f32 / 5100.0])?;

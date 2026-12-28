@@ -687,7 +687,7 @@ fn on_paper(chart: &Chart, (width, height): (usize, usize), src: Option<&image::
     let gray = gray_opt(o)?;
     let (deep, tones) = (o.contains_key("mono-deep"), tones(o)?.at(cell_mm));
     let planes = match src {
-        None => chart.flat([0.0, 0.0, 0.0, coverage_for(gray)]),
+        None => chart.coverage(|_, _| [0.0, 0.0, 0.0, coverage_for(gray)]),
         Some(src) if is_mono(o) => chart.coverage(|x, y| deep_coverage(darkness(src.get_pixel(x as u32, y as u32)) * gain, deep, tones.as_ref())),
         Some(src) => chart.picture(&picture(src)),
     };
