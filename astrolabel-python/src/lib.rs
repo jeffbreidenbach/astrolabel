@@ -6,9 +6,10 @@
 // The core's DecodeError carries a whole Fix; it is returned once per call.
 #![allow(clippy::result_large_err)]
 
-use astrolabel_core::chart::{decode_chart_tracked, decode_photo, encode_chart_cmyk_scaled, CELL, SYMBOLOGY_VERSION, TILT_DEG};
+use astrolabel_core::chart::{decode_chart_tracked, decode_photo, encode_chart_cmyk_sized, PRINT_CELL, SYMBOLOGY_VERSION, TILT_DEG};
 use astrolabel_core::codes::CodeSet;
 use astrolabel_core::decode::{DecodeError, DecodeParams, Fix as CoreFix, Image};
+use astrolabel_core::payload::{Content, Payload};
 use astrolabel_core::region::{lattice_residuals, locate_cells, LocatedCell, Pixels};
 use numpy::{PyArray1, PyArray2, PyArrayMethods, PyReadonlyArray1, PyReadonlyArray2, PyUntypedArrayMethods};
 use pyo3::create_exception;
@@ -97,9 +98,11 @@ fn decode_err(py: Python<'_>, e: DecodeError) -> PyErr {
 }
 
 /// Encodes a chart: four planes (C, M, Y, K), height × width, 1 where that
-/// toner prints. `coverage` is (4,) or (height, width, 4) float32.
+/// toner prints. `coverage` is (4,) or (height, width, 4) float32. At most
+/// one of `url`, `text` and `data`: the payload.
 #[pyfunction]
-#[pyo3(signature = (width, height, origin, coverage, turn = TILT_DEG, dpi = 600.0))]
+#[pyo3(signature = (width, height, origin, coverage, turn, cell_px, url = None, text = None, data = None))]
+#[allow(clippy::too_many_arguments)]
 fn encode<'py>(
     py: Python<'py>,
     width: usize,
@@ -107,11 +110,14 @@ fn encode<'py>(
     origin: (i64, i64),
     coverage: PyReadonlyArray1<'py, f32>,
     turn: f64,
-    dpi: f64,
+    cell_px: f64,
+    url: Option<String>,
+    text: Option<String>,
+    data: Option<Vec<u8>>,
 ) -> PyResult<[Bound<'py, PyArray2<u8>>; 4]> {
-    // Cells are CELL px at 600 dpi. (Not `<`, which NaN would pass.)
-    if !(CELL as f64 * dpi / 600.0 >= 1.0 && dpi.is_finite()) {
-        return Err(PyValueError::new_err(format!("dpi must be at least {}: below it cells are under a pixel", 600.0 / CELL as f64)));
+    // (Not `<`, which NaN would pass.)
+    if !(cell_px >= 1.0 && cell_px.is_finite()) {
+        return Err(PyValueError::new_err("cell_px must be at least 1"));
     }
     if !turn.is_finite() {
         return Err(PyValueError::new_err("turn must be finite"));
@@ -123,14 +129,32 @@ fn encode<'py>(
     if cov.len() != 4 && cov.len() != 4 * n {
         return Err(PyValueError::new_err("coverage must hold 4 values or 4 per pixel"));
     }
-    // Cells keep their size on paper: 16 px at 600 dpi.
-    let scale = 600.0 / dpi;
+    let content = match (url, text, data) {
+        (None, None, None) => None,
+        (Some(url), None, None) => Some(Content::Url(url)),
+        (None, Some(text), None) => Some(Content::Text(text)),
+        (None, None, Some(data)) => Some(Content::Binary(data)),
+        _ => return Err(PyValueError::new_err("give one of url, text and data")),
+    };
+    let with_payload;
+    let codes = match content {
+        None => codes(),
+        Some(content) => {
+            let p = Payload::new(&content).map_err(PyValueError::new_err)?;
+            let cells = (width as f64 / cell_px * (height as f64 / cell_px)) as usize;
+            if p.cells() > cells {
+                return Err(PyValueError::new_err(format!("the payload needs {} cells, the chart has {cells}", p.cells())));
+            }
+            with_payload = codes().clone().with_payload(p);
+            &with_payload
+        }
+    };
     let planes = py.detach(|| {
         if cov.len() == 4 {
             let c = [cov[0], cov[1], cov[2], cov[3]];
-            encode_chart_cmyk_scaled(width, height, origin, turn, scale, codes(), &|_, _| c)
+            encode_chart_cmyk_sized(width, height, origin, turn, cell_px, codes, &|_, _| c)
         } else {
-            encode_chart_cmyk_scaled(width, height, origin, turn, scale, codes(), &|x, y| {
+            encode_chart_cmyk_sized(width, height, origin, turn, cell_px, codes, &|x, y| {
                 let i = 4 * (y * width + x);
                 [cov[i], cov[i + 1], cov[i + 2], cov[i + 3]]
             })
@@ -222,6 +246,7 @@ fn _astrolabel(m: &Bound<'_, PyModule>) -> PyResult<()> {
     let py = m.py();
     m.add("SYMBOLOGY_VERSION", SYMBOLOGY_VERSION)?;
     m.add("TILT_DEG", TILT_DEG)?;
+    m.add("PRINT_CELL", PRINT_CELL)?;
     m.add("NoFixError", py.get_type::<NoFixError>())?;
     m.add("LowConfidenceError", py.get_type::<LowConfidenceError>())?;
     m.add_class::<Fix>()?;

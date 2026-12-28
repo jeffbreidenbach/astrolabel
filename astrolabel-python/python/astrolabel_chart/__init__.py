@@ -11,6 +11,7 @@ from importlib import metadata as _metadata
 import numpy as np
 
 from ._astrolabel import (
+    PRINT_CELL,
     SYMBOLOGY_VERSION,
     TILT_DEG,
     Fix,
@@ -22,6 +23,7 @@ from . import _astrolabel
 
 __all__ = [
     "SYMBOLOGY_VERSION",
+    "PRINT_CELL",
     "TILT_DEG",
     "CELL_DTYPE",
     "Fix",
@@ -42,13 +44,20 @@ except _metadata.PackageNotFoundError:  # not installed, e.g. run from a source 
 CELL_DTYPE = np.dtype([("i", "<i8"), ("j", "<i8"), ("x", "<f8"), ("y", "<f8")])
 
 
-def encode(width, height, origin, coverage, turn=TILT_DEG, dpi=600):
-    """Encodes a chart `width` x `height` device px at `dpi`, turned `turn` degrees.
+def encode(width, height, origin, coverage, turn=TILT_DEG, cell_px=PRINT_CELL, *, url=None, text=None, data=None):
+    """Encodes a chart `width` x `height` device px, turned `turn` degrees.
 
     `origin` (i, j) is the chart cell at the corner of the turned sheet's
     bounding box. `coverage` is each toner's hatch coverage, 0 to 1, in
     C, M, Y, K order: four numbers for the whole chart, or a
-    (height, width, 4) array. Cells are 16 px at 600 dpi at any `dpi`.
+    (height, width, 4) array.
+
+    `cell_px` is the size of a cell in device px. The default, 32, is 1.355 mm
+    at 600 dpi; for the same size at another resolution, scale it (64 at
+    1200 dpi).
+
+    `url` (an https link), `text` (str) or `data` (bytes), at most one, is a
+    payload the chart carries.
 
     Returns four (height, width) uint8 arrays, C, M, Y, K, 1 where that toner prints.
     """
@@ -60,7 +69,7 @@ def encode(width, height, origin, coverage, turn=TILT_DEG, dpi=600):
         raise ValueError(f"coverage must be (4,) or ({height}, {width}, 4), not {cov.shape}")
     cov = np.ascontiguousarray(cov).reshape(-1)
     i, j = origin
-    return tuple(_astrolabel.encode(width, height, (int(i), int(j)), cov, float(turn), float(dpi)))
+    return tuple(_astrolabel.encode(width, height, (int(i), int(j)), cov, float(turn), float(cell_px), url, text, data))
 
 
 def _pixels(image):

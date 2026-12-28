@@ -1,4 +1,6 @@
 import math
+import struct
+import zlib
 
 import numpy as np
 import pytest
@@ -6,7 +8,8 @@ import pytest
 import astrolabel_chart as ac
 
 ORIGIN = (100, 200)
-SIZE = 512
+SIZE = 1024
+CELL = 32  # the default cell_px: 1.355 mm at 600 dpi
 
 
 def render(planes):
@@ -23,7 +26,7 @@ def expected_center(turn):
     corners = [to(x, y) for x in (0, SIZE) for y in (0, SIZE)]
     x0, y0 = min(p[0] for p in corners), min(p[1] for p in corners)
     cx, cy = to(SIZE / 2, SIZE / 2)
-    return ORIGIN[0] + (cx - x0) / 16 - 0.5, ORIGIN[1] + (cy - y0) / 16 - 0.5
+    return ORIGIN[0] + (cx - x0) / CELL - 0.5, ORIGIN[1] + (cy - y0) / CELL - 0.5
 
 
 def test_version():
@@ -40,7 +43,7 @@ def test_encode_decode(turn):
     fix = ac.decode(render(planes))
     ex, ey = expected_center(turn)
     assert abs(fix.x - ex) < 0.1 and abs(fix.y - ey) < 0.1, (fix, ex, ey)
-    assert abs(fix.cell_px - 16) < 0.2
+    assert abs(fix.cell_px - CELL) < 0.2
     h = fix.homography
     assert h.shape == (3, 3)
     # The homography maps the fix's cell to the image center.
@@ -72,16 +75,16 @@ def test_locate_cells():
     fix, cells = ac.locate_cells(image)
     assert cells.dtype == ac.CELL_DTYPE
     assert len(cells) > 500
-    # Turned 0: cell (i, j) spans px 16 (i - origin) to 16 (i - origin + 1); pixel centers are integers.
-    assert np.allclose(cells["x"], 16 * (cells["i"] - ORIGIN[0]) + 7.5, atol=0.01)
-    assert np.allclose(cells["y"], 16 * (cells["j"] - ORIGIN[1]) + 7.5, atol=0.01)
+    # Turned 0: cell (i, j) spans px CELL (i - origin) to CELL (i - origin + 1); pixel centers are integers.
+    assert np.allclose(cells["x"], CELL * (cells["i"] - ORIGIN[0]) + 15.5, atol=0.01)
+    assert np.allclose(cells["y"], CELL * (cells["j"] - ORIGIN[1]) + 15.5, atol=0.01)
     r = ac.lattice_residuals(cells)
     assert r.shape == (len(cells), 2) and np.abs(r).max() < 0.1
 
 
 def test_odd_arguments():
     k = (0, 0, 0, 0.25)
-    for bad in (dict(dpi=1e-3), dict(dpi=np.nan), dict(turn=np.nan), dict(turn=np.inf)):
+    for bad in (dict(cell_px=0.5), dict(cell_px=np.nan), dict(cell_px=np.inf), dict(turn=np.nan), dict(turn=np.inf)):
         with pytest.raises(ValueError):
             ac.encode(64, 64, (0, 0), k, **bad)
     with pytest.raises(ValueError):
@@ -89,10 +92,45 @@ def test_odd_arguments():
     # An origin a period away draws the same cells.
     a, b = (ac.encode(200, 200, o, k)[3] for o in ((5, 6), (5 - 3556, 6 + 4572)))
     assert (a == b).all()
-    im = (255 * (1 - ac.encode(200, 200, (100, 200), k)[3])).astype(np.uint8)
+    im = (255 * (1 - ac.encode(400, 400, (100, 200), k, cell_px=12)[3])).astype(np.uint8)
     fix = ac.decode(im)
     near = ac.decode(im, prior=fix.homography, radius=10**12)
     assert abs(near.x - fix.x) < 0.1 and abs(near.y - fix.y) < 0.1
+
+
+def test_cell_px():
+    assert ac.PRINT_CELL == CELL
+    fix = ac.decode(render(ac.encode(600, 600, ORIGIN, [0, 0, 0, 0.3], cell_px=16)))
+    assert abs(fix.cell_px - 16) < 0.2
+
+
+def save_gray(path, a):
+    """A (height, width) uint8 array as a PNG."""
+    chunk = lambda t, d: struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d))
+    h, w = a.shape
+    rows = b"".join(b"\0" + row.tobytes() for row in a)
+    head = struct.pack(">IIBBBBB", w, h, 8, 0, 0, 0, 0)
+    path.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", head) + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+
+
+@pytest.mark.parametrize(
+    "payload, want",
+    [(dict(url="https://example.com/a"), "https://example.com/a"), (dict(text="héllo"), "héllo"), (dict(data=b"\x01\xff"), "01ff")],
+)
+def test_payload(payload, want, tmp_path, capfd):
+    k = (0, 0, 0, 0.3)
+    planes = ac.encode(SIZE, SIZE, ORIGIN, k, **payload)
+    assert (planes[3] != ac.encode(SIZE, SIZE, ORIGIN, k)[3]).any()
+    save_gray(tmp_path / "chart.png", 255 * (1 - planes[3]))
+    assert ac._run_cli(["decode", str(tmp_path / "chart.png")]) == 0
+    assert want in capfd.readouterr().out
+
+
+def test_bad_payloads():
+    k = (0, 0, 0, 0.3)
+    for bad in (dict(url="https://a.com", text="b"), dict(url="not a link"), dict(data=bytes(100000))):
+        with pytest.raises(ValueError):
+            ac.encode(SIZE, SIZE, ORIGIN, k, **bad)
 
 
 def test_no_fix():

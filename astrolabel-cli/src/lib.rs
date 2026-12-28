@@ -687,7 +687,7 @@ fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
     let mono = is_mono(o) || input.is_none();
     let turn = chart_turn(o)?;
     let fill_planes =
-        |cov: &(dyn Fn(usize, usize) -> [f32; 4] + Sync)| astrolabel_core::chart::encode_chart_cmyk_scaled(w, h, origin, turn, scale, &codes, cov);
+        |cov: &(dyn Fn(usize, usize) -> [f32; 4] + Sync)| astrolabel_core::chart::encode_chart_cmyk_sized(w, h, origin, turn, cell_dev, &codes, cov);
     let planes = match &src {
         Some(src) => {
             let big = resize_triangle(src, w as u32, h as u32);

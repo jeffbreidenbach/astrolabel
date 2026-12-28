@@ -284,8 +284,9 @@ pub fn coverage_for(dark: f32) -> f32 {
 
 /// Renders a chart of `width` × `height` device px whose top-left pixel
 /// is the top-left corner of global cell `origin`. `cov(x, y)` is the hatch line
-/// coverage at local pixel (x, y). Returns 1 for toner, row-major.
-pub fn encode_chart(width: usize, height: usize, origin: (i64, i64), codes: &CodeSet, cov: &dyn Fn(usize, usize) -> f32) -> Vec<u8> {
+/// coverage at local pixel (x, y). Returns 1 for toner, row-major. For
+/// simulated photos: cells of [`CELL`] px, square to the page.
+fn encode_chart(width: usize, height: usize, origin: (i64, i64), codes: &CodeSet, cov: &dyn Fn(usize, usize) -> f32) -> Vec<u8> {
     let [_, _, _, k] = encode_chart_cmyk(width, height, origin, codes, &|x, y| [0.0, 0.0, 0.0, cov(x, y)]);
     k
 }
@@ -403,15 +404,21 @@ pub fn tilted_map(width: usize, height: usize, turn: f64) -> impl Fn(f64, f64) -
     }
 }
 
-/// [`encode_chart_cmyk`], the chart turned `turn` degrees on the page (see
-/// [`TILT_DEG`]), placed
+/// Encodes a chart for printing at 600 dpi, `width` × `height` px, with cells
+/// of the default size, [`PRINT_CELL`] px (1.355 mm); see
+/// [`encode_chart_cmyk_sized`] for others and for other resolutions.
+/// `cov(x, y)` is each toner's hatch coverage (C, M, Y, K, 0 to 1) at page
+/// pixel (x, y); returns the four toners' planes, 1 for toner, row-major.
+/// The code set may carry a payload ([`CodeSet::with_payload`]).
+///
+/// The chart is turned `turn` degrees on the page (see [`TILT_DEG`]), placed
 /// so the turned page's bounding box starts at the corner of global cell
 /// `origin` (see [`tilted_map`]): every chart
 /// coordinate on the page is at least `origin`, so a chart at origin 0
 /// never reaches into the end of the code's period (see [`tilted_extent`]).
 /// Each page pixel center is mapped into chart coordinates and drawn from
-/// the hatch line there, so hatch line edges fall wherever rasterizing puts them. `cov`
-/// is still per page pixel (the picture stays square to the page).
+/// the hatch line there, so hatch line edges fall wherever rasterizing puts
+/// them. The picture stays square to the page.
 pub fn encode_chart_cmyk_tilted(
     width: usize,
     height: usize,
@@ -420,22 +427,23 @@ pub fn encode_chart_cmyk_tilted(
     codes: &CodeSet,
     cov: &(dyn Fn(usize, usize) -> [f32; 4] + Sync),
 ) -> [Vec<u8>; 4] {
-    encode_chart_cmyk_scaled(width, height, origin, turn, 1.0, codes, cov)
+    encode_chart_cmyk_sized(width, height, origin, turn, PRINT_CELL as f64, codes, cov)
 }
 
-/// [`encode_chart_cmyk_tilted`] at another device resolution: `scale` chart
-/// px (the 600 dpi px a cell has [`CELL`] of) per device px, so the chart
-/// keeps its size on paper (at 2400 dpi, 0.25). Hatch line edges fall on the
-/// finer device grid.
-pub fn encode_chart_cmyk_scaled(
+/// [`encode_chart_cmyk_tilted`] with cells `cell_px` device px across. For
+/// the default size on paper at another resolution, that is [`PRINT_CELL`] ·
+/// dpi / 600 (at 1200 dpi, 64); hatch line edges fall on the finer grid.
+pub fn encode_chart_cmyk_sized(
     width: usize,
     height: usize,
     origin: (i64, i64),
     turn: f64,
-    scale: f64,
+    cell_px: f64,
     codes: &CodeSet,
     cov: &(dyn Fn(usize, usize) -> [f32; 4] + Sync),
 ) -> [Vec<u8>; 4] {
+    // Chart px per device px.
+    let scale = CELL as f64 / cell_px;
     let (sw, sh) = ((width as f64 * scale).round() as usize, (height as f64 * scale).round() as usize);
     let map = tilted_map(sw, sh, turn);
     let (gx0, gy0) = ((origin.0 * CELL as i64) as f64, (origin.1 * CELL as i64) as f64);
@@ -498,7 +506,7 @@ pub fn encode_chart_cmyk_scaled(
 /// the cell's way and share their centers; `cov(x, y)` gives each one's
 /// coverage. Returns the four planes. Square to the page, at 45° (see
 /// [`encode_chart_cmyk_tilted`] for printing).
-pub fn encode_chart_cmyk(width: usize, height: usize, origin: (i64, i64), codes: &CodeSet, cov: &dyn Fn(usize, usize) -> [f32; 4]) -> [Vec<u8>; 4] {
+fn encode_chart_cmyk(width: usize, height: usize, origin: (i64, i64), codes: &CodeSet, cov: &dyn Fn(usize, usize) -> [f32; 4]) -> [Vec<u8>; 4] {
     let (gx0, gy0) = (origin.0 * CELL as i64, origin.1 * CELL as i64);
     let cells_x = width.div_ceil(CELL);
     let mut out: [Vec<u8>; 4] = std::array::from_fn(|_| vec![0u8; width * height]);
@@ -1716,6 +1724,17 @@ mod tests {
     use crate::codes::Rng;
     use crate::sim::{CameraModel, PrintModel};
 
+    /// The default cell is the printed one, 32 px (1.355 mm at 600 dpi).
+    #[test]
+    fn default_cells_are_the_printed_size() {
+        let codes = CodeSet::chart();
+        let n = 1024;
+        let [_, _, _, k] = encode_chart_cmyk_tilted(n, n, (600, 700), TILT_DEG, &codes, &|_, _| [0.0, 0.0, 0.0, 0.3]);
+        let luma: Vec<u8> = k.iter().map(|&v| 255 * (1 - v)).collect();
+        let fix = decode_photo(&Image::darkness_from_luma8(n, n, n, &luma), &codes, &DecodeParams::default()).unwrap();
+        assert!((fix.cell_px - 32.0).abs() < 0.2, "{}", fix.cell_px);
+    }
+
     /// A clean chart image with large cells: its harmonics stand out more
     /// than the hatching, so it reads only halved. The fix is the same as
     /// the drawing's, in the full image's px, whatever its size.
@@ -1724,7 +1743,7 @@ mod tests {
         let codes = CodeSet::chart();
         let p = DecodeParams::default();
         for (w, h) in [(1200, 1200), (1203, 1201)] {
-            let [_, _, _, k] = encode_chart_cmyk_scaled(w, h, (600, 700), 0.0, 0.5, &codes, &|_, _| [0.0, 0.0, 0.0, 0.45]);
+            let [_, _, _, k] = encode_chart_cmyk_sized(w, h, (600, 700), 0.0, 32.0, &codes, &|_, _| [0.0, 0.0, 0.0, 0.45]);
             let luma: Vec<u8> = k.iter().map(|&v| 255 * (1 - v)).collect();
             let img = Image::darkness_from_luma8(w, h, w, &luma);
             assert!(decode_chart(&img, &codes, &p).is_err(), "decodes at full size: the test needs another image");
@@ -1947,7 +1966,7 @@ mod tilted {
         let (w, h) = (2400usize, 1200usize);
         let origin = (3i64, 5i64);
         for turn in [TILT_DEG, -22.5, 67.5] {
-            let [_, _, _, k] = encode_chart_cmyk_tilted(w, h, origin, turn, &codes, &|_, _| [0.0, 0.0, 0.0, 0.4]);
+            let [_, _, _, k] = encode_chart_cmyk_sized(w, h, origin, turn, CELL as f64, &codes, &|_, _| [0.0, 0.0, 0.0, 0.4]);
             let map = tilted_map(w, h, turn);
             let (ex, ey) = tilted_extent(w, h, turn);
             for &(x0, y0) in &[(w - 400, 0usize), (0, 0), (0, h - 400), (w - 400, h - 400), (1000, 600)] {

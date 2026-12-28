@@ -13,7 +13,7 @@
 //! `cell:<sigma>` moves each cell by a random offset; then compares
 //! `locate_cells` with the truth: the gain (measured / true) and the error
 //! left, across and along each cell's strokes.
-use astrolabel_core::chart::{encode_chart_cmyk_scaled, tilted_map, CELL, PRINT_CELL, TILT_DEG};
+use astrolabel_core::chart::{encode_chart_cmyk_tilted, tilted_map, CELL, PRINT_CELL, TILT_DEG};
 use astrolabel_core::codes::{CodeSet, Rng};
 use astrolabel_core::region::{lattice_residuals, locate_cells, LocatedCell, Pixels};
 use astrolabel_core::sim::gaussian_blur;
@@ -28,7 +28,7 @@ fn list(name: &str, default: &str) -> Vec<f64> {
 /// A `side` × `side` device px flat chart at black coverage `gray`, printed:
 /// reflectance 0..1.
 fn print(side: usize, gray: f32, codes: &CodeSet) -> Vec<f32> {
-    let [_, _, _, k] = encode_chart_cmyk_scaled(side, side, (600, 600), TILT_DEG, SCALE, codes, &|_, _| [0.0, 0.0, 0.0, gray]);
+    let [_, _, _, k] = encode_chart_cmyk_tilted(side, side, (600, 600), TILT_DEG, codes, &|_, _| [0.0, 0.0, 0.0, gray]);
     let mut ink: Vec<f32> = k.iter().map(|&v| v as f32).collect();
     gaussian_blur(&mut ink, side, side, 0.7);
     ink.iter().map(|&i| 1.0 - 0.92 * i.clamp(0.0, 1.0)).collect()
@@ -68,7 +68,7 @@ fn scan_at(refl: &[f32], side: usize, dpi: f64, noise: f64, rng: &mut Rng) -> (u
 /// from where it belongs: each device pixel's spot, a Gaussian of 0.7 px,
 /// lands displaced.
 fn print_jittered(side: usize, gray: f32, codes: &CodeSet, jit: &dyn Fn(f64, f64) -> (f64, f64)) -> Vec<f32> {
-    let [_, _, _, k] = encode_chart_cmyk_scaled(side, side, (600, 600), TILT_DEG, SCALE, codes, &|_, _| [0.0, 0.0, 0.0, gray]);
+    let [_, _, _, k] = encode_chart_cmyk_tilted(side, side, (600, 600), TILT_DEG, codes, &|_, _| [0.0, 0.0, 0.0, gray]);
     let sigma = 0.7f64;
     let r = 3i64;
     let mut out = vec![0f32; side * side];

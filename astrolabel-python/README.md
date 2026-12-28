@@ -19,14 +19,18 @@ This installs the Python module `astrolabel_chart` and the `astrolabel` command
 ```python
 import astrolabel_chart as ac
 
-# 1024 x 1024 px at 600 dpi, 30 % black, origin cell (100, 200), turned 22.5°.
-c, m, y, k = ac.encode(1024, 1024, (100, 200), [0, 0, 0, 0.3])
+# 2048 x 2048 px, 30 % black, origin cell (100, 200), turned 22.5°.
+c, m, y, k = ac.encode(2048, 2048, (100, 200), [0, 0, 0, 0.3])
+
+# The same, carrying a link. Or text="...", or data=b"...".
+c, m, y, k = ac.encode(2048, 2048, (100, 200), [0, 0, 0, 0.3], url="https://example.com")
 ```
 
 Each plane is a (height, width) uint8 array, 1 where that toner prints.
 Coverage is each toner's hatch coverage, 0 to 1, C, M, Y, K: four numbers
-for the whole chart, or a (height, width, 4) array. Cells are 16 px at
-600 dpi at any `dpi`.
+for the whole chart, or a (height, width, 4) array.
+Cells are 32 px, 1.355 mm at 600 dpi; `cell_px` sets another size, such as
+64 for the same cells at 1200 dpi.
 
 ## Decode
 

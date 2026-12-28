@@ -351,11 +351,14 @@ toner, from 0 to 1:
 ```rust
 use astrolabel_core::{chart::{encode_chart_cmyk_tilted, TILT_DEG}, codes::CodeSet};
 
-// A US Letter sheet at 600 dpi, 25 % black, turned 22.5°, origin (540, 512).
+// A US Letter sheet at 600 dpi, 25 % black, turned 22.5°, origin (540, 512),
+// with 1.355 mm cells.
 let codes = CodeSet::chart();
 let [c, m, y, k] = encode_chart_cmyk_tilted(5100, 6600, (540, 512), TILT_DEG, &codes, &|_x, _y| [0.0, 0.0, 0.0, 0.25]);
 ```
 
+`encode_chart_cmyk_sized` draws cells of another size, or for another
+resolution. `CodeSet::with_payload` adds a payload.
 `chart::color_coverage` and `chart::Tones::coverages` turn a color into
 hatch coverages and apply the tone curves, as `encode` does.
 
