@@ -4,10 +4,10 @@
 
 #![forbid(unsafe_code)]
 
-use astrolabel_core::chart::{decode_photo, hatch_color, luma_coverage, Tones, SYMBOLOGY_VERSION};
+use astrolabel_core::chart::{hatch_color, luma_coverage, Tones, SYMBOLOGY_VERSION};
 use astrolabel_core::codes::{CodeSet, Rng};
-use astrolabel_core::decode::{DecodeParams, Image};
 use astrolabel_core::encode::CHANNELS;
+use astrolabel_core::{Cell, Fix, Image, Payload, PayloadReader};
 use std::collections::HashMap;
 
 mod calib;
@@ -51,7 +51,7 @@ USAGE
                             pixel centers at integers)
       --measure <file>      write every cell's position and how far each
                             sits from a perfect lattice: .html, a plot;
-                            .csv, a table (x,y,dx,dy,i,j)
+                            .csv, a table (i,j,x,y,di,dj)
       --data <file>         write the data payload: the link, text or bytes
 
   astrolabel calibrate [options]
@@ -1105,7 +1105,7 @@ fn payload_fits(codes: &CodeSet, cells: usize) -> Result<(), String> {
 
 /// The chart code, carrying the payload of --url, --text or --data if given.
 fn chart_codes(o: &Opts) -> Result<CodeSet, String> {
-    use astrolabel_core::payload::{Message, Payload};
+    use astrolabel_core::payload::Message;
     let codes = CodeSet::chart();
     let content = match (o.get("url"), o.get("text"), o.get("data")) {
         (None, None, None) => return Ok(codes),
@@ -1122,8 +1122,7 @@ fn chart_codes(o: &Opts) -> Result<CodeSet, String> {
 /// A payload for a terminal: a link as is (RFC 3986 characters only, so
 /// nothing in it acts on the terminal), text quoted and escaped, bytes by
 /// type and count with the first 32 in hex.
-fn payload_text(c: &astrolabel_core::payload::Payload) -> String {
-    use astrolabel_core::payload::Payload;
+fn payload_text(c: &Payload) -> String {
     let bytes = |what: &str, b: &[u8]| {
         let hex: String = b.iter().take(32).map(|x| format!("{x:02x}")).collect();
         format!("{what}, {} bytes: {hex}{}", b.len(), if b.len() > 32 { "..." } else { "" })
@@ -1137,131 +1136,118 @@ fn payload_text(c: &astrolabel_core::payload::Payload) -> String {
 
 fn cmd_decode(pos: &[String], o: &Opts) -> Result<(), String> {
     let [input] = pos else { return Err("decode wants one image".into()) };
-    let src = image::open(input).map_err(|e| format!("{input}: {e}"))?.to_rgb8();
-    let img = Image::darkness_from_rgb8(src.width() as usize, src.height() as usize, src.as_raw());
-    let p = DecodeParams::default();
+    // As stored, not turned upright, so positions are the file's own px.
+    let src = calib::on_white(image::open(input).map_err(|e| format!("{input}: {e}"))?);
+    let photo = Image::rgb(src.width() as usize, src.height() as usize, src.as_raw());
     let t = std::time::Instant::now();
-    // Either kind of chart: the fix says which.
-    let r = decode_photo(&img, &CodeSet::chart(), &p);
-    let codes = CodeSet::chart().found(r.as_ref().is_ok_and(|f| f.has_payload));
-    if codes.split {
-        println!("data cells: fix from the address cells");
-    }
+    let f = photo.decode().map_err(|e| e.to_string())?;
     let ms = t.elapsed().as_secs_f64() * 1e3;
-    match r {
-        Ok(f) => {
-            println!(
-                "x {:.2}  y {:.2}  (cells)\nangle {:.1}°  cell {:.2} px  confidence {:.2}  strength {:.1}  cells used {}  time {ms:.1} ms",
-                f.x,
-                f.y,
-                f.angle.to_degrees(),
-                f.cell_px,
-                f.confidence,
-                f.strength,
-                f.cells
-            );
-            // The payload is read from every cell where the fix holds, not
-            // only the decode window.
-            let mut reader = astrolabel_core::payload::Reader::default();
-            let pixels = astrolabel_core::region::Pixels::Rgb(src.as_raw());
-            reader.add_image(src.width() as usize, src.height() as usize, pixels, &f, &codes);
-            let t = std::time::Instant::now();
-            match reader.decode() {
-                Some(d) => {
-                    let ms = t.elapsed().as_secs_f64() * 1e3;
-                    println!("payload: {}  ({} bits, {}, p wrong {:.0e}, {ms:.1} ms)", payload_text(&d.content), d.bits, d.printed.describe(), d.p_wrong);
-                    if let Some(out) = o.get("data") {
-                        use astrolabel_core::payload::Payload;
-                        let b = match &d.content {
-                            Payload::Url(s) | Payload::Text(s) => s.as_bytes(),
-                            Payload::Data(data) => data,
-                        };
-                        std::fs::write(out, b).map_err(|e| format!("{out}: {e}"))?;
-                        println!("wrote {out}");
-                    }
-                }
-                None => println!("payload: none found in {} cells", reader.cells()),
+    println!(
+        "x {:.2}  y {:.2}  (cells)\nangle {:.1}°  cell {:.2} px  confidence {:.2}  strength {:.1}  cells used {}  time {ms:.1} ms",
+        f.x,
+        f.y,
+        f.angle.to_degrees(),
+        f.cell_px,
+        f.confidence,
+        f.strength,
+        f.cells
+    );
+    let mut reader = PayloadReader::new();
+    reader.add(&photo, &f);
+    match reader.decode() {
+        Some(payload) => {
+            println!("payload: {}", payload_text(&payload));
+            if let Some(out) = o.get("data") {
+                let b = match &payload {
+                    Payload::Url(s) | Payload::Text(s) => s.as_bytes(),
+                    Payload::Data(data) => data,
+                };
+                std::fs::write(out, b).map_err(|e| format!("{out}: {e}"))?;
+                println!("wrote {out}");
             }
-            if o.contains_key("homography") {
-                let m = f.homography.map(|v| v / f.homography[8]);
-                println!("homography");
-                for r in m.chunks(3) {
-                    println!("{:>13.5e} {:>13.5e} {:>13.5e}", r[0], r[1], r[2]);
-                }
-            }
-            if let Some(out) = o.get("measure") {
-                write_cell_plot(input, &src, &codes, out)?;
-            }
-            Ok(())
         }
-        Err(e) => Err(e.to_string()),
+        None if f.has_payload => println!("payload: too little of it in {} cells", reader.cells()),
+        None => println!("payload: none"),
     }
+    if o.contains_key("homography") {
+        let m = f.homography.map(|v| v / f.homography[8]);
+        println!("homography");
+        for r in m.chunks(3) {
+            println!("{:>13.5e} {:>13.5e} {:>13.5e}", r[0], r[1], r[2]);
+        }
+    }
+    if let Some(out) = o.get("measure") {
+        write_cell_plot(input, &src, &f, out)?;
+    }
+    Ok(())
 }
 
-/// Finds every cell in `src` and writes `out`, a zoomable HTML plot of each
-/// cell's deviation from the projective lattice that best fits them all, in
-/// chart cells, over the dimmed image (as the app's Measure); or,
-/// for a `.csv` `out`, a table: each cell's position (x, y), deviation
-/// (dx, dy), both image px, and address (i, j).
-fn write_cell_plot(name: &str, src: &image::RgbImage, codes: &CodeSet, out: &str) -> Result<(), String> {
-    use astrolabel_core::region::{lattice_residuals, lattice_residuals_px, locate_cells, Pixels};
+/// Finds every cell in `src`, which `fix` is of, and writes `out`, a zoomable
+/// HTML plot of each cell's deviation from the projective lattice that best
+/// fits them all, over the dimmed image (as the app's Measure); or, for a
+/// `.csv` `out`, a table: each cell's address (i, j), position (x, y) in image
+/// px, and deviation (di, dj) in chart cells.
+fn write_cell_plot(name: &str, src: &image::RgbImage, fix: &Fix, out: &str) -> Result<(), String> {
     let (w, h) = (src.width() as usize, src.height() as usize);
     let gray: Vec<u8> = src.pixels().map(|p| ((299 * p[0] as u32 + 587 * p[1] as u32 + 114 * p[2] as u32 + 500) / 1000) as u8).collect();
     let t = std::time::Instant::now();
-    let (fix, cells) = locate_cells(w, h, Pixels::Gray(&gray), codes).map_err(|e| e.to_string())?;
+    let cells = Image::gray(w, h, &gray).locate_cells(fix);
     let secs = t.elapsed().as_secs_f64();
     if cells.len() < 8 {
         return Err(format!("only {} cells found", cells.len()));
     }
-    let dev = lattice_residuals_px(&cells);
+    let dev = astrolabel_core::lattice_residuals(&cells);
     let mut mags: Vec<f64> = dev.iter().map(|d| d.0.hypot(d.1)).collect();
     let rms = (mags.iter().map(|m| m * m).sum::<f64>() / mags.len() as f64).sqrt();
     mags.sort_by(f64::total_cmp);
     let p95 = mags[(mags.len() - 1) * 95 / 100];
-    let csv = std::path::Path::new(out).extension().is_some_and(|e| e.eq_ignore_ascii_case("csv"));
-    if csv {
+    let summary = format!("{} cells in {secs:.1} s; off the lattice: RMS {rms:.5} cell, 95% under {p95:.5} cell\nwrote {out}", cells.len());
+    if std::path::Path::new(out).extension().is_some_and(|e| e.eq_ignore_ascii_case("csv")) {
         let mut t = String::with_capacity(cells.len() * 48 + 16);
-        t += "x,y,dx,dy,i,j\n";
+        t += "i,j,x,y,di,dj\n";
         for (c, d) in cells.iter().zip(&dev) {
-            t += &format!("{:.2},{:.2},{:.4},{:.4},{},{}\n", c.x, c.y, d.0, d.1, c.i, c.j);
+            t += &format!("{},{},{:.2},{:.2},{:.5},{:.5}\n", c.i, c.j, c.x, c.y, d.0, d.1);
         }
         std::fs::write(out, t).map_err(|e| format!("{out}: {e}"))?;
-        println!("{} cells in {secs:.1} s; off the lattice: RMS {rms:.3} px, 95% under {p95:.3} px\nwrote {out}", cells.len());
+        println!("{summary}");
         return Ok(());
     }
-    // As the app's Measure: each deviation also in chart cells, pointing the
-    // way it lies in the image, and the photo itself under the plot.
-    let cl = lattice_residuals(&cells);
-    let in_cells: Vec<(f64, f64)> = dev
-        .iter()
-        .zip(&cl)
-        .map(|(p, c)| {
-            let (lp, lc) = (p.0.hypot(p.1), c.0.hypot(c.1));
-            let k = if lp > 0.0 && lc.is_finite() { lc / lp } else { 0.0 };
-            (p.0 * k, p.1 * k)
-        })
-        .collect();
-    let mut cmags: Vec<f64> = in_cells.iter().map(|d| d.0.hypot(d.1)).collect();
-    let rms_cells = (cmags.iter().map(|m| m * m).sum::<f64>() / cmags.len() as f64).sqrt();
-    cmags.sort_by(f64::total_cmp);
-    let p95_cells = cmags[(cmags.len() - 1) * 95 / 100];
+    // The plot points each deviation the way it lies in the image, as long as
+    // it is in cells.
+    let at = |i: f64, j: f64| {
+        let m = &fix.homography;
+        let k = m[6] * i + m[7] * j + m[8];
+        ((m[0] * i + m[1] * j + m[2]) / k, (m[3] * i + m[4] * j + m[5]) / k)
+    };
+    let in_image = |c: &Cell, d: &(f64, f64)| {
+        let (i, j) = (c.i as f64, c.j as f64);
+        let (p, q) = (at(i, j), at(i + d.0, j + d.1));
+        let (dx, dy) = (q.0 - p.0, q.1 - p.1);
+        let k = d.0.hypot(d.1) / dx.hypot(dy);
+        if k.is_finite() {
+            (dx * k, dy * k)
+        } else {
+            (0.0, 0.0)
+        }
+    };
     let mut jpeg = Vec::new();
     let photo = match image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 85).encode_image(src) {
         Ok(()) => js_string(&format!("data:image/jpeg;base64,{}", base64(&jpeg))),
         Err(_) => "null".into(),
     };
-    let mut data = String::with_capacity(cells.len() * 64);
-    for ((c, d), e) in cells.iter().zip(&dev).zip(&in_cells) {
-        data += &format!("{:.2},{:.2},{:.4},{:.4},{},{},{:.5},{:.5},", c.x, c.y, d.0, d.1, c.i, c.j, e.0, e.1);
+    let mut data = String::with_capacity(cells.len() * 48);
+    for (c, d) in cells.iter().zip(&dev) {
+        let e = in_image(c, d);
+        data += &format!("{:.2},{:.2},{},{},{:.5},{:.5},", c.x, c.y, c.i, c.j, e.0, e.1);
     }
     data.pop();
     let json = format!(
-        "{{\"name\":{},\"width\":{w},\"height\":{h},\"cell_px\":{:.3},\"rms\":{rms:.4},\"p95\":{p95:.4},\"rms_cells\":{rms_cells:.5},\"p95_cells\":{p95_cells:.5},\"photo\":{photo},\"cells\":[{data}]}}",
+        "{{\"name\":{},\"width\":{w},\"height\":{h},\"cell_px\":{:.3},\"rms\":{rms:.5},\"p95\":{p95:.5},\"photo\":{photo},\"cells\":[{data}]}}",
         js_string(&std::path::Path::new(name).file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default()),
         fix.cell_px,
     );
     std::fs::write(out, include_str!("cells.html").replacen("/*DATA*/", &json, 1)).map_err(|e| format!("{out}: {e}"))?;
-    println!("{} cells in {secs:.1} s; off the lattice: RMS {rms:.3} px, 95% under {p95:.3} px\nwrote {out}", cells.len());
+    println!("{summary}");
     Ok(())
 }
 

@@ -280,8 +280,9 @@ astrolabel decode scan.png --measure measure.html
 This writes a plot of how far, and which way, each cell sits from a perfect
 lattice fitted to them all: hue for direction, color strength for size, a
 cell's numbers on hover. Name the output `.csv` for a table instead: each
-cell's position `x,y` and deviation `dx,dy` in image pixels, and its address
-`i,j`.
+cell's address `i,j`, its position `x,y` in image pixels, and its deviation
+`di,dj` in cells. Cells, unlike pixels, compare between images taken from
+different distances.
 
 At best, a default chart scanned at 300 dpi is measured to within about
 1 µm (1/2000 of a 1.355 mm cell, RMS). That is from simulation

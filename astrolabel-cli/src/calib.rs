@@ -86,14 +86,19 @@ pub fn load_upright(path: &str) -> Result<image::RgbImage, String> {
     let orient = dec.orientation().map_err(err)?;
     let mut img = image::DynamicImage::from_decoder(dec).map_err(err)?;
     img.apply_orientation(orient);
+    Ok(on_white(img))
+}
+
+/// `img` as RGB, on white where it is transparent.
+pub fn on_white(img: image::DynamicImage) -> image::RgbImage {
     if !img.color().has_alpha() {
-        return Ok(img.to_rgb8());
+        return img.into_rgb8();
     }
-    let img = img.to_rgba8();
-    Ok(image::RgbImage::from_fn(img.width(), img.height(), |x, y| {
+    let img = img.into_rgba8();
+    image::RgbImage::from_fn(img.width(), img.height(), |x, y| {
         let [r, g, b, a] = img.get_pixel(x, y).0.map(u32::from);
         image::Rgb([r, g, b].map(|v| ((v * a + 255 * (255 - a) + 127) / 255) as u8))
-    }))
+    })
 }
 
 /// A chart frame on the sheet, as `chart::tilted_map` draws it: turned
