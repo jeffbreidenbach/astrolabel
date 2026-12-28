@@ -356,8 +356,17 @@ let chart = Chart::new(5100, 6600).origin(540, 512).url("https://example.com");
 let [c, m, y, k] = chart.picture(&Image::rgb(width, height, &rgb_bytes))?;
 ```
 
-The picture is scaled to cover the chart. In place of one, `flat` draws a
-single tone and `coverage` takes each pixel's coverage per toner, from 0 to 1.
+The picture is scaled to cover the chart. You can also set the toner yourself,
+as the share of the paper each color covers, from 0 to 1:
+
+```rust
+// 25% black all over.
+let [c, m, y, k] = chart.flat([0.0, 0.0, 0.0, 0.25])?;
+
+// Black fading from 20% on the left to 70% on the right.
+let [c, m, y, k] = chart.coverage(|x, _y| [0.0, 0.0, 0.0, 0.2 + 0.5 * x as f32 / 5100.0])?;
+```
+
 Cells are 1.355 mm and turned 22.5°; `cell_px` and `turn` change that, and
 `dpi` is for printers other than 600 dpi. A chart can carry `text` or `data`
 instead of a link.
