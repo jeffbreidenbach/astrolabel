@@ -1414,7 +1414,7 @@ impl Piece {
 /// share their edges, so every px falls in one piece.
 fn jigsaw(rng: &mut Rng, (cols, rows): (usize, usize), size: (f64, f64), place: impl Fn(f64, f64) -> (f64, f64)) -> Vec<Piece> {
     let corner = |a: usize, b: usize| (a as f64 * size.0, b as f64 * size.1);
-    let mut edge = |p, q, inner| if inner { jigsaw_edge(rng, p, q) } else { vec![p, q] };
+    let mut edge = |p, q, inner| if inner { jigsaw_edge(rng, p, q, size.0.min(size.1)) } else { vec![p, q] };
     // Top edges (left to right) of each row, and left edges (down) of each
     // column, and the last ones' far sides.
     let across: Vec<Vec<_>> = (0..=rows).map(|b| (0..cols).map(|a| edge(corner(a, b), corner(a + 1, b), b > 0 && b < rows)).collect()).collect();
@@ -1504,18 +1504,20 @@ fn scatter(rng: &mut Rng, pieces: &[Piece], sheet: (i64, i64), mm_px: i64, clear
 
 /// One jigsaw edge from p to q (chart cells): the classic tab profile of three
 /// cubic Béziers (shoulder, round head on a narrower neck, shoulder), bulging
-/// to a random side, every control point jittered so no two tabs match.
+/// to a random side, every control point jittered so no two tabs match. The
+/// tab is sized for an edge of `most` cells at most, so thin pieces hold it.
 /// Returns points from p to q inclusive.
-fn jigsaw_edge(rng: &mut Rng, p: (f64, f64), q: (f64, f64)) -> Vec<(f64, f64)> {
+fn jigsaw_edge(rng: &mut Rng, p: (f64, f64), q: (f64, f64), most: f64) -> Vec<(f64, f64)> {
     let mut jit = |j: f64| (rng.f64() * 2.0 - 1.0) * j;
     let (t, j) = (0.1, 0.04);
     let (a, b, c, d, e) = (jit(j), jit(j), jit(j), jit(j), jit(j));
     let side = if jit(1.0) > 0.0 { 1.0 } else { -1.0 };
     let (dx, dy) = (q.0 - p.0, q.1 - p.1);
     let (nx, ny) = (-dy * side, dx * side);
-    let pt = |l: f64, w: f64| (p.0 + dx * l + nx * w, p.1 + dy * l + ny * w);
+    let size = (most / dx.hypot(dy)).min(1.0);
+    let pt = |l: f64, w: f64| (p.0 + dx * (0.5 + (l - 0.5) * size) + nx * w * size, p.1 + dy * (0.5 + (l - 0.5) * size) + ny * w * size);
     let k = [
-        pt(0.0, 0.0),
+        p,
         pt(0.2, a),
         pt(0.5 + b + d, -t + c),
         pt(0.5 - t + b, t + c),
@@ -1524,7 +1526,7 @@ fn jigsaw_edge(rng: &mut Rng, p: (f64, f64), q: (f64, f64)) -> Vec<(f64, f64)> {
         pt(0.5 + t + b, t + c),
         pt(0.5 + b + d, -t + c),
         pt(0.8, e),
-        pt(1.0, 0.0),
+        q,
     ];
     let mut out = Vec::new();
     for seg in 0..3 {
