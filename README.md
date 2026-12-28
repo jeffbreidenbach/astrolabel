@@ -415,11 +415,10 @@ for c in photo.locate_cells(&fix) {
   to image pixels, which locates any other pixel.
 * In a video, `track` finds the chart faster near the previous frame's fix.
 * A long payload may need several images: `PayloadReader` adds them up.
-* `locate_cells` returns every cell the image shows, each measured from its
-  own hatching to about 1/2000 cell (see `--measure`). It covers only the
-  surface the fix is on; another piece or chart in the same image needs its
-  own call, cropped around it. `lattice_residuals` gives each cell's offset
-  from the lattice that best fits them all, in cells.
+* `locate_cells` returns the precise position of every visible cell. If an
+  image shows several charts or puzzle pieces, crop to each one first.
+* `lattice_residuals` gives each cell's offset from a perfectly regular grid,
+  in cells. This is what `--measure` reports.
 * Images can be gray too, which is faster; color charts read best in RGB.
 
 ## Building
