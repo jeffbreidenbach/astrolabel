@@ -106,9 +106,19 @@ def test_odd_arguments():
             ac.encode(64, 64, k, **bad)
     with pytest.raises(ValueError):
         ac.encode(2**40, 2**40, k)
-    # An origin a period away draws the same cells.
-    a, b = (ac.encode(200, 200, k, origin=o)[3] for o in ((5, 6), (5 - 3556, 6 + 4572)))
-    assert (a == b).all()
+    for origin in ((-1, 0), (ac.CHART_CELLS[0], 0), (0, ac.CHART_CELLS[1])):
+        with pytest.raises(ValueError):
+            ac.encode(64, 64, k, origin=origin)
+
+
+def test_transparent_is_white():
+    rgba = np.zeros((40, 40, 4), np.uint8)
+    rgba[:20, :, 3] = 255
+    rgba[30:, :, 3] = 128
+    rgb = np.zeros((40, 40, 3), np.uint8)
+    rgb[20:30], rgb[30:] = 255, 127
+    for a, b in zip(ac.encode(200, 200, picture=rgba), ac.encode(200, 200, picture=rgb)):
+        assert (a == b).all()
 
 
 def test_cell_px():

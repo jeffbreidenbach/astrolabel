@@ -68,8 +68,8 @@ impl Chart {
 
     /// The part of the position code to print: (x, y) is the cell at the
     /// corner of the turned sheet's bounding box, so no cell on the sheet is
-    /// before it. Default (0, 0). Charts to tell apart need parts that don't
-    /// overlap, within [`CHART_CELLS`].
+    /// before it. Default (0, 0); must be within [`CHART_CELLS`], past which
+    /// the code repeats. Charts to tell apart need parts that don't overlap.
     pub fn origin(mut self, x: i64, y: i64) -> Self {
         self.origin = (x, y);
         self
@@ -149,9 +149,7 @@ impl Chart {
     }
 
     fn draw(&self, codes: &CodeSet, cov: &(dyn Fn(usize, usize) -> [f32; 4] + Sync)) -> [Vec<u8>; 4] {
-        // The same cells, whatever multiple of the period the origin is off by.
-        let origin = (self.origin.0.rem_euclid(CHART_CELLS.0), self.origin.1.rem_euclid(CHART_CELLS.1));
-        encode_chart_cmyk_sized(self.width, self.height, origin, self.turn, self.cell_px, codes, cov)
+        encode_chart_cmyk_sized(self.width, self.height, self.origin, self.turn, self.cell_px, codes, cov)
     }
 
     /// The code to print, if the chart can be drawn.
@@ -159,6 +157,9 @@ impl Chart {
         let (w, h) = (self.width as f64, self.height as f64);
         if w < 1.0 || h < 1.0 || w * h > MAX_PX {
             return Err(EncodeError::Size);
+        }
+        if !(0..CHART_CELLS.0).contains(&self.origin.0) || !(0..CHART_CELLS.1).contains(&self.origin.1) {
+            return Err(EncodeError::Origin);
         }
         // (Not `<`, which NaN would pass.)
         if !(self.cell_px >= 1.0 && self.cell_px.is_finite()) {
@@ -183,6 +184,8 @@ impl Chart {
 pub enum EncodeError {
     /// The chart or the picture is empty, or the chart over 2 billion px.
     Size,
+    /// The origin is outside [`CHART_CELLS`].
+    Origin,
     /// Cells are under 1 px.
     CellSize,
     /// The turn is not a finite number.
@@ -197,6 +200,7 @@ impl std::fmt::Display for EncodeError {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         match self {
             EncodeError::Size => write!(f, "the chart or picture is empty, or too large"),
+            EncodeError::Origin => write!(f, "the origin must be within 0 to {} by 0 to {}", CHART_CELLS.0 - 1, CHART_CELLS.1 - 1),
             EncodeError::CellSize => write!(f, "cells must be at least 1 px"),
             EncodeError::Turn => write!(f, "the turn must be a finite number of degrees"),
             EncodeError::Payload(why) => write!(f, "{why}"),
@@ -349,9 +353,6 @@ mod tests {
         assert!((again.x - fix.x).abs() < 0.05 && (again.y - fix.y).abs() < 0.05);
         assert_eq!(image.payload(&fix), None);
         assert!(image.locate_cells(&fix).len() > 500);
-        // A period away: the same chart.
-        let far = Chart::new(n, n).origin(100 - CHART_CELLS.0, 200 + CHART_CELLS.1).flat(BLACK).unwrap();
-        assert_eq!(k, printed(&far[3]));
     }
 
     #[test]
@@ -393,6 +394,10 @@ mod tests {
         assert_eq!(Chart::new(0, 5).flat(BLACK), Err(EncodeError::Size));
         assert_eq!(Chart::new(1 << 31, 1 << 31).flat(BLACK), Err(EncodeError::Size));
         assert_eq!(c().picture(&Image::gray(0, 0, &[])), Err(EncodeError::Size));
+        for (x, y) in [(-1, 0), (0, -1), (CHART_CELLS.0, 0), (0, CHART_CELLS.1), (i64::MAX, 0)] {
+            assert_eq!(c().origin(x, y).flat(BLACK), Err(EncodeError::Origin));
+        }
+        assert!(c().origin(CHART_CELLS.0 - 1, CHART_CELLS.1 - 1).flat(BLACK).is_ok());
         for px in [0.5, f64::NAN, f64::INFINITY] {
             assert_eq!(c().cell_px(px).flat(BLACK), Err(EncodeError::CellSize));
         }

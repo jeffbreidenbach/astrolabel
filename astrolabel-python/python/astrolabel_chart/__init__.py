@@ -69,7 +69,7 @@ def encode(
     What it shows is one of:
 
     - `picture`: (H, W, 3) RGB, printed in color, or (H, W) gray, printed
-      with black toner alone; uint8. It is scaled to cover the chart, what
+      with black toner alone; uint8. RGBA is put on white. It is scaled to cover the chart, what
       sticks out trimmed evenly. Tones follow curves measured on a color
       laser printer.
     - `coverage`: the share of the paper each toner covers, 0 to 1, in C, M,
@@ -78,8 +78,9 @@ def encode(
       at 0.75 or less.
 
     `origin` (x, y) is the part of the position code to print: the cell at
-    the corner of the turned sheet's bounding box. Charts to tell apart need
-    parts that don't overlap, within `CHART_CELLS`.
+    the corner of the turned sheet's bounding box. It must be within
+    `CHART_CELLS`, past which the code repeats. Charts to tell apart need
+    parts that don't overlap.
 
     `cell_px` is the cell size in printer px. The default, 32, is 1.355 mm at
     600 dpi; for the same at another resolution, scale it (64 at 1200 dpi).
@@ -112,7 +113,12 @@ def _pixels(image):
     if a.dtype != np.uint8:
         raise TypeError(f"image must be uint8, not {a.dtype}")
     if a.ndim == 3 and a.shape[2] == 4:
-        a = a[..., :3]
+        rgb, alpha = a[..., :3], a[..., 3:]
+        if (alpha != 255).any():
+            # On white, as the command does.
+            alpha = alpha.astype(np.uint32)
+            rgb = ((rgb * alpha + 255 * (255 - alpha) + 127) // 255).astype(np.uint8)
+        a = rgb
     if not (a.ndim == 2 or (a.ndim == 3 and a.shape[2] == 3)):
         raise ValueError(f"image must be (H, W, 3) RGB or (H, W) gray, not {a.shape}")
     a = np.ascontiguousarray(a)
@@ -122,7 +128,8 @@ def _pixels(image):
 def decode(image):
     """Finds the chart at the center of `image`, which it must cover.
 
-    `image` is (H, W, 3) RGB or (H, W) gray uint8 (RGBA is read as RGB).
+    `image` is (H, W, 3) RGB or (H, W) gray uint8 (RGBA is
+    put on white where it is transparent).
 
     Returns a `Fix`. Raises `NoFixError` if no chart is found, or its subclass
     `LowConfidenceError`, whose `.fix` holds the uncertain guess.
