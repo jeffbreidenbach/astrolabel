@@ -345,31 +345,41 @@ chart needs no **Clear**.
 The Rust library, `astrolabel-core`, has no dependencies. The Python package
 can do all the same things; see [its README](astrolabel-python/README.md).
 
-**Encode.** You get four binary bitmaps, one each for cyan, magenta, yellow
-and black toner, marking every printer pixel that gets that toner:
+**Encode.** The picture is scaled to cover the chart. You get four bitmaps, for
+cyan, magenta, yellow and black, marking every printer pixel that gets that
+toner:
 
 ```rust
 use astrolabel_core::{Chart, Image};
 
 // A US Letter sheet at 600 dpi that shows a picture and carries a link.
-let chart = Chart::new(5100, 6600).origin(540, 512).url("https://example.com");
+let chart = Chart::new(5100, 6600).url("https://example.com");
 let [c, m, y, k] = chart.picture(&Image::rgb(width, height, &rgb_bytes))?;
 ```
 
-The picture is scaled to cover the chart. You can also set the toner yourself,
-as the share of the paper each color covers, from 0 to 1:
+Everything else about a chart has a default, which you can change:
 
 ```rust
+let chart = Chart::new(10200, 13200)
+    .dpi(1200.0)       // the printer's resolution
+    .cell_px(32.0)     // cell size, in printer pixels
+    .turn(30.0)        // the pattern's angle, in degrees
+    .origin(540, 512)  // where on the position code the chart starts
+    .text("Hello");    // or .url or .data
+```
+
+You can also set the toner yourself, as the share of the paper each color
+covers, from 0 to 1:
+
+```rust
+let chart = Chart::new(5100, 6600);
+
 // 25% black all over.
 let [c, m, y, k] = chart.coverage(|_x, _y| [0.0, 0.0, 0.0, 0.25])?;
 
 // Black fading from 20% on the left to 70% on the right.
 let [c, m, y, k] = chart.coverage(|x, _y| [0.0, 0.0, 0.0, 0.2 + 0.5 * x as f32 / 5100.0])?;
 ```
-
-Cells are 1.355 mm and turned 22.5°; `cell_px` and `turn` change that, and
-`dpi` is for printers other than 600 dpi. A chart can carry `text` or `data`
-instead of a link.
 
 For a screen rather than paper, `screen` gives one RGB image. Show it at its
 own size, one image pixel per screen pixel:
