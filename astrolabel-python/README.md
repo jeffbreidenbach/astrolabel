@@ -45,6 +45,18 @@ ac.decode(next_rgb, prior=fix.homography)   # faster near a previous fix
 The chart must cover the image center. `NoFixError` means no chart there;
 its subclass `LowConfidenceError` carries the uncertain guess in `.fix`.
 
+## Read a payload
+
+```python
+reader = ac.PayloadReader()
+reader.add(rgb, fix)            # every cell this image shows, with its fix
+payload = reader.decode()       # None if there is none, or too little of it
+payload.kind, payload.content   # "url", "text" or "data"; str, or bytes
+```
+
+One image is often enough. For a long payload, `add` more images of the same
+chart, each with its own fix; what they show adds up.
+
 ## Locate every cell
 
 ```python

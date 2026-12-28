@@ -38,7 +38,8 @@
 //! one thing and open another. Other links (mailto:, tel:, ...) are text.
 
 use crate::codes::CodeSet;
-use crate::region::CellRead;
+use crate::decode::Fix;
+use crate::region::{image_region, CellRead, Pixels};
 use std::collections::HashMap;
 
 /// Seed of the data cells' parity vectors and scrambling bits.
@@ -62,7 +63,7 @@ pub fn is_address(i: i64, j: i64) -> bool {
 
 /// Whether the chart under `fix` prints the payload of `printed` (a code
 /// set carrying one): see [`prints_payload_cells`].
-pub fn prints_payload(fix: &crate::decode::Fix, printed: &CodeSet) -> Option<bool> {
+pub fn prints_payload(fix: &Fix, printed: &CodeSet) -> Option<bool> {
     prints_payload_cells(fix.soft.iter().copied(), printed)
 }
 
@@ -468,6 +469,16 @@ impl Reader {
     /// log-likelihood ratio that it agrees with the position code.
     pub fn evidence(&self) -> impl Iterator<Item = ((i64, i64), f64)> + '_ {
         self.acc.iter().map(|(&c, &a)| (c, a))
+    }
+
+    /// Adds every cell an image shows of the chart that `fix` found in it
+    /// (`fix` must be that image's own). `codes` is the code set it was
+    /// decoded with. Returns the cells added; then try [`Reader::decode`].
+    ///
+    /// Panics if `pixels` is shorter than the image.
+    pub fn add_image(&mut self, width: usize, height: usize, pixels: Pixels, fix: &Fix, codes: &CodeSet) -> usize {
+        let region = image_region(width, height, pixels, fix, codes);
+        self.add_carriers((fix.x, fix.y), &region.cell_carriers(), &codes.found(fix.data_cells))
     }
 
     /// Adds the cells of a region verified around a fix at address `at`
@@ -1545,7 +1556,7 @@ mod tests {
     use super::*;
     use crate::chart::{decode_chart, shoot_chart};
     use crate::codes::Rng;
-    use crate::decode::{DecodeParams, Fix, Image};
+    use crate::decode::{DecodeParams, Image};
     use crate::sim::{CameraModel, PrintModel};
     use std::collections::HashSet;
 

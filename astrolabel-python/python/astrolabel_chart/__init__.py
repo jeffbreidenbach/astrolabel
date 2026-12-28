@@ -7,6 +7,7 @@ final: charts may need reprinting for a later version.
 from __future__ import annotations
 
 from importlib import metadata as _metadata
+from typing import NamedTuple, Union
 
 import numpy as np
 
@@ -31,6 +32,8 @@ __all__ = [
     "LowConfidenceError",
     "encode",
     "decode",
+    "Payload",
+    "PayloadReader",
     "locate_cells",
     "lattice_residuals",
 ]
@@ -103,6 +106,52 @@ def decode(image, prior=None, radius=12):
             raise ValueError(f"prior must be 3 x 3, not {prior.shape}")
         prior = prior.reshape(-1)
     return _astrolabel.decode(px, shape, prior, int(radius))
+
+
+class Payload(NamedTuple):
+    """What a chart carries, as `PayloadReader.decode` read it."""
+
+    #: "url", "text" or "data": the argument of `encode` that makes it.
+    kind: str
+    #: str for a link or text, bytes for data.
+    content: Union[str, bytes]
+    #: Estimated probability that it was misread.
+    p_wrong: float
+    #: Its length, bits.
+    bits: int
+
+
+class PayloadReader:
+    """Reads a chart's payload from one image, or from several that add up.
+
+    What it has seen is kept until `clear`, wherever on the chart the images
+    were taken. Use a new reader, or `clear`, for another chart.
+    """
+
+    def __init__(self):
+        self._raw = _astrolabel.RawReader()
+
+    def add(self, image, fix):
+        """Adds every cell `image` shows. `fix` is what `decode` returned for this same image.
+
+        Returns the number of cells added.
+        """
+        px, shape = _pixels(image)
+        return self._raw.add(px, shape, fix)
+
+    def decode(self):
+        """The `Payload`, or None if the chart has none or not enough of it has been seen."""
+        p = self._raw.decode()
+        return None if p is None else Payload(*p)
+
+    def clear(self):
+        """Forgets everything seen."""
+        self._raw.clear()
+
+    @property
+    def cells(self):
+        """How many different cells have been seen."""
+        return self._raw.cells
 
 
 def locate_cells(image):

@@ -9,12 +9,13 @@
 use astrolabel_core::chart::{decode_chart_tracked, decode_photo, encode_chart_cmyk_sized, PRINT_CELL, SYMBOLOGY_VERSION, TILT_DEG};
 use astrolabel_core::codes::CodeSet;
 use astrolabel_core::decode::{DecodeError, DecodeParams, Fix as CoreFix, Image};
-use astrolabel_core::payload::{Content, Payload};
+use astrolabel_core::payload::{Content, Payload, Reader};
 use astrolabel_core::region::{lattice_residuals, locate_cells, LocatedCell, Pixels};
 use numpy::{PyArray1, PyArray2, PyArrayMethods, PyReadonlyArray1, PyReadonlyArray2, PyUntypedArrayMethods};
 use pyo3::create_exception;
 use pyo3::exceptions::{PyException, PyValueError};
 use pyo3::prelude::*;
+use pyo3::types::{PyBytes, PyString};
 use std::sync::OnceLock;
 
 create_exception!(_astrolabel, NoFixError, PyException, "No chart was found at the image center.");
@@ -54,7 +55,10 @@ struct Fix {
     /// Number of cells read.
     #[pyo3(get)]
     cells: usize,
-    h: [f64; 9],
+    /// The chart carries a payload (see `PayloadReader`).
+    #[pyo3(get)]
+    data_cells: bool,
+    core: CoreFix,
 }
 
 #[pymethods]
@@ -64,7 +68,7 @@ impl Fix {
     /// `img[y, x]`).
     #[getter]
     fn homography<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyArray2<f64>>> {
-        PyArray1::from_slice(py, &self.h).reshape([3, 3])
+        PyArray1::from_slice(py, &self.core.h).reshape([3, 3])
     }
 
     fn __repr__(&self) -> String {
@@ -77,7 +81,17 @@ impl Fix {
 
 impl From<CoreFix> for Fix {
     fn from(f: CoreFix) -> Self {
-        Fix { x: f.x, y: f.y, angle: f.angle, cell_px: f.cell_px, confidence: f.confidence, strength: f.strength, cells: f.cells, h: f.h }
+        Fix {
+            x: f.x,
+            y: f.y,
+            angle: f.angle,
+            cell_px: f.cell_px,
+            confidence: f.confidence,
+            strength: f.strength,
+            cells: f.cells,
+            data_cells: f.data_cells,
+            core: f,
+        }
     }
 }
 
@@ -234,6 +248,57 @@ fn residuals<'py>(py: Python<'py>, ij: PyReadonlyArray2<'py, i64>, xy: PyReadonl
     PyArray1::from_vec(py, r).reshape([cells.len(), 2])
 }
 
+/// Gathers a chart's payload over any number of images.
+#[pyclass(module = "astrolabel_chart")]
+#[derive(Default)]
+struct RawReader(Reader);
+
+/// A payload read: its kind ("url", "text" or "data"), the content, how
+/// likely it is wrong, and its length in bits.
+type RawPayload = (&'static str, Py<PyAny>, f64, usize);
+
+#[pymethods]
+impl RawReader {
+    #[new]
+    fn new() -> Self {
+        Self::default()
+    }
+
+    fn add(&mut self, py: Python<'_>, image_bytes: PyReadonlyArray1<'_, u8>, shape: Vec<usize>, fix: &Fix) -> PyResult<usize> {
+        let px = image_bytes.as_slice()?;
+        let (w, h, pixels) = match *shape {
+            [h, w, 3] => (w, h, Pixels::Rgb(px)),
+            [h, w] => (w, h, Pixels::Gray(px)),
+            _ => return Err(PyValueError::new_err("image must be (H, W, 3) RGB or (H, W) gray")),
+        };
+        if w == 0 || h == 0 {
+            return Err(PyValueError::new_err("the image is empty"));
+        }
+        let reader = &mut self.0;
+        Ok(py.detach(|| reader.add_image(w, h, pixels, &fix.core, codes())))
+    }
+
+    fn decode(&self, py: Python<'_>) -> PyResult<Option<RawPayload>> {
+        let reader = &self.0;
+        let Some(d) = py.detach(|| reader.decode()) else { return Ok(None) };
+        let (kind, content) = match d.content {
+            Content::Url(s) => ("url", PyString::new(py, &s).into_any()),
+            Content::Text(s) => ("text", PyString::new(py, &s).into_any()),
+            Content::Binary(b) => ("data", PyBytes::new(py, &b).into_any()),
+        };
+        Ok(Some((kind, content.unbind(), d.p_wrong, d.bits)))
+    }
+
+    fn clear(&mut self) {
+        self.0.clear();
+    }
+
+    #[getter]
+    fn cells(&self) -> usize {
+        self.0.cells()
+    }
+}
+
 /// Runs the `astrolabel` command on `args` (without the program name);
 /// returns the exit status.
 #[pyfunction]
@@ -250,6 +315,7 @@ fn _astrolabel(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("NoFixError", py.get_type::<NoFixError>())?;
     m.add("LowConfidenceError", py.get_type::<LowConfidenceError>())?;
     m.add_class::<Fix>()?;
+    m.add_class::<RawReader>()?;
     m.add_function(wrap_pyfunction!(encode, m)?)?;
     m.add_function(wrap_pyfunction!(decode, m)?)?;
     m.add_function(wrap_pyfunction!(locate, m)?)?;

@@ -1045,6 +1045,39 @@ pub fn locate_cells(width: usize, height: usize, pixels: Pixels, codes: &CodeSet
     Ok((fix, cells))
 }
 
+/// Where `fix` holds in an image: the chart surface it is on, checked against
+/// the code block by block ([`verified_region`]).
+pub(crate) fn image_region(width: usize, height: usize, pixels: Pixels, fix: &Fix, codes: &CodeSet) -> Region {
+    let p = RegionParams::default();
+    match pixels {
+        Pixels::Rgb(rgb) => {
+            assert!(rgb.len() >= 3 * width * height, "RGB image too short");
+            region_in::<3>(width, height, |x, y, k| rgb[3 * (y * width + x) + k], fix, codes, &p)
+        }
+        Pixels::Gray(gray) => {
+            assert!(gray.len() >= width * height, "gray image too short");
+            region_in::<1>(width, height, |x, y, _| gray[y * width + x], fix, codes, &p)
+        }
+    }
+}
+
+/// [`image_region`] for `C` channels; `px(x, y, k)` is channel k at pixel (x, y).
+fn region_in<const C: usize>(width: usize, height: usize, px: impl Fn(usize, usize, usize) -> u8, fix: &Fix, codes: &CodeSet, p: &RegionParams) -> Region {
+    // A chart found with data cells: its address cells alone follow the code.
+    let codes = &codes.found(fix.data_cells);
+    let sample = |x: f64, y: f64| -> [f64; C] {
+        let (x, y) = (x.clamp(0.0, width as f64 - 1.0), y.clamp(0.0, height as f64 - 1.0));
+        // Not negative, so truncating is flooring (and much cheaper than
+        // floor(), a library call without SSE4.1).
+        let (x0, y0) = (x as usize, y as usize);
+        let (x1, y1) = ((x0 + 1).min(width - 1), (y0 + 1).min(height - 1));
+        let (tx, ty) = (x - x0 as f64, y - y0 as f64);
+        let at = |xx: usize, yy: usize, k: usize| px(xx, yy, k) as f64;
+        std::array::from_fn(|k| (at(x0, y0, k) * (1.0 - tx) + at(x1, y0, k) * tx) * (1.0 - ty) + (at(x0, y1, k) * (1.0 - tx) + at(x1, y1, k) * tx) * ty)
+    };
+    verified_region(width, height, sample, &fix.h, codes, fix.x, fix.y, p)
+}
+
 /// The cells of [`locate_cells`] where the region check puts them (to about
 /// a hundredth of a cell), for `C` channels; `px(x, y, k)` is channel k at
 /// pixel (x, y).
@@ -1056,22 +1089,9 @@ fn locate<const C: usize>(
     codes: &CodeSet,
 ) -> Result<(Fix, Vec<LocatedCell>), DecodeError> {
     let fix = decode_photo(img, codes, &DecodeParams::default())?;
-    // A chart found with data cells: its address cells alone follow the code.
-    let codes = &codes.found(fix.data_cells);
-    let sample = |x: f64, y: f64| -> [f64; C] {
-        let (x, y) = (x.clamp(0.0, width as f64 - 1.0), y.clamp(0.0, height as f64 - 1.0));
-        // Not negative, so truncating is flooring (and much cheaper than
-        // floor(), a library call without SSE4.1).
-        let (x0, y0) = (x as usize, y as usize);
-        let (x1, y1) = ((x0 + 1).min(width - 1), (y0 + 1).min(height - 1));
-        let (tx, ty) = (x - x0 as f64, y - y0 as f64);
-        let p = |xx: usize, yy: usize, k: usize| px(xx, yy, k) as f64;
-        std::array::from_fn(|k| (p(x0, y0, k) * (1.0 - tx) + p(x1, y0, k) * tx) * (1.0 - ty) + (p(x0, y1, k) * (1.0 - tx) + p(x1, y1, k) * tx) * ty)
-    };
     // Reach the whole image: no cell in it is farther from the fix than this.
     let reach = (width + height) as f64 / fix.cell_px.max(1.0) + 2.0;
-    let p = RegionParams { max_cells: reach, ..Default::default() };
-    let region = verified_region(width, height, sample, &fix.h, codes, fix.x, fix.y, &p);
+    let region = region_in::<C>(width, height, px, &fix, codes, &RegionParams { max_cells: reach, ..Default::default() });
     let mut cells = Vec::new();
     if let Some((i0, j0, i1, j1)) = region.cell_bounds() {
         for j in j0..=j1 {

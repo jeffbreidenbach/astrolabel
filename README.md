@@ -380,6 +380,21 @@ it; `fix.x`, `fix.y` is the cell there. `Fix` also has the angle, scale and
 `h`, the homography from chart cells to image pixels, which locates any
 other pixel; `decode_chart_tracked` decodes faster near a previous fix.
 
+A payload is read from every cell the image shows, or several images do:
+
+```rust
+use astrolabel_core::{payload::{Content, Reader}, region::Pixels};
+
+let mut reader = Reader::default();
+reader.add_image(width, height, Pixels::Rgb(&rgb_bytes), &fix, &codes);
+if let Some(payload) = reader.decode() {
+    match payload.content {
+        Content::Url(s) | Content::Text(s) => println!("{s}"),
+        Content::Binary(bytes) => println!("{} bytes", bytes.len()),
+    }
+}
+```
+
 To find every cell in an image, with its position:
 
 ```rust

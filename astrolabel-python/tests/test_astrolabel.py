@@ -124,6 +124,41 @@ def test_payload(payload, want, tmp_path, capfd):
     save_gray(tmp_path / "chart.png", 255 * (1 - planes[3]))
     assert ac._run_cli(["decode", str(tmp_path / "chart.png")]) == 0
     assert want in capfd.readouterr().out
+    # The same from Python, in gray and RGB.
+    for image in (255 * (1 - planes[3]), render(planes)):
+        fix = ac.decode(image)
+        assert fix.data_cells
+        reader = ac.PayloadReader()
+        assert reader.decode() is None and reader.cells == 0
+        assert reader.add(image, fix) > 300 and reader.cells > 300
+        p = reader.decode()
+        assert {p.kind: p.content} == payload and p.p_wrong < 1e-3
+        reader.clear()
+        assert reader.decode() is None and reader.cells == 0
+
+
+def test_no_payload():
+    image = render(ac.encode(SIZE, SIZE, ORIGIN, [0, 0, 0, 0.3]))
+    fix = ac.decode(image)
+    reader = ac.PayloadReader()
+    assert not fix.data_cells and reader.add(image, fix) > 300
+    assert reader.decode() is None
+
+
+def test_payload_adds_up():
+    """Four quarters of a chart, none enough alone, together give the text."""
+    text = "The opening of a longer text, too long for a quarter of this chart. " * 2
+    n = 2 * SIZE
+    image = 255 * (1 - ac.encode(n, n, ORIGIN, (0, 0, 0, 0.3), text=text)[3])
+    reader = ac.PayloadReader()
+    for x, y in ((0, 0), (SIZE, 0), (0, SIZE), (SIZE, SIZE)):
+        quarter = image[y : y + SIZE, x : x + SIZE]
+        fix = ac.decode(quarter)
+        one = ac.PayloadReader()
+        one.add(quarter, fix)
+        assert one.decode() is None
+        reader.add(quarter, fix)
+    assert reader.decode().content == text
 
 
 def test_bad_payloads():

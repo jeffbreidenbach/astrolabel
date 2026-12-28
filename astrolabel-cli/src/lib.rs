@@ -1273,9 +1273,9 @@ fn cmd_decode(pos: &[String], o: &Opts) -> Result<(), String> {
             );
             // The payload is read from every cell where the fix holds, not
             // only the decode window.
-            let region = fix_region(&src, &codes, &f);
             let mut reader = astrolabel_core::payload::Reader::default();
-            reader.add_carriers((f.x, f.y), &region.cell_carriers(), &codes);
+            let pixels = astrolabel_core::region::Pixels::Rgb(src.as_raw());
+            reader.add_image(src.width() as usize, src.height() as usize, pixels, &f, &codes);
             let t = std::time::Instant::now();
             match reader.decode() {
                 Some(d) => {
@@ -1307,21 +1307,6 @@ fn cmd_decode(pos: &[String], o: &Opts) -> Result<(), String> {
         }
         Err(e) => Err(no_fix(&e)),
     }
-}
-
-/// Where fix `f` holds in `src`: the chart surface the fix is on, checked
-/// against the code block by block outward from it.
-fn fix_region(src: &image::RgbImage, codes: &CodeSet, f: &astrolabel_core::decode::Fix) -> astrolabel_core::region::Region {
-    use astrolabel_core::region::{verified_region, RegionParams};
-    let (w, h) = (src.width(), src.height());
-    let sample = |x: f64, y: f64| -> [f64; 3] {
-        let (x0, y0) = (x.floor().max(0.0) as u32, y.floor().max(0.0) as u32);
-        let (tx, ty) = (x - x0 as f64, y - y0 as f64);
-        let g = |xx: u32, yy: u32| src.get_pixel(xx.min(w - 1), yy.min(h - 1)).0;
-        let (a, b, c, d) = (g(x0, y0), g(x0 + 1, y0), g(x0, y0 + 1), g(x0 + 1, y0 + 1));
-        std::array::from_fn(|k| (a[k] as f64 * (1.0 - tx) + b[k] as f64 * tx) * (1.0 - ty) + (c[k] as f64 * (1.0 - tx) + d[k] as f64 * tx) * ty)
-    };
-    verified_region(w as usize, h as usize, sample, &f.h, codes, f.x, f.y, &RegionParams::default())
 }
 
 /// Finds every cell in `src` and writes `out`, a zoomable HTML plot of each
