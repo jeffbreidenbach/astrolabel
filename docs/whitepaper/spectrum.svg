@@ -1,16 +1,23 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 300" width="640" height="300" font-family="sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 330" width="640" height="330" font-family="sans-serif">
 <title>Sketch of the power spectrum: two strong peaks at right angles inside a search ring, each with a mirror image through the origin</title>
-<rect width="640" height="300" fill="#fff"/>
-<g stroke="#777" stroke-width="1">
-<line x1="40" y1="150" x2="600" y2="150"/><line x1="320" y1="15" x2="320" y2="285"/>
-<line x1="320" y1="150" x2="392" y2="78"/><line x1="320" y1="150" x2="392" y2="222"/>
-</g>
-<g fill="none" stroke="#777" stroke-dasharray="4 4">
-<circle cx="320" cy="150" r="40"/><circle cx="320" cy="150" r="128"/>
-</g>
-<circle cx="392" cy="78" r="9" fill="#111"/><circle cx="392" cy="222" r="9" fill="#111"/>
-<circle cx="248" cy="222" r="9" fill="#999"/><circle cx="248" cy="78" r="9" fill="#999"/>
-<g font-size="14" fill="#111"><text x="404" y="74">carrier 1, g₁</text><text x="404" y="236">carrier 2, g₂</text></g>
-<g font-size="13" fill="#555"><text x="160" y="72">mirror</text><text x="160" y="240">mirror</text>
-<text x="452" y="152">search ring</text><text x="575" y="168">fₓ</text><text x="328" y="28">f_y</text></g>
+<rect width="640" height="330" fill="#fff"/>
+<path d="M179.0 165A141.0 141.0 0 0 1 461.0 165H333.3A13.3 13.3 0 0 0 306.7 165Z" fill="#e8eef7"/>
+<g fill="none" stroke="#777" stroke-dasharray="4 4"><circle cx="320" cy="165" r="13.3"/><circle cx="320" cy="165" r="141.0"/></g>
+<g stroke="#777"><path d="M130 165H505M320 318V10"/><path d="M320 165l-60.0 -60.0M320 165l60.0 -60.0" stroke="#111" stroke-width="1.5"/></g>
+<path d="M513 165l-9 -4v8zM320 4l-4 9h8z" fill="#777"/>
+<circle cx="260.0" cy="105.0" r="7" fill="#111"/>
+<circle cx="380.0" cy="105.0" r="7" fill="#111"/>
+<circle cx="380.0" cy="225.0" r="7" fill="#999"/>
+<circle cx="260.0" cy="225.0" r="7" fill="#999"/>
+<path d="M251.0 101.0L162 60" stroke="#aaa"/>
+<text x="156" y="65" font-size="14" fill="#111" text-anchor="end">carrier 1, g<tspan font-size="10" dy="4">1</tspan></text>
+<path d="M389.0 101.0L478 60" stroke="#aaa"/>
+<text x="484" y="65" font-size="14" fill="#111" text-anchor="start">carrier 2, g<tspan font-size="10" dy="4">2</tspan></text>
+<path d="M389.0 229.0L478 270" stroke="#aaa"/>
+<text x="484" y="275" font-size="14" fill="#555" text-anchor="start">mirror of g<tspan font-size="10" dy="4">1</tspan></text>
+<path d="M251.0 229.0L162 270" stroke="#aaa"/>
+<text x="156" y="275" font-size="14" fill="#555" text-anchor="end">mirror of g<tspan font-size="10" dy="4">2</tspan></text>
+<path d="M432.8 127L478 117" stroke="#aaa"/><text x="484" y="122" font-size="14" fill="#555">searched half of ring</text>
+<text x="519" y="170" font-size="14" fill="#555" text-anchor="start">f<tspan font-size="10" dy="4">x</tspan></text>
+<text x="330" y="16" font-size="14" fill="#555" text-anchor="start">f<tspan font-size="10" dy="4">y</tspan></text>
 </svg>

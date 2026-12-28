@@ -6,7 +6,7 @@
 // The core's DecodeError carries a whole Fix; it is returned once per call.
 #![allow(clippy::result_large_err)]
 
-use astrolabel_core::chart::{decode_chart, decode_chart_tracked, encode_chart_cmyk_scaled, SYMBOLOGY_VERSION, TILT_DEG};
+use astrolabel_core::chart::{decode_chart_tracked, decode_photo, encode_chart_cmyk_scaled, CELL, SYMBOLOGY_VERSION, TILT_DEG};
 use astrolabel_core::codes::CodeSet;
 use astrolabel_core::decode::{DecodeError, DecodeParams, Fix as CoreFix, Image};
 use astrolabel_core::region::{lattice_residuals, locate_cells, LocatedCell, Pixels};
@@ -18,6 +18,9 @@ use std::sync::OnceLock;
 
 create_exception!(_astrolabel, NoFixError, PyException, "No chart was found at the image center.");
 create_exception!(_astrolabel, LowConfidenceError, NoFixError, "A chart was found but its address is uncertain; `.fix` holds the guess.");
+
+/// The most px a chart may have, as the command's.
+const MAX_PX: usize = 2_000_000_000;
 
 fn codes() -> &'static CodeSet {
     static CODES: OnceLock<CodeSet> = OnceLock::new();
@@ -106,11 +109,17 @@ fn encode<'py>(
     turn: f64,
     dpi: f64,
 ) -> PyResult<[Bound<'py, PyArray2<u8>>; 4]> {
-    if dpi.is_nan() || dpi <= 0.0 {
-        return Err(PyValueError::new_err("dpi must be positive"));
+    // Cells are CELL px at 600 dpi. (Not `<`, which NaN would pass.)
+    if !(CELL as f64 * dpi / 600.0 >= 1.0 && dpi.is_finite()) {
+        return Err(PyValueError::new_err(format!("dpi must be at least {}: below it cells are under a pixel", 600.0 / CELL as f64)));
+    }
+    if !turn.is_finite() {
+        return Err(PyValueError::new_err("turn must be finite"));
     }
     let cov = coverage.as_slice()?;
-    let n = width * height;
+    let n = width.checked_mul(height).filter(|&n| n <= MAX_PX).ok_or_else(|| PyValueError::new_err("chart too large"))?;
+    // The same cells, whatever multiple of the period the origin is off by.
+    let origin = (origin.0.rem_euclid(codes().period_x() as i64), origin.1.rem_euclid(codes().period_y() as i64));
     if cov.len() != 4 && cov.len() != 4 * n {
         return Err(PyValueError::new_err("coverage must hold 4 values or 4 per pixel"));
     }
@@ -163,7 +172,7 @@ fn decode(py: Python<'_>, image_bytes: PyReadonlyArray1<'_, u8>, shape: Vec<usiz
         let params = DecodeParams::default();
         match prior {
             Some(h) => decode_chart_tracked(&img, codes(), &params, &h, radius.max(1)),
-            None => decode_chart(&img, codes(), &params),
+            None => decode_photo(&img, codes(), &params),
         }
     });
     res.map(Fix::from).map_err(|e| decode_err(py, e))

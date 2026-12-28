@@ -13,7 +13,7 @@ Astrolabel self locating halftone decoder
 
 ## Full description (4000 max)
 
-Astrolabel reads Astrolabel charts: printed pictures whose halftone is also a position code. Show the camera a few millimeters of a chart and Astrolabel knows exactly where on the picture it is looking.
+Astrolabel reads Astrolabel charts: printed pictures whose halftone is also a position code. Show the camera a patch about the size of a thumbnail and Astrolabel knows exactly where on the picture it is looking.
 
 FIX VIEW
 Aim the crosshair at a chart. Once the app has a fix, the status line says Locked and shows the cell under the crosshair, live, as you move.

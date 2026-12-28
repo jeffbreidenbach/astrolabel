@@ -16,6 +16,7 @@
 //! cancels the camera's own tone curve.
 
 use astrolabel_core::chart::Tones;
+use astrolabel_core::region::invert;
 use std::collections::BTreeMap;
 
 /// A patch on the sheet (sheet px): toner 0-3 (C, M, Y, K); kind "plain",
@@ -66,6 +67,14 @@ pub struct Photo {
 
 /// Loads `path`, upright by its EXIF orientation.
 pub fn load(path: &str) -> Result<Photo, String> {
+    let img = load_upright(path)?;
+    Ok(Photo { w: img.width() as usize, h: img.height() as usize, rgb: img.into_raw() })
+}
+
+/// The picture `path` as viewers show it: turned upright by its EXIF
+/// orientation, as phones store photos sideways, and on white where it is
+/// transparent.
+pub fn load_upright(path: &str) -> Result<image::RgbImage, String> {
     use image::ImageDecoder;
     let err = |e: image::ImageError| format!("{path}: {e}");
     let mut dec = image::ImageReader::open(path)
@@ -77,8 +86,14 @@ pub fn load(path: &str) -> Result<Photo, String> {
     let orient = dec.orientation().map_err(err)?;
     let mut img = image::DynamicImage::from_decoder(dec).map_err(err)?;
     img.apply_orientation(orient);
-    let img = img.to_rgb8();
-    Ok(Photo { w: img.width() as usize, h: img.height() as usize, rgb: img.into_raw() })
+    if !img.color().has_alpha() {
+        return Ok(img.to_rgb8());
+    }
+    let img = img.to_rgba8();
+    Ok(image::RgbImage::from_fn(img.width(), img.height(), |x, y| {
+        let [r, g, b, a] = img.get_pixel(x, y).0.map(u32::from);
+        image::Rgb([r, g, b].map(|v| ((v * a + 255 * (255 - a) + 127) / 255) as u8))
+    }))
 }
 
 /// A chart frame on the sheet, as `chart::tilted_map` draws it: turned
@@ -187,18 +202,6 @@ fn fit_homography(src: &[(f64, f64)], dst: &[(f64, f64)]) -> Option<[f64; 9]> {
 
 fn mul(a: &[f64; 9], b: &[f64; 9]) -> [f64; 9] {
     std::array::from_fn(|k| (0..3).map(|j| a[k / 3 * 3 + j] * b[j * 3 + k % 3]).sum())
-}
-
-fn invert(m: &[f64; 9]) -> Option<[f64; 9]> {
-    let [a, b, c, d, e, f, g, h, i] = *m;
-    let det = a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g);
-    if det.abs() < 1e-18 {
-        return None;
-    }
-    Some(
-        [e * i - f * h, c * h - b * i, b * f - c * e, f * g - d * i, a * i - c * g, c * d - a * f, d * h - e * g, b * g - a * h, a * e - b * d]
-            .map(|v| v / det),
-    )
 }
 
 /// A fit affine map (as a homography) taking `src` to `dst`.
@@ -640,7 +643,7 @@ pub fn tones_json(t: &Tones, caption: Option<&str>, turn: f64, cell_mm: f64) -> 
     let curve = |c: &[[f32; 2]]| c.iter().map(|[a, b]| format!("[{a:.1}, {b:.1}]")).collect::<Vec<_>>().join(", ");
     let mut out = String::from("{\n");
     if let Some(c) = caption {
-        out += &format!("  \"caption\": \"{}\",\n", c.replace('\\', "\\\\").replace('"', "\\\""));
+        out += &format!("  \"caption\": {},\n", super::js_string(c));
     }
     out += &format!("  \"turn\": {turn},\n  \"cell mm\": {cell_mm},\n");
     let mut fields: Vec<String> = TONERS.iter().zip(&t.curves).map(|(name, c)| format!("  \"{name}\": [{}]", curve(c))).collect();
@@ -673,7 +676,7 @@ impl Profile {
 pub fn read_tones(path: &str) -> Result<Profile, String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
     let bad = |what: &str| format!("{path}: {what}");
-    let mut j = Json { s: text.as_bytes(), i: 0 };
+    let mut j = Json { s: text.as_bytes(), i: 0, depth: 0 };
     let Value::Obj(fields) = j.value().ok_or_else(|| bad("not JSON"))? else { return Err(bad("not a JSON object")) };
     let num = |fields: &[(String, Value)], name: &str| {
         fields.iter().find_map(|(k, v)| match v {
@@ -742,6 +745,8 @@ enum Value {
 struct Json<'a> {
     s: &'a [u8],
     i: usize,
+    /// How deep in lists and objects.
+    depth: usize,
 }
 
 impl Json<'_> {
@@ -782,7 +787,15 @@ impl Json<'_> {
         String::from_utf8(out).ok()
     }
 
+    /// The next value; none past 16 deep, far more than a profile nests.
     fn value(&mut self) -> Option<Value> {
+        self.depth += 1;
+        let v = if self.depth <= 16 { self.any() } else { None };
+        self.depth -= 1;
+        v
+    }
+
+    fn any(&mut self) -> Option<Value> {
         self.ws();
         match *self.s.get(self.i)? {
             b'{' => {

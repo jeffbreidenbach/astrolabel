@@ -32,7 +32,7 @@ fn codes() -> &'static CodeSet {
     CODES.get_or_init(CodeSet::chart)
 }
 
-/// EXPERIMENT (split). The position code read on address cells alone, for
+/// The position code read on address cells alone, for
 /// a chart whose data cells carry a payload not yet read.
 fn split_codes() -> &'static Arc<CodeSet> {
     static S: OnceLock<Arc<CodeSet>> = OnceLock::new();
@@ -44,9 +44,10 @@ fn plain_codes() -> &'static Arc<CodeSet> {
     S.get_or_init(|| Arc::new(codes().clone()))
 }
 
-/// Whether the latest full search found a chart with data cells (until
-/// Clear): tracking, painting and the payload reader then use its address
-/// cells alone, until its payload is read.
+/// Whether the latest full search found a chart with data cells: tracking,
+/// painting and the payload reader then use its address cells alone, until
+/// its payload is read. Clear keeps it: tracking goes on without a search,
+/// and the chart in view is still the same kind.
 static SPLIT_SEEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// The code to track, paint and read against: as printed once a payload
@@ -293,11 +294,14 @@ pub fn record_cells_to(path: Option<std::path::PathBuf>) {
     *lock(cell_log()) = path.and_then(open_cell_log);
 }
 
-/// Experimental data payload: cell evidence from accepted frames. It is kept
+/// The data payload: cell evidence from accepted frames. It is kept
 /// as long as the chart map keeps paint, and clears and undoes with it.
 #[derive(Default)]
 struct PayloadState {
     reader: astrolabel_core::payload::Reader,
+    /// Counts the times another reader took the place of this one (Clear,
+    /// Undo, another chart), so a decode started before one is dropped.
+    swaps: u64,
     /// Reader frames at the last decode attempt.
     tried: usize,
     /// Payloads read earlier, most recent first, with their evidence: when
@@ -353,6 +357,7 @@ fn set_printed(p: Option<&astrolabel_core::payload::Payload>) {
 fn new_payload_chart(f: &astrolabel_core::decode::Fix) {
     let mut p = lock(payload_state());
     let reader = std::mem::take(&mut p.reader);
+    p.swaps += 1;
     p.tried = 0;
     if let (Some(_), Some((_, codes))) = (reader.found(), lock(printed_slot()).take()) {
         p.aside.insert(0, Aside { codes, reader });
@@ -377,6 +382,7 @@ fn forget_aside(p: &mut PayloadState, printed: &astrolabel_core::payload::Payloa
 fn restore(p: &mut PayloadState, k: usize) {
     let a = p.aside.remove(k);
     p.reader = a.reader;
+    p.swaps += 1;
     p.tried = 0;
     if let Some(d) = p.reader.found() {
         *lock(printed_slot()) = Some((d.printed.clone(), a.codes));
@@ -399,9 +405,10 @@ fn payload_bytes(c: astrolabel_core::payload::Content) -> Vec<u8> {
 /// none: one found since the last clear, or else, if frames arrived since
 /// the last try, a decode of everything seen since then. The decode runs on a copy of the
 /// reader, so frames keep adding meanwhile. Takes up to about a second for
-/// large payloads: call it off the camera thread.
+/// large payloads: call it off the camera thread. None too if the chart was
+/// cleared, or another came into view, during the decode.
 pub fn payload() -> Option<Vec<u8>> {
-    let copy = {
+    let (copy, swaps) = {
         let mut p = lock(payload_state());
         if let Some(d) = p.reader.found() {
             set_printed(Some(&d.printed));
@@ -411,12 +418,20 @@ pub fn payload() -> Option<Vec<u8>> {
             return None;
         }
         p.tried = p.reader.frames;
-        p.reader.clone()
+        (p.reader.clone(), p.swaps)
     };
-    let d = copy.decode()?;
+    keep_payload(copy.decode()?, swaps)
+}
+
+/// Keeps `d`, decoded from the reader in use at `swaps`, and returns it as
+/// [`payload_bytes`]; none, and nothing kept, if another reader is in use now.
+fn keep_payload(d: astrolabel_core::payload::Decoded, swaps: u64) -> Option<Vec<u8>> {
     let s = payload_bytes(d.content.clone());
-    set_printed(Some(&d.printed));
     let mut p = lock(payload_state());
+    if p.swaps != swaps {
+        return None;
+    }
+    set_printed(Some(&d.printed));
     forget_aside(&mut p, &d.printed);
     p.reader.keep(d);
     Some(s)
@@ -472,10 +487,10 @@ pub fn clear() {
     // The payload evidence goes (and comes back) with the paint.
     let mut p = lock(payload_state());
     p.undo = Some((std::mem::take(&mut p.reader), std::mem::take(&mut p.aside)));
+    p.swaps += 1;
     p.tried = 0;
     // Back to the position code alone; Undo's reader finds its payload again.
     set_printed(None);
-    SPLIT_SEEN.store(false, std::sync::atomic::Ordering::Relaxed);
 }
 
 fn undo_slot() -> &'static Mutex<Option<map::Map>> {
@@ -495,6 +510,7 @@ pub fn undo_clear() -> bool {
     if let Some((r, aside)) = p.undo.take() {
         p.reader = r;
         p.aside = aside;
+        p.swaps += 1;
         p.tried = 0;
     }
     true
@@ -540,6 +556,60 @@ mod tests {
         forget_aside(&mut p, &link("https://example.com/a"));
         let left: Vec<_> = p.aside.iter().map(|a| a.reader.found().unwrap().content.clone()).collect();
         assert_eq!(left, vec![Content::Url("https://example.com/b".into())]);
+    }
+
+    /// The chart state is one per process: its tests take turns.
+    static STATE_TEST: Mutex<()> = Mutex::new(());
+
+    /// Clear while a chart with a payload is being tracked: the next frame
+    /// still reads it as a chart with data cells, so it is painted.
+    #[test]
+    fn a_payload_chart_paints_after_a_clear() {
+        use astrolabel_core::payload::{Content, Payload};
+        let _turn = STATE_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        clear();
+        let link = Payload::new(&Content::Url("https://example.com/a".into())).unwrap();
+        let printed = CodeSet::chart().with_payload(link);
+        let cam = CameraModel { width: 400, height: 400, px_per_cell: 9.0, ..Default::default() };
+        let s = shoot_chart(&printed, &|_, _| 0.5, (700.3, 1200.6), &PrintModel::default(), &cam, &mut Rng::new(5));
+        let y: Vec<u8> = s.rgb.chunks(3).map(|p| ((299 * p[0] as u32 + 587 * p[1] as u32 + 114 * p[2] as u32 + 500) / 1000) as u8).collect();
+        let c = vec![128u8; 400 * 200];
+        let frame = DecodeFrame { w: 400, h: 400, y: &y, y_row: 400, u: &c, u_row: 400, u_pix: 2 };
+        let ask = |prior| DecodeAsk { crop: 320, cx: -1.0, cy: -1.0, out_side: 280, blue_weight: 0.0, f_px: 0.0, pitch_mm: 0.0, prior, radius: 12 };
+        let view = map::Frame { w: 400, h: 400, y: &y, y_row: 400, y_pix: 1, u: &c, u_row: 400, u_pix: 2, v: &c[1..], v_row: 400, v_pix: 2 };
+        let shown = |prior| {
+            let (code, o) = decode(&frame, &ask(prior)).expect("a fix");
+            assert_eq!(code, OK);
+            let h: [f64; 9] = o[6..15].try_into().unwrap();
+            (h, o[20], paint(&view, &h, o[0], o[1], 100.0).1[0])
+        };
+        let (h, tracked, blocks) = shown(None);
+        assert!(tracked == 0.0 && blocks > 10.0, "{blocks} blocks");
+        clear();
+        let (_, tracked, again) = shown(Some(h));
+        assert_eq!((tracked, again), (1.0, blocks));
+        clear();
+    }
+
+    /// A payload whose decode began before a Clear, or its Undo, is dropped.
+    #[test]
+    fn a_payload_decoded_across_a_clear_is_dropped() {
+        let _turn = STATE_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        use astrolabel_core::payload::{Content, Decoded, Payload};
+        let content = Content::Url("https://example.com/a".into());
+        let printed = Payload::new(&content).unwrap();
+        let read = || Decoded { content: content.clone(), p_wrong: 0.0, bits: 0, at: (0, 0), printed: printed.clone() };
+        let now = || lock(payload_state()).swaps;
+        let before = now();
+        clear();
+        assert_eq!(keep_payload(read(), before), None);
+        assert!(payload().is_none() && printed_codes().is_none());
+        let cleared = now();
+        assert!(undo_clear());
+        assert_eq!(keep_payload(read(), cleared), None);
+        assert!(keep_payload(read(), now()).is_some());
+        assert!(payload().is_some() && printed_codes().is_some());
+        clear();
     }
     use astrolabel_core::chart::shoot_chart;
     use astrolabel_core::codes::Rng;

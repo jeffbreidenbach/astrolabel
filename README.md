@@ -2,8 +2,8 @@
 
 A halftone that is also a 2-D position code. The picture is printed as fine
 hatching; each small cell is hatched one way or the other, and that direction
-is one bit of a position code. A camera that sees a few millimeters of the
-print can tell exactly where on the image it is looking.
+is one bit of a position code. A camera that sees a patch about the size of a
+thumbnail can tell exactly where on the image it is looking.
 
 <img src="docs/chart.png" alt="A chart of the Pillars of Creation, and a 5 mm patch of it at printer resolution">
 
@@ -14,7 +14,7 @@ A. Koekemoer, A. Pagan (STScI), [CC BY 4.0](https://creativecommons.org/licenses
 ## Sample charts
 
 **[Sample charts for printing](https://github.com/jeffbreidenbach/astrolabel/releases/download/sample-charts/astrolabel-sample-charts.pdf)**: one PDF (9 MB), a chart on each
-US Letter page, plus a sheet to calibrate your printer. Print  **at Actual size (100 %)**, not
+US Letter page, plus a sheet to calibrate your printer. Print **at Actual size (100 %)**, not
 "Fit to page", on a laser printer.
 
 **[Sample charts for computer displays](https://jeffbreidenbach.github.io/astrolabel/)**: the same five charts.
@@ -25,12 +25,11 @@ US Letter page, plus a sheet to calibrate your printer. Print  **at Actual size 
 
 ## Version
 
-This is **Astrolabel v0.6**: the cells, hatching and position code
-together. This digital visual language is not final: until 1.0, a new version
-may not read charts printed under an older one. Each chart records its
-version in electronic metadata, and `astrolabel --version` shows the
-supported version. Most recent breaking change was 2026-12-24, obsoleting
-all previous charts.
+The current **symbology is version 0.6**: the cells, hatching and position
+code together. The symbology is not final: until its version 1.0, new software
+may not read charts printed under an older one. Each chart records its symbology
+version in electronic metadata, and `astrolabel --version` shows the supported
+one. Most recent breaking change was 2026-12-24, obsoleting all previous charts.
 
 **[White paper](docs/whitepaper.md)** for engineers and engineers-at-heart.
 
@@ -124,8 +123,12 @@ brew install jeffbreidenbach/astrolabel/astrolabel
 Or PyPI
 
 ```bash
-uv add astrolabel-chart
+uv tool install astrolabel-chart
 ```
+
+Or your phone's app store
+
+<a href="https://play.google.com/store/apps/details?id=org.jab.astrolabe"><img src="https://play.google.com/intl/en_us/badges/static/images/badges/en_badge_web_generic.png" alt="Get it on Google Play" height="80"></a>
 
 Or download a
 [prebuilt executable](https://github.com/jeffbreidenbach/astrolabel/releases/latest)
@@ -226,10 +229,11 @@ astrolabel encode pictures/pillars-of-creation.jpg --screen --out screen/pillars
 
 <img src="docs/puzzle.png" alt="Astrolabel chart cut into nine jigsaw pieces">
 
-Astrolabel jigsaw puzzles help demonstrate self-location. A square chart is 
-cut into 3 x 3 jigsaw pieces, and scattered. One can decode them a single
-piece at a time, effectively reassembling the chart and identifying where
-each piece belongs in context of the whole.
+Astrolabel jigsaw puzzles are a demonstration feature to help illustrate
+self-location. A square chart is cut into 3 x 3 jigsaw pieces, and 
+scattered. One can decode them a single piece at a time, effectively
+reassembling the chart and identifying where each piece belongs in context
+of the whole.
 
 ```bash
 astrolabel encode pictures/pillars-of-creation-square.jpg --screen --puzzle 3x3 --out screen/puzzle.png --origin 700,300
@@ -254,9 +258,10 @@ astrolabel decode photo.jpg
 ```
 
 prints the chart cell at the photo's center, the chart's angle and scale, the
-confidence, and the chart's payload, if it has one. The chart must cover the
-center of the photo. It can be at any angle, and needs about 9 pixels per
-cell. `--homography` also prints the map from chart cells to photo pixels:
+confidence, and the chart's payload, if it has one. `--data <file>` writes the
+payload to a file. The chart must cover the center of the photo. It can be at
+any angle, and needs about 9 pixels per cell. `--homography` also prints the
+map from chart cells to photo pixels:
 
 ```
 homography
@@ -278,11 +283,11 @@ cell's numbers on hover. Name the output `.csv` for a table instead: each
 cell's position `x,y` and deviation `dx,dy` in image pixels, and its address
 `i,j`.
 
-In simulation (`jitterbench`), measurement is accurate to about 0.015 px RMS
-at 600 dpi (0.6 µm, 1/1000 cell) and 0.02 px at 300 dpi (1.5 µm). Remember
-that measurement is only as good as the weakest link: measuring print
-requires high quality imaging, and measuring imaging requires high quality
-print.
+At best, a default chart scanned at 300 dpi is measured to within about
+1 µm (1/2000 of a 1.355 mm cell, RMS). That is from simulation
+(`jitterbench`), with a perfect print and scanner. Real measurements are
+only as good as the weakest link: measuring print requires high quality
+imaging, and measuring imaging requires high quality print.
 
 <img src="docs/measure-sim.jpg" alt="A measured scan: bands of cells shifted up and down" width="400">
 
@@ -329,19 +334,10 @@ from center to edge.*
 * **Chart View** and the measured photo pan, zoom and turn (two fingers);
   double-tap to fit. The astrolabe tile returns to the camera.
 
-To paint the chart, the app checks the fix's homography against the frame's
-own hatching, block by block, growing outward from the fix while they agree
-with the code, and follows cut edges to the cell. Each pixel is blended into
-the chart, weighted by how well its block agreed.
-
-Each paint also adds the cells it painted to the payload reader. A payload
-shows as a chip: 🔗 opens a web link (the chip shows its host), 📋 copies
-text, and 💾 saves bytes to a file you choose (never opened by the app).
-Like the paint, the evidence stays until **Clear** (and **Undo** brings it
-back). Moving to another payload chart needs no Clear: a fix whose data
-cells don't agree with the payload read starts a new one, and sets the old
-one aside. Back on that chart, a fix or paint that agrees with it brings it
-back at once, so a misjudged frame costs nothing.
+A payload shows as a chip: 🔗 opens a web link (the chip shows its host), 📋
+copies text, and 💾 saves bytes to a file you choose (never opened by the
+app). A longer message comes together as you paint more of the chart. Moving to another
+chart needs no **Clear**.
 
 ## API
 
@@ -394,7 +390,7 @@ for c in &cells {
 
 It decodes the fix, then checks the code cell by cell outward from it, and
 returns the cells that agree, each with the image position of its center,
-measured from its own hatching to about 1/1000 cell (see `--measure`). It 
+measured from its own hatching to about 1/2000 cell (see `--measure`). It 
 returns only the surface the fix is on; another piece or chart
 in the same image needs its own call, cropped around it.
 `region::lattice_residuals` gives each cell's offset from the lattice that
@@ -468,9 +464,8 @@ cd android && ./gradlew assembleDebug -Pprivate
 The release process of this GitHub repository is partially automated.
 Sample charts are generated from a GitHub action triggered by hand.
 Software builds are also produced by a GitHub action, triggered by
-a version tag such as `v0.1.0`: prebuilt programs, install scripts and the
+a version tag such as `v1.1.0`: prebuilt programs, install scripts and the
 Homebrew formula. This will also kick off publication to PyPI and crates.io.
-A prerelease tag, such as `v1.1.0-rc.1`, skips the Homebrew formula.
 The software version is set in `[workspace.package]` in the root
 `Cargo.toml`, and the git tag must match it.
 

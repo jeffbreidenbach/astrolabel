@@ -4,6 +4,7 @@
 
 use crate::codes::{CodeSet, MaskString};
 use crate::payload::{is_address, SPLIT_PERIOD};
+use crate::region::invert;
 
 /// Single-channel image where larger values mean *more toner*.
 #[derive(Clone)]
@@ -73,6 +74,22 @@ impl Image {
             }
         }
         Image { width, height, data }
+    }
+
+    /// The image at half its size, each px the mean of 2 × 2 (an odd last row
+    /// or column is left out). None if that would leave under 128 px a side.
+    pub(crate) fn halved(&self) -> Option<Image> {
+        let (w, h) = (self.width / 2, self.height / 2);
+        if w.min(h) < 128 {
+            return None;
+        }
+        let mut data = Vec::with_capacity(w * h);
+        for two in self.data.chunks_exact(2 * self.width).take(h) {
+            let (a, b) = two.split_at(self.width);
+            let pairs = a.as_chunks::<2>().0.iter().zip(b.as_chunks::<2>().0);
+            data.extend(pairs.map(|(a, b)| 0.25 * (a[0] + a[1] + b[0] + b[1])));
+        }
+        Some(Image { width: w, height: h, data })
     }
 
     /// Area-average resample to `w × h` (any ratio ≥ 1). Used to bring a large
@@ -229,7 +246,21 @@ impl Fix {
         }
         self
     }
+
+    /// This fix of an [`Image::halved`], in the `width` × `height` one's px.
+    pub(crate) fn at_twice(mut self, width: usize, height: usize) -> Self {
+        self.h = mul3(&HALF_TO_FULL, &self.h);
+        self.cell_px *= 2.0;
+        // The halved image's center is up to half a px off the full one's.
+        if let Some((x, y)) = crate::region::invert(&self.h).and_then(|m| crate::region::apply(&m, (width as f64 - 1.0) / 2.0, (height as f64 - 1.0) / 2.0)) {
+            (self.x, self.y) = (x, y);
+        }
+        self
+    }
 }
+
+/// Px k of an [`Image::halved`], centered at k, covers px 2k and 2k + 1.
+const HALF_TO_FULL: [f64; 9] = [2.0, 0.0, 0.5, 0.0, 2.0, 0.5, 0.0, 0.0, 1.0];
 
 /// Camera pose relative to the page, from a plane homography and the
 /// camera's focal length.
@@ -340,30 +371,9 @@ pub(crate) fn mul3(a: &[f64; 9], b: &[f64; 9]) -> [f64; 9] {
     r
 }
 
-pub(crate) fn inv3(m: &[f64; 9]) -> Option<[f64; 9]> {
-    let c = |i: usize, j: usize| m[i * 3 + j];
-    let det = c(0, 0) * (c(1, 1) * c(2, 2) - c(1, 2) * c(2, 1)) - c(0, 1) * (c(1, 0) * c(2, 2) - c(1, 2) * c(2, 0))
-        + c(0, 2) * (c(1, 0) * c(2, 1) - c(1, 1) * c(2, 0));
-    if det.abs() < 1e-18 {
-        return None;
-    }
-    let r = [
-        c(1, 1) * c(2, 2) - c(1, 2) * c(2, 1),
-        c(0, 2) * c(2, 1) - c(0, 1) * c(2, 2),
-        c(0, 1) * c(1, 2) - c(0, 2) * c(1, 1),
-        c(1, 2) * c(2, 0) - c(1, 0) * c(2, 2),
-        c(0, 0) * c(2, 2) - c(0, 2) * c(2, 0),
-        c(0, 2) * c(1, 0) - c(0, 0) * c(1, 2),
-        c(1, 0) * c(2, 1) - c(1, 1) * c(2, 0),
-        c(0, 1) * c(2, 0) - c(0, 0) * c(2, 1),
-        c(0, 0) * c(1, 1) - c(0, 1) * c(1, 0),
-    ];
-    Some(r.map(|v| v / det))
-}
-
 impl Lattice {
     pub(crate) fn from_h(h: [f64; 9]) -> Option<Self> {
-        Some(Lattice { h, inv: inv3(&h)? })
+        Some(Lattice { h, inv: invert(&h)? })
     }
     fn apply(h: &[f64; 9], x: f64, y: f64) -> [f64; 2] {
         let w = h[6] * x + h[7] * y + h[8];

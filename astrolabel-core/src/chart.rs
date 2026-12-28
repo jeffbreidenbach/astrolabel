@@ -20,8 +20,9 @@
 //!    maximum-likelihood search over offsets), on h only.
 
 use crate::codes::{rank1_fraction_il, CodeSet};
-use crate::decode::{chart_homography, inv3, mul3, pair_agreement, rotate, solve, unmask_into, DecodeError, DecodeParams, Fix, Image, Lattice};
+use crate::decode::{chart_homography, mul3, pair_agreement, rotate, solve, unmask_into, DecodeError, DecodeParams, Fix, Image, Lattice};
 use crate::fft::fft2_real;
+use crate::region::invert;
 
 /// Version of the Astrolabel symbology: the cells, hatching and position code
 /// together. Below 1.0 it is not final: a new version may not read charts
@@ -769,7 +770,8 @@ const STRIPS: usize = 16;
 #[inline]
 fn ffloor(x: f64) -> i64 {
     let t = x as i64;
-    t - (x < t as f64) as i64
+    // (Wrapping: a pixel next to the map's horizon can be past i64.)
+    t.wrapping_sub((x < t as f64) as i64)
 }
 
 /// Sums the carriers over chart blocks, from every `stride`-th pixel each
@@ -786,7 +788,9 @@ fn accumulate(img: &Image, pm: &PhaseMap, radius: f64, stride: usize) -> Option<
     for (x, y) in [(xr.start, yr.start), (xr.end, yr.start), (xr.start, yr.end), (xr.end, yr.end)] {
         let (u1, u2) = pm.u(x as f64, y as f64);
         let (cx, cy) = chart_px(u1, u2);
-        if !cx.is_finite() || !cy.is_finite() {
+        // Far past any chart (or NaN): no lattice, and nothing that would
+        // overflow below.
+        if !(cx.abs() < 1e9 && cy.abs() < 1e9) {
             return None;
         }
         xmin = xmin.min(cx);
@@ -798,7 +802,7 @@ fn accumulate(img: &Image, pm: &PhaseMap, radius: f64, stride: usize) -> Option<
     let by0 = (ymin / BLOCK).floor() as i64 - 1;
     let nx = ((xmax / BLOCK).ceil() as i64 - bx0 + 2) as usize;
     let ny = ((ymax / BLOCK).ceil() as i64 - by0 + 2) as usize;
-    if nx * ny > 4_000_000 {
+    if nx as u64 * ny as u64 > 4_000_000 {
         return None;
     }
     let mut b = Blocks {
@@ -884,11 +888,11 @@ fn accumulate(img: &Image, pm: &PhaseMap, radius: f64, stride: usize) -> Option<
                 let xx = x;
                 x += stride;
                 let (gx, gy) = (4.0 * (u1 + u2), 4.0 * (u1 - u2));
-                let by = ffloor(gy * (1.0 / BLOCK)) - by0;
+                let by = ffloor(gy * (1.0 / BLOCK)).wrapping_sub(by0);
                 if by < r0 as i64 || by >= r1 as i64 {
                     continue;
                 }
-                let bx = ffloor(gx * (1.0 / BLOCK)) - bx0;
+                let bx = ffloor(gx * (1.0 / BLOCK)).wrapping_sub(bx0);
                 if bx < 0 || bx as usize >= nx {
                     continue;
                 }
@@ -1138,7 +1142,7 @@ fn read_cells(b: &Blocks, pm: &PhaseMap, center: [f64; 2]) -> Option<HatchCells>
     let c = [4.0, 4.0, 0.0, 4.0, -4.0, 0.0, 0.0, 0.0, 1.0];
     let kc = [1.0 / 16.0, 0.0, -(4.0 * ox as f64 + 8.0) / 16.0, 0.0, 1.0 / 16.0, -(4.0 * oy as f64 + 8.0) / 16.0, 0.0, 0.0, 1.0];
     let to_cell = mul3(&kc, &mul3(&c, &pm.matrix()));
-    let lat = Lattice::from_h(inv3(&to_cell)?)?;
+    let lat = Lattice::from_h(invert(&to_cell)?)?;
     let (am0, an0, acols, arows, cells) = cells_of(b, ox, oy);
     let full = full_count(&cells);
     // The window around the cell at the image center.
@@ -1199,6 +1203,22 @@ const FIT_SCHEDULE: [(f64, bool, usize); 5] = [(4.0, false, 1), (7.0, true, 1), 
 /// as one to the convention of [`Fix::h`] (pixel k centered at k).
 fn centers_at_integers(h: &[f64; 9]) -> [f64; 9] {
     mul3(&[1.0, 0.0, -0.5, 0.0, 1.0, -0.5, 0.0, 0.0, 1.0], h)
+}
+
+/// [`decode_chart`] for a scan or a photo of any size: an image that does
+/// not decode is tried again at half its size, and so on. The decoder is
+/// made for a camera's view, with cells of 8 to 30 px or so. In a large
+/// photo too few cells fall inside its window, and in a sharp scan the
+/// harmonics of the hatching can stand out more than the hatching itself;
+/// halving brings the cells into the window and averages the harmonics away.
+/// The fix is in the full image's px. A live camera should call
+/// [`decode_chart`]: its next frame is a better second try.
+pub fn decode_photo(img: &Image, codes: &CodeSet, p: &DecodeParams) -> Result<Fix, DecodeError> {
+    decode_chart(img, codes, p).or_else(|e| {
+        let Some(small) = img.halved() else { return Err(e) };
+        // The full image's error, if none of them decodes.
+        decode_photo(&small, codes, p).map(|f| f.at_twice(img.width, img.height).wrapped(codes)).map_err(|_| e)
+    })
 }
 
 /// Decodes an image of a chart (see the module notes).
@@ -1297,12 +1317,13 @@ pub fn decode_chart_tracked(img: &Image, codes: &CodeSet, p: &DecodeParams, prio
     if img.width < 32 || img.height < 32 {
         return Err(DecodeError::TooSmall);
     }
-    let radius = radius.max(1);
+    // Less than half the period: farther, the same addresses come again.
+    let radius = radius.clamp(1, (codes.period_x().min(codes.period_y()) as i64 / 2 - 1).max(1));
     let center = [img.width as f64 / 2.0, img.height as f64 / 2.0];
     // The prior has pixel centers at integers (as [`Fix::h`]); inside the
     // decoder they are at +0.5.
     let prior = &mul3(&[1.0, 0.0, 0.5, 0.0, 1.0, 0.5, 0.0, 0.0, 1.0], prior);
-    let to_chart = inv3(prior).ok_or(DecodeError::NoLattice)?;
+    let to_chart = invert(prior).ok_or(DecodeError::NoLattice)?;
     // Cell size at the center: √|det| of the prior's local Jacobian.
     let pc = |x: f64, y: f64| {
         let w = prior[6] * x + prior[7] * y + prior[8];
@@ -1442,10 +1463,6 @@ pub fn decode_chart_tracked(img: &Image, codes: &CodeSet, p: &DecodeParams, prio
     Ok(fix)
 }
 
-/// The code alignment on one channel: for each rotation, the mask
-/// phase, then the alignment of h against the code. The code's length is a
-/// multiple of the mask side, so a mask phase fixes the address modulo the
-/// mask side, and only those addresses are scored.
 /// Candidate addresses the full search scores again against a payload as
 /// printed (see [`align_cells`]).
 const RESCORE: usize = 16;
@@ -1453,6 +1470,10 @@ const RESCORE: usize = 16;
 /// A scored address: (score, rotation, i0, j0, imin, jmin).
 type Scored = (f64, usize, usize, usize, i64, i64);
 
+/// The code alignment on one channel: for each rotation, the mask
+/// phase, then the alignment of h against the code. The code's length is a
+/// multiple of the mask side, so a mask phase fixes the address modulo the
+/// mask side, and only those addresses are scored.
 fn align_cells(lc: &HatchCells, img: &Image, codes: &CodeSet) -> Result<Fix, DecodeError> {
     let mut extent_err = None;
     let qc = lc.lat.to_lattice([img.width as f64 / 2.0, img.height as f64 / 2.0]);
@@ -1694,6 +1715,31 @@ mod tests {
     use super::*;
     use crate::codes::Rng;
     use crate::sim::{CameraModel, PrintModel};
+
+    /// A clean chart image with large cells: its harmonics stand out more
+    /// than the hatching, so it reads only halved. The fix is the same as
+    /// the drawing's, in the full image's px, whatever its size.
+    #[test]
+    fn large_clean_image_decodes() {
+        let codes = CodeSet::chart();
+        let p = DecodeParams::default();
+        for (w, h) in [(1200, 1200), (1203, 1201)] {
+            let [_, _, _, k] = encode_chart_cmyk_scaled(w, h, (600, 700), 0.0, 0.5, &codes, &|_, _| [0.0, 0.0, 0.0, 0.45]);
+            let luma: Vec<u8> = k.iter().map(|&v| 255 * (1 - v)).collect();
+            let img = Image::darkness_from_luma8(w, h, w, &luma);
+            assert!(decode_chart(&img, &codes, &p).is_err(), "decodes at full size: the test needs another image");
+            let f = decode_photo(&img, &codes, &p).expect("decodes halved");
+            // Px (x, y) is centered at chart px (x + 0.5)/2, cell (i, j) at 16 i + 8.
+            let want = |v: f64, origin: f64| origin + (v + 0.5) / 32.0 - 0.5;
+            let (cx, cy) = ((w as f64 - 1.0) / 2.0, (h as f64 - 1.0) / 2.0);
+            assert!((f.x - want(cx, 600.0)).abs() < 0.03 && (f.y - want(cy, 700.0)).abs() < 0.03, "{w} x {h}: at ({:.3}, {:.3})", f.x, f.y);
+            assert!((f.cell_px - 32.0).abs() < 0.1, "cell {:.2} px", f.cell_px);
+            let m = &f.h;
+            let (x, y) = (m[0] * 610.0 + m[1] * 705.0 + m[2], m[3] * 610.0 + m[4] * 705.0 + m[5]);
+            let d = m[6] * 610.0 + m[7] * 705.0 + m[8];
+            assert!((want(x / d, 600.0) - 610.0).abs() < 0.03 && (want(y / d, 700.0) - 705.0).abs() < 0.03, "cell (610, 705) at ({x:.2}, {y:.2})");
+        }
+    }
 
     #[test]
     fn printer_curves() {

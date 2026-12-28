@@ -53,9 +53,9 @@ sealed class Payload {
 /**
  * One image measured: cell pitch (px), RMS deviation (px), and per cell x, y
  * (px) and dx, dy: the deviation as long as it is in chart cells, pointing
- * the way it lies in the image.
+ * the way it lies in the image. [angle]: the chart's +x axis in the image,
+ * radians (image y down).
  */
-/** [angle]: the chart's +x axis in the image, radians (image y down). */
 class Measured(val cellPx: Double, val rmsPx: Double, val angle: Double, val cells: DoubleArray) {
     val count get() = cells.size / 4
     /** RMS deviation from the lattice, chart cells. */
@@ -113,12 +113,12 @@ object AstrolabelDecoder {
     /**
      * Diagnostics: appends every accepted fix's cell reads to [path] (rotated
      * to <name>.old.bin past 150 MB), or stops if null. Read them with the
-     * payload experiments' harness.
+     * payload test harness.
      */
     fun recordCells(path: String?) = nativeRecordCells(path)
 
     /**
-     * Experimental: the chart's data payload from the accepted frames seen
+     * The chart's data payload from the accepted frames seen
      * so far, or null. Takes milliseconds to seconds (with the payload's
      * size) when there is new evidence: call it off the camera and UI threads.
      */

@@ -17,9 +17,8 @@ import kotlin.math.min
 /**
  * The chart as the camera has seen it, rebuilt in chart coordinates. The map
  * itself lives in Rust (astrolabel-live/src/map.rs): each accepted fix
- * paints what the camera sees through the fix's homography, and each map
- * pixel keeps how far from the decode center it was painted, so only a
- * closer view replaces it. This object is the Kotlin side of that.
+ * paints what the camera sees through the fix's homography, blended with
+ * the views before it. This object is the Kotlin side of that.
  */
 object ChartPainter {
     const val PPC = 6
@@ -93,8 +92,7 @@ object ChartPainter {
 
 /**
  * Shows the painted map, fitted to the free part of the screen (above the
- * HUD), with a chart-coordinate grid, the decode square (where the camera
- * is aimed) and the decoded position.
+ * HUD), with a chart-coordinate grid and the last decoded position.
  */
 class ChartView(ctx: Context) : View(ctx) {
     private companion object { const val TWIST_START = 12f }
@@ -103,11 +101,11 @@ class ChartView(ctx: Context) : View(ctx) {
 
     /*
      * View modes. FIT: everything painted fits the screen (the default; a
-     * double-tap returns to it). FOLLOW: after a pinch, the user's zoom is
-     * kept and the view follows the camera. FREE: after a drag, the view
+     * double-tap returns to it). ZOOMED: after a pinch, the user's zoom is
+     * kept, centered on the chart. FREE: after a drag, the view
      * stays where it was put.
      */
-    private enum class Mode { FIT, FOLLOW, FREE }
+    private enum class Mode { FIT, ZOOMED, FREE }
     private var mode = Mode.FIT
     private var userScale = 0.0
 
@@ -128,7 +126,7 @@ class ChartView(ctx: Context) : View(ctx) {
             userScale = scale
             val (nx, ny) = toChart(d.focusX, d.focusY)
             cx += fxC - nx; cy += fyC - ny
-            if (mode == Mode.FIT) mode = Mode.FOLLOW
+            if (mode == Mode.FIT) mode = Mode.ZOOMED
             invalidate()
             return true
         }
@@ -199,7 +197,7 @@ class ChartView(ctx: Context) : View(ctx) {
         val (bx, by) = toChart(fx, fy)
         cx += ax - bx; cy += ay - by
         twistFrom = a
-        if (mode == Mode.FIT) { mode = Mode.FOLLOW; userScale = scale }
+        if (mode == Mode.FIT) { mode = Mode.ZOOMED; userScale = scale }
         invalidate()
     }
 
@@ -237,9 +235,6 @@ class ChartView(ctx: Context) : View(ctx) {
         color = Color.argb(150, 170, 195, 255); textSize = 11f * density; isAntiAlias = true
         typeface = Typeface.MONOSPACE
     }
-    private val windowShadow = stroke(Color.argb(170, 0, 0, 0), 6f)
-    private val windowLine = stroke(Hud.GREEN, 2.5f)
-    private val shade = Paint().apply { color = Color.BLACK; style = Paint.Style.FILL; isAntiAlias = true }
     private val markRing = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; style = Paint.Style.STROKE; strokeWidth = 2f * density }
 
     /** The chart cell last under the crosshair, or null. */
@@ -247,29 +242,10 @@ class ChartView(ctx: Context) : View(ctx) {
         set(v) { field = v; invalidate() }
     private val markEdge = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK; style = Paint.Style.STROKE; strokeWidth = 4.5f * density }
 
-    private var fix: Fix? = null
-    private var locked = false
-    private var cropPx = 0
-    private var fw = 0
-    private var fh = 0
-    private var fade = 1f
-    private val fadeMs = 1000f
-
     // Smoothed view: chart point at the center of the free area, and screen px per cell.
     private var cx = Double.NaN
     private var cy = 0.0
     private var scale = 0.0
-
-    /**
-     * [lostMs]: how long ago the lock was lost (≤ 0 while locked); the window
-     * and spotlight fade out over [fadeMs]. [frameW]×[frameH] and [crop] (sensor
-     * pixels) give the window's shape and size.
-     */
-    fun update(lastFix: Fix?, isLocked: Boolean, crop: Int, frameW: Int, frameH: Int, lostMs: Long) {
-        fix = lastFix; locked = isLocked; cropPx = crop; fw = frameW; fh = frameH
-        fade = if (isLocked) 1f else (1f - lostMs.toFloat() / fadeMs).coerceIn(0f, 1f)
-        invalidate()
-    }
 
     override fun onDraw(canvas: Canvas) {
         canvas.drawColor(Color.rgb(6, 9, 22))
@@ -293,14 +269,10 @@ class ChartView(ctx: Context) : View(ctx) {
         val turn = this.turn
         val (spanX, spanY) = TileCache.turnedSpan(max(b[2] - b[0] + 2 * margin, 60.0), max(b[3] - b[1] + 2 * margin, 60.0), turn)
         val tScale = min((right - left) / spanX, (bottom - top) / spanY)
-        var tcx = (b[0] + b[2]) / 2
-        var tcy = (b[1] + b[3]) / 2
+        val tcx = (b[0] + b[2]) / 2
+        val tcy = (b[1] + b[3]) / 2
         if (cx.isNaN()) { cx = tcx; cy = tcy; scale = tScale; mode = Mode.FIT } else if (mode != Mode.FREE) {
-            var ts = tScale
-            if (mode == Mode.FOLLOW) {
-                ts = userScale
-                fix?.let { tcx = it.x; tcy = it.y }
-            }
+            val ts = if (mode == Mode.ZOOMED) userScale else tScale
             val k = 0.2
             cx += k * (tcx - cx); cy += k * (tcy - cy)
             if (!scaler.isInProgress) scale += k * (ts - scale)
