@@ -36,13 +36,12 @@ one. Most recent breaking change was 2026-12-24, obsoleting all previous charts.
 
 ## Hatches
 
-* **Hatching.** Hatch strokes are drawn 8 px apart in 16 × 16 px cells,
-  printed 1.355 mm across by default (0.677 mm for a finer look; see
-  Printing). Each cell's strokes run one of two directions,
-  at right angles to each other. The direction is the cell's bit, 0 or 1.
-* **Tone.** Hatch stroke width carries the tone, from 12.5 % (one pixel per
-  row, the thinnest unbroken hatch stroke) to 75 % (two white pixels per row
-  between hatch strokes). With color, every toner hatches in the same
+* **Hatching.** Cells are 1.355 mm across by default (0.677 mm for a finer
+  look; see Printing), with hatch strokes half a cell apart along each edge.
+  Each cell's strokes run one of two directions, at right angles to each
+  other. The direction is the cell's bit, 0 or 1.
+* **Tone.** Hatch stroke width carries the tone, from 12.5 % (an eighth of the
+  spacing) to 75 % (a quarter of the spacing left white). With color, every toner hatches in the same
   places, each as wide as its own coverage; where every toner is under
   12.5 %, yellow hatches at 12.5 %, so each cell still shows its
   direction. In dark colors cyan, magenta and
@@ -106,9 +105,6 @@ order.
 
 ## Installing
 
-Installing Astrolabel should be as low friction and painless as possible. You
-may install it with
-
 Rust crates
 
 ```bash
@@ -146,17 +142,12 @@ Encoding creates an Astrolabel chart.
 astrolabel encode pictures/pillars-of-creation-sheet.jpg --out out/pillars.pdf --origin 0,512
 ```
 
-In this example, the Astrolabel chart will have the cosmetic appearance
-of an astronomy photograph. If no input picture is supplied, the chart
-will print as a smooth gray pattern. Origin refers to the starting position
-in the position code, and is optional.
+The chart looks like the input picture, or plain gray without one. `--origin`,
+optional, is where on the position code the chart starts.
 
-The output format is typically PDF for printing. The encoder also supports
-TIFF, containing CMYK color separations for commercial printing. There are
-options for optimizing for RGB computer screens and monochrome printers.
-The encoder includes a mechanism to label the Astrolabel chart with a caption.
-Optional data payloads may be provided, as either an https link, UTF-8 text, or binary
-data supplied from a file.
+Output is PDF for printing, PNG for screens, or TIFF with CMYK separations for
+commercial printing. Charts can be monochrome, and can carry a caption and a
+message: an https link, text, or a file's bytes.
 
 ## Printing
 
@@ -172,14 +163,11 @@ data supplied from a file.
    Use `gray` instead of `color` for monochrome printing. If more than one
    printer is on the network, it lists them; give the one you want after
    the PDF.
-2. **Set up the printer.** Astrolabel charts look best with a well tuned
-   printer. Look for and run any built in color registration and calibration
-   routines, usually in the printer's menu or maintenance tool. Turn off
-   color management in the printer driver, if available.
-3. **Calibrate a new printer.** For best results, Astrolabel charts can
-   be calibrated to a particular brand of printer. Print the calibration
-   sheet. The calibration sheet can be found in the sample charts, or can
-   be generated from the command line.
+2. **Set up the printer.** Run the printer's own color registration and
+   calibration, usually in its menu or maintenance tool. Turn off color
+   management in the driver, if you can.
+3. **Calibrate a new printer.** Print the calibration sheet, from the
+   sample charts or with:
 
    ```bash
    astrolabel calibrate --out out/calibrate.pdf
@@ -194,12 +182,10 @@ data supplied from a file.
    astrolabel encode picture.jpg --tones out/my-printer.json --out out/chart.pdf
    ```
 
-   If no custom calibration is provided, Astrolabel will default to
-   settings appropriate for a Brother HL-3170CDW. If you see cell
-   size splotches in an Astrolabel chart, this is likely from poor
-   color registration within the printer itself, which can only partly
-   be compensated in software.
-   
+   The default tone curves suit a Brother HL-3170CDW. Splotches the size of
+   cells usually mean poor color registration in the printer, which software
+   can only partly correct.
+
 4. **Finer cells.** Charts print with 1.355 mm cells by default. For
    a finer look, with more of the picture's detail and less visible hatching,
    print 0.677 mm cells. Tone curves vary with cell size, so best practice is
@@ -219,11 +205,9 @@ data supplied from a file.
 
 ## Screens
 
-Unlike printing, a color computer display has more precise control of color
-for individual pixels. An Astrolabel chart optimized for computer displays
-utilizes continuous tone with soft hatching darkening it. It should not be
-printed. Display it without rescaling; rescaling blurs the hatching and may
-stop it from decoding. See the
+Screens control the color of every pixel, so a screen chart is continuous tone,
+darkened by soft hatching. Don't print it, and show it without rescaling, which
+blurs the hatching and may stop it from decoding. See the
 [sample charts for computer displays](https://jeffbreidenbach.github.io/astrolabel/).
 
 ```bash
@@ -234,18 +218,15 @@ astrolabel encode pictures/pillars-of-creation.jpg --screen --out screen/pillars
 
 <img src="docs/puzzle.png" alt="Astrolabel chart cut into nine jigsaw pieces">
 
-Astrolabel jigsaw puzzles are a demonstration feature to help illustrate
-self-location. A square chart is cut into 3 x 3 jigsaw pieces, and 
-scattered. One can decode them a single piece at a time, effectively
-reassembling the chart and identifying where each piece belongs in context
-of the whole.
+Puzzles demonstrate self-location: a square chart is cut into 3 × 3 jigsaw
+pieces and scattered, and each piece decodes to where it belongs.
 
 ```bash
 astrolabel encode pictures/pillars-of-creation-square.jpg --screen --puzzle 3x3 --out screen/puzzle.png --origin 700,300
 astrolabel encode pictures/pillars-of-creation-square.jpg --puzzle 3x3 --out out/pillars-puzzle.pdf --origin 540,300
 ```
 
-Puzzles can demonstrate data payloads. One sample chart carries a short hyperlink, to
+Puzzles can also demonstrate data payloads. One sample chart carries a short hyperlink, to
 illustrate message extraction from any small piece of a chart. The other puzzle
 carries a larger payload, the opening text of Chaucer's *Treatise on the Astrolabe*.
 Like the apocryphal treasure map split between pirates, the information
@@ -435,6 +416,7 @@ astrolabel-live/     what the phone apps share: live decoding, the painted chart
 astrolabel-android/  JNI bridge (cdylib) from the Android app to astrolabel-live
 astrolabel-ios/      C bridge (static library) from the iPhone app to astrolabel-live
 astrolabel-python/   Python package astrolabel-chart (PyO3, built with maturin from pyproject.toml)
+astrolabel-web/      chart maker for the browser (WebAssembly, built with build.sh)
 android/            Kotlin + CameraX app
 ios/                Swift app for iPhone
 pictures/           source pictures for the sample charts, and their captions
