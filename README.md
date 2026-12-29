@@ -111,28 +111,26 @@ Rust crates
 cargo install astrolabel
 ```
 
-Or Homebrew
+Homebrew
 
 ```bash
 brew install jeffbreidenbach/astrolabel/astrolabel
 ```
 
-Or PyPI
+PyPI
 
 ```bash
 uv tool install astrolabel-chart
 ```
 
-Or your phone's app store
+Phone app
 
 <a href="https://play.google.com/store/apps/details?id=org.jab.astrolabe"><img src="https://play.google.com/intl/en_us/badges/static/images/badges/en_badge_web_generic.png" alt="Get it on Google Play" height="80"></a>
 
-Or download a
-[prebuilt executable](https://github.com/jeffbreidenbach/astrolabel/releases/latest)
-for Linux, macOS or Windows.
+[Prebuilt executables](https://github.com/jeffbreidenbach/astrolabel/releases/latest)
+for Linux, macOS and Windows
 
-Or use a
-[web interface](https://jeffbreidenbach.github.io/astrolabel/encode/).
+[Web interface](https://jeffbreidenbach.github.io/astrolabel/encode/)
 
 ## Encoding
 
