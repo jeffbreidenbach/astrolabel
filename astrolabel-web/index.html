@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Astrolabel chart maker</title>
+<title>Create an Astrolabel chart</title>
 <style>
   :root { color-scheme: light dark; --bg: #f6f6f4; --card: #fff; --text: #1c1c1a; --dim: #66665f; --line: #d5d5ce; --accent: #1f5fa8; --on: #fff; --bad: #b3261e; }
   @media (prefers-color-scheme: dark) { :root { --bg: #191a1b; --card: #232426; --text: #ececea; --dim: #a0a09a; --line: #3d3f41; --accent: #8ab8ee; --on: #10233a; --bad: #ff9c94; } }
@@ -42,7 +42,7 @@
 <body>
 <main>
   <header>
-    <h1>Astrolabel chart maker</h1>
+    <h1>Create an Astrolabel chart</h1>
     <p class="dim">Everything happens on this device. Your picture and message are not sent anywhere.</p>
   </header>
   <form id="form"><fieldset id="fields">
@@ -73,7 +73,7 @@
       <input type="number" id="w" min="1" step="any" aria-label="Width"> × <input type="number" id="h" min="1" step="any" aria-label="Height"> <span id="unit">mm</span>
     </div>
     <label><input type="checkbox" id="mono"> Black and white</label>
-    <div><button id="go">Make chart</button></div>
+    <div><button id="go">Create chart</button></div>
   </fieldset></form>
   <section id="view">
     <label id="drop"><input type="file" id="file" accept="image/*">
@@ -85,7 +85,7 @@
       <button type="button" class="plain" id="change">Change picture</button>
       <button type="button" class="plain" id="clear">Remove</button></div>
     <p id="say" role="status"></p>
-    <progress id="bar" aria-label="Making the chart" hidden></progress>
+    <progress id="bar" aria-label="Creating the chart" hidden></progress>
     <div id="done" hidden>
       <div id="card"><span id="type" aria-hidden="true"></span>
         <div><p id="called"></p><p class="dim" id="about"></p></div>
@@ -189,7 +189,7 @@ $('form').onsubmit = async e => {
   const [width, height] = (chosen() || $('w').value + 'x' + $('h').value).split('x').map(Number);
   const size = chosen() ? $('paper').selectedOptions[0].textContent.split(',')[0] : `${width} × ${height} mm`;
   work(true);
-  say('Making the chart…');
+  say('Creating the chart…');
   $('done').hidden = true;
   $('view').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   const r = await make({ rgba: picture ? picture.data : [], pw: picture ? picture.width : 0, ph: picture ? picture.height : 0,
@@ -202,7 +202,7 @@ $('form').onsubmit = async e => {
 $('form').oninput = () => {
   if ($('done').hidden) return;
   $('view').classList.add('old');
-  say('You changed the settings. Make the chart again to use them.');
+  say('You changed the settings. Create the chart again to use them.');
 };
 
 // A screen chart must be shown one image pixel per screen pixel.
