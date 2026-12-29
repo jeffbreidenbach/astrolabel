@@ -21,8 +21,8 @@ A. Koekemoer, A. Pagan (STScI), [CC BY 4.0](https://creativecommons.org/licenses
    in your browser, to print or show on a screen.
 
 To try it on paper, print the [sample charts](https://github.com/jeffbreidenbach/astrolabel/releases/download/sample-charts/astrolabel-sample-charts.pdf)
-(PDF, 9 MB, US Letter) on a laser printer **at Actual size (100 %)**, not "Fit to
-page".
+(PDF) on US Letter size paper **at Actual size (100 %)**, not "Fit to page",
+ideally with a laser printer.
 
 | 1 | 2 | 3 | 4 | 5 | 6 |
 |---|---|---|---|---|---|
