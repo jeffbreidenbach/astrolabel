@@ -281,7 +281,7 @@ private struct ToastView: View {
     }
 }
 
-/// What the app is, its version, and its privacy policy and open source notices.
+/// What the app is, its version, its website, and its privacy policy and open source notices.
 struct AboutView: View {
     @Environment(\.dismiss) private var dismiss
 
@@ -304,6 +304,7 @@ struct AboutView: View {
                     .padding(.vertical, 12)
                 }
                 Section {
+                    Link("Website", destination: URL(string: "https://github.com/jeffbreidenbach/astrolabel")!)
                     NavigationLink("Privacy") { TextPage(title: "Privacy", file: "privacy") }
                     NavigationLink("Open Source") { TextPage(title: "Open Source", file: "open_source") }
                 }

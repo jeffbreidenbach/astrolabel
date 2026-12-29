@@ -418,7 +418,7 @@ class MainActivity : ComponentActivity() {
         chartOverlay.wanted = on
     }
 
-    /** What the app is, its version, and its privacy policy and open source notices. */
+    /** What the app is, its version, its website, and its privacy policy and open source notices. */
     private fun showAbout() {
         val dp = resources.displayMetrics.density
         val text = android.text.SpannableStringBuilder()
@@ -433,6 +433,8 @@ class MainActivity : ComponentActivity() {
                 override fun onClick(widget: View) = onClick()
             }, start, text.length, android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
+        link("Website") { openPage(WEBSITE_URL) }
+        text.append("      ")
         link("Privacy") { showAsset("Privacy", "privacy.txt") }
         text.append("      ")
         link("Open Source") { showAsset("Open Source", "open_source.txt") }
@@ -465,12 +467,12 @@ class MainActivity : ComponentActivity() {
             .show()
     }
 
-    /** The sample charts' release page, in the browser: it says to print at actual size before the download. */
-    private fun openSampleCharts() {
+    /** Opens [url] in the browser. */
+    private fun openPage(url: String) {
         try {
-            startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(SAMPLE_CHARTS_URL)))
+            startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)))
         } catch (e: android.content.ActivityNotFoundException) {
-            android.widget.Toast.makeText(this, SAMPLE_CHARTS_URL, android.widget.Toast.LENGTH_LONG).show()
+            android.widget.Toast.makeText(this, url, android.widget.Toast.LENGTH_LONG).show()
         }
     }
 
@@ -482,7 +484,7 @@ class MainActivity : ComponentActivity() {
         menu.setOnMenuItemClickListener { item ->
             when (item.itemId) {
                 1 -> setOverlay(!chartOverlay.wanted)
-                2 -> openSampleCharts()
+                2 -> openPage(SAMPLE_CHARTS_URL)
                 3 -> showAbout()
             }
             true
@@ -1138,6 +1140,8 @@ class MainActivity : ComponentActivity() {
         private var keptPhoto: Kept? = null
         /** Bytes waiting for the Save dialog's answer, which a new activity gets if the phone was turned meanwhile. */
         private var bytesToSave: ByteArray? = null
+        const val WEBSITE_URL = "https://github.com/jeffbreidenbach/astrolabel"
+        /** The sample charts' release page: it says to print at actual size before the download. */
         const val SAMPLE_CHARTS_URL = "https://github.com/jeffbreidenbach/astrolabel/releases/tag/sample-charts"
     }
 
