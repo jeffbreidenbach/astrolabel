@@ -1041,15 +1041,15 @@ of 97 bits, but only about 1% of a 200-character text.
 
 ### Capacity
 
-The encoder plans 1.7 equations per bit over every cell of the view; a
-frame keeps about three quarters of a view's cells, and the decoder needs
-about 1.25 per bit of the cells it keeps.
+The decoder needs about 1.25 equations per bit from the cells it reads. The
+encoder asks for 1.4 over the whole chart, so even a full chart reads with a
+tenth of it unseen.
 
 | Payload | Size | Cells needed |
 |---|---|---|
-| Small payload | 97 bits | $`\lceil1.7\times97/0.75\rceil = 220`$: a view 15 cells across |
-| Letter sheet, full | about 1.6 kB | every cell of the sheet |
-| Whole chart | about 900 kB | $`3556\times4572\times0.75/1.7/8`$ |
+| Small payload | 97 bits | $`\lceil1.4\times97/0.75\rceil = 182`$ |
+| Letter sheet, full | about 2 kB | every cell of the sheet |
+| Whole chart | about 1.1 MB | $`3556\times4572\times0.75/1.4/8`$ |
 
 The ceiling on single camera frames is not the code. Frames plateau at
 about 84% success whatever the cell count, because some frames have two or
