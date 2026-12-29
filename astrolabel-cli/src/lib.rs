@@ -420,6 +420,7 @@ fn cmd_screen(pos: &[String], o: &Opts) -> Result<(), String> {
         return Err("output would be empty".into());
     }
     let src = fit_picture(&src, cw, ch, cell);
+    let carries = payload_line(&payload, src.width() as f64 * src.height() as f64 / (cell * cell) as f64)?;
     let mut chart = Chart::new(src.width() as usize, src.height() as usize).origin(origin.0, origin.1).cell_px(cell as f64).turn(turn_opt(o, DEFAULT_TURN)?);
     if let Some(p) = payload {
         chart = chart.payload(p);
@@ -428,7 +429,7 @@ fn cmd_screen(pos: &[String], o: &Opts) -> Result<(), String> {
     let (cols, rows) = (img.width() as usize / cell, img.height() as usize / cell);
     let about = format!("Astrolabel screen chart; {cols} x {rows} cells of {cell} px; origin {} {}", origin.0, origin.1);
     let wrote = save_screen(&img, o, dpi, &about, caption.as_deref())?;
-    println!("wrote {}: {about}", wrote.join(", "));
+    print!("wrote {}: {about}\n{carries}", wrote.join(", "));
     Ok(())
 }
 
@@ -630,6 +631,7 @@ fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
         return Err("output would be empty".into());
     }
     let turn = chart_turn(o)?;
+    let carries = payload_line(&payload, w as f64 * h as f64 / (cell_dev * cell_dev))?;
     let chart = paper_chart(o, (w, h), origin, cell_dev, turn, payload)?;
     let src = src.map(|src| resize(&src, w as u32, h as u32));
     let sep = on_paper(&chart, (w, h), src.as_ref(), deep_gain(src.as_ref(), o), cell_dev / dpi as f64 * 25.4, o)?;
@@ -666,7 +668,7 @@ fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
         h as f64 / dpi as f64 * 25.4,
     );
     let wrote = save_sheet(&sep, black_only(input, o), o, dpi, &one_line(&meta), caption.as_deref())?;
-    print!("wrote {}\n{meta}", wrote.join(", "));
+    print!("wrote {}\n{meta}{carries}", wrote.join(", "));
     Ok(())
 }
 
@@ -1055,18 +1057,30 @@ const FILL_MM: (f64, f64) = (207.0, 262.0);
 /// sheet with room between them.
 const SHEET_SHARE: f64 = 0.52;
 
-/// The payload --url, --text or --data gives, if any; says what it takes.
+/// The payload --url, --text or --data gives, if any.
 fn payload_opt(o: &Opts) -> Result<Option<Payload>, String> {
-    let content = match (o.get("url"), o.get("text"), o.get("data")) {
+    Ok(Some(match (o.get("url"), o.get("text"), o.get("data")) {
         (None, None, None) => return Ok(None),
         (Some(url), None, None) => Payload::Url(url.clone()),
         (None, Some(text), None) => Payload::Text(text.clone()),
         (None, None, Some(file)) => Payload::Data(std::fs::read(file).map_err(|e| format!("{file}: {e}"))?),
         _ => return Err("give one of --url, --text and --data".into()),
+    }))
+}
+
+/// What encode says of its payload, if any: a link, or the size of anything
+/// else, and about how much of a chart of `cells` cells it takes to read it.
+fn payload_line(payload: &Option<Payload>, cells: f64) -> Result<String, String> {
+    use astrolabel_core::payload::{len_bits, NEEDED, SPLIT_DATA};
+    let Some(p) = payload else { return Ok(String::new()) };
+    let what = match p {
+        Payload::Url(url) => url.clone(),
+        Payload::Text(text) => format!("text, {} bytes", text.len()),
+        Payload::Data(data) => format!("binary, {} bytes", data.len()),
     };
-    let bits = astrolabel_core::payload::len_bits(&content)?;
-    println!("payload: {} ({bits} bits, read from a view {} cells across)", payload_text(&content), astrolabel_core::payload::view_for(bits));
-    Ok(Some(content))
+    let share = (100.0 * NEEDED * len_bits(p)? as f64 / (SPLIT_DATA * cells)).round().min(100.0);
+    let share = if share < 1.0 { "under 1%".into() } else { format!("about {share}%") };
+    Ok(format!("payload: {what}; needs {share} of the chart\n"))
 }
 
 /// A payload for a terminal: a link as is (RFC 3986 characters only, so
@@ -1281,6 +1295,7 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
     if needed > nx * ny {
         return Err(EncodeError::PayloadTooLong { needed, available: nx * ny }.to_string());
     }
+    let carries = payload_line(&payload, (nx * ny) as f64)?;
 
     // One chart, large enough for the turned picture, and the picture on it:
     // `place` takes chart cells, from the picture's corner, to chart px.
@@ -1366,7 +1381,7 @@ fn cmd_puzzle(pos: &[String], o: &Opts) -> Result<(), String> {
         print!("{listing}");
         save_screen(&img, o, dpi, &one_line(&listing), caption.as_deref())?
     };
-    println!("wrote {}", wrote.join(", "));
+    print!("wrote {}\n{carries}", wrote.join(", "));
     Ok(())
 }
 

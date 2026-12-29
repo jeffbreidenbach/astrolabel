@@ -104,6 +104,9 @@ pub fn prints_payload_cells(reads: impl IntoIterator<Item = (i64, i64, f32)>, pr
 /// per bit of the cells it keeps; a frame keeps about three quarters of a
 /// view's cells (cells near the view's edge or the chart's are left out).
 pub const SPARE: f64 = 1.7;
+/// Equations per message bit the decoder needs, about, from the cells it
+/// reads.
+pub const NEEDED: f64 = 1.25;
 /// A decoded message is accepted (besides its CRC) only if the other
 /// messages the decoder weighed are, together, at most this likely.
 pub const MAX_P_WRONG: f64 = 1e-6;
@@ -358,12 +361,6 @@ pub fn len_bits(content: &Payload) -> Result<usize, String> {
 /// equations per bit).
 pub fn cells_for(bits: usize) -> usize {
     (SPARE * bits as f64 / SPLIT_DATA).ceil() as usize
-}
-
-/// Side (cells) of the smallest square view that reads a message of `bits`
-/// bits.
-pub fn view_for(bits: usize) -> usize {
-    (cells_for(bits) as f64).sqrt().ceil() as usize
 }
 
 impl Message {
@@ -1747,9 +1744,9 @@ mod tests {
     }
 
     #[test]
-    fn view_follows_message() {
-        // 116 bits: 198 equations, 263 cells, a 17-cell view.
-        assert_eq!((cells_for(link("https://example.com/moon").k), view_for(116)), (263, 17));
+    fn cells_follow_message() {
+        // 116 bits: 198 equations, in three quarters of 263 cells.
+        assert_eq!(cells_for(link("https://example.com/moon").k), 263);
     }
 
     /// The bits printed for known messages, one short and one long: a change
