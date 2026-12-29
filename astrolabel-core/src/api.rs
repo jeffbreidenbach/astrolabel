@@ -1,7 +1,7 @@
 //! The library's public face: [`Chart`] encodes; [`Image`] decodes, and
 //! reads the payload and every cell. The other modules are the workings.
 
-use crate::chart::{decode_chart_tracked, decode_photo, encode_chart_cmyk_sized, hatch_color, luma_coverage, TILT_DEG};
+use crate::chart::{decode_chart_tracked, decode_photo, encode_chart_rows, hatch_color, luma_coverage, TILT_DEG};
 use crate::codes::CodeSet;
 use crate::decode::{DecodeError, DecodeParams, Fix, Image as Darkness};
 use crate::payload::{cells_for, len_bits, Message, Payload, Reader};
@@ -62,12 +62,13 @@ pub struct Chart {
     cell_px: Option<f64>,
     tones: ToneCurves,
     payload: Option<Payload>,
+    rows: std::ops::Range<usize>,
 }
 
 impl Chart {
     /// A chart of `width × height` printer px.
     pub fn new(width: usize, height: usize) -> Self {
-        Chart { width, height, origin: (0, 0), dpi: 600.0, turn: None, cell_px: None, tones: ToneCurves::default(), payload: None }
+        Chart { width, height, origin: (0, 0), dpi: 600.0, turn: None, cell_px: None, tones: ToneCurves::default(), payload: None, rows: 0..height }
     }
 
     /// The part of the position code to print: (x, y) is the cell at the
@@ -128,6 +129,14 @@ impl Chart {
         self.payload(Payload::Data(data.into()))
     }
 
+    /// Draws only these rows of the chart, for the web page
+    /// (astrolabel-web), whose workers each draw a strip; not a public API.
+    #[doc(hidden)]
+    pub fn rows(mut self, rows: std::ops::Range<usize>) -> Self {
+        self.rows = rows;
+        self
+    }
+
     /// Encodes a picture, scaled to cover the chart (what sticks out is
     /// trimmed evenly). RGB prints in color, gray with black toner alone.
     /// Tones follow the printer's curves ([`Chart::tones`]).
@@ -136,21 +145,21 @@ impl Chart {
         if picture.width == 0 || picture.height == 0 {
             return Err(EncodeError::Size);
         }
-        let (w, h) = (self.width, self.height);
+        let (w, h, y0) = (self.width, self.height, self.rows.start);
         let tones = self.tones.at(self.cell() / self.dpi * 25.4);
         let tones = tones.as_ref();
         Ok(match picture.pixels {
             Pixels::Rgb(rgb) => {
-                let px = crate::picture::cover::<3>(rgb, picture.width, picture.height, w, h);
+                let px = crate::picture::cover_rows::<3>(rgb, picture.width, picture.height, w, h, self.rows.clone());
                 let toners = crate::picture::ByColor::new(&px, |p| {
                     let [r, g, b] = p.map(|v| v as f32 / 255.0);
                     hatch_color(r, g, b, tones)
                 });
-                self.draw(&codes, &|x, y| toners.get(&px[3 * (y * w + x)..]))
+                self.draw(&codes, &|x, y| toners.get(&px[3 * ((y - y0) * w + x)..]))
             }
             Pixels::Gray(gray) => {
-                let px = crate::picture::cover::<1>(gray, picture.width, picture.height, w, h);
-                self.draw(&codes, &|x, y| [0.0, 0.0, 0.0, luma_coverage(1.0 - px[y * w + x] as f32 / 255.0, tones)])
+                let px = crate::picture::cover_rows::<1>(gray, picture.width, picture.height, w, h, self.rows.clone());
+                self.draw(&codes, &|x, y| [0.0, 0.0, 0.0, luma_coverage(1.0 - px[(y - y0) * w + x] as f32 / 255.0, tones)])
             }
         })
     }
@@ -175,16 +184,17 @@ impl Chart {
             return Err(EncodeError::Size);
         }
         let rgb = match picture.pixels {
-            Pixels::Rgb(rgb) => crate::picture::cover::<3>(rgb, picture.width, picture.height, self.width, self.height),
-            Pixels::Gray(gray) => {
-                crate::picture::cover::<1>(gray, picture.width, picture.height, self.width, self.height).iter().flat_map(|&v| [v; 3]).collect()
-            }
+            Pixels::Rgb(rgb) => crate::picture::cover_rows::<3>(rgb, picture.width, picture.height, self.width, self.height, self.rows.clone()),
+            Pixels::Gray(gray) => crate::picture::cover_rows::<1>(gray, picture.width, picture.height, self.width, self.height, self.rows.clone())
+                .iter()
+                .flat_map(|&v| [v; 3])
+                .collect(),
         };
-        Ok(crate::screen::draw(&rgb, self.width, self.origin, turn, cell, &codes))
+        Ok(crate::screen::draw(&rgb, (self.width, self.height), self.rows.clone(), self.origin, turn, cell, &codes))
     }
 
     fn draw(&self, codes: &CodeSet, cov: &(dyn Fn(usize, usize) -> [f32; 4] + Sync)) -> [Vec<u8>; 4] {
-        encode_chart_cmyk_sized(self.width, self.height, self.origin, self.angle(), self.cell(), codes, cov)
+        encode_chart_rows(self.width, self.height, self.rows.clone(), self.origin, self.angle(), self.cell(), codes, cov)
     }
 
     /// Cell size, printer px.

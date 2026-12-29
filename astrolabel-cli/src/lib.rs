@@ -701,7 +701,7 @@ fn on_paper(chart: &Chart, (width, height): (usize, usize), src: Option<&image::
 fn save_sheet<'a>(sep: &Separations, gray: bool, o: &'a Opts, dpi: u32, about: &str, caption: Option<&str>) -> Result<Vec<&'a str>, String> {
     let mut wrote = vec![];
     if let Some(path) = o.get("out.pdf") {
-        std::fs::write(path, pdf_page(sep, dpi, gray, about, caption, &[])).map_err(|e| format!("{path}: {e}"))?;
+        std::fs::write(path, pdf_pages(&[(&pack(sep, gray), &[], &[])], LETTER, dpi, gray, about, caption)).map_err(|e| format!("{path}: {e}"))?;
         wrote.push(path.as_str());
     }
     if let Some(path) = o.get("out.png") {
@@ -947,9 +947,10 @@ fn cmd_calibrate(pos: &[String], o: &Opts) -> Result<(), String> {
     }
     let Some(out_path) = out_path else { return Ok(()) };
     let (sep, rects, labels) = sheet3(chart_turn, chart_cell).0;
-    let refs: Vec<Page> = vec![(&sep, rects.as_slice(), labels.as_slice())];
-    std::fs::write(out_path, pdf_pages(&refs, dpi, false, &caption.map_or("Astrolabel calibration".into(), |c| format!("Astrolabel calibration; {c}")), None))
-        .map_err(|e| format!("{out_path}: {e}"))?;
+    let packed = pack(&sep, false);
+    let refs: Vec<Page> = vec![(&packed, rects.as_slice(), labels.as_slice())];
+    let about = caption.map_or("Astrolabel calibration".into(), |c| format!("Astrolabel calibration; {c}"));
+    std::fs::write(out_path, pdf_pages(&refs, LETTER, dpi, false, &about, None)).map_err(|e| format!("{out_path}: {e}"))?;
     println!("wrote {out_path}");
     Ok(())
 }
@@ -1070,7 +1071,8 @@ fn payload_opt(o: &Opts) -> Result<Option<Payload>, String> {
 
 /// What encode says of its payload, if any: a link, or the size of anything
 /// else, and about how much of a chart of `cells` cells it takes to read it.
-fn payload_line(payload: &Option<Payload>, cells: f64) -> Result<String, String> {
+#[doc(hidden)] // (Public for astrolabel-web.)
+pub fn payload_line(payload: &Option<Payload>, cells: f64) -> Result<String, String> {
     use astrolabel_core::payload::{len_bits, NEEDED, SPLIT_DATA};
     let Some(p) = payload else { return Ok(String::new()) };
     let what = match p {
@@ -1744,12 +1746,62 @@ type Label = (usize, usize, f32, String);
 type Rect = (usize, usize, usize, usize, [f32; 3]);
 
 /// One PDF page: the image, its rectangles and its labels.
-type Page<'a> = (&'a astrolabel_core::encode::Separations, &'a [Rect], &'a [Label]);
+type Page<'a> = (&'a Packed, &'a [Rect], &'a [Label]);
 
-/// One-page PDF holding the separations as an image at exactly `dpi`;
-/// see [`pdf_pages`].
-fn pdf_page(sep: &astrolabel_core::encode::Separations, dpi: u32, mono: bool, about: &str, caption: Option<&str>, labels: &[Label]) -> Vec<u8> {
-    pdf_pages(&[(sep, &[], labels)], dpi, mono, about, caption)
+/// US Letter, pt.
+const LETTER: (f64, f64) = (612.0, 792.0);
+
+/// Rows of a chart, packed as a PDF's image takes them.
+struct Packed {
+    width: usize,
+    height: usize,
+    data: Vec<u8>,
+}
+
+/// Packs separations for [`pdf_pages`]: 1 bit a pixel for `mono`, else 4.
+fn pack(sep: &Separations, mono: bool) -> Packed {
+    let (w, h) = (sep.width, sep.height);
+    let bits = if mono { 1 } else { 4 };
+    let row_bytes = (bits * w).div_ceil(8);
+    let mut data = vec![0u8; row_bytes * h];
+    for y in 0..h {
+        for x in 0..w {
+            let k = y * w + x;
+            // ImageMask: sample 0 paints (Decode [0 1]).
+            let v = if mono { 1 - sep.planes[3][k] } else { toner_mix(&sep.planes, k) };
+            let bit = bits * x;
+            data[y * row_bytes + bit / 8] |= v << (8 - bits - bit % 8);
+        }
+    }
+    Packed { width: w, height: h, data }
+}
+
+/// For the web page (astrolabel-web), not a public API: rows of a chart
+/// packed for [`web_pdf`], and as an RGB image `1 / shrink` their size.
+#[doc(hidden)]
+pub fn web_rows(planes: [Vec<u8>; 4], width: usize, mono: bool, shrink: usize) -> (Vec<u8>, Vec<u8>) {
+    let sep = Separations { width, height: planes[3].len() / width, planes };
+    let (w, h) = (width / shrink, sep.height / shrink);
+    let mut small = Vec::with_capacity(w * h * 3);
+    for y in 0..h {
+        for x in 0..w {
+            let mut sum = [0usize; 3];
+            for k in (0..shrink).flat_map(|dy| (0..shrink).map(move |dx| (y * shrink + dy) * width + x * shrink + dx)) {
+                let rgb = TONER_RGB[toner_mix(&sep.planes, k) as usize];
+                (0..3).for_each(|c| sum[c] += rgb[c] as usize);
+            }
+            small.extend(sum.map(|v| (v / (shrink * shrink)) as u8));
+        }
+    }
+    (pack(&sep, mono).data, small)
+}
+
+/// For the web page too: the PDF, on `paper` (mm), of every row from
+/// [`web_rows`], in order.
+#[doc(hidden)]
+pub fn web_pdf(rows: Vec<u8>, (width, height): (usize, usize), paper: (f64, f64), dpi: u32, mono: bool, about: &str) -> Vec<u8> {
+    let paper = (paper.0 / 25.4 * 72.0, paper.1 / 25.4 * 72.0);
+    pdf_pages(&[(&Packed { width, height, data: rows }, &[], &[])], paper, dpi, mono, about, None)
 }
 
 /// PDF with one page per separations, each an image at exactly `dpi`.
@@ -1762,12 +1814,12 @@ fn pdf_page(sep: &astrolabel_core::encode::Separations, dpi: u32, mono: bool, ab
 /// all. Gray 0, not CMYK (0, 0, 0, 1): color management turns CMYK black
 /// into gray 32, which the printer would screen.
 ///
-/// Pages are US Letter (or larger if the image doesn't fit), and each image
+/// Pages are `paper` pt (or larger if the image doesn't fit), and each image
 /// sits on a whole number of device pixels so it lines up with the printer's
 /// grid when printed at actual size. `about` goes in the document info's
 /// Subject. A caption goes there too, and is set small in the margin under
 /// each image, not on it.
-fn pdf_pages(pages: &[Page], dpi: u32, mono: bool, about: &str, caption: Option<&str>) -> Vec<u8> {
+fn pdf_pages(pages: &[Page], paper: (f64, f64), dpi: u32, mono: bool, about: &str, caption: Option<&str>) -> Vec<u8> {
     // Objects 1-5: catalog, page tree, fonts, info; then per page: page,
     // contents, image.
     let page_obj = |i: usize| 6 + 3 * i;
@@ -1780,26 +1832,14 @@ fn pdf_pages(pages: &[Page], dpi: u32, mono: bool, about: &str, caption: Option<
         b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>".to_vec(),
         pdf_info_dict(&subject.join("; "), caption),
     ];
-    for (i, (sep, rects, labels)) in pages.iter().enumerate() {
-        let (w, h) = (sep.width, sep.height);
-        let bits = if mono { 1 } else { 4 };
-        let row_bytes = (bits * w).div_ceil(8);
-        let mut raw = vec![0u8; row_bytes * h];
-        for y in 0..h {
-            for x in 0..w {
-                let k = y * w + x;
-                // ImageMask: sample 0 paints (Decode [0 1]).
-                let v = if mono { 1 - sep.planes[3][k] } else { toner_mix(&sep.planes, k) };
-                let bit = bits * x;
-                raw[y * row_bytes + bit / 8] |= v << (8 - bits - bit % 8);
-            }
-        }
+    for (i, (sheet, rects, labels)) in pages.iter().enumerate() {
+        let (w, h) = (sheet.width, sheet.height);
         let pt = |px: f64| px * 72.0 / dpi as f64;
         let (img_w, img_h) = (pt(w as f64), pt(h as f64));
         // A margin only for the caption; a chart without one may fill the page.
         let pad = if caption.is_some() { 24.0 } else { 0.0 };
-        let page_w = 612f64.max(img_w + pad);
-        let page_h = 792f64.max(img_h + pad);
+        let page_w = paper.0.max(img_w + pad);
+        let page_h = paper.1.max(img_h + pad);
         // Centered on the page, snapped to device pixels; with a caption, the
         // image sits higher, leaving room for the caption under it.
         let snap = |v: f64| pt((v * dpi as f64 / 72.0).round());
@@ -1843,7 +1883,7 @@ fn pdf_pages(pages: &[Page], dpi: u32, mono: bool, about: &str, caption: Option<
             n + 1
         ).into_bytes());
         objs.push(pdf_content(&content));
-        objs.push(pdf_stream(&image_dict, &zlib(&raw)));
+        objs.push(pdf_stream(&image_dict, &zlib(&sheet.data)));
     }
 
     pdf_file(&objs, 5)

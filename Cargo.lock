@@ -57,6 +57,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "astrolabel-web"
+version = "1.2.0"
+dependencies = [
+ "astrolabel",
+ "astrolabel-core",
+]
+
+[[package]]
 name = "autocfg"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

@@ -1,33 +1,40 @@
 //! Pictures for charts: resizing.
 
+use std::ops::Range;
+
 /// A `sw × sh` image of `C` bytes a pixel, resized to `w × h`: as the `image`
 /// crate's `FilterType::Triangle` does, the same to the bit, its rows spread
 /// over all cores: a vertical pass to f32, then a horizontal pass rounded to
 /// bytes.
 pub fn resize<const C: usize>(src: &[u8], sw: usize, sh: usize, w: usize, h: usize) -> Vec<u8> {
-    resize_part::<C>(src, sw, (0, 0, sw, sh), w, h)
+    resize_part::<C>(src, sw, (0, 0, sw, sh), w, h, 0..h)
 }
 
 /// [`resize`], the picture trimmed evenly to the new shape rather than
 /// stretched.
 pub fn cover<const C: usize>(src: &[u8], sw: usize, sh: usize, w: usize, h: usize) -> Vec<u8> {
+    cover_rows::<C>(src, sw, sh, w, h, 0..h)
+}
+
+/// The given `rows` alone of what [`cover`] gives.
+pub(crate) fn cover_rows<const C: usize>(src: &[u8], sw: usize, sh: usize, w: usize, h: usize, rows: Range<usize>) -> Vec<u8> {
     let aspect = w as f64 / h as f64;
     let pw = ((sh as f64 * aspect).round() as usize).clamp(1, sw);
     let ph = ((sw as f64 / aspect).round() as usize).clamp(1, sh);
-    resize_part::<C>(src, sw, ((sw - pw) / 2, (sh - ph) / 2, pw, ph), w, h)
+    resize_part::<C>(src, sw, ((sw - pw) / 2, (sh - ph) / 2, pw, ph), w, h, rows)
 }
 
 /// The part (left, top, width, height) of an image with rows of `row` pixels,
-/// resized to `w × h`.
-fn resize_part<const C: usize>(src: &[u8], row: usize, (x0, y0, sw, sh): (usize, usize, usize, usize), w: usize, h: usize) -> Vec<u8> {
+/// resized to `w × h`: the given `rows` of that.
+fn resize_part<const C: usize>(src: &[u8], row: usize, (x0, y0, sw, sh): (usize, usize, usize, usize), w: usize, h: usize, rows: Range<usize>) -> Vec<u8> {
     let line = |y: usize| &src[((y0 + y) * row + x0) * C..][..sw * C];
     if (w, h) == (sw, sh) {
-        return (0..h).flat_map(|y| line(y).iter().copied()).collect();
+        return rows.flat_map(|y| line(y).iter().copied()).collect();
     }
     let tmp_rows = resize_taps(sh, h);
-    let mut tmp = vec![0f32; sw * h * C];
+    let mut tmp = vec![0f32; sw * rows.len() * C];
     par_rows(&mut tmp, sw * C, |y, out| {
-        let (top, ws) = &tmp_rows[y];
+        let (top, ws) = &tmp_rows[rows.start + y];
         for (i, &wt) in ws.iter().enumerate() {
             for (t, &v) in out.iter_mut().zip(line(top + i)) {
                 *t += v as f32 * wt;
@@ -35,7 +42,7 @@ fn resize_part<const C: usize>(src: &[u8], row: usize, (x0, y0, sw, sh): (usize,
         }
     });
     let cols = resize_taps(sw, w);
-    let mut out = vec![0u8; w * h * C];
+    let mut out = vec![0u8; w * rows.len() * C];
     par_rows(&mut out, w * C, |y, out| {
         let line = &tmp[y * sw * C..(y + 1) * sw * C];
         for (x, (left, ws)) in cols.iter().enumerate() {
@@ -140,14 +147,21 @@ pub(crate) fn par_rows<T: Send>(out: &mut [T], row_len: usize, f: impl Fn(usize,
     let rows = out.len() / row_len;
     let band = rows.div_ceil(threads * 4).max(1);
     let next = std::sync::Mutex::new(out.chunks_mut(band * row_len).enumerate());
-    std::thread::scope(|s| {
-        for _ in 0..threads {
-            s.spawn(|| loop {
-                let Some((b, chunk)) = next.lock().unwrap().next() else { break };
-                for (dy, row) in chunk.chunks_mut(row_len).enumerate() {
-                    f(b * band + dy, row);
-                }
-            });
+    on_threads(threads, || loop {
+        let Some((b, chunk)) = next.lock().unwrap().next() else { break };
+        for (dy, row) in chunk.chunks_mut(row_len).enumerate() {
+            f(b * band + dy, row);
         }
+    });
+}
+
+/// Runs `work` on `threads` threads at once. One is the caller's own: a
+/// browser has no others.
+pub(crate) fn on_threads(threads: usize, work: impl Fn() + Sync) {
+    std::thread::scope(|s| {
+        for _ in 1..threads {
+            s.spawn(&work);
+        }
+        work();
     });
 }

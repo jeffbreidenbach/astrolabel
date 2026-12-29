@@ -1,4 +1,6 @@
 /target
+# Built by astrolabel-web/build.sh.
+/astrolabel-web/*.wasm
 /out
 android/.gradle
 android/local.properties

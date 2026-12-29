@@ -458,6 +458,22 @@ pub fn encode_chart_cmyk_sized(
     codes: &CodeSet,
     cov: &(dyn Fn(usize, usize) -> [f32; 4] + Sync),
 ) -> [Vec<u8>; 4] {
+    encode_chart_rows(width, height, 0..height, origin, turn, cell_px, codes, cov)
+}
+
+/// The given `rows` alone of what [`encode_chart_cmyk_sized`] draws, whose
+/// rows don't depend on each other.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn encode_chart_rows(
+    width: usize,
+    height: usize,
+    rows: std::ops::Range<usize>,
+    origin: (i64, i64),
+    turn: f64,
+    cell_px: f64,
+    codes: &CodeSet,
+    cov: &(dyn Fn(usize, usize) -> [f32; 4] + Sync),
+) -> [Vec<u8>; 4] {
     // Chart px per device px.
     let scale = CELL as f64 / cell_px;
     let (sw, sh) = ((width as f64 * scale).round() as usize, (height as f64 * scale).round() as usize);
@@ -482,37 +498,33 @@ pub fn encode_chart_cmyk_sized(
             codes.cell_bit(ci, cj)
         }
     };
-    let mut out: [Vec<u8>; 4] = std::array::from_fn(|_| vec![0u8; width * height]);
-    // Rows are independent: bands of them run on separate threads.
+    let mut out: [Vec<u8>; 4] = std::array::from_fn(|_| vec![0u8; width * rows.len()]);
+    // Bands of rows run on separate threads.
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
-    let band = height.div_ceil(threads * 4).max(1);
+    let band = rows.len().div_ceil(threads * 4).max(1);
     let [c0, c1, c2, c3] = &mut out;
     let bands = c0.chunks_mut(band * width).zip(c1.chunks_mut(band * width)).zip(c2.chunks_mut(band * width)).zip(c3.chunks_mut(band * width));
     let next = std::sync::Mutex::new(bands.enumerate());
-    std::thread::scope(|s| {
-        for _ in 0..threads {
-            s.spawn(|| loop {
-                let Some((b, (((p0, p1), p2), p3))) = next.lock().unwrap().next() else { break };
-                let mut planes = [p0, p1, p2, p3];
-                for dy in 0..planes[0].len() / width {
-                    let y = b * band + dy;
-                    for x in 0..width {
-                        let c = cov(x, y);
-                        if c.iter().all(|&v| v <= 0.0) {
-                            continue;
-                        }
-                        let (px, py) = ((x as f64 + 0.5) * scale, (y as f64 + 0.5) * scale);
-                        let (mx, my) = map(px, py);
-                        let (cx, cy) = (gx0 + mx, gy0 + my);
-                        let bit = bit_at((cx / CELL as f64).floor() as i64, (cy / CELL as f64).floor() as i64);
-                        for (plane, &ck) in planes.iter_mut().zip(&c) {
-                            if hatch_at(cx, cy, bit, ck * PERIOD as f32) {
-                                plane[dy * width + x] = 1;
-                            }
-                        }
+    crate::picture::on_threads(threads, || loop {
+        let Some((b, (((p0, p1), p2), p3))) = next.lock().unwrap().next() else { break };
+        let mut planes = [p0, p1, p2, p3];
+        for dy in 0..planes[0].len() / width {
+            let y = rows.start + b * band + dy;
+            for x in 0..width {
+                let c = cov(x, y);
+                if c.iter().all(|&v| v <= 0.0) {
+                    continue;
+                }
+                let (px, py) = ((x as f64 + 0.5) * scale, (y as f64 + 0.5) * scale);
+                let (mx, my) = map(px, py);
+                let (cx, cy) = (gx0 + mx, gy0 + my);
+                let bit = bit_at((cx / CELL as f64).floor() as i64, (cy / CELL as f64).floor() as i64);
+                for (plane, &ck) in planes.iter_mut().zip(&c) {
+                    if hatch_at(cx, cy, bit, ck * PERIOD as f32) {
+                        plane[dy * width + x] = 1;
                     }
                 }
-            });
+            }
         }
     });
     out

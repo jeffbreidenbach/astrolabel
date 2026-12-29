@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Astrolabel chart maker</title>
+<style>
+  :root { color-scheme: light dark; --bg: #f6f6f4; --card: #fff; --text: #1c1c1a; --dim: #66665f; --line: #d5d5ce; --accent: #1f5fa8; --on: #fff; --bad: #b3261e; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #191a1b; --card: #232426; --text: #ececea; --dim: #a0a09a; --line: #3d3f41; --accent: #8ab8ee; --on: #10233a; --bad: #ff9c94; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.45 system-ui, sans-serif; }
+  main { max-width: 1000px; margin: 0 auto; padding: 24px 16px 48px; display: grid; grid-template-columns: minmax(0, 380px) minmax(0, 1fr); gap: 32px; align-items: start; }
+  header { grid-column: 1 / -1; }
+  h1 { font-size: 26px; margin: 0; }
+  p { margin: 4px 0; } .dim { color: var(--dim); font-size: 14px; }
+  fieldset { display: grid; gap: 20px; border: 0; margin: 0; padding: 0; min-width: 0; }
+  .name { display: block; font-weight: 600; margin-bottom: 6px; }
+  #drop { display: grid; place-content: center; gap: 4px; min-height: 340px; border: 2px dashed var(--line); border-radius: 12px; padding: 24px; text-align: center; background: var(--card); cursor: pointer; }
+  #drop svg { margin: 0 auto 8px; color: var(--dim); }
+  .over #drop, #drop:hover, #drop:focus-within { border-color: var(--accent); }
+  .over #sheet { outline: 3px solid var(--accent); outline-offset: 3px; }
+  #file { position: absolute; opacity: 0; width: 1px; height: 1px; }
+  textarea, select, input[type=number] { font: inherit; color: inherit; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+  textarea { width: 100%; min-height: 110px; resize: vertical; } select { width: 100%; } input[type=number] { width: 90px; }
+  button, #save { font: inherit; font-weight: 600; border-radius: 8px; padding: 10px 18px; border: 1px solid var(--accent); background: var(--accent); color: var(--on); cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; gap: 8px; }
+  button.plain { background: none; border: 0; color: var(--accent); padding: 4px; font-weight: 400; } button:disabled { opacity: .55; cursor: default; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  #sheet { display: block; max-width: 100%; max-height: 56vh; margin: 0 auto; background: #fff; box-shadow: 0 1px 6px #0004; }
+  #which { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; justify-content: center; margin-top: 10px; overflow-wrap: anywhere; }
+  .old #sheet, .old #done, .busy #sheet { opacity: .4; } .old #done { pointer-events: none; }
+  #bar { width: 100%; height: 10px; accent-color: var(--accent); }
+  #say { margin: 14px 0 4px; } #say:empty { display: none; } #say.bad { color: var(--bad); }
+  #card { display: flex; align-items: center; gap: 14px; margin: 18px 0 10px; padding: 12px 14px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; }
+  #type { flex: none; width: 40px; height: 50px; display: grid; place-content: end center; padding-bottom: 6px; clip-path: polygon(0 0, 68% 0, 100% 24%, 100% 100%, 0 100%); background: #b3392f; color: #fff; font-size: 12px; font-weight: 700; } #type.png { background: #2b7a4b; }
+  #card div { flex: 1; min-width: 0; } #called { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #needs { overflow-wrap: anywhere; } #needs::first-letter { text-transform: uppercase; }
+  #stage { position: fixed; inset: 0; background: #000; cursor: pointer; } #stage canvas { position: absolute; image-rendering: pixelated; }
+  [hidden] { display: none !important; }
+  @media (max-width: 760px) { main { grid-template-columns: minmax(0, 1fr); gap: 24px; } #view { grid-row: 2; } #drop { min-height: 200px; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Astrolabel chart maker</h1>
+    <p class="dim">Everything happens on this device. Your picture and message are not sent anywhere.</p>
+  </header>
+  <form id="form"><fieldset id="fields">
+    <label><span class="name">Link or message</span>
+      <textarea id="message" placeholder="Optional"></textarea></label>
+    <div role="radiogroup" aria-labelledby="for"><span class="name" id="for">How will you use it?</span>
+      <label><input type="radio" name="for" value="paper" checked> Print it</label> &nbsp;
+      <label><input type="radio" name="for" id="screen" value="screen"> Show it on a screen</label></div>
+    <label class="paper"><span class="name">Paper</span>
+      <select id="paper">
+        <option value="215.9x279.4">Letter, 8.5 × 11 in</option>
+        <option value="215.9x355.6">Legal, 8.5 × 14 in</option>
+        <option value="279.4x431.8">Tabloid, 11 × 17 in</option>
+        <option value="297x420">A3, 297 × 420 mm</option>
+        <option value="210x297">A4, 210 × 297 mm</option>
+        <option value="148x210">A5, 148 × 210 mm</option>
+        <option value="105x148">A6, 105 × 148 mm</option>
+        <option value="">Other…</option>
+      </select></label>
+    <label class="screen" hidden><span class="name">Screen</span>
+      <select id="pixels">
+        <option value="1920x1080">1920 × 1080</option>
+        <option value="2560x1440">2560 × 1440</option>
+        <option value="3840x2160">3840 × 2160</option>
+        <option value="">Other…</option>
+      </select></label>
+    <div id="other" hidden>
+      <input type="number" id="w" min="1" step="any" aria-label="Width"> × <input type="number" id="h" min="1" step="any" aria-label="Height"> <span id="unit">mm</span>
+    </div>
+    <label><input type="checkbox" id="mono"> Black and white</label>
+    <div><button id="go">Make chart</button></div>
+  </fieldset></form>
+  <section id="view">
+    <label id="drop"><input type="file" id="file" accept="image/*">
+      <svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m4 18 5-5 3 3 4-5 5 6"/></svg>
+      <span>Drop a picture here, or click to choose one</span>
+      <span class="dim">Without one, the chart is plain gray.</span></label>
+    <canvas id="sheet" hidden></canvas>
+    <div id="which" hidden><span id="picked" class="dim"></span>
+      <button type="button" class="plain" id="change">Change picture</button>
+      <button type="button" class="plain" id="clear">Remove</button></div>
+    <p id="say" role="status"></p>
+    <progress id="bar" aria-label="Making the chart" hidden></progress>
+    <div id="done" hidden>
+      <div id="card"><span id="type" aria-hidden="true"></span>
+        <div><p id="called"></p><p class="dim" id="about"></p></div>
+        <a id="save"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2v8M4.5 7 8 10.5 11.5 7M2.5 14h11"/></svg>Download</a></div>
+      <p id="tip"></p>
+      <p id="needs" class="dim"></p>
+      <button type="button" class="plain" id="show">Show it full screen</button>
+    </div>
+  </section>
+</main>
+<div id="stage" hidden></div>
+<script>
+const $ = id => document.getElementById(id);
+const CORES = Math.min(navigator.hardwareConcurrency || 4, 8);
+// Larger pictures are shrunk to this many pixels a side: finer detail than a
+// printed chart can show.
+const MOST = 3000;
+let picture = null, name = 'chart', url;
+
+// The workers, and what waits for each one's answer.
+const waiting = [], workers = [];
+function start(k) {
+  workers[k] = new Worker('worker.js');
+  workers[k].onmessage = ({ data }) => {
+    if (data.broken) start(k);
+    waiting[k](data);
+  };
+}
+function ask(k, q) {
+  if (!workers[k]) start(k);
+  return new Promise(done => { waiting[k] = done; workers[k].postMessage(q); });
+}
+const join = parts => {
+  const all = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let at = 0;
+  for (const p of parts) { all.set(p, at); at += p.length; }
+  return all;
+};
+
+// Each worker draws strip after strip; there are more strips than workers, so
+// that counting them says how far along the chart is.
+const STRIPS = 3 * CORES;
+async function make(q) {
+  const got = [];
+  let next = 0, drawn = 0, bad;
+  $('bar').max = STRIPS + !q.screen; $('bar').value = 0;
+  await Promise.all(Array.from({ length: CORES }, async (_, k) => {
+    while (next < STRIPS && !bad) {
+      const part = next++, r = await ask(k, { ...q, part, parts: STRIPS });
+      if (r.error) bad = r;
+      got[part] = r;
+      $('bar').value = ++drawn;
+    }
+  }));
+  if (bad) return bad;
+  const r = { w: got[0].w, say: got[0].say, rgb: join(got.map(g => g.small)) };
+  if (!q.screen) Object.assign(r, await ask(0, { strips: join(got.map(g => g.strip)) }));
+  return r;
+}
+
+// What the big area holds: nothing yet, the picture, or a chart.
+function put(img) {
+  const sheet = $('sheet');
+  sheet.hidden = !img; $('drop').hidden = !!img; $('which').hidden = !picture; $('done').hidden = true;
+  $('view').classList.remove('old');
+  if (!img) return;
+  sheet.width = img.width; sheet.height = img.height;
+  sheet.getContext('2d').putImageData(img, 0, 0);
+}
+function say(text, bad) { $('say').textContent = text; $('say').className = bad ? 'bad' : ''; }
+
+async function draw(r, screen, size) {
+  const h = r.rgb.length / 3 / r.w, img = new ImageData(r.w, h);
+  for (let i = 0; i < r.w * h; i++) {
+    for (let c = 0; c < 3; c++) img.data[4 * i + c] = r.rgb[3 * i + c];
+    img.data[4 * i + 3] = 255;
+  }
+  put(img);
+  const file = screen ? await new Promise(done => $('sheet').toBlob(done, 'image/png')) : new Blob([r.pdf], { type: 'application/pdf' });
+  const type = screen ? 'png' : 'pdf', mb = file.size / 1e6;
+  URL.revokeObjectURL(url);
+  $('save').href = url = URL.createObjectURL(file);
+  $('save').download = $('called').textContent = `${name}.${type}`;
+  $('type').className = type; $('type').textContent = type.toUpperCase();
+  $('about').textContent = `${screen ? `${r.w} × ${h}` : size} · ${mb < 1 ? Math.ceil(mb * 1000) + ' kB' : mb.toFixed(1) + ' MB'}`;
+  $('tip').textContent = screen ? 'Always show at 100%.' : 'Print it at Actual Size (100%), not Fit to Page.';
+  $('needs').textContent = r.say;
+  $('show').hidden = !screen;
+  $('done').hidden = false;
+}
+
+let busy = false;
+function work(on) {
+  busy = $('fields').disabled = on;
+  $('bar').hidden = !on;
+  $('view').classList.toggle('busy', on);
+}
+$('form').onsubmit = async e => {
+  e.preventDefault();
+  const screen = $('screen').checked;
+  const [width, height] = (chosen() || $('w').value + 'x' + $('h').value).split('x').map(Number);
+  const size = chosen() ? $('paper').selectedOptions[0].textContent.split(',')[0] : `${width} × ${height} mm`;
+  work(true);
+  say('Making the chart…');
+  $('done').hidden = true;
+  $('view').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  const r = await make({ rgba: picture ? picture.data : [], pw: picture ? picture.width : 0, ph: picture ? picture.height : 0,
+    message: $('message').value, width, height, mono: $('mono').checked, screen });
+  if (!r.error) await draw(r, screen, size);
+  say(r.error || '', true);
+  work(false);
+};
+// A chart made before a change is no longer what the form asks for.
+$('form').oninput = () => {
+  if ($('done').hidden) return;
+  $('view').classList.add('old');
+  say('You changed the settings. Make the chart again to use them.');
+};
+
+// A screen chart must be shown one image pixel per screen pixel.
+function place() {
+  const c = $('stage').firstChild, dpr = devicePixelRatio;
+  if (!c) return;
+  c.style.width = c.width / dpr + 'px'; c.style.height = c.height / dpr + 'px';
+  c.style.left = Math.round((innerWidth * dpr - c.width) / 2) / dpr + 'px';
+  c.style.top = Math.round((innerHeight * dpr - c.height) / 2) / dpr + 'px';
+}
+$('show').onclick = async () => {
+  const c = document.createElement('canvas');
+  c.width = $('sheet').width; c.height = $('sheet').height;
+  c.getContext('2d').drawImage($('sheet'), 0, 0);
+  $('stage').replaceChildren(c); $('stage').hidden = false;
+  place();
+  try { await $('stage').requestFullscreen(); } catch { /* the window will do */ }
+};
+function hide() { $('stage').hidden = true; $('stage').replaceChildren(); if (document.fullscreenElement) document.exitFullscreen(); }
+$('stage').onclick = hide;
+addEventListener('keydown', e => { if (e.key === 'Escape') hide(); });
+document.onfullscreenchange = () => document.fullscreenElement ? place() : hide();
+addEventListener('resize', place);
+
+async function take(file) {
+  if (!file || busy) return;
+  try {
+    const bmp = await createImageBitmap(file), k = Math.min(1, MOST / Math.max(bmp.width, bmp.height));
+    const c = document.createElement('canvas'), g = c.getContext('2d');
+    c.width = Math.max(1, Math.round(bmp.width * k)); c.height = Math.max(1, Math.round(bmp.height * k));
+    g.imageSmoothingQuality = 'high';
+    // White paper shows through a transparent picture.
+    g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(bmp, 0, 0, c.width, c.height);
+    picture = g.getImageData(0, 0, c.width, c.height);
+    name = file.name.replace(/\.[^.]*$/, '') + '-chart';
+    $('picked').textContent = file.name;
+    put(picture); say('');
+  } catch {
+    say(`This browser can't open ${file.name} as a picture.`, true);
+  }
+}
+$('file').onchange = async e => { await take(e.target.files[0]); e.target.value = ''; };
+$('change').onclick = () => $('file').click();
+$('clear').onclick = () => { if (!busy) { picture = null; name = 'chart'; put(null); say(''); } };
+$('view').ondragover = e => { e.preventDefault(); $('view').classList.add('over'); };
+$('view').ondragleave = () => $('view').classList.remove('over');
+$('view').ondrop = e => { e.preventDefault(); $('view').classList.remove('over'); take(e.dataTransfer.files[0]); };
+
+const size = () => $($('screen').checked ? 'pixels' : 'paper');
+const chosen = () => size().value;
+function sizes() {
+  const screen = $('screen').checked;
+  for (const el of document.querySelectorAll('label.paper')) el.hidden = screen;
+  document.querySelector('label.screen').hidden = !screen;
+  // (Hidden, they must not hold the form up.)
+  $('other').hidden = $('w').disabled = $('h').disabled = size().value !== '';
+  $('unit').textContent = screen ? 'pixels' : 'mm';
+}
+$('form').onchange = e => {
+  // Fields that appear start from the last size.
+  if (['paper', 'pixels'].includes(e.target.id) || e.target.name === 'for') {
+    if (chosen()) [$('w').value, $('h').value] = chosen().split('x');
+    else if (e.target.name === 'for') [$('w').value, $('h').value] = $('screen').checked ? [1920, 1080] : [150, 200];
+  }
+  sizes();
+};
+[$('w').value, $('h').value] = $('paper').value.split('x');
+// (After a reload, a browser may keep the choices made before.)
+sizes();
+</script>
+</body>
+</html>
