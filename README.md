@@ -13,15 +13,12 @@ A. Koekemoer, A. Pagan (STScI), [CC BY 4.0](https://creativecommons.org/licenses
 
 ## Getting Started
 
-1. **Get the app.** [Astrolabel for Android](https://play.google.com/store/apps/details?id=org.jab.astrolabe)
-   is on Google Play.
-2. **Try it.** Open a [sample chart](https://jeffbreidenbach.github.io/astrolabel/)
-   on your computer display and point the phone at any part of it.
-3. **Create your own.** [Turn a picture into a chart](https://jeffbreidenbach.github.io/astrolabel/encode/)
-   in your browser, to print or show on a screen.
+1. Get the app for [Android](https://play.google.com/store/apps/details?id=org.jab.astrolabe).
+2. Scan a [sample chart](https://jeffbreidenbach.github.io/astrolabel/).
+3. Create your own [chart](https://jeffbreidenbach.github.io/astrolabel/encode/).
 
-To try it on paper, print the [sample charts](https://github.com/jeffbreidenbach/astrolabel/releases/download/sample-charts/astrolabel-sample-charts.pdf)
-(PDF) **at Actual size (100 %)**, not "Fit to page", ideally with a laser printer.
+You can also print [sample charts](https://github.com/jeffbreidenbach/astrolabel/releases/download/sample-charts/astrolabel-sample-charts.pdf)
+at Actual size (100 %).
 
 | 1 | 2 | 3 | 4 | 5 | 6 |
 |---|---|---|---|---|---|
