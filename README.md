@@ -134,8 +134,8 @@ Or download a
 [prebuilt executable](https://github.com/jeffbreidenbach/astrolabel/releases/latest)
 for Linux, macOS or Windows.
 
-Or install nothing, and
-[create a chart in your browser](https://jeffbreidenbach.github.io/astrolabel/encode/).
+Or use a
+[web interface](https://jeffbreidenbach.github.io/astrolabel/encode/).
 
 ## Encoding
 
