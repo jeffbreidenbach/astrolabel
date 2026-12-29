@@ -11,6 +11,15 @@ thumbnail can tell exactly where on the image it is looking.
 hatched one way or the other. Picture: NASA, ESA, CSA, STScI; J. DePasquale,
 A. Koekemoer, A. Pagan (STScI), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).*
 
+## Getting Started
+
+1. **Get the app.** [Astrolabel for Android](https://play.google.com/store/apps/details?id=org.jab.astrolabe)
+   is on Google Play.
+2. **Try it.** Open a [sample chart](https://jeffbreidenbach.github.io/astrolabel/)
+   on your computer display and point the phone at any part of it.
+3. **Create your own.** [Turn a picture into a chart](https://jeffbreidenbach.github.io/astrolabel/encode/)
+   in your browser, to print or show on a screen.
+
 ## Sample charts
 
 **[Sample charts for printing](https://github.com/jeffbreidenbach/astrolabel/releases/download/sample-charts/astrolabel-sample-charts.pdf)**: one PDF (9 MB), a chart on each
