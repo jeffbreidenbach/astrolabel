@@ -20,13 +20,9 @@ A. Koekemoer, A. Pagan (STScI), [CC BY 4.0](https://creativecommons.org/licenses
 3. **Create your own.** [Turn a picture into a chart](https://jeffbreidenbach.github.io/astrolabel/encode/)
    in your browser, to print or show on a screen.
 
-## Sample charts
-
-**[Sample charts for printing](https://github.com/jeffbreidenbach/astrolabel/releases/download/sample-charts/astrolabel-sample-charts.pdf)**: one PDF (9 MB), a chart on each
-US Letter page, plus a sheet to calibrate your printer. Print **at Actual size (100 %)**, not
-"Fit to page", on a laser printer.
-
-**[Sample charts for computer displays](https://jeffbreidenbach.github.io/astrolabel/)**: the same five charts.
+To try it on paper, print the [sample charts](https://github.com/jeffbreidenbach/astrolabel/releases/download/sample-charts/astrolabel-sample-charts.pdf)
+(PDF, 9 MB): five charts and a printer calibration sheet, on US Letter. Use a
+laser printer, and print **at Actual size (100 %)**, not "Fit to page".
 
 | 1 | 2 | 3 | 4 | 5 | 6 |
 |---|---|---|---|---|---|
@@ -231,7 +227,8 @@ Unlike printing, a color computer display has more precise control of color
 for individual pixels. An Astrolabel chart optimized for computer displays
 utilizes continuous tone with soft hatching darkening it. It should not be
 printed. Display it without rescaling; rescaling blurs the hatching and may
-stop it from decoding.
+stop it from decoding. See the
+[sample charts for computer displays](https://jeffbreidenbach.github.io/astrolabel/).
 
 ```bash
 astrolabel encode pictures/pillars-of-creation.jpg --screen --out screen/pillars.png --size-px 1236x2160 --origin 700,0
