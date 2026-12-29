@@ -1080,7 +1080,7 @@ fn payload_line(payload: &Option<Payload>, cells: f64) -> Result<String, String>
     };
     let share = (100.0 * NEEDED * len_bits(p)? as f64 / (SPLIT_DATA * cells)).round().min(100.0);
     let share = if share < 1.0 { "under 1%".into() } else { format!("about {share}%") };
-    Ok(format!("payload: {what}; needs {share} of the chart\n"))
+    Ok(format!("payload: {what}; needs {share} of the chart to decode\n"))
 }
 
 /// A payload for a terminal: a link as is (RFC 3986 characters only, so
