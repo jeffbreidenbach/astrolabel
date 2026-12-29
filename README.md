@@ -18,7 +18,7 @@ A. Koekemoer, A. Pagan (STScI), [CC BY 4.0](https://creativecommons.org/licenses
 3. Create your own [chart](https://jeffbreidenbach.github.io/astrolabel/encode/).
 
 You can also print [sample charts](https://github.com/jeffbreidenbach/astrolabel/releases/download/sample-charts/astrolabel-sample-charts.pdf)
-at Actual size (100 %).
+at Actual Size (100 %).
 
 | 1 | 2 | 3 | 4 | 5 | 6 |
 |---|---|---|---|---|---|
