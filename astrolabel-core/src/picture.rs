@@ -85,6 +85,54 @@ fn resize_taps(len: usize, n: usize) -> Vec<(usize, Vec<f32>)> {
         .collect()
 }
 
+/// What `f` gives for each color of a picture, worked out once per distinct
+/// color: a scaled photo repeats most of its colors.
+pub(crate) struct ByColor<T> {
+    /// A bit per color, set for those in the picture.
+    seen: Vec<u64>,
+    /// How many are set before each word of `seen`.
+    before: Vec<u32>,
+    values: Vec<T>,
+}
+
+impl<T: Copy + Default + Send> ByColor<T> {
+    pub(crate) fn new(rgb: &[u8], f: impl Fn([u8; 3]) -> T + Sync) -> Self {
+        let mut seen = vec![0u64; (1 << 24) / 64];
+        for p in rgb.as_chunks::<3>().0 {
+            let c = color(p);
+            seen[c / 64] |= 1 << (c % 64);
+        }
+        let mut colors = vec![];
+        let mut before = Vec::with_capacity(seen.len());
+        for (k, &word) in seen.iter().enumerate() {
+            before.push(colors.len() as u32);
+            let mut left = word;
+            while left != 0 {
+                colors.push((k * 64) as u32 + left.trailing_zeros());
+                left &= left - 1;
+            }
+        }
+        let mut values = vec![T::default(); colors.len()];
+        par_rows(&mut values, 1, |k, v| {
+            let [_, r, g, b] = colors[k].to_be_bytes();
+            v[0] = f([r, g, b]);
+        });
+        ByColor { seen, before, values }
+    }
+
+    /// The value for a pixel of the picture.
+    pub(crate) fn get(&self, p: &[u8]) -> T {
+        let c = color(p);
+        let below = self.seen[c / 64] & ((1 << (c % 64)) - 1);
+        self.values[(self.before[c / 64] + below.count_ones()) as usize]
+    }
+}
+
+/// A pixel's color as one number.
+fn color(p: &[u8]) -> usize {
+    (p[0] as usize) << 16 | (p[1] as usize) << 8 | p[2] as usize
+}
+
 /// Runs `f(y, row)` over every `row_len`-long row of `out`, in bands of
 /// rows on all cores.
 pub(crate) fn par_rows<T: Send>(out: &mut [T], row_len: usize, f: impl Fn(usize, &mut [T]) + Sync) {

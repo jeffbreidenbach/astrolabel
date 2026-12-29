@@ -30,6 +30,8 @@ pub(crate) fn draw(rgb: &[u8], width: usize, origin: (i64, i64), turn: f64, cell
     let mut out = vec![0u8; rgb.len()];
     par_rows(&mut out, width * 3, |y, row| {
         let mut bits = HashMap::new();
+        // The last cell and its bit: most samples are in the same one.
+        let mut last = ((i64::MIN, i64::MIN), 0);
         for x in 0..width {
             let mut on = 0;
             for sy in 0..SS {
@@ -38,8 +40,10 @@ pub(crate) fn draw(rgb: &[u8], width: usize, origin: (i64, i64), turn: f64, cell
                     let (mx, my) = map(px, py);
                     let (cx, cy) = (gx0 + mx, gy0 + my);
                     let c = ((cx / CELL as f64).floor() as i64, (cy / CELL as f64).floor() as i64);
-                    let bit = *bits.entry(c).or_insert_with(|| codes.cell_bit(c.0, c.1));
-                    on += hatch_at(cx, cy, bit, HATCH_WIDTH * PERIOD as f32) as usize;
+                    if c != last.0 {
+                        last = (c, *bits.entry(c).or_insert_with(|| codes.cell_bit(c.0, c.1)));
+                    }
+                    on += hatch_at(cx, cy, last.1, HATCH_WIDTH * PERIOD as f32) as usize;
                 }
             }
             let dark = STRENGTH * on as f64 / (SS * SS) as f64;

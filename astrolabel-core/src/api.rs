@@ -142,10 +142,11 @@ impl Chart {
         Ok(match picture.pixels {
             Pixels::Rgb(rgb) => {
                 let px = crate::picture::cover::<3>(rgb, picture.width, picture.height, w, h);
-                self.draw(&codes, &|x, y| {
-                    let p = &px[3 * (y * w + x)..];
-                    hatch_color(p[0] as f32 / 255.0, p[1] as f32 / 255.0, p[2] as f32 / 255.0, tones)
-                })
+                let toners = crate::picture::ByColor::new(&px, |p| {
+                    let [r, g, b] = p.map(|v| v as f32 / 255.0);
+                    hatch_color(r, g, b, tones)
+                });
+                self.draw(&codes, &|x, y| toners.get(&px[3 * (y * w + x)..]))
             }
             Pixels::Gray(gray) => {
                 let px = crate::picture::cover::<1>(gray, picture.width, picture.height, w, h);
