@@ -31,7 +31,7 @@
   #bar { width: 100%; height: 10px; accent-color: var(--accent); }
   #say { margin: 14px 0 4px; } #say:empty { display: none; } #say.bad { color: var(--bad); }
   #card { display: flex; align-items: center; gap: 14px; margin: 18px 0 10px; padding: 12px 14px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; }
-  #type { flex: none; width: 40px; height: 50px; display: grid; place-content: end center; padding-bottom: 6px; clip-path: polygon(0 0, 68% 0, 100% 24%, 100% 100%, 0 100%); background: #b3392f; color: #fff; font-size: 12px; font-weight: 700; } #type.png { background: #2b7a4b; }
+  #type { flex: none; width: 40px; height: 50px; display: grid; place-content: end center; padding-bottom: 6px; clip-path: polygon(0 0, 68% 0, 100% 24%, 100% 100%, 0 100%); background: #b3392f; color: #fff; font-size: 12px; font-weight: 700; } #type.png { background: #2b7a4b; } #type.ps { background: #4a57a8; }
   #card div { flex: 1; min-width: 0; } #called { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #needs { overflow-wrap: anywhere; } #needs::first-letter { text-transform: uppercase; }
   #stage { position: fixed; inset: 0; background: #000; cursor: pointer; } #stage canvas { position: absolute; image-rendering: pixelated; }
@@ -62,6 +62,9 @@
         <option value="105x148">A6, 105 × 148 mm</option>
         <option value="">Other…</option>
       </select></label>
+    <div class="paper" role="radiogroup" aria-labelledby="as" hidden><span class="name" id="as">File type</span>
+      <label><input type="radio" name="as" id="pdf" checked> PDF</label> &nbsp;
+      <label><input type="radio" name="as" id="ps"> PostScript</label></div>
     <label class="screen"><span class="name">Screen size</span>
       <select id="pixels">
         <option value="1920x1080">1920 × 1080</option>
@@ -157,21 +160,23 @@ function put(img) {
 }
 function say(text, bad) { $('say').textContent = text; $('say').className = bad ? 'bad' : ''; }
 
-async function draw(r, screen, size) {
+async function draw(r, type, size) {
+  const screen = type === 'png';
   const h = r.rgb.length / 3 / r.w, img = new ImageData(r.w, h);
   for (let i = 0; i < r.w * h; i++) {
     for (let c = 0; c < 3; c++) img.data[4 * i + c] = r.rgb[3 * i + c];
     img.data[4 * i + 3] = 255;
   }
   put(img);
-  const file = screen ? await new Promise(done => $('sheet').toBlob(done, 'image/png')) : new Blob([r.pdf], { type: 'application/pdf' });
-  const type = screen ? 'png' : 'pdf', mb = file.size / 1e6;
+  const file = screen ? await new Promise(done => $('sheet').toBlob(done, 'image/png')) : new Blob([r.file], { type: type === 'pdf' ? 'application/pdf' : 'application/postscript' });
+  const mb = file.size / 1e6;
   URL.revokeObjectURL(url);
   $('save').href = url = URL.createObjectURL(file);
   $('save').download = $('called').textContent = `${name}.${type}`;
   $('type').className = type; $('type').textContent = type.toUpperCase();
   $('about').textContent = `${screen ? `${r.w} × ${h}` : size} · ${mb < 1 ? Math.ceil(mb * 1000) + ' kB' : mb.toFixed(1) + ' MB'}`;
-  $('tip').textContent = screen ? 'Always show at 100%.' : 'Print it at Actual Size (100%), not Fit to Page.';
+  $('tip').textContent = { png: 'Always show at 100%.', pdf: 'Print it at Actual Size (100%), not Fit to Page.',
+    ps: 'Send it straight to a PostScript 3 printer: nc -N my-printer.local 9100 < chart.ps' }[type];
   $('needs').textContent = r.say;
   $('show').hidden = !screen;
   $('done').hidden = false;
@@ -185,7 +190,7 @@ function work(on) {
 }
 $('form').onsubmit = async e => {
   e.preventDefault();
-  const screen = $('screen').checked;
+  const screen = $('screen').checked, ps = $('ps').checked;
   const [width, height] = (chosen() || $('w').value + 'x' + $('h').value).split('x').map(Number);
   const size = chosen() ? $('paper').selectedOptions[0].textContent.split(',')[0] : `${width} × ${height} mm`;
   work(true);
@@ -193,8 +198,8 @@ $('form').onsubmit = async e => {
   $('done').hidden = true;
   $('view').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   const r = await make({ rgba: picture ? picture.data : [], pw: picture ? picture.width : 0, ph: picture ? picture.height : 0,
-    message: $('message').value, width, height, mono: $('mono').checked, screen });
-  if (!r.error) await draw(r, screen, size);
+    message: $('message').value, width, height, mono: $('mono').checked, screen, ps });
+  if (!r.error) await draw(r, screen ? 'png' : ps ? 'ps' : 'pdf', size);
   say(r.error || '', true);
   work(false);
 };
@@ -255,7 +260,7 @@ const size = () => $($('screen').checked ? 'pixels' : 'paper');
 const chosen = () => size().value;
 function sizes() {
   const screen = $('screen').checked;
-  for (const el of document.querySelectorAll('label.paper')) el.hidden = screen;
+  for (const el of document.querySelectorAll('.paper')) el.hidden = screen;
   document.querySelector('label.screen').hidden = !screen;
   // (Hidden, they must not hold the form up.)
   $('other').hidden = $('w').disabled = $('h').disabled = size().value !== '';

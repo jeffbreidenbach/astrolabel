@@ -1,6 +1,7 @@
 //! What the chart maker web page (index.html, by way of worker.js) calls.
 //! A browser gives this one thread, so the page runs several copies, each
-//! drawing a strip of the chart; one of them then puts the strips in a PDF.
+//! drawing a strip of the chart; one of them then puts the strips in
+//! a PDF or .ps file.
 //! One call at a time; results stay until the next.
 
 use astrolabel_core::{Chart, EncodeError, Image, Payload};
@@ -12,7 +13,7 @@ const CELL_MM: f64 = 1.355;
 /// The preview is this much smaller than the sheet.
 const SHRINK: usize = 4;
 
-/// The last call's results: the PDF or a strip of it, the preview (RGB), and
+/// The last call's results: the file or a strip of it, the preview (RGB), and
 /// what to say of them, or of why there are none.
 static OUT: Mutex<[Vec<u8>; 3]> = Mutex::new([vec![], vec![], vec![]]);
 
@@ -26,13 +27,14 @@ pub extern "C" fn out_len(which: usize) -> usize {
     OUT.lock().unwrap()[which].len()
 }
 
-/// The PDF the last strip belongs to.
+/// The file the last strip belongs to.
 static SHEET: Mutex<Option<Sheet>> = Mutex::new(None);
 
 struct Sheet {
     size: (usize, usize),
     paper: (f64, f64),
     mono: bool,
+    ps: bool,
     subject: String,
 }
 
@@ -47,7 +49,7 @@ const MARGIN: f64 = 6.35;
 
 /// Makes a chart of `picture`, RGB, `pw` × `ph` px (0 × 0: plain gray), that
 /// carries `message`: a link, any other text, or empty. For a sheet of
-/// `width` × `height` mm, turned to suit the picture; or if `screen`, for a
+/// `width` × `height` mm, turned to suit the picture, as a PDF or, if `ps`, PostScript; or if `screen`, for a
 /// screen of `width` × `height` px, the preview then being the chart itself.
 /// Draws strip `part` of `parts`. Returns the preview's width, or 0 if the
 /// chart can't be made.
@@ -65,12 +67,13 @@ pub unsafe extern "C" fn encode(
     height: f64,
     mono: bool,
     screen: bool,
+    ps: bool,
     part: usize,
     parts: usize,
 ) -> usize {
     let taken = |p, n| Vec::from_raw_parts(p, n, n);
     let (rgb, message) = (taken(picture, pw * ph * 3), taken(message, len));
-    let ask = Ask { rgb, size: (pw, ph), message: String::from_utf8_lossy(&message).trim().into(), mono };
+    let ask = Ask { rgb, size: (pw, ph), message: String::from_utf8_lossy(&message).trim().into(), mono, ps };
     let made = if screen { ask.screen(width, height, (part, parts)) } else { ask.paper(width, height, (part, parts)) };
     let (out, w) = match made {
         Ok((strip, small, about, w)) => ([strip, small, about.into_bytes()], w),
@@ -80,7 +83,7 @@ pub unsafe extern "C" fn encode(
     w
 }
 
-/// Puts `rows`, every strip in order, in the PDF of the last one drawn here.
+/// Puts `rows`, every strip in order, in the file of the last one drawn here.
 ///
 /// # Safety
 /// `rows` is from [`alloc`], with this length.
@@ -88,7 +91,7 @@ pub unsafe extern "C" fn encode(
 pub unsafe extern "C" fn finish(rows: *mut u8, len: usize) {
     let rows = Vec::from_raw_parts(rows, len, len);
     if let Some(s) = SHEET.lock().unwrap().take() {
-        OUT.lock().unwrap()[0] = astrolabel_cli::web_pdf(rows, s.size, s.paper, DPI, s.mono, &s.subject);
+        OUT.lock().unwrap()[0] = astrolabel_cli::web_sheet(rows, s.size, s.paper, DPI, s.mono, s.ps, &s.subject);
     }
 }
 
@@ -115,6 +118,7 @@ struct Ask {
     size: (usize, usize),
     message: String,
     mono: bool,
+    ps: bool,
 }
 
 impl Ask {
@@ -137,8 +141,8 @@ impl Ask {
         let about = self.needs(nx * ny)?;
         let subject = format!("Astrolabel chart; {nx} x {ny} cells of {CELL_MM} mm");
         let mono = self.plain() || self.mono;
-        let (strip, small) = astrolabel_cli::web_rows(planes, w, mono, SHRINK);
-        *SHEET.lock().unwrap() = Some(Sheet { size: (w, h), paper, mono, subject });
+        let (strip, small) = astrolabel_cli::web_rows(planes, w, mono, self.ps, SHRINK);
+        *SHEET.lock().unwrap() = Some(Sheet { size: (w, h), paper, mono, ps: self.ps, subject });
         Ok((strip, small, about, w / SHRINK))
     }
 

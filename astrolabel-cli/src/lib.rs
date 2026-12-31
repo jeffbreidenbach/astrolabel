@@ -1819,11 +1819,11 @@ fn pack_bits(sep: &Separations, bits: usize, value: impl Fn(usize) -> u8) -> Pac
 }
 
 /// For the web page (astrolabel-web), not a public API: rows of a chart
-/// packed for [`web_pdf`], and as an RGB image `1 / shrink` their size, about
+/// packed for [`web_sheet`] (`ps`: for a .ps file), and as an RGB image `1 / shrink` their size, about
 /// as they look printed: in the toners' measured colors, not the pure ones a
 /// PDF asks for them with ([`TONER_RGB`]), mixed as light is in paper.
 #[doc(hidden)]
-pub fn web_rows(planes: [Vec<u8>; 4], width: usize, mono: bool, shrink: usize) -> (Vec<u8>, Vec<u8>) {
+pub fn web_rows(planes: [Vec<u8>; 4], width: usize, mono: bool, ps: bool, shrink: usize) -> (Vec<u8>, Vec<u8>) {
     let sep = Separations { width, height: planes[3].len() / width, planes };
     let (w, h) = (width / shrink, sep.height / shrink);
     // Each toner mix's color, to the power 1 / 2.5, in which they average.
@@ -1843,15 +1843,27 @@ pub fn web_rows(planes: [Vec<u8>; 4], width: usize, mono: bool, shrink: usize) -
             small.extend(sum.map(|v| (255.0 * srgb((v / (shrink * shrink) as f32).powf(2.5))).round() as u8));
         }
     }
-    (pack(&sep, mono).data, small)
+    let packed = if ps && !mono { pack_bits(&sep, 4, |k| (0..4).map(|t| sep.planes[t][k] << t).sum()) } else { pack(&sep, mono) };
+    (packed.data, small)
 }
 
-/// For the web page too: the PDF, on `paper` (mm), of every row from
-/// [`web_rows`], in order.
+/// For the web page too: the PDF, or .ps file, on `paper` (mm), of every row
+/// from [`web_rows`], in order.
 #[doc(hidden)]
-pub fn web_pdf(rows: Vec<u8>, (width, height): (usize, usize), paper: (f64, f64), dpi: u32, mono: bool, about: &str) -> Vec<u8> {
+pub fn web_sheet(rows: Vec<u8>, (width, height): (usize, usize), paper: (f64, f64), dpi: u32, mono: bool, ps: bool, about: &str) -> Vec<u8> {
     let paper = (paper.0 / 25.4 * 72.0, paper.1 / 25.4 * 72.0);
-    pdf_pages(&[(&Packed { width, height, data: rows }, &[], &[])], paper, dpi, mono, about, None)
+    let mut sheet = Packed { width, height, data: rows };
+    if !ps {
+        return pdf_pages(&[(&sheet, &[], &[])], paper, dpi, mono, about, None);
+    }
+    if !mono {
+        // Only the whole sheet shows how far each pixel is from black's edge.
+        let row = width.div_ceil(2);
+        let toners = |k: usize| sheet.data[k / width * row + k % width / 2] >> (4 - k % width % 2 * 4);
+        let planes = std::array::from_fn(|t| (0..width * height).map(|k| toners(k) >> t & 1).collect());
+        sheet = pack_toners(&Separations { width, height, planes }, false);
+    }
+    ps_page(&(&sheet, &[], &[]), paper, dpi, mono, about, None)
 }
 
 /// PDF with one page per separations, each an image at exactly `dpi`.
@@ -1969,7 +1981,7 @@ findfont dup length dict copy dup /Encoding WinAnsi put dup /FID undef definefon
 /// toners, all or nothing, with nothing to convert or screen. (A Brother
 /// HL-3170CDW screens the mixes it makes of a PDF's RGB.)
 /// Printed at its size whatever the paper: page size policy 5 takes the nearest
-/// paper, unscaled.
+/// paper, unscaled. A wide page is turned to print on upright paper.
 fn ps_page(page: &Page, paper: (f64, f64), dpi: u32, mono: bool, about: &str, caption: Option<&str>) -> Vec<u8> {
     let (w, h) = (page.0.width, page.0.height);
     let (content, page_w, page_h) = page_content(page, paper, dpi, mono, caption);
@@ -1980,6 +1992,13 @@ fn ps_page(page: &Page, paper: (f64, f64), dpi: u32, mono: bool, about: &str, ca
         false => (format!("[/Indexed /DeviceCMYK 15 <{toners}>] setcolorspace "), 4, "image"),
     };
     let decode = if mono { 1 } else { 15 };
+    let (paper_w, paper_h, turn) = if page_w > page_h {
+        // (By whole pixels, to stay on the printer's grid.)
+        let px = 72.0 / dpi as f64;
+        (page_h, page_w, format!("90 rotate 0 -{:.4} translate\n", (page_h / px).floor() * px))
+    } else {
+        (page_w, page_h, String::new())
+    };
     let head = format!(
         "%!PS-Adobe-3.0\n%%LanguageLevel: 3\n%%Title: {}\n%%Creator: astrolabel, symbology {SYMBOLOGY_VERSION}\n%%BoundingBox: 0 0 {} {}\n%%Pages: 1\n%%EndComments\n\
          {PS_PROLOG}/Do {{pop {space}/A currentfile /ASCII85Decode filter def
@@ -1988,10 +2007,10 @@ fn ps_page(page: &Page, paper: (f64, f64), dpi: u32, mono: bool, about: &str, ca
 %%Page: 1 1
 mark {{<</HWResolution [{dpi} {dpi}]>> setpagedevice}} stopped cleartomark
 mark {{<</Policies <</PageSize 5>>>> setpagedevice}} stopped cleartomark
-<</PageSize [{page_w:.2} {page_h:.2}] /ImagingBBox null>> setpagedevice\n",
+<</PageSize [{paper_w:.2} {paper_h:.2}] /ImagingBBox null>> setpagedevice\n{turn}",
         line(about),
-        page_w.ceil(),
-        page_h.ceil()
+        paper_w.ceil(),
+        paper_h.ceil()
     );
     let (before, after) = content.split_once("/Im0 Do ").expect("the page draws its image");
     let mut out = format!("{head}{before}/Im0 Do\n").into_bytes();
@@ -2064,6 +2083,21 @@ mod tests {
         }
         let px = |v: &[u8]| v.iter().filter(|&&v| v == 1).count();
         assert_eq!(px(&laid), px(&taken));
+    }
+
+    /// The web page's .ps, drawn in strips, has the toners of one drawn whole.
+    #[test]
+    fn web_strips_join() {
+        let (w, h) = (41, 24);
+        let mut rng = Rng::new(5);
+        let blocks: Vec<u8> = (0..4 * w * h).map(|_| !rng.next_u64().is_multiple_of(4) as u8).collect();
+        let planes: [Vec<u8>; 4] = std::array::from_fn(|t| (0..w * h).map(|k| blocks[t * w * h + k / w / 6 * w + k % w / 6]).collect());
+        let rows = (0..h).step_by(8).flat_map(|y| web_rows(std::array::from_fn(|t| planes[t][y * w..(y + 8) * w].to_vec()), w, false, true, 4).0).collect();
+        let whole = pack_toners(&Separations { width: w, height: h, planes }, false);
+        assert!(
+            web_sheet(rows, (w, h), (100.0, 100.0), 600, false, true, "")
+                == ps_page(&(&whole, &[], &[]), (100.0 / 25.4 * 72.0, 100.0 / 25.4 * 72.0), 600, false, "", None)
+        );
     }
 
     /// Transparent parts of a picture are white, half-transparent black gray.

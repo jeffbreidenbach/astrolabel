@@ -13,14 +13,14 @@ onmessage = async ({ data: q }) => {
     const out = k => new Uint8Array(wasm.memory.buffer, wasm.out_ptr(k), wasm.out_len(k)).slice();
     if (q.strips) {
       wasm.finish(give(q.strips), q.strips.length);
-      postMessage({ id: q.id, pdf: out(0) });
+      postMessage({ id: q.id, file: out(0) });
       return;
     }
     // Canvas pixels are RGBA.
     const n = q.pw * q.ph, rgb = new Uint8Array(3 * n);
     for (let i = 0; i < n; i++) for (let c = 0; c < 3; c++) rgb[3 * i + c] = q.rgba[4 * i + c];
     const text = new TextEncoder().encode(q.message);
-    const w = wasm.encode(give(rgb), q.pw, q.ph, give(text), text.length, q.width, q.height, q.mono, q.screen, q.part, q.parts);
+    const w = wasm.encode(give(rgb), q.pw, q.ph, give(text), text.length, q.width, q.height, q.mono, q.screen, q.ps, q.part, q.parts);
     const say = new TextDecoder().decode(out(2));
     if (!w) return postMessage({ id: q.id, error: say });
     const strip = out(0), small = out(1);
