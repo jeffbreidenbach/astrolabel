@@ -150,13 +150,14 @@ caption and a message: an https link, text, or a file's bytes.
 
 1. **PostScript gives the best results.** If your printer speaks PostScript 3,
    make a `.ps` chart. It tells the printer which toner goes on every pixel,
-   for more vibrant color, and prints at its exact size. Send it straight to
-   the printer, by its name or address on the network, not from a viewer's
-   print dialog:
+   for more vibrant color, and prints at its exact size. Send it from
+   the command line, not from a viewer's print dialog, so that nothing converts
+   it on the way.
 
    ```bash
    astrolabel encode picture.jpg --out out/chart.ps
-   nc -N my-printer.local 9100 < out/chart.ps
+   lpstat -e    # lists your printers
+   lp -d my-printer -o raw out/chart.ps
    ```
 
 2. **PDF works with any printer.** Print at Actual Size (100 %), not Fit to
@@ -166,20 +167,19 @@ caption and a message: an https link, text, or a file's bytes.
    Use `gray` instead of `color` for monochrome printing. If more than one
    printer is on the network, it lists them; select the one you want after
    the PDF.
-   
+
    ```bash
    astrolabel encode picture.jpg --out out/chart.pdf
    tools/ipp-print.sh out/chart.pdf color
    ```
 
-4. **Optimize the printer.** Run the printer's own color registration and
+3. **Optimize the printer.** Run the printer's own color registration and
    calibration, usually in its menu or maintenance tool. Turn off color
    management in the driver, if you can.
 
-   
-6. **Calibrate for a new printer.** Print the calibration sheet, from the
+4. **Calibrate for a new printer.** Print the calibration sheet, from the
    sample charts or with the command below. For best results, match the
-   calibration sheet should match your planned prints as closely as possible.
+   calibration sheet to your planned prints as closely as possible.
    Use the same file format (`.ps` or `.pdf`) and the same cell size.
 
    ```bash
@@ -198,7 +198,7 @@ caption and a message: an https link, text, or a file's bytes.
    astrolabel encode picture.jpg --tones out/my-printer.json --out out/chart.ps
    ```
 
-8. **Finer cells.** Charts print with 1.355 mm cells by default. For
+5. **Finer cells.** Charts print with 1.355 mm cells by default. For
    a finer look, with more of the picture's detail and less visible hatching,
    print 0.677 mm cells. Finer cells require better imaging to decode.
 
@@ -206,7 +206,7 @@ caption and a message: an https link, text, or a file's bytes.
    astrolabel encode picture.jpg --cell-mm 0.677 --out out/chart.pdf
    ```
 
-9. **Commercial printing.** A print shop's offset or digital press normally
+6. **Commercial printing.** A print shop's offset or digital press normally
    re-screens images with its own halftone, which would erase the hatching.
    Make the chart at the press's resolution as a `.tif` (for example
    `--dpi 2400 --out out/chart.tif`; cells keep their size on paper): CMYK separations,

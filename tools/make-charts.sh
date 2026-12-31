@@ -54,11 +54,15 @@ cat > "$out/NOTES.md" <<'EOF'
 | flat 25 % gray, black toner only: easiest to print and decode | [PDF](https://github.com/jeffbreidenbach/astrolabel/releases/download/sample-charts/5-gray.pdf) or [PostScript](https://github.com/jeffbreidenbach/astrolabel/releases/download/sample-charts/5-gray.ps) |
 | printer calibration sheet | [PDF](https://github.com/jeffbreidenbach/astrolabel/releases/download/sample-charts/6-calibration.pdf) or [PostScript](https://github.com/jeffbreidenbach/astrolabel/releases/download/sample-charts/6-calibration.ps) |
 
-**PDF:** print at Actual Size (100 %), not Fit to Page.
+**PostScript** gives the best results, if your printer speaks PostScript 3.
+Send it from the command line, not from a viewer's print dialog:
 
-**PostScript** gives the best results, if your printer speaks PostScript 3. Send
-it straight to the printer, by its name or address on the network:
-`nc -N my-printer.local 9100 < 1-pillars.ps`
+```bash
+lpstat -e    # lists your printers
+lp -d my-printer -o raw 1-pillars.ps
+```
+
+**PDF** works with any printer. Print at Actual Size (100 %), not Fit to Page.
 
 Sample charts for computer displays: https://jeffbreidenbach.github.io/astrolabel/
 
