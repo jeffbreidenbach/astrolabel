@@ -1246,7 +1246,8 @@ pub fn carrier_llrs(reads: &[CellRead], codes: &CodeSet) -> Option<CarrierLlrs> 
             }
             let (q2, x2) = (q2 / n as f64, x2 / n as f64);
             // σ² per part; the two in-phase parts carry 2σ² of noise.
-            let var = q2 / 2.0;
+            // (A perfect picture has none; no cell is ever quite certain.)
+            let var = (q2 / 2.0).max(1e-9 * x2);
             let a2 = (x2 - 2.0 * var).max(0.1 * x2);
             if a2 <= 0.0 {
                 return None;

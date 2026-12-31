@@ -337,10 +337,6 @@ pub fn verified_region<const C: usize>(
     // lightest chart (floor hatch lines) at least 0.028.
     const MIN_HATCH_ENERGY: f64 = 0.008;
     let loffs: [f64; SL] = std::array::from_fn(|k| (k as f64 + 0.5) / SL as f64 - 0.5);
-    let lphase: [[f64; 2]; SL] = std::array::from_fn(|k| {
-        let a = std::f64::consts::TAU * 2.0 * k as f64 / 8.0;
-        [a.cos(), a.sin()]
-    });
     // Per cell: the direction measure, the contrast, and both carriers
     // (complex, relative to the mean level: re1, im1, re2, im2).
     let measure = |i: i64, j: i64, du: f64, dv: f64| -> Option<(f64, f64, [f64; 4])> {
@@ -352,25 +348,23 @@ pub fn verified_region<const C: usize>(
         if cc.0 < reach || cc.1 < reach || cc.0 > w - 1.0 - reach || cc.1 > ht - 1.0 - reach {
             return None;
         }
-        // z[k][dir] = Σ darkness · e^{−2πi u}, u = (x ± y)/8 over sample px (2u, 2v).
-        let (mut z, mut mean, mut sq) = ([[[0.0f64; 2]; 2]; C], [0.0; C], [0.0; C]);
+        // Samples 2 px apart are a quarter period of u = (x ± y)/8 per step:
+        // the sums over each quarter, per direction, are all it takes.
+        let (mut q, mut sq) = ([[[0.0f64; C]; 4]; 2], [0.0; C]);
         for (vi, &v) in loffs.iter().enumerate() {
             for (ui, &u) in loffs.iter().enumerate() {
                 let c = rgb(cc.0 + u * ax + v * bx, cc.1 + u * ay + v * by);
-                // Samples 2 px apart: a quarter period of u per step.
-                let p1 = lphase[(ui + vi) % SL];
-                let p2 = lphase[(ui + SL - vi) % SL];
+                let (q1, q2) = ((ui + vi) % 4, (ui + SL - vi) % 4);
                 for k in 0..C {
-                    let d = -c[k];
-                    z[k][0][0] += d * p1[0];
-                    z[k][0][1] -= d * p1[1];
-                    z[k][1][0] += d * p2[0];
-                    z[k][1][1] -= d * p2[1];
-                    mean[k] += c[k];
+                    q[0][q1][k] += c[k];
+                    q[1][q2][k] += c[k];
                     sq[k] += c[k] * c[k];
                 }
             }
         }
+        // z[k][dir] = Σ darkness · e^{−2πi u}, u = (x ± y)/8 over sample px (2u, 2v).
+        let z: [[[f64; 2]; 2]; C] = std::array::from_fn(|k| q.map(|q| [q[2][k] - q[0][k], q[1][k] - q[3][k]]));
+        let mean: [f64; C] = std::array::from_fn(|k| q[0].iter().map(|q| q[k]).sum());
         let n = (SL * SL) as f64;
         let vk: [f64; C] = std::array::from_fn(|k| (sq[k] / n - (mean[k] / n).powi(2)).max(0.0));
         let wk = vk.map(|v| v + 1.0);
@@ -492,16 +486,23 @@ pub fn verified_region<const C: usize>(
     let start = (fx.round() as i64).div_euclid(bs);
     let start_y = (fy.round() as i64).div_euclid(bs);
     let mut done = vec![false; cols * rows];
-    if let Some(k0) = region.index(start, start_y) {
-        let (c0, r0) = (k0 % cols, k0 / cols);
-        // The fix's own block, where the fix puts it.
-        let (s0, o0) = place(c0, r0, 0.0, 0.0).unwrap_or((f64::NEG_INFINITY, (0.0, 0.0)));
-        done[k0] = true;
-        if s0.is_finite() {
-            score[k0] = s0 as f32;
+    // The region grows from the fix's own block, where the fix puts it, or if
+    // that one can't be read (glare, faint hatch lines), from the nearest that
+    // can: the fix was read from a window of about this reach.
+    // (Each has to match better than the fix's own: with many tried, table
+    // may well reach the threshold somewhere by chance.)
+    const SEED_CELLS: i64 = 12;
+    const SEED_THRESHOLD: f64 = 0.7;
+    let reach = SEED_CELLS / bs;
+    let mut seeds: Vec<(i64, i64)> = (-reach..=reach).flat_map(|dr| (-reach..=reach).map(move |dc| (dr, dc))).collect();
+    seeds.sort_by_key(|&(dr, dc)| dr * dr + dc * dc);
+    for (dr, dc) in seeds {
+        let Some(k0) = region.index(start + dc, start_y + dr) else { continue };
+        let Some((s0, o0)) = place(k0 % cols, k0 / cols, 0.0, 0.0) else { continue };
+        score[k0] = s0 as f32;
+        if s0 >= if (dr, dc) == (0, 0) { p.threshold } else { p.threshold.max(SEED_THRESHOLD) } {
+            done[k0] = true;
             region.offset[k0] = (o0.0 as f32, o0.1 as f32);
-        }
-        if s0 >= p.threshold {
             region.inside[k0] = true;
             // Best-first growth: the most certain blocks extend the region first,
             // so each new block's shift is predicted from good neighbors.
@@ -566,6 +567,7 @@ pub fn verified_region<const C: usize>(
                     }
                 }
             }
+            break;
         }
     }
     region.score = score;
@@ -1584,6 +1586,27 @@ mod tests {
             .collect();
         strays.sort();
         assert!(strays[2] <= 30, "neighbor cells claimed: {strays:?}");
+    }
+
+    /// Glare on the very spot the fix is at doesn't lose the piece.
+    #[test]
+    fn region_starts_beside_glare() {
+        let codes = CodeSet::chart();
+        let sc = scene(&codes);
+        let (gx, gy) = apply(&sc.hom, 30.0, 30.0).unwrap();
+        let found = |glare: f64| {
+            let rgb = |x: f64, y: f64| {
+                let p = sc.px[y.round() as usize * sc.w + x.round() as usize];
+                if (x - gx).hypot(y - gy) < glare {
+                    [255.0; 3]
+                } else {
+                    p.map(|v| v as f64 * 255.0)
+                }
+            };
+            verified_region(sc.w, sc.h, rgb, &sc.hom, &codes, 30.0, 30.0, &RegionParams::default()).count()
+        };
+        let (clean, glare) = (found(0.0), found(50.0));
+        assert!(clean > 100 && glare > clean * 9 / 10, "{clean} blocks, {glare} with glare");
     }
 
     /// Checks the region found in [`scene`], and returns how many cells of
