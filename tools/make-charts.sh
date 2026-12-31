@@ -5,7 +5,7 @@
 # (previews/page-<n>.jpg, the README's docs/charts/ images); NOTES.md for the
 # release; and the same charts for screens with a gallery to show them
 # (screen/). The charts workflow (.github/workflows/charts.yml) runs it; it
-# runs the same anywhere, given poppler-utils (pdftoppm).
+# runs the same anywhere, given ghostscript.
 #
 # Usage: tools/make-charts.sh <astrolabel binary> <out dir>
 set -eu
@@ -39,7 +39,8 @@ mkdir -p "$out/print" "$out/previews"
 n=0
 for name in pillars moon moon-puzzle pillars-puzzle gray calibration; do
     n=$((n + 1))
-    pdftoppm -jpeg -jpegopt quality=80 -scale-to 240 -singlefile "$tmp/$n.pdf" "$out/previews/page-$n"
+    # (From the .ps file: its toners show in their printed colors.)
+    gs -q -dNOPAUSE -dBATCH -sDEVICE=jpeg -dJPEGQ=80 -r176 -dDownScaleFactor=8 -sOutputFile="$out/previews/page-$n.jpg" "$tmp/$n.ps"
     mv "$tmp/$n.pdf" "$out/print/$n-$name.pdf"
     mv "$tmp/$n.ps" "$out/print/$n-$name.ps"
 done
