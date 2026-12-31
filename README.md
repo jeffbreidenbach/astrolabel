@@ -170,7 +170,7 @@ caption and a message: an https link, text, or a file's bytes.
    tools/ipp-print.sh chart.pdf color
    ```
 
-3. **Optimize the printer.** Run the printer's own color registration and
+3. **Tune the printer.** Run the printer's own color registration and
    calibration, usually in its menu or maintenance tool. Turn off color
    management in the driver, if you can.
 
