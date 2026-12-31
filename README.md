@@ -172,10 +172,12 @@ caption and a message: an https link, text, or a file's bytes.
    tools/ipp-print.sh out/chart.pdf color
    ```
 
-4. **Set up the printer.** Run the printer's own color registration and
+4. **Optimize the printer.** Run the printer's own color registration and
    calibration, usually in its menu or maintenance tool. Turn off color
    management in the driver, if you can.
-5. **Calibrate a new printer.** Print the calibration sheet, from the
+
+   
+6. **Calibrate for a new printer.** Print the calibration sheet, from the
    sample charts or with the command below, as the kind of file you will print
    (`.ps` or `.pdf`):
 
@@ -184,19 +186,18 @@ caption and a message: an https link, text, or a file's bytes.
    ```
 
    Scan it at 300 dpi or more, or photograph it flat, evenly lit and
-   filling the frame, then measure the printer's tones and toner colors and
-   print with them:
+   filling the frame. Measure the printer's tones and toner colors, to
+   generate a tone curve file for use in chart creation.
+   The default tone curves suit a Brother HL-3170CDW. Splotches the size of
+   cells usually mean poor color registration in the printer, which software
+   can only partly correct.
 
    ```bash
    astrolabel calibrate --image photo.jpg --tones out/my-printer.json
    astrolabel encode picture.jpg --tones out/my-printer.json --out out/chart.ps
    ```
 
-   The default tone curves suit a Brother HL-3170CDW. Splotches the size of
-   cells usually mean poor color registration in the printer, which software
-   can only partly correct.
-
-6. **Finer cells.** Charts print with 1.355 mm cells by default. For
+8. **Finer cells.** Charts print with 1.355 mm cells by default. For
    a finer look, with more of the picture's detail and less visible hatching,
    print 0.677 mm cells. Tone curves vary with cell size, so best practice is
    to calibrate with the same cell size you print with.
@@ -205,7 +206,7 @@ caption and a message: an https link, text, or a file's bytes.
    astrolabel encode picture.jpg --cell-mm 0.677 --out out/chart.pdf
    ```
 
-7. **Commercial printing.** A print shop's offset or digital press normally
+9. **Commercial printing.** A print shop's offset or digital press normally
    re-screens images with its own halftone, which would erase the hatching.
    Make the chart at the press's resolution as a `.tif` (for example
    `--dpi 2400 --out out/chart.tif`; cells keep their size on paper): CMYK separations,
