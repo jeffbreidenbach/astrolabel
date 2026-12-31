@@ -17,14 +17,13 @@ A. Koekemoer, A. Pagan (STScI), [CC BY 4.0](https://creativecommons.org/licenses
 2. Scan a [sample chart](https://jeffbreidenbach.github.io/astrolabel/).
 3. Create your own [chart](https://jeffbreidenbach.github.io/astrolabel/encode/).
 
-You can also print [sample charts](https://github.com/jeffbreidenbach/astrolabel/releases/download/sample-charts/astrolabel-sample-charts.pdf)
-at Actual Size (100 %), or as
-[PostScript](https://github.com/jeffbreidenbach/astrolabel/releases/download/sample-charts/astrolabel-sample-charts-ps.zip)
-if your printer supports it (see [Printing](#printing)).
-
 | 1 | 2 | 3 | 4 | 5 | 6 |
 |---|---|---|---|---|---|
 | <img src="docs/charts/page-1.jpg" alt="The Pillars of Creation chart" width="100"> | <img src="docs/charts/page-2.jpg" alt="The full Moon chart" width="100"> | <img src="docs/charts/page-3.jpg" alt="The Moon as nine puzzle pieces" width="100"> | <img src="docs/charts/page-4.jpg" alt="The Pillars as nine puzzle pieces" width="100"> | <img src="docs/charts/page-5.jpg" alt="A flat gray chart" width="100"> | <img src="docs/charts/page-6.jpg" alt="The printer calibration sheet" width="100"> |
+
+Print them: [PDF](https://github.com/jeffbreidenbach/astrolabel/releases/download/sample-charts/astrolabel-sample-charts.pdf) or
+[PostScript](https://github.com/jeffbreidenbach/astrolabel/releases/download/sample-charts/astrolabel-sample-charts-ps.zip).
+See [Printing](#printing).
 
 ## Version
 
@@ -151,8 +150,9 @@ caption and a message: an https link, text, or a file's bytes.
 
 ## Printing
 
-1. **Print every pixel 1:1.** Printers shrink full-sheet rasters to fit
-   their margins, which resamples the hatching. The small included utility
+1. **Print every pixel 1:1.** Print at Actual Size (100 %), not Fit to Page.
+   Even then, some printers shrink full-sheet rasters to fit their margins,
+   which resamples the hatching. The small included utility
    `tools/ipp-print.sh` sends a driverless (IPP Everywhere) printer a 600
    dpi raster of just its printable area:
 
