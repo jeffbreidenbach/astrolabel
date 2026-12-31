@@ -80,7 +80,8 @@ final class CameraBox: UIView {
     }
 
     /// Searching: an amber plus. Locked: a green cross along the chart's
-    /// axes, which turns and skews with the chart, with an arrowhead toward its up.
+    /// axes, which turns and skews with the chart, with an arrowhead toward its
+    /// up; amber on frames that miss.
     private func drawCross() {
         let path = CGMutablePath()
         if let f = live.lock, let s = live.shape {
@@ -104,7 +105,7 @@ final class CameraBox: UIView {
                 path.move(to: tip)
                 path.addLine(to: CGPoint(x: tip.x + 6 * (ux * 0.8 - side * uy * 0.6), y: tip.y + 6 * (uy * 0.8 + side * ux * 0.6)))
             }
-            line.strokeColor = Palette.green.cgColor
+            line.strokeColor = (live.live ? Palette.green : Palette.amber).cgColor
         } else {
             let c = CGPoint(x: bounds.midX, y: bounds.midY)
             path.move(to: CGPoint(x: c.x - 14, y: c.y)); path.addLine(to: CGPoint(x: c.x + 14, y: c.y))

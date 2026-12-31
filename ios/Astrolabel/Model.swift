@@ -25,6 +25,8 @@ struct LiveView {
     var shape: FrameShape?
     /// The lock shown: the last one, for a moment after it is lost.
     var lock: Fix?
+    /// Whether `lock` is this frame's own.
+    var live = false
     /// Chart motion (cells a second) under the frame's center.
     var velocity = (x: 0.0, y: 0.0)
 }
@@ -317,14 +319,16 @@ final class Model: ObservableObject {
         guard screen == .fix, !measuring else { return }
         let now = Self.now()
         msAvg = msAvg == 0 ? ms : 0.9 * msAvg + 0.1 * ms
-        if let fix, fix.accepted {
+        let live = fix?.accepted == true
+        if live {
             lastLock = fix
             lastLockAt = now
         }
-        // A lock is held briefly, so one missed frame doesn't make everything flicker.
+        // A lock is held briefly, so one missed frame doesn't make everything
+        // flicker. The crosshair and the chart's mark show every miss.
         let held = now - lastLockAt <= holdLock ? lastLock : nil
-        if let held { mark = (held.x, held.y, true) } else if let m = mark, m.live { mark = (m.x, m.y, false) }
-        onLive(LiveView(shape: shape, lock: held, velocity: velocity))
+        if live, let held { mark = (held.x, held.y, true) } else if let m = mark, m.live { mark = (m.x, m.y, false) }
+        onLive(LiveView(shape: shape, lock: held, live: live, velocity: velocity))
         askPayload(now, locked: held != nil)
         let note = String(format: "%.0f ms · v%@", msAvg, AppInfo.version)
         if let held {
