@@ -162,21 +162,20 @@ caption and a message: an https link, text, or a file's bytes.
 2. **PDF works with any printer.** Print at Actual Size (100 %), not Fit to
    Page. Even then, some printers shrink it to fit their margins, which blurs
    the hatching. To avoid that, `tools/ipp-print.sh` sends just the printable
-   area to a driverless (IPP Everywhere) printer:
-
+   area to a driverless (IPP Everywhere) printer.
+   Use `gray` instead of `color` for monochrome printing. If more than one
+   printer is on the network, it lists them; select the one you want after
+   the PDF.
+   
    ```bash
    astrolabel encode picture.jpg --out out/chart.pdf
    tools/ipp-print.sh out/chart.pdf color
    ```
 
-   Use `gray` instead of `color` for monochrome printing. If more than one
-   printer is on the network, it lists them; give the one you want after
-   the PDF.
-
-3. **Set up the printer.** Run the printer's own color registration and
+4. **Set up the printer.** Run the printer's own color registration and
    calibration, usually in its menu or maintenance tool. Turn off color
    management in the driver, if you can.
-4. **Calibrate a new printer.** Print the calibration sheet, from the
+5. **Calibrate a new printer.** Print the calibration sheet, from the
    sample charts or with the command below, as the kind of file you will print
    (`.ps` or `.pdf`):
 
@@ -197,7 +196,7 @@ caption and a message: an https link, text, or a file's bytes.
    cells usually mean poor color registration in the printer, which software
    can only partly correct.
 
-5. **Finer cells.** Charts print with 1.355 mm cells by default. For
+6. **Finer cells.** Charts print with 1.355 mm cells by default. For
    a finer look, with more of the picture's detail and less visible hatching,
    print 0.677 mm cells. Tone curves vary with cell size, so best practice is
    to calibrate with the same cell size you print with.
@@ -206,7 +205,7 @@ caption and a message: an https link, text, or a file's bytes.
    astrolabel encode picture.jpg --cell-mm 0.677 --out out/chart.pdf
    ```
 
-6. **Commercial printing.** A print shop's offset or digital press normally
+7. **Commercial printing.** A print shop's offset or digital press normally
    re-screens images with its own halftone, which would erase the hatching.
    Make the chart at the press's resolution as a `.tif` (for example
    `--dpi 2400 --out out/chart.tif`; cells keep their size on paper): CMYK separations,
