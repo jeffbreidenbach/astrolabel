@@ -174,7 +174,7 @@ caption and a message: an https link, text, or a file's bytes.
    calibration, usually in its menu or maintenance tool. Turn off color
    management in the driver, if you can.
 
-4. **Calibrate for a new printer (optional).** The default tone curves suit a
+4. **Calibrate for your printer (optional).** The default tone curves suit a
    Brother HL-3170CDW; calibrating can improve the tones on other printers.
    Print the calibration sheet, from the sample charts or with the command
    below. For best results, match the calibration sheet to your planned prints
