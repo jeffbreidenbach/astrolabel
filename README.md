@@ -21,7 +21,7 @@ A. Koekemoer, A. Pagan (STScI), [CC BY 4.0](https://creativecommons.org/licenses
 |---|---|---|---|---|---|
 | <img src="docs/charts/page-1.jpg" alt="The Pillars of Creation chart" width="100"> | <img src="docs/charts/page-2.jpg" alt="The full Moon chart" width="100"> | <img src="docs/charts/page-3.jpg" alt="The Moon as nine puzzle pieces" width="100"> | <img src="docs/charts/page-4.jpg" alt="The Pillars as nine puzzle pieces" width="100"> | <img src="docs/charts/page-5.jpg" alt="A flat gray chart" width="100"> | <img src="docs/charts/page-6.jpg" alt="The printer calibration sheet" width="100"> |
 
-You can also print the sample charts [PDF](https://github.com/jeffbreidenbach/astrolabel/releases/download/sample-charts/astrolabel-sample-charts.pdf) or
+You can also print the sample charts using [PDF](https://github.com/jeffbreidenbach/astrolabel/releases/download/sample-charts/astrolabel-sample-charts.pdf) or
 [PostScript](https://github.com/jeffbreidenbach/astrolabel/releases/download/sample-charts/astrolabel-sample-charts-ps.zip).
 
 ## Version
