@@ -1,12 +1,11 @@
 #!/bin/sh
-# Makes the sample charts: the charts of pictures/README.md and
-# the calibration sheet as one multi-page PDF, astrolabel-sample-charts.pdf,
-# and for PostScript 3 printers as a file each (sent to a printer, a file
-# prints whole) in astrolabel-sample-charts-ps.zip;
-# a small preview of each page (previews/page-<n>.jpg, the README's
-# docs/charts/ images); NOTES.md for the release; and the same charts for
-# screens with a gallery to show them (screen/). The charts workflow (.github/workflows/charts.yml) runs
-# it; it runs the same anywhere, given poppler-utils (pdfunite, pdftoppm) and zip.
+# Makes the sample charts: the charts of pictures/README.md and the
+# calibration sheet, each as a PDF and as PostScript (print/1-pillars.pdf,
+# print/1-pillars.ps and so on); a small preview of each
+# (previews/page-<n>.jpg, the README's docs/charts/ images); NOTES.md for the
+# release; and the same charts for screens with a gallery to show them
+# (screen/). The charts workflow (.github/workflows/charts.yml) runs it; it
+# runs the same anywhere, given poppler-utils (pdftoppm).
 #
 # Usage: tools/make-charts.sh <astrolabel binary> <out dir>
 set -eu
@@ -36,40 +35,30 @@ charts "$tmp" pdf
 charts "$tmp" ps
 "$bin" calibrate --out "$tmp/6.pdf" --out "$tmp/6.ps"
 
-pdf="$out/astrolabel-sample-charts.pdf"
-pdfunite "$tmp/1.pdf" "$tmp/2.pdf" "$tmp/3.pdf" "$tmp/4.pdf" "$tmp/5.pdf" "$tmp/6.pdf" "$pdf"
-
-ps=astrolabel-sample-charts-ps
-mkdir "$tmp/$ps"
+mkdir -p "$out/print" "$out/previews"
 n=0
 for name in pillars moon moon-puzzle pillars-puzzle gray calibration; do
     n=$((n + 1))
-    mv "$tmp/$n.ps" "$tmp/$ps/$n-$name.ps"
-done
-rm -f "$out/$ps.zip"
-(cd "$tmp" && zip -q -r "$ps.zip" "$ps")
-mv "$tmp/$ps.zip" "$out/"
-
-mkdir -p "$out/previews"
-for n in 1 2 3 4 5 6; do
     pdftoppm -jpeg -jpegopt quality=80 -scale-to 240 -singlefile "$tmp/$n.pdf" "$out/previews/page-$n"
+    mv "$tmp/$n.pdf" "$out/print/$n-$name.pdf"
+    mv "$tmp/$n.ps" "$out/print/$n-$name.ps"
 done
 
 cat > "$out/NOTES.md" <<'EOF'
-**Print at Actual size (100 %)**, not "Fit to page".
-
-| Page | Chart |
+| Chart | Print it |
 |---|---|
-| 1 | the Pillars of Creation, color |
-| 2 | the full Moon, gray with deep blacks |
-| 3 | the Moon, cut into nine puzzle pieces; each piece carries a link |
-| 4 | the Pillars, cut into nine puzzle pieces; together they carry Chaucer's text |
-| 5 | flat 25 % gray, black toner only: easiest to print and decode |
-| 6 | printer calibration sheet |
+| the Pillars of Creation, color | [PDF](https://github.com/jeffbreidenbach/astrolabel/releases/download/sample-charts/1-pillars.pdf) or [PostScript](https://github.com/jeffbreidenbach/astrolabel/releases/download/sample-charts/1-pillars.ps) |
+| the full Moon, gray with deep blacks | [PDF](https://github.com/jeffbreidenbach/astrolabel/releases/download/sample-charts/2-moon.pdf) or [PostScript](https://github.com/jeffbreidenbach/astrolabel/releases/download/sample-charts/2-moon.ps) |
+| the Moon, cut into nine puzzle pieces; each piece carries a link | [PDF](https://github.com/jeffbreidenbach/astrolabel/releases/download/sample-charts/3-moon-puzzle.pdf) or [PostScript](https://github.com/jeffbreidenbach/astrolabel/releases/download/sample-charts/3-moon-puzzle.ps) |
+| the Pillars, cut into nine puzzle pieces; together they carry Chaucer's text | [PDF](https://github.com/jeffbreidenbach/astrolabel/releases/download/sample-charts/4-pillars-puzzle.pdf) or [PostScript](https://github.com/jeffbreidenbach/astrolabel/releases/download/sample-charts/4-pillars-puzzle.ps) |
+| flat 25 % gray, black toner only: easiest to print and decode | [PDF](https://github.com/jeffbreidenbach/astrolabel/releases/download/sample-charts/5-gray.pdf) or [PostScript](https://github.com/jeffbreidenbach/astrolabel/releases/download/sample-charts/5-gray.ps) |
+| printer calibration sheet | [PDF](https://github.com/jeffbreidenbach/astrolabel/releases/download/sample-charts/6-calibration.pdf) or [PostScript](https://github.com/jeffbreidenbach/astrolabel/releases/download/sample-charts/6-calibration.ps) |
 
-If your printer speaks PostScript 3, the .zip has the same charts as a file each,
-with more vibrant color. Send one straight to the printer, by its name or
-address on the network: `nc -N my-printer.local 9100 < 1-pillars.ps`
+**PDF:** print at Actual Size (100 %), not Fit to Page.
+
+**PostScript** gives the best results, if your printer speaks PostScript 3. Send
+it straight to the printer, by its name or address on the network:
+`nc -N my-printer.local 9100 < 1-pillars.ps`
 
 Sample charts for computer displays: https://jeffbreidenbach.github.io/astrolabel/
 
@@ -94,4 +83,4 @@ const CHARTS = [
 ];
 EOF2
 
-ls -l "$pdf" "$out/$ps.zip" "$out/previews" "$out/screen"
+ls -l "$out/print" "$out/previews" "$out/screen"

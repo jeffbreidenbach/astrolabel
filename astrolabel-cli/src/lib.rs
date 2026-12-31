@@ -1968,6 +1968,8 @@ findfont dup length dict copy dup /Encoding WinAnsi put dup /FID undef definefon
 /// CMYK, `page`'s image from [`pack_toners`]: each pixel gets just its
 /// toners, all or nothing, with nothing to convert or screen. (A Brother
 /// HL-3170CDW screens the mixes it makes of a PDF's RGB.)
+/// Printed at its size whatever the paper: page size policy 5 takes the nearest
+/// paper, unscaled.
 fn ps_page(page: &Page, paper: (f64, f64), dpi: u32, mono: bool, about: &str, caption: Option<&str>) -> Vec<u8> {
     let (w, h) = (page.0.width, page.0.height);
     let (content, page_w, page_h) = page_content(page, paper, dpi, mono, caption);
@@ -1985,6 +1987,7 @@ fn ps_page(page: &Page, paper: (f64, f64), dpi: u32, mono: bool, about: &str, ca
 /Interpolate false /DataSource A /FlateDecode filter>> {paint} A flushfile}} def
 %%Page: 1 1
 mark {{<</HWResolution [{dpi} {dpi}]>> setpagedevice}} stopped cleartomark
+mark {{<</Policies <</PageSize 5>>>> setpagedevice}} stopped cleartomark
 <</PageSize [{page_w:.2} {page_h:.2}] /ImagingBBox null>> setpagedevice\n",
         line(about),
         page_w.ceil(),

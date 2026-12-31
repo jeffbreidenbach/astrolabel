@@ -2,7 +2,7 @@
 
 Source pictures for the sample charts, not charts themselves. For the
 charts, download the
-[sample charts](https://github.com/jeffbreidenbach/astrolabel/releases/download/sample-charts/astrolabel-sample-charts.pdf)
+[sample charts](https://github.com/jeffbreidenbach/astrolabel/releases/tag/sample-charts)
 or run `tools/make-charts.sh`. Below: two pictures with their crops, and
 the commands that make them into Astrolabel charts.
 
