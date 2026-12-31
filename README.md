@@ -178,8 +178,9 @@ caption and a message: an https link, text, or a file's bytes.
 
    
 6. **Calibrate for a new printer.** Print the calibration sheet, from the
-   sample charts or with the command below, as the kind of file you will print
-   (`.ps` or `.pdf`):
+   sample charts or with the command below. For best results, match the
+   calibration sheet should match your planned prints as closely as possible.
+   Use the same file format (`.ps` or `.pdf`) and the same cell size.
 
    ```bash
    astrolabel calibrate --out out/calibrate.ps
@@ -199,8 +200,7 @@ caption and a message: an https link, text, or a file's bytes.
 
 8. **Finer cells.** Charts print with 1.355 mm cells by default. For
    a finer look, with more of the picture's detail and less visible hatching,
-   print 0.677 mm cells. Tone curves vary with cell size, so best practice is
-   to calibrate with the same cell size you print with.
+   print 0.677 mm cells. Finer cells require better imaging to decode.
 
    ```bash
    astrolabel encode picture.jpg --cell-mm 0.677 --out out/chart.pdf
