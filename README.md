@@ -200,7 +200,7 @@ caption and a message: an https link, text, or a file's bytes.
    print 0.677 mm cells. Finer cells require better imaging to decode.
 
    ```bash
-   astrolabel encode picture.jpg --cell-mm 0.677 --out chart.pdf
+   astrolabel encode picture.jpg --cell-mm 0.677 --out chart.ps
    ```
 
 6. **Commercial printing.** A print shop's offset or digital press normally
