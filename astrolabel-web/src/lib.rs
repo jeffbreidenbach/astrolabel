@@ -9,7 +9,8 @@ use std::sync::Mutex;
 
 const DPI: u32 = 600;
 const MM: f64 = 25.4 / DPI as f64;
-const CELL_MM: f64 = 1.355;
+/// Cells: standard, and fine.
+const CELL_MM: [f64; 2] = [1.355, 0.677];
 /// The preview is this much smaller than the sheet.
 const SHRINK: usize = 4;
 
@@ -49,7 +50,7 @@ const MARGIN: f64 = 6.35;
 
 /// Makes a chart of `picture`, RGB, `pw` × `ph` px (0 × 0: plain gray), that
 /// carries `message`: a link, any other text, or empty. For a sheet of
-/// `width` × `height` mm, turned to suit the picture, as a PDF or, if `ps`, PostScript; or if `screen`, for a
+/// `width` × `height` mm, turned to suit the picture, as a PDF or, if `ps`, PostScript, with fine cells if `fine`; or if `screen`, for a
 /// screen of `width` × `height` px, the preview then being the chart itself.
 /// Draws strip `part` of `parts`. Returns the preview's width, or 0 if the
 /// chart can't be made.
@@ -68,12 +69,13 @@ pub unsafe extern "C" fn encode(
     mono: bool,
     screen: bool,
     ps: bool,
+    fine: bool,
     part: usize,
     parts: usize,
 ) -> usize {
     let taken = |p, n| Vec::from_raw_parts(p, n, n);
     let (rgb, message) = (taken(picture, pw * ph * 3), taken(message, len));
-    let ask = Ask { rgb, size: (pw, ph), message: String::from_utf8_lossy(&message).trim().into(), mono, ps };
+    let ask = Ask { rgb, size: (pw, ph), message: String::from_utf8_lossy(&message).trim().into(), mono, ps, fine };
     let made = if screen { ask.screen(width, height, (part, parts)) } else { ask.paper(width, height, (part, parts)) };
     let (out, w) = match made {
         Ok((strip, small, about, w)) => ([strip, small, about.into_bytes()], w),
@@ -119,12 +121,14 @@ struct Ask {
     message: String,
     mono: bool,
     ps: bool,
+    fine: bool,
 }
 
 impl Ask {
     fn paper(mut self, width: f64, height: f64, (part, parts): (usize, usize)) -> Result<Made, String> {
         let paper = if (self.size.0 > self.size.1) != (width > height) && !self.plain() { (height, width) } else { (width, height) };
-        let cell = (CELL_MM / MM).round();
+        let cell_mm = CELL_MM[self.fine as usize];
+        let cell = (cell_mm / MM).round();
         let (nx, ny) = self.cells((paper.0 - 2.0 * MARGIN) / MM / cell, (paper.1 - 2.0 * MARGIN) / MM / cell)?;
         let (w, h) = ((nx * cell) as usize, (ny * cell) as usize);
         let chart = self.carry(Chart::new(w, h).dpi(DPI as f64).cell_px(cell)).rows(strip(h, part, parts));
@@ -139,7 +143,7 @@ impl Ask {
         };
         let planes = planes.map_err(why)?;
         let about = self.needs(nx * ny)?;
-        let subject = format!("Astrolabel chart; {nx} x {ny} cells of {CELL_MM} mm");
+        let subject = format!("Astrolabel chart; {nx} x {ny} cells of {cell_mm} mm");
         let mono = self.plain() || self.mono;
         let (strip, small) = astrolabel_cli::web_rows(planes, w, mono, self.ps, SHRINK);
         *SHEET.lock().unwrap() = Some(Sheet { size: (w, h), paper, mono, ps: self.ps, subject });

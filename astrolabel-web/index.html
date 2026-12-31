@@ -64,7 +64,12 @@
       </select></label>
     <div class="paper" role="radiogroup" aria-labelledby="as" hidden><span class="name" id="as">File type</span>
       <label><input type="radio" name="as" id="pdf" checked> PDF</label> &nbsp;
-      <label><input type="radio" name="as" id="ps"> PostScript</label></div>
+      <label><input type="radio" name="as" id="ps"> PostScript</label>
+      <p class="dim">PostScript prints better, if your printer supports it.</p></div>
+    <div class="paper" role="radiogroup" aria-labelledby="cells" hidden><span class="name" id="cells">Cell size</span>
+      <label><input type="radio" name="cells" id="standard" checked> Standard</label> &nbsp;
+      <label><input type="radio" name="cells" id="fine"> Fine</label>
+      <p class="dim">Fine shows more detail, but is harder to scan.</p></div>
     <label class="screen"><span class="name">Screen size</span>
       <select id="pixels">
         <option value="1920x1080">1920 × 1080</option>
@@ -198,7 +203,7 @@ $('form').onsubmit = async e => {
   $('done').hidden = true;
   $('view').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   const r = await make({ rgba: picture ? picture.data : [], pw: picture ? picture.width : 0, ph: picture ? picture.height : 0,
-    message: $('message').value, width, height, mono: $('mono').checked, screen, ps });
+    message: $('message').value, width, height, mono: $('mono').checked, screen, ps, fine: $('fine').checked });
   if (!r.error) await draw(r, screen ? 'png' : ps ? 'ps' : 'pdf', size);
   say(r.error || '', true);
   work(false);
