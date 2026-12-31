@@ -122,7 +122,7 @@ pub struct Tones {
     pub curves: [Vec<[f32; 2]>; 4],
     pub nested: Vec<(usize, usize, Vec<[f32; 2]>)>,
     /// The color of each toner printed solid (linear R, G, B; paper is 1), if
-    /// known: colors are then matched with [`Tones::matched`].
+    /// known: colors are then matched by them, not by the curves.
     pub solids: Option<[[f32; 3]; 4]>,
 }
 
