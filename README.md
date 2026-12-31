@@ -198,13 +198,14 @@ caption and a message: an https link, text, or a file's bytes.
 
 5. **Finer cells.** Charts print with 1.355 mm cells by default. For
    a finer look, with more of the picture's detail and less visible hatching,
-   print 0.677 mm cells. Finer cells require better imaging to decode.
+   print 0.677 mm cells. Finer cells can be visually comparable to the printer's
+   native halftones. However, they require better imaging to decode.
 
    ```bash
    astrolabel encode picture.jpg --cell-mm 0.677 --out chart.ps
    ```
 
-6. **Commercial printing.** A print shop's offset or digital press normally
+7. **Commercial printing.** A print shop's offset or digital press normally
    re-screens images with its own halftone, which would erase the hatching.
    Make the chart at the press's resolution as a `.tif` (for example
    `--dpi 2400 --out chart.tif`; cells keep their size on paper): CMYK separations,
