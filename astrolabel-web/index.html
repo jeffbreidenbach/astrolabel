@@ -80,7 +80,9 @@
     <div id="other" hidden>
       <input type="number" id="w" min="1" step="any" aria-label="Width"> × <input type="number" id="h" min="1" step="any" aria-label="Height"> <span id="unit">mm</span>
     </div>
-    <label><input type="checkbox" id="mono"> Black and white</label>
+    <div role="radiogroup" aria-labelledby="color"><span class="name" id="color">Color</span>
+      <label><input type="radio" name="color" id="full" checked> Full color</label> &nbsp;
+      <label><input type="radio" name="color" id="mono"> Black and white</label></div>
     <div><button id="go">Create chart</button></div>
   </fieldset></form>
   <section id="view">
