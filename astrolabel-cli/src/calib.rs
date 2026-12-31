@@ -589,23 +589,9 @@ pub fn measure(p: &Photo, h: &[f64; 9], patches: &[Patch]) -> Result<(String, To
             }
         }
     }
-    // Each toner's own color, from its solid patches.
-    let mut solids = [[0.0f32; 3]; 4];
-    for (t, solid) in solids.iter_mut().enumerate() {
-        for (ch, v) in solid.iter_mut().enumerate() {
-            let r = patches.iter().filter(|q| q.toner == t && q.kind == "plain" && q.pct == 100).map(|q| read_in(q, ch)).collect::<Result<Vec<_>, _>>()?;
-            if r.is_empty() {
-                return Err(format!("no solid {} patch", TONERS[t]));
-            }
-            *v = mean(&r).clamp(0.0, 1.0) as f32;
-        }
-    }
-    tones.solids = Some(solids);
     // In sheet order.
     let first = |t: usize, kind: &str| patches.iter().position(|q| q.toner == t && q.kind == kind);
     nested.sort_by_key(|&(t, kind, _)| first(t, kind));
-    let outer = |kind: &str| TONERS.iter().position(|&t| kind.ends_with(t)).unwrap();
-    tones.nested = nested.iter().map(|(t, kind, c)| (*t, outer(kind), c.clone())).collect();
     let mut rows: Vec<(String, &Vec<[f32; 2]>)> = TONERS.iter().map(char::to_string).zip(&tones.curves).collect();
     rows.extend(nested.iter().map(|(t, kind, c)| (format!("{} {kind}", TONERS[*t]), c)));
     Ok((table(&rows), tones))
@@ -656,8 +642,7 @@ pub fn cell_mm(px: i64) -> f64 {
 }
 
 /// A tone profile as JSON: the turn and cell size its sheet was printed at,
-/// and per toner and per toner inside another's ("m in y"), points
-/// [coverage %, looks like %].
+/// and per toner, points [coverage %, looks like %].
 pub fn tones_json(t: &Tones, caption: Option<&str>, turn: f64, cell_mm: f64) -> String {
     let curve = |c: &[[f32; 2]]| c.iter().map(|[a, b]| format!("[{a:.1}, {b:.1}]")).collect::<Vec<_>>().join(", ");
     let mut out = String::from("{\n");
@@ -665,11 +650,7 @@ pub fn tones_json(t: &Tones, caption: Option<&str>, turn: f64, cell_mm: f64) -> 
         out += &format!("  \"caption\": {},\n", super::js_string(c));
     }
     out += &format!("  \"turn\": {turn},\n  \"cell mm\": {cell_mm},\n");
-    let mut fields: Vec<String> = TONERS.iter().zip(&t.curves).map(|(name, c)| format!("  \"{name}\": [{}]", curve(c))).collect();
-    fields.extend(t.nested.iter().map(|(i, o, c)| format!("  \"{} in {}\": [{}]", TONERS[*i], TONERS[*o], curve(c))));
-    if let Some(s) = t.solids {
-        fields.push(format!("  \"solids\": [{}]", s.as_flattened().iter().map(|v| format!("{v:.3}")).collect::<Vec<_>>().join(", ")));
-    }
+    let fields: Vec<String> = TONERS.iter().zip(&t.curves).map(|(name, c)| format!("  \"{name}\": [{}]", curve(c))).collect();
     out + &fields.join(",\n") + "\n}\n"
 }
 

@@ -84,8 +84,7 @@ fn bad(what: &str) -> EncodeError {
     EncodeError::Tones(what.into())
 }
 
-/// One cell size's curves: "c", "m", "y", "k", and any toner inside
-/// another's ("m in y" and the like).
+/// One cell size's curves: "c", "m", "y", "k".
 fn parse_tones(fields: &[(String, Value)]) -> Result<Tones, EncodeError> {
     let curve = |name: &str| -> Result<Vec<[f32; 2]>, EncodeError> {
         let Some((_, Value::Arr(pts))) = fields.iter().find(|(k, _)| k == name) else { return Err(bad(&format!("no \"{name}\" curve"))) };
@@ -105,32 +104,8 @@ fn parse_tones(fields: &[(String, Value)]) -> Result<Tones, EncodeError> {
         }
         Ok(c)
     };
-    let mut nested = Vec::new();
-    let toner = |c: u8| ["c", "m", "y"].iter().position(|&t| t.as_bytes()[0] == c);
-    for (k, _) in fields {
-        if let &[i, b' ', b'i', b'n', b' ', o] = k.as_bytes() {
-            if let (Some(i), Some(o)) = (toner(i), toner(o)) {
-                if i != o {
-                    nested.push((i, o, curve(k)?));
-                }
-            }
-        }
-    }
-    let solids = match fields.iter().find(|(k, _)| k == "solids") {
-        None => None,
-        Some((_, Value::Arr(v))) => {
-            let n: Vec<f32> = v.iter().filter_map(|v| if let Value::Num(n) = v { Some(*n as f32) } else { None }).collect();
-            match n.as_chunks::<3>() {
-                (&[c, m, y, k], []) if n.iter().all(|v| (0.0..=1.0).contains(v)) => Some([c, m, y, k]),
-                _ => return Err(bad(SOLIDS)),
-            }
-        }
-        Some(_) => return Err(bad(SOLIDS)),
-    };
-    Ok(Tones { curves: [curve("c")?, curve("m")?, curve("y")?, curve("k")?], nested, solids })
+    Ok(Tones { curves: [curve("c")?, curve("m")?, curve("y")?, curve("k")?] })
 }
-
-const SOLIDS: &str = "\"solids\" is 12 numbers from 0 to 1: the red, green and blue of solid c, m, y and k";
 
 /// Just enough JSON for a tone profile.
 enum Value {

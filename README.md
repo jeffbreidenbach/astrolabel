@@ -184,8 +184,8 @@ caption and a message: an https link, text, or a file's bytes.
    ```
 
    Scan it at 300 dpi or more, or photograph it flat, evenly lit and
-   filling the frame. Measure the printer's tones and toner colors, to
-   generate a tone curve file for use in chart creation.
+   filling the frame. Measure the printer's tones, to generate a tone curve
+   file for use in chart creation.
    The default tone curves suit a Brother HL-3170CDW. Splotches the size of
    cells usually mean poor color registration in the printer, which software
    can only partly correct.

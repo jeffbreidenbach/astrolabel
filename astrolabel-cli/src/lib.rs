@@ -4,7 +4,7 @@
 
 #![forbid(unsafe_code)]
 
-use astrolabel_core::chart::{coverage_for, luma_coverage, Tones, SOLIDS, SYMBOLOGY_VERSION};
+use astrolabel_core::chart::{coverage_for, luma_coverage, Tones, OVERLAPS, SYMBOLOGY_VERSION};
 use astrolabel_core::codes::{CodeSet, Rng};
 use astrolabel_core::encode::{Separations, CHANNELS};
 use astrolabel_core::{Cell, Chart, EncodeError, Fix, Image, Payload, PayloadReader, ToneCurves, CHART_CELLS, DEFAULT_TURN};
@@ -1820,17 +1820,14 @@ fn pack_bits(sep: &Separations, bits: usize, value: impl Fn(usize) -> u8) -> Pac
 
 /// For the web page (astrolabel-web), not a public API: rows of a chart
 /// packed for [`web_sheet`] (`ps`: for a .ps file), and as an RGB image `1 / shrink` their size, about
-/// as they look printed: in the toners' measured colors, not the pure ones a
+/// as they look printed: in the colors of printed toners, not the pure ones a
 /// PDF asks for them with ([`TONER_RGB`]), mixed as light is in paper.
 #[doc(hidden)]
 pub fn web_rows(planes: [Vec<u8>; 4], width: usize, mono: bool, ps: bool, shrink: usize) -> (Vec<u8>, Vec<u8>) {
     let sep = Separations { width, height: planes[3].len() / width, planes };
     let (w, h) = (width / shrink, sep.height / shrink);
     // Each toner mix's color, to the power 1 / 2.5, in which they average.
-    let looks: [[f32; 3]; 9] = std::array::from_fn(|mix| {
-        let has = |t: usize| if mix == 8 { t == 3 } else { mix >> t & 1 == 1 };
-        std::array::from_fn(|c| (0..4).filter(|&t| has(t)).map(|t| SOLIDS[t][c].powf(1.0 / 2.5)).product())
-    });
+    let looks = OVERLAPS.map(|c| c.map(|v| v.powf(1.0 / 2.5)));
     let srgb = |v: f32| if v <= 0.0031308 { 12.92 * v } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 };
     let mut small = Vec::with_capacity(w * h * 3);
     for y in 0..h {

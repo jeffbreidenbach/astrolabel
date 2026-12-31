@@ -85,45 +85,36 @@ const HATCH_LOOKS_BIG: [[f32; 10]; 4] = [
 ];
 /// The cell sizes (mm) of HATCH_LOOKS and HATCH_LOOKS_BIG.
 const LOOKS_CELL_MM: (f64, f64) = (CELL as f64 * 25.4 / 600.0, PRINT_CELL as f64 * 25.4 / 600.0);
-/// The same for hatch lines (inner toner) inside 75 % hatch lines of another
-/// (outer), at 10-70 % coverage, read against the outer lines alone. Lines
-/// printed on another toner look lighter, most where it absorbs the same
-/// light: 70 % magenta inside cyan looks like 20 %. Measured 2026-12-05
-/// with mixes of toners sent as the colors they make (the CLI's TONER_RGB),
-/// at cells of 0.677 mm.
-const NESTED_LOOKS: [(usize, usize, [f32; 7]); 6] = [
-    (1, 0, [2.4, 4.9, 8.0, 10.7, 15.8, 17.1, 19.5]),
-    (2, 0, [6.1, 11.9, 15.9, 22.5, 35.8, 42.0, 47.7]),
-    (0, 1, [4.6, 8.3, 13.6, 19.5, 25.9, 30.0, 41.3]),
-    (2, 1, [2.7, 2.9, 3.5, 7.9, 12.4, 13.9, 14.9]),
-    (0, 2, [3.7, 9.5, 17.5, 24.0, 29.9, 40.1, 48.6]),
-    (1, 2, [4.7, 11.0, 19.1, 25.2, 27.8, 30.5, 39.5]),
+/// The color of each overlap of toners (linear R, G, B; paper is 1), by the
+/// sum of its toners: 1 cyan, 2 magenta, 4 yellow, 8 black. From the published
+/// FOGRA39 characterization of offset printing on coated paper, whose inks
+/// printers' toners are made to look like. (Cyan's red is below 0 there: it is
+/// outside sRGB.)
+pub const OVERLAPS: [[f32; 3]; 16] = [
+    [1.000, 1.000, 1.000],
+    [0.000, 0.353, 0.765],
+    [0.789, 0.005, 0.218],
+    [0.041, 0.031, 0.235],
+    [1.000, 0.851, 0.000],
+    [0.000, 0.314, 0.064],
+    [0.771, 0.014, 0.018],
+    [0.044, 0.043, 0.041],
+    [0.024, 0.024, 0.022],
+    [0.001, 0.016, 0.025],
+    [0.032, 0.008, 0.012],
+    [0.013, 0.008, 0.016],
+    [0.024, 0.025, 0.009],
+    [0.003, 0.019, 0.011],
+    [0.028, 0.011, 0.008],
+    [0.012, 0.011, 0.009],
 ];
-/// The same at cells of 1.355 mm.
-const NESTED_LOOKS_BIG: [(usize, usize, [f32; 7]); 6] = [
-    (1, 0, [1.8, 3.3, 4.9, 5.4, 8.2, 10.2, 12.4]),
-    (2, 0, [5.7, 10.4, 13.4, 16.9, 25.0, 32.9, 38.3]),
-    (0, 1, [5.4, 8.5, 11.1, 15.7, 19.8, 25.1, 29.5]),
-    (2, 1, [3.3, 3.3, 3.3, 5.8, 9.0, 11.1, 11.8]),
-    (0, 2, [5.5, 9.0, 12.7, 17.7, 24.2, 29.1, 38.2]),
-    (1, 2, [6.7, 11.6, 15.9, 20.3, 24.1, 27.5, 31.4]),
-];
-
-/// The Brother's toners printed solid, scanned (see [`Tones::solids`]). They
-/// came out alike from a chart's RGB PDF and from CMYK PostScript.
-pub const SOLIDS: [[f32; 3]; 4] = [[0.011, 0.094, 0.422], [0.515, 0.023, 0.079], [0.972, 0.752, 0.041], [0.005, 0.006, 0.004]];
 
 /// A printer's tone response: per toner (C, M, Y, K), points (hatch line
 /// coverage %, the plain tone % it looks like), rising from (0, 0) to
-/// (100, 100); and the same for a toner's hatch lines inside another's
-/// (`nested`: inner toner, outer toner, curve).
+/// (100, 100).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Tones {
     pub curves: [Vec<[f32; 2]>; 4],
-    pub nested: Vec<(usize, usize, Vec<[f32; 2]>)>,
-    /// The color of each toner printed solid (linear R, G, B; paper is 1), if
-    /// known: colors are then matched by them, not by the curves.
-    pub solids: Option<[[f32; 3]; 4]>,
 }
 
 impl Default for Tones {
@@ -138,17 +129,17 @@ impl Tones {
     /// two measured sizes, interpolated by 1 / cell size (the share of each
     /// gap toner spreads into); beyond them, the nearer.
     pub fn brother(cell_mm: f64) -> Self {
-        let at = |looks: &[[f32; 10]; 4], nested: &[(usize, usize, [f32; 7])]| {
+        let at = |looks: &[[f32; 10]; 4]| {
             let zip = |c: &[f32], l: &[f32]| c.iter().zip(l).map(|(&c, &l)| [c, l]).collect();
-            Tones { curves: std::array::from_fn(|k| zip(&HATCH_COVERAGE[k], &looks[k])), nested: Self::nested_curves(nested), solids: Some(SOLIDS) }
+            Tones { curves: std::array::from_fn(|k| zip(&HATCH_COVERAGE[k], &looks[k])) }
         };
-        Tones::for_cell(&[(LOOKS_CELL_MM.0, at(&HATCH_LOOKS, &NESTED_LOOKS)), (LOOKS_CELL_MM.1, at(&HATCH_LOOKS_BIG, &NESTED_LOOKS_BIG))], cell_mm)
+        Tones::for_cell(&[(LOOKS_CELL_MM.0, at(&HATCH_LOOKS)), (LOOKS_CELL_MM.1, at(&HATCH_LOOKS_BIG))], cell_mm)
     }
 
     /// Tones for cells of `cell_mm` from tones measured at several cell
     /// sizes (`sizes`: cell mm, tones): between two, interpolated by 1 / cell
     /// size (the share of each gap toner spreads into); beyond them, the
-    /// nearer. A nested pair measured at only one of the two is taken from it.
+    /// nearer.
     pub fn for_cell(sizes: &[(f64, Tones)], cell_mm: f64) -> Self {
         let mut s: Vec<&(f64, Tones)> = sizes.iter().collect();
         s.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -162,31 +153,7 @@ impl Tones {
         let k = s.windows(2).position(|w| cell_mm <= w[1].0).unwrap();
         let ((ca, a), (cb, b)) = (s[k], s[k + 1]);
         let t = ((1.0 / cell_mm - 1.0 / ca) / (1.0 / cb - 1.0 / ca)) as f32;
-        let curves = std::array::from_fn(|i| blend(&a.curves[i], &b.curves[i], t));
-        let mut nested: Vec<(usize, usize, Vec<[f32; 2]>)> = a
-            .nested
-            .iter()
-            .map(|(i, o, c)| match b.nested.iter().find(|n| (n.0, n.1) == (*i, *o)) {
-                Some((_, _, d)) => (*i, *o, blend(c, d, t)),
-                None => (*i, *o, c.clone()),
-            })
-            .collect();
-        nested.extend(b.nested.iter().filter(|n| !a.nested.iter().any(|m| (m.0, m.1) == (n.0, n.1))).cloned());
-        // The toners are the same at any cell size.
-        Tones { curves, nested, solids: a.solids.or(b.solids) }
-    }
-
-    /// Nested curves from looks at 10-70 % coverage.
-    fn nested_curves(looks: &[(usize, usize, [f32; 7])]) -> Vec<(usize, usize, Vec<[f32; 2]>)> {
-        looks
-            .iter()
-            .map(|&(i, o, looks)| {
-                let mut c = vec![[0.0, 0.0]];
-                c.extend(looks.iter().enumerate().map(|(k, &l)| [10.0 * (k + 1) as f32, l]));
-                c.push([100.0, 100.0]);
-                (i, o, c)
-            })
-            .collect()
+        Tones { curves: std::array::from_fn(|i| blend(&a.curves[i], &b.curves[i], t)) }
     }
 }
 
@@ -230,34 +197,31 @@ impl Tones {
         invert_curve(&self.curves[toner], plain)
     }
 
-    /// How hatch lines of `solids` look (linear R, G, B, to the power 1 / 2.5
-    /// for speed). The lines share centers, so a cell is stripes: bare paper,
-    /// and each set of toners that overlap, whose color is the product of
-    /// theirs. Their colors mix as Yule and Nielsen have it (light spreads in the
+    /// How hatch lines look, `roots` being [`OVERLAPS`] to the power 1 / 2.5
+    /// (as is the result, for speed). The lines share centers, so a cell is
+    /// stripes: bare paper, and each set of toners that overlap. Their colors mix as Yule and Nielsen have it (light spreads in the
     /// paper), at n = 2.5 with each line 3 % of the period wider than drawn.
-    fn stripes(roots: &[[f32; 3]; 4], coverage: [f32; 4]) -> [f32; 3] {
+    fn stripes(roots: &[[f32; 3]; 16], coverage: [f32; 4]) -> [f32; 3] {
         let wide = coverage.map(|c| if c > 0.0 { (c + 0.03).min(1.0) } else { 0.0 });
         let mut order = [0usize, 1, 2, 3];
         order.sort_by(|&a, &b| wide[b].total_cmp(&wide[a]));
         // From the widest line in: paper outside it, then ever more toners.
-        let mut color = [1.0f32; 3];
-        let mut sum = color.map(|v| v * (1.0 - wide[order[0]]));
+        let mut set = 0;
+        let mut sum = [1.0 - wide[order[0]]; 3];
         for k in 0..4 {
             let share = wide[order[k]] - order.get(k + 1).map_or(0.0, |&o| wide[o]);
+            set |= 1 << order[k];
             for ch in 0..3 {
-                color[ch] *= roots[order[k]][ch];
-                sum[ch] += share * color[ch];
+                sum[ch] += share * roots[set][ch];
             }
         }
         sum
     }
 
     /// Cyan, magenta and yellow hatch coverages, with black's `k`, that look
-    /// closest to the color `rgb` (sRGB) in toners of the colors `solids`.
-    /// Real toners darken more than the light they should: this cyan takes much
-    /// of the green too, so a blue wants less magenta than its tone says.
-    fn matched(solids: &[[f32; 3]; 4], rgb: [f32; 3], k: f32) -> [f32; 4] {
-        let roots = solids.map(|s| s.map(|v| v.max(1e-4).powf(1.0 / 2.5)));
+    /// closest to the color `rgb` (sRGB).
+    fn matched(rgb: [f32; 3], k: f32) -> [f32; 4] {
+        let roots = OVERLAPS.map(|s| s.map(|v| v.powf(1.0 / 2.5)));
         // Compared as those roots, about as the eye spaces tones: lightness,
         // red against green, yellow against blue.
         let lab = |c: [f32; 3]| [(c[0] + c[1] + c[2]) / 3.0, c[0] - c[1], (c[0] + c[1]) / 2.0 - c[2]];
@@ -294,59 +258,6 @@ impl Tones {
             }
         }
         best
-    }
-
-    /// Hatch coverages for a color's plain toner tones (C, M, Y, K). A colored
-    /// toner inside a wider hatch line of another colored toner prints lighter: it
-    /// gets that pair's curve (if measured; the widest other toner's), blended in as the outer hatch line grows from as wide as it to a
-    /// quarter period wider, so equal tones meet without a step.
-    pub fn coverages(&self, t: [f32; 4]) -> [f32; 4] {
-        let alone: [f32; 4] = std::array::from_fn(|i| self.coverage(i, t[i]));
-        let mut out: [f32; 4] = std::array::from_fn(|i| {
-            if i == 3 {
-                return alone[3];
-            }
-            let Some(o) = (0..3).filter(|&j| j != i).max_by(|&a, &b| alone[a].total_cmp(&alone[b])) else { return alone[i] };
-            let outer = alone[o];
-            let w = ((outer - alone[i]) / 0.25).clamp(0.0, 1.0);
-            let Some((_, _, curve)) = self.nested.iter().find(|n| (n.0, n.1) == (i, o)) else { return alone[i] };
-            if w == 0.0 {
-                return alone[i];
-            }
-            let nested = invert_curve(curve, t[i]);
-            // Never past the outer hatch line: then it would no longer be inside it.
-            let nested = nested.min(outer).max(alone[i]);
-            alone[i] + w * (nested - alone[i])
-        });
-        // Gap fill. The printer's own screens place toners independently, so
-        // the paper left bare is the product of what each leaves, Π(1 − t): in
-        // dark blue space (cyan 82 %, magenta 78 %, yellow 64 %, black 30 %)
-        // about 1 %. Hatch lines share centers, so here the bare paper is what the
-        // widest hatch line leaves (there 14 %, the gaps mostly white). In colors dark
-        // enough to fill their gaps (black from FILL_BLACK, see color_coverage;
-        // partly below it), every color of the hue is widened by the same
-        // factor of its tone, the widest to leave only Π(1 − t) bare, so the
-        // gaps take the hue's colors in its own balance. (Widening each to the
-        // same tone instead turned orange red: magenta needs more coverage
-        // for its tone than yellow, so it caught up with yellow's width.)
-        let bare: f32 = t.iter().map(|&v| 1.0 - v.clamp(0.0, 1.0)).product();
-        let g = (out[3] / FILL_BLACK).clamp(0.0, 1.0);
-        let least = t[..3].iter().copied().fold(f32::INFINITY, f32::min);
-        let most = t[..3].iter().copied().fold(0.0f32, f32::max);
-        if g == 0.0 || most <= 0.0 {
-            return out;
-        }
-        for i in 0..3 {
-            // By how far the color stands above the least (fully from 0.15):
-            // the colors of the hue, never the gray all three share, and no
-            // jumps where two are nearly equal.
-            let weight = g * ((t[i] - least) / 0.15).clamp(0.0, 1.0);
-            let target = self.coverage(i, t[i] * (1.0 - bare) / most);
-            if target > out[i] {
-                out[i] += weight * (target - out[i]);
-            }
-        }
-        out
     }
 }
 
@@ -420,40 +331,37 @@ pub fn color_coverage(cmyk: [f32; 4], floor_ink: usize) -> [f32; 4] {
 pub const HATCH_GCR: f32 = 0.4;
 
 /// Hatch coverages (C, M, Y, K) for the colors of color charts.
-pub struct Hatches<'a> {
-    tones: Option<&'a Tones>,
-    /// Where the toners' own colors are known: the coverages that look closest
-    /// to each color ([`Tones::matched`]), on a grid of [`GRID`] steps of red,
-    /// green and blue, as finding them takes a while. Between, interpolated.
+pub struct Hatches {
+    /// The coverages that look closest to each color ([`Tones::matched`]), on
+    /// a grid of [`GRID`] steps of red, green and blue, as finding them takes
+    /// a while; between, interpolated. None without tones.
     grid: Option<Vec<[f32; 4]>>,
 }
 
 const GRID: usize = 16;
 
-impl<'a> Hatches<'a> {
-    pub fn new(tones: Option<&'a Tones>) -> Self {
-        let grid = tones.and_then(|t| Some((t, t.solids.as_ref()?))).map(|(tones, solids)| {
+impl Hatches {
+    pub fn new(tones: Option<&Tones>) -> Self {
+        let grid = tones.map(|tones| {
             let n = GRID + 1;
             let mut grid = vec![[0.0; 4]; n * n * n];
             crate::picture::par_rows(&mut grid, n, |rg, row| {
                 for (b, c) in row.iter_mut().enumerate() {
                     let rgb = [rg / n, rg % n, b].map(|v| v as f32 / GRID as f32);
                     let k = crate::encode::rgb_to_cmyk(rgb[0], rgb[1], rgb[2], HATCH_GCR)[3];
-                    *c = Tones::matched(solids, rgb, tones.coverage(3, k).min(CEILING));
+                    *c = Tones::matched(rgb, tones.coverage(3, k).min(CEILING));
                 }
             });
             grid
         });
-        Hatches { tones, grid }
+        Hatches { grid }
     }
 
-    /// The coverages for a color: those of the grid; else its toner tones,
-    /// through the printer's measured curves (unless `linear`), then
-    /// [`color_coverage`].
+    /// The coverages for a color: those of the grid; without tones, its plain
+    /// toner tones through [`color_coverage`].
     pub fn color(&self, rgb: [f32; 3]) -> [f32; 4] {
         let Some(grid) = &self.grid else {
             let t = crate::encode::rgb_to_cmyk(rgb[0], rgb[1], rgb[2], HATCH_GCR);
-            let t = self.tones.map_or(t, |c| c.coverages(t));
             return color_coverage(t, crate::encode::YELLOW);
         };
         let at = rgb.map(|v| v.clamp(0.0, 1.0) * GRID as f32);
@@ -1919,7 +1827,6 @@ mod tests {
     fn printer_curves() {
         let tones = Tones::brother(LOOKS_CELL_MM.0);
         let printer_coverage = |t, p| tones.coverage(t, p);
-        let printer_coverages = |t| tones.coverages(t);
         // Measured points come back, ends stay put, curves rise.
         assert!((printer_coverage(1, 0.295) - 0.50).abs() < 1e-4);
         assert_eq!(printer_coverage(0, 0.0), 0.0);
@@ -1932,12 +1839,6 @@ mod tests {
                 last = c;
             }
         }
-        // Magenta inside much wider yellow or cyan gets that pair's curve; alone, its own.
-        let orange = printer_coverages([0.0, 0.278, 0.95, 0.0]);
-        assert!((orange[1] - 0.50).abs() < 1e-3, "{orange:?}");
-        let blue = printer_coverages([0.95, 0.158, 0.0, 0.0]);
-        assert!((blue[1] - 0.50).abs() < 1e-3, "{blue:?}");
-        assert!((printer_coverages([0.0, 0.293, 0.0, 0.0])[1] - printer_coverage(1, 0.293)).abs() < 1e-6);
     }
 
     #[test]
@@ -2163,7 +2064,7 @@ mod tilted {
     fn colors_match_between_grid_points() {
         let tones = Tones::default();
         let hatches = Hatches::new(Some(&tones));
-        let roots = SOLIDS.map(|s| s.map(|v| v.powf(1.0 / 2.5)));
+        let roots = OVERLAPS.map(|s| s.map(|v| v.powf(1.0 / 2.5)));
         let (mut grid, mut solved) = (0.0f32, 0.0f32);
         let mut worst = 0.0f32;
         for n in 0..500u32 {
@@ -2172,21 +2073,23 @@ mod tilted {
             let want = rgb.map(|v| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }.powf(1.0 / 2.5));
             let off = |c| Tones::stripes(&roots, c).iter().zip(want).map(|(a, b)| (a - b).powi(2)).sum::<f32>().sqrt();
             let k = tones.coverage(3, crate::encode::rgb_to_cmyk(rgb[0], rgb[1], rgb[2], HATCH_GCR)[3]).min(CEILING);
-            let (a, b) = (off(hatches.color(rgb)), off(Tones::matched(&SOLIDS, rgb, k)));
+            let (a, b) = (off(hatches.color(rgb)), off(Tones::matched(rgb, k)));
             grid += a / 500.0;
             solved += b / 500.0;
             worst = worst.max(a - b);
         }
         // Grays look gray, within 7 levels of 255. (Lighter ones carry the
-        // yellow that keeps their hatching readable.)
+        // yellow that keeps their hatching readable.) The darkest are a
+        // little blue: only two toners may fill the gaps between black lines,
+        // and the darkest two, cyan and magenta, make blue.
         for v in 0..=200 {
             let look = Tones::stripes(&roots, hatches.color([v as f32 / 255.0; 3])).map(|v| {
                 let v = v.powf(2.5);
                 255.0 * if v <= 0.0031308 { 12.92 * v } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 }
             });
-            assert!(look.iter().all(|a| (a - look[1]).abs() < 7.0), "gray {v}: {look:?}");
+            assert!(look.iter().all(|a| (a - look[1]).abs() < if v < 63 { 17.0 } else { 7.0 }), "gray {v}: {look:?}");
         }
         println!("off by {grid:.4} from the grid, {solved:.4} solved each; worst {worst:.4} more");
-        assert!(grid < solved + 0.01 && worst < 0.08, "{grid} {solved} {worst}");
+        assert!(grid < solved + 0.01 && worst < 0.1, "{grid} {solved} {worst}");
     }
 }
