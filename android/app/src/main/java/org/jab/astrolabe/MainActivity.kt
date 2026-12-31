@@ -70,7 +70,8 @@ class MainActivity : ComponentActivity() {
     private val searchCrops = intArrayOf(176, 440, 1080)
 
     /** A lock is shown for this long after the last accepted frame, so a single
-     *  missed frame doesn't make the overlay and text flicker. */
+     *  missed frame doesn't make the overlay and text flicker. The
+     *  crosshair and the chart's mark show every miss. */
     private val holdMs = 600L
 
     /** While unlocked, the status text changes at most this often. */
@@ -815,6 +816,7 @@ class MainActivity : ComponentActivity() {
                                     lastPaintMs = (SystemClock.elapsedRealtimeNanos() - q0) / 1e6
                                     // Rebuild changed tiles here, not on the UI thread.
                                     TileCache.refresh()
+                                    if (Telemetry.enabled) Telemetry.line(filesDir, String.format(Locale.US, "paintthread paint %.1f all %.1f px %d", lastPaintMs, (SystemClock.elapsedRealtimeNanos() - q0) / 1e6, lastPaintPx))
                                     spare.set(planes)
                                     paintBusy.set(false)
                                 }
@@ -939,7 +941,9 @@ class MainActivity : ComponentActivity() {
 
     private fun updateTrack(fix: Fix?) {
         if (fix != null && fix.accepted) {
-            track?.let { trackVel = (fix.x - it.x) to (fix.y - it.y) }
+            // Per frame, also after missed ones.
+            val n = trackMisses + 1
+            track?.let { trackVel = (fix.x - it.x) / n to (fix.y - it.y) / n }
             track = fix
             trackMisses = 0
         } else if (++trackMisses >= 3) {
@@ -957,11 +961,12 @@ class MainActivity : ComponentActivity() {
             lastLockAt = now
         }
         val held = lastLock?.takeIf { now - lastLockAt <= holdMs }
-        reticle.update(frame, held)
+        val live = fix != null && fix.accepted
+        reticle.update(frame, held, live)
         // The overlay shows the last fix moved on by the phone's motion (the
         // preview runs a frame or so ahead of decoding); fast moves fade it.
         chartOverlay.update(held, frame, trackVel.takeIf { track != null } ?: (0.0 to 0.0))
-        chartThumb.mark(held?.x, held?.y)
+        chartThumb.mark(fix?.x.takeIf { live }, fix?.y.takeIf { live })
         if (held != null) lastMark = held.x to held.y
         // Camera settings, tracking mode, px/cell and tilt go to the telemetry log only.
         val diagnostics = String.format(Locale.US, "%.0f ms · %s", msAvg, versionLine)
@@ -1190,7 +1195,7 @@ class MainActivity : ComponentActivity() {
 
     /**
      * A small crosshair; while locked, a small cross along the chart's axes
-     * (it turns and skews with the chart).
+     * (it turns and skews with the chart), amber on frames that miss.
      */
     private class Reticle(ctx: android.content.Context) : View(ctx) {
         // Searching: the HUD's amber, outlined in black so it shows on any picture.
@@ -1209,10 +1214,12 @@ class MainActivity : ComponentActivity() {
         }
         private var frame: Frame? = null
         private var fix: Fix? = null
+        private var live = false
 
-        fun update(f: Frame, lock: Fix?) {
-            if (lock !== fix || f != frame) {
-                frame = f; fix = lock
+        /** `lock`: the last one, while shown; `isLive`: this frame's own. */
+        fun update(f: Frame, lock: Fix?, isLive: Boolean) {
+            if (lock !== fix || f != frame || isLive != live) {
+                frame = f; fix = lock; live = isLive
                 invalidate()
             }
         }
@@ -1261,6 +1268,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
             canvas.drawPath(path, crossShadow)
+            crossLine.color = if (live) Hud.GREEN else Hud.AMBER
             canvas.drawPath(path, crossLine)
         }
     }
