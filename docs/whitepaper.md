@@ -193,6 +193,13 @@ changes the carrier's amplitude, never its phase or frequency. A dark
 region has strong carriers and a light one weak carriers, so the decoder
 must judge each cell against its neighbors, not against a fixed threshold.
 
+Color works the same way. Cyan, magenta, yellow and black are each drawn as
+hatch lines of their own width, and all four share the same line centers and
+direction. A cell is then a set of nested colored stripes, and the widths are
+chosen so that their average, with the overlaps, matches the picture's color.
+The code is untouched: whatever the color, the lines run the same way and
+repeat at the same spacing.
+
 ### Printing at a tilt
 
 By default the whole chart, cells and lines together, is turned 22.5° on the
