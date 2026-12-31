@@ -17,11 +17,11 @@ A. Koekemoer, A. Pagan (STScI), [CC BY 4.0](https://creativecommons.org/licenses
 2. Scan a [sample chart](https://jeffbreidenbach.github.io/astrolabel/).
 3. Create your own [chart](https://jeffbreidenbach.github.io/astrolabel/encode/).
 
+You can also print sample charts using PDF or PostScript.
+
 | <img src="docs/charts/page-1.jpg" alt="The Pillars of Creation chart" width="100"> | <img src="docs/charts/page-2.jpg" alt="The full Moon chart" width="100"> | <img src="docs/charts/page-3.jpg" alt="The Moon as nine puzzle pieces" width="100"> | <img src="docs/charts/page-4.jpg" alt="The Pillars as nine puzzle pieces" width="100"> | <img src="docs/charts/page-5.jpg" alt="A flat gray chart" width="100"> | <img src="docs/charts/page-6.jpg" alt="The printer calibration sheet" width="100"> |
 |:---:|:---:|:---:|:---:|:---:|:---:|
 | [PDF](https://github.com/jeffbreidenbach/astrolabel/releases/download/sample-charts/1-pillars.pdf) · [PS](https://github.com/jeffbreidenbach/astrolabel/releases/download/sample-charts/1-pillars.ps) | [PDF](https://github.com/jeffbreidenbach/astrolabel/releases/download/sample-charts/2-moon.pdf) · [PS](https://github.com/jeffbreidenbach/astrolabel/releases/download/sample-charts/2-moon.ps) | [PDF](https://github.com/jeffbreidenbach/astrolabel/releases/download/sample-charts/3-moon-puzzle.pdf) · [PS](https://github.com/jeffbreidenbach/astrolabel/releases/download/sample-charts/3-moon-puzzle.ps) | [PDF](https://github.com/jeffbreidenbach/astrolabel/releases/download/sample-charts/4-pillars-puzzle.pdf) · [PS](https://github.com/jeffbreidenbach/astrolabel/releases/download/sample-charts/4-pillars-puzzle.ps) | [PDF](https://github.com/jeffbreidenbach/astrolabel/releases/download/sample-charts/5-gray.pdf) · [PS](https://github.com/jeffbreidenbach/astrolabel/releases/download/sample-charts/5-gray.ps) | [PDF](https://github.com/jeffbreidenbach/astrolabel/releases/download/sample-charts/6-calibration.pdf) · [PS](https://github.com/jeffbreidenbach/astrolabel/releases/download/sample-charts/6-calibration.ps) |
-
-You can also print the sample charts using PDF or PostScript.
 
 ## Version
 
