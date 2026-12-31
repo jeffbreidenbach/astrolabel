@@ -176,7 +176,7 @@ async function draw(r, type, size) {
   $('type').className = type; $('type').textContent = type.toUpperCase();
   $('about').textContent = `${screen ? `${r.w} × ${h}` : size} · ${mb < 1 ? Math.ceil(mb * 1000) + ' kB' : mb.toFixed(1) + ' MB'}`;
   $('tip').textContent = { png: 'Always show at 100%.', pdf: 'Print it at Actual Size (100%), not Fit to Page.',
-    ps: 'Send to PostScript 3 printer with: lp -d my-printer -o raw chart.ps' }[type];
+    ps: 'Send to PostScript 3 printer with: nc -N my-printer.local 9100 < chart.ps' }[type];
   $('needs').textContent = r.say;
   $('show').hidden = !screen;
   $('done').hidden = false;

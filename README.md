@@ -150,12 +150,11 @@ caption and a message: an https link, text, or a file's bytes.
 
 1. **PostScript gives the best results.** If your printer speaks PostScript 3,
    make a `.ps` chart. It tells the printer which toner goes on every pixel,
-   for more vibrant color, and prints at its exact size. Print from
-   the command line.
+   for more vibrant color, and prints at its exact size. Send it straight to
+   the printer's network address; print queues (`lp`) may convert the colors.
 
    ```bash
-   lpstat -e    # find your printer
-   lp -d my-printer -o raw chart.ps
+   nc -N my-printer.local 9100 < chart.ps
    ```
 
 2. **PDF works with any printer.** Print at Actual Size (100 %), not Fit to

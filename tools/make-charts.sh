@@ -55,11 +55,10 @@ cat > "$out/NOTES.md" <<'EOF'
 | printer calibration sheet | [PDF](https://github.com/jeffbreidenbach/astrolabel/releases/download/sample-charts/6-calibration.pdf) or [PostScript](https://github.com/jeffbreidenbach/astrolabel/releases/download/sample-charts/6-calibration.ps) |
 
 **PostScript** gives the best results, if your printer speaks PostScript 3.
-Print from the command line:
+Send it straight to the printer's network address:
 
 ```bash
-lpstat -e    # find your printer
-lp -d my-printer -o raw 1-pillars.ps
+nc -N my-printer.local 9100 < 1-pillars.ps
 ```
 
 **PDF** works with any printer. Print at Actual Size (100 %), not Fit to Page.
