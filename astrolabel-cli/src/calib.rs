@@ -508,8 +508,7 @@ pub fn measure(p: &Photo, h: &[f64; 9], patches: &[Patch]) -> Result<(String, To
     }
 
     // A patch's reflectance relative to the paper above and below it.
-    let read = |q: &Patch| -> Result<f64, String> {
-        let ch = CHANNEL[q.toner];
+    let read_in = |q: &Patch, ch: usize| -> Result<f64, String> {
         let xs: Vec<f64> = linspace(q.x + 0.15 * q.w, q.x + 0.85 * q.w, 40).collect();
         let ys: Vec<f64> = linspace(q.y + 0.15 * q.h, q.y + 0.85 * q.h, 40).collect();
         // Paper strips 12-22 sheet px above and below, same columns.
@@ -536,6 +535,8 @@ pub fn measure(p: &Photo, h: &[f64; 9], patches: &[Patch]) -> Result<(String, To
         }
         Ok(sum / xs.len() as f64)
     };
+
+    let read = |q: &Patch| read_in(q, CHANNEL[q.toner]);
 
     // Reflectance per toner, kind and coverage (tenths of a percent: the
     // patch's drawn coverage where it has one); patches repeated on the
@@ -588,6 +589,18 @@ pub fn measure(p: &Photo, h: &[f64; 9], patches: &[Patch]) -> Result<(String, To
             }
         }
     }
+    // Each toner's own color, from its solid patches.
+    let mut solids = [[0.0f32; 3]; 4];
+    for (t, solid) in solids.iter_mut().enumerate() {
+        for (ch, v) in solid.iter_mut().enumerate() {
+            let r = patches.iter().filter(|q| q.toner == t && q.kind == "plain" && q.pct == 100).map(|q| read_in(q, ch)).collect::<Result<Vec<_>, _>>()?;
+            if r.is_empty() {
+                return Err(format!("no solid {} patch", TONERS[t]));
+            }
+            *v = mean(&r).clamp(0.0, 1.0) as f32;
+        }
+    }
+    tones.solids = Some(solids);
     // In sheet order.
     let first = |t: usize, kind: &str| patches.iter().position(|q| q.toner == t && q.kind == kind);
     nested.sort_by_key(|&(t, kind, _)| first(t, kind));
@@ -654,6 +667,9 @@ pub fn tones_json(t: &Tones, caption: Option<&str>, turn: f64, cell_mm: f64) -> 
     out += &format!("  \"turn\": {turn},\n  \"cell mm\": {cell_mm},\n");
     let mut fields: Vec<String> = TONERS.iter().zip(&t.curves).map(|(name, c)| format!("  \"{name}\": [{}]", curve(c))).collect();
     fields.extend(t.nested.iter().map(|(i, o, c)| format!("  \"{} in {}\": [{}]", TONERS[*i], TONERS[*o], curve(c))));
+    if let Some(s) = t.solids {
+        fields.push(format!("  \"solids\": [{}]", s.as_flattened().iter().map(|v| format!("{v:.3}")).collect::<Vec<_>>().join(", ")));
+    }
     out + &fields.join(",\n") + "\n}\n"
 }
 

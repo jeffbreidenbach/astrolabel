@@ -4,7 +4,7 @@
 
 #![forbid(unsafe_code)]
 
-use astrolabel_core::chart::{coverage_for, luma_coverage, Tones, SYMBOLOGY_VERSION};
+use astrolabel_core::chart::{coverage_for, luma_coverage, Tones, SOLIDS, SYMBOLOGY_VERSION};
 use astrolabel_core::codes::{CodeSet, Rng};
 use astrolabel_core::encode::{Separations, CHANNELS};
 use astrolabel_core::{Cell, Chart, EncodeError, Fix, Image, Payload, PayloadReader, ToneCurves, CHART_CELLS, DEFAULT_TURN};
@@ -36,7 +36,8 @@ USAGE
                             the default --turn and --cell-mm (default:
                             Brother HL-3170CDW)
       --linear              printed: no tone curves
-      --out <file>          write the chart; .pdf, .png or .tif
+      --out <file>          write the chart; .pdf, .png or .tif, or .ps, CMYK
+                            for PostScript 3 printers
       --caption <text>      caption in metadata, and under PDF charts
                             (default: <picture stem>.caption.txt)
       --screen              optimize for computer display instead of printer
@@ -55,7 +56,8 @@ USAGE
       --data <file>         write the data payload: the link, text or bytes
 
   astrolabel calibrate [options]
-      --out <file>          write calibration PDF for printing
+      --out <file>          write calibration PDF for printing, or .ps to
+                            calibrate for .ps charts
       --tones <file>        tone curves file
       --image <file>        calculate tone curves from a photo or scan of
                             the sheet, and write them to any --tones file
@@ -112,7 +114,7 @@ pub fn run(args: &[String]) -> u8 {
 type Opts = HashMap<String, String>;
 
 /// Splits `args` into positional arguments and options. Each `--out <file>`
-/// becomes option `out.pdf`, `out.png` or `out.tiff` by the file's extension.
+/// becomes option `out.pdf`, `out.png`, `out.tiff` or `out.ps` by the file's extension.
 /// `--help` or `-h` becomes option `help`. Fails on an unknown option, one
 /// given twice, a missing value or an unknown --out extension.
 fn parse(cmd: &str, args: &[String]) -> Result<(Vec<String>, Opts), String> {
@@ -156,7 +158,8 @@ fn parse(cmd: &str, args: &[String]) -> Result<(Vec<String>, Opts), String> {
                 "pdf" => "out.pdf".into(),
                 "png" => "out.png".into(),
                 "tif" | "tiff" => "out.tiff".into(),
-                _ => return Err(format!("{v}: --out writes .pdf, .png or .tif")),
+                "ps" => "out.ps".into(),
+                _ => return Err(format!("{v}: --out writes .pdf, .png, .tif or .ps")),
             };
         }
         if let Some(old) = opts.insert(key, v.clone()) {
@@ -180,18 +183,18 @@ fn check_opts(cmd: &str, pos: &[String], o: &Opts) -> Result<(), String> {
         if has("gray") && !pos.is_empty() {
             return Err("--gray is for a chart without a picture".into());
         }
-        for k in ["linear", "tones"] {
+        for (k, name) in [("linear", "--linear"), ("tones", "--tones"), ("out.ps", "a .ps file")] {
             if has("screen") && has(k) {
-                return Err(format!("--{k} is for printed charts, not --screen"));
+                return Err(format!("{name} is for printed charts, not --screen"));
             }
         }
     }
     if cmd == "calibrate" {
         if has("out.png") || has("out.tiff") {
-            return Err("calibrate --out writes a .pdf".into());
+            return Err("calibrate --out writes a .pdf or .ps".into());
         }
         for k in ["turn", "cell-mm"] {
-            if has(k) && !has("out.pdf") {
+            if has(k) && !has("out.pdf") && !has("out.ps") {
                 return Err(format!("--{k} is for the sheet that --out writes; --image finds the sheet's own"));
             }
         }
@@ -389,13 +392,13 @@ fn picture_arg(pos: &[String]) -> Result<Option<&str>, String> {
     }
 }
 
-/// [`caption_for`] a picture, if any; fails if a PDF wanted can't show it.
+/// [`caption_for`] a picture, if any; fails if a PDF or .ps wanted can't show it.
 fn caption_opt(input: Option<&str>, o: &Opts) -> Result<Option<String>, String> {
     let caption = match input {
         Some(i) => caption_for(i, o)?,
         None => o.get("caption").cloned(),
     };
-    if o.contains_key("out.pdf") {
+    if o.contains_key("out.pdf") || o.contains_key("out.ps") {
         caption.as_deref().map_or(Ok(()), pdf_can_show)?;
     }
     Ok(caption)
@@ -505,10 +508,10 @@ fn screen_cell(o: &Opts, dpi: u32) -> Result<usize, String> {
 
 /// Fail unless --out names an output.
 fn want_output(o: &Opts) -> Result<(), String> {
-    if ["out.pdf", "out.png", "out.tiff"].iter().any(|k| o.contains_key(*k)) {
+    if ["out.pdf", "out.png", "out.tiff", "out.ps"].iter().any(|k| o.contains_key(*k)) {
         Ok(())
     } else {
-        Err("encode wants --out <file> (.pdf, .png or .tif)".into())
+        Err("encode wants --out <file> (.pdf, .png, .tif or .ps)".into())
     }
 }
 
@@ -712,6 +715,10 @@ fn save_sheet<'a>(sep: &Separations, gray: bool, o: &'a Opts, dpi: u32, about: &
         write_cmyk_tiff(sep, dpi, about, caption, path)?;
         wrote.push(path.as_str());
     }
+    if let Some(path) = o.get("out.ps") {
+        std::fs::write(path, ps_page(&(&pack_toners(sep, gray), &[], &[]), LETTER, dpi, gray, about, caption)).map_err(|e| format!("{path}: {e}"))?;
+        wrote.push(path.as_str());
+    }
     Ok(wrote)
 }
 
@@ -754,9 +761,9 @@ fn cmd_calibrate(pos: &[String], o: &Opts) -> Result<(), String> {
     // --out prints the calibration sheet; --image measures a photo or scan
     // of it (into the --tones file, if given).
     let image = o.get("image");
-    let out_path = o.get("out.pdf");
-    if image.is_none() && out_path.is_none() {
-        return Err("calibrate wants --out <file.pdf> or --image <file>".into());
+    let (pdf_path, ps_path) = (o.get("out.pdf"), o.get("out.ps"));
+    if image.is_none() && pdf_path.is_none() && ps_path.is_none() {
+        return Err("calibrate wants --out <file.pdf or .ps> or --image <file>".into());
     }
     let tones_path = o.get("tones");
     if tones_path.is_some() && image.is_none() {
@@ -945,13 +952,19 @@ fn cmd_calibrate(pos: &[String], o: &Opts) -> Result<(), String> {
             None => println!("to write these tone curves, use --tones <file>"),
         }
     }
-    let Some(out_path) = out_path else { return Ok(()) };
+    if pdf_path.is_none() && ps_path.is_none() {
+        return Ok(());
+    }
     let (sep, rects, labels) = sheet3(chart_turn, chart_cell).0;
-    let packed = pack(&sep, false);
-    let refs: Vec<Page> = vec![(&packed, rects.as_slice(), labels.as_slice())];
     let about = caption.map_or("Astrolabel calibration".into(), |c| format!("Astrolabel calibration; {c}"));
-    std::fs::write(out_path, pdf_pages(&refs, LETTER, dpi, false, &about, None)).map_err(|e| format!("{out_path}: {e}"))?;
-    println!("wrote {out_path}");
+    if let Some(path) = pdf_path {
+        std::fs::write(path, pdf_pages(&[(&pack(&sep, false), &rects, &labels)], LETTER, dpi, false, &about, None)).map_err(|e| format!("{path}: {e}"))?;
+        println!("wrote {path}");
+    }
+    if let Some(path) = ps_path {
+        std::fs::write(path, ps_page(&(&pack_toners(&sep, false), &rects, &labels), LETTER, dpi, false, &about, None)).map_err(|e| format!("{path}: {e}"))?;
+        println!("wrote {path}");
+    }
     Ok(())
 }
 
@@ -1760,37 +1773,74 @@ struct Packed {
 
 /// Packs separations for [`pdf_pages`]: 1 bit a pixel for `mono`, else 4.
 fn pack(sep: &Separations, mono: bool) -> Packed {
+    if mono {
+        pack_mono(sep)
+    } else {
+        pack_bits(sep, 4, |k| toner_mix(&sep.planes, k))
+    }
+}
+
+/// Packs separations for [`ps_page`]: 1 bit a pixel for `mono`, else 4, a bit
+/// per toner (c | m << 1 | y << 2 | k << 3). Color runs on [`UNDER_BLACK`]
+/// pixels under black, so toners a little out of line leave no sliver of
+/// paper; all the way under, dark pictures would pile up about 300 % toner.
+fn pack_toners(sep: &Separations, mono: bool) -> Packed {
+    if mono {
+        return pack_mono(sep);
+    }
+    let ([c, m, y, black], w) = (&sep.planes, sep.width);
+    let near = |k: usize| (1..=UNDER_BLACK).flat_map(move |n| [k.wrapping_sub(n), k + n, k.wrapping_sub(n * w), k + n * w]);
+    pack_bits(sep, 4, |k| match black[k] {
+        1 if near(k).all(|n| black.get(n) != Some(&0)) => 8,
+        v => c[k] | m[k] << 1 | y[k] << 2 | v << 3,
+    })
+}
+
+/// How far color runs on under black in a .ps chart, px.
+const UNDER_BLACK: usize = 2;
+
+/// Black alone, as an image mask: sample 0 paints (Decode [0 1]).
+fn pack_mono(sep: &Separations) -> Packed {
+    pack_bits(sep, 1, |k| 1 - sep.planes[3][k])
+}
+
+/// `value` of each pixel in `bits` bits, rows on whole bytes.
+fn pack_bits(sep: &Separations, bits: usize, value: impl Fn(usize) -> u8) -> Packed {
     let (w, h) = (sep.width, sep.height);
-    let bits = if mono { 1 } else { 4 };
     let row_bytes = (bits * w).div_ceil(8);
     let mut data = vec![0u8; row_bytes * h];
     for y in 0..h {
         for x in 0..w {
-            let k = y * w + x;
-            // ImageMask: sample 0 paints (Decode [0 1]).
-            let v = if mono { 1 - sep.planes[3][k] } else { toner_mix(&sep.planes, k) };
             let bit = bits * x;
-            data[y * row_bytes + bit / 8] |= v << (8 - bits - bit % 8);
+            data[y * row_bytes + bit / 8] |= value(y * w + x) << (8 - bits - bit % 8);
         }
     }
     Packed { width: w, height: h, data }
 }
 
 /// For the web page (astrolabel-web), not a public API: rows of a chart
-/// packed for [`web_pdf`], and as an RGB image `1 / shrink` their size.
+/// packed for [`web_pdf`], and as an RGB image `1 / shrink` their size, about
+/// as they look printed: in the toners' measured colors, not the pure ones a
+/// PDF asks for them with ([`TONER_RGB`]), mixed as light is in paper.
 #[doc(hidden)]
 pub fn web_rows(planes: [Vec<u8>; 4], width: usize, mono: bool, shrink: usize) -> (Vec<u8>, Vec<u8>) {
     let sep = Separations { width, height: planes[3].len() / width, planes };
     let (w, h) = (width / shrink, sep.height / shrink);
+    // Each toner mix's color, to the power 1 / 2.5, in which they average.
+    let looks: [[f32; 3]; 9] = std::array::from_fn(|mix| {
+        let has = |t: usize| if mix == 8 { t == 3 } else { mix >> t & 1 == 1 };
+        std::array::from_fn(|c| (0..4).filter(|&t| has(t)).map(|t| SOLIDS[t][c].powf(1.0 / 2.5)).product())
+    });
+    let srgb = |v: f32| if v <= 0.0031308 { 12.92 * v } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 };
     let mut small = Vec::with_capacity(w * h * 3);
     for y in 0..h {
         for x in 0..w {
-            let mut sum = [0usize; 3];
+            let mut sum = [0.0; 3];
             for k in (0..shrink).flat_map(|dy| (0..shrink).map(move |dx| (y * shrink + dy) * width + x * shrink + dx)) {
-                let rgb = TONER_RGB[toner_mix(&sep.planes, k) as usize];
-                (0..3).for_each(|c| sum[c] += rgb[c] as usize);
+                let look = looks[toner_mix(&sep.planes, k) as usize];
+                (0..3).for_each(|c| sum[c] += look[c]);
             }
-            small.extend(sum.map(|v| (v / (shrink * shrink)) as u8));
+            small.extend(sum.map(|v| (255.0 * srgb((v / (shrink * shrink) as f32).powf(2.5))).round() as u8));
         }
     }
     (pack(&sep, mono).data, small)
@@ -1832,44 +1882,9 @@ fn pdf_pages(pages: &[Page], paper: (f64, f64), dpi: u32, mono: bool, about: &st
         b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>".to_vec(),
         pdf_info_dict(&subject.join("; "), caption),
     ];
-    for (i, (sheet, rects, labels)) in pages.iter().enumerate() {
-        let (w, h) = (sheet.width, sheet.height);
-        let pt = |px: f64| px * 72.0 / dpi as f64;
-        let (img_w, img_h) = (pt(w as f64), pt(h as f64));
-        // A margin only for the caption; a chart without one may fill the page.
-        let pad = if caption.is_some() { 24.0 } else { 0.0 };
-        let page_w = paper.0.max(img_w + pad);
-        let page_h = paper.1.max(img_h + pad);
-        // Centered on the page, snapped to device pixels; with a caption, the
-        // image sits higher, leaving room for the caption under it.
-        let snap = |v: f64| pt((v * dpi as f64 / 72.0).round());
-        let lift = if caption.is_some() { 6.0 } else { 0.0 };
-        let (ox, oy) = (snap((page_w - img_w) / 2.0), snap((page_h - img_h) / 2.0 + lift));
-        let mut content = if mono {
-            format!("q 0 g {img_w:.4} 0 0 {img_h:.4} {ox:.4} {oy:.4} cm /Im0 Do Q\n")
-        } else {
-            format!("q {img_w:.4} 0 0 {img_h:.4} {ox:.4} {oy:.4} cm /Im0 Do Q\n")
-        };
-        for (x, y, rw, rh, [r, g, b]) in rects.iter() {
-            content += &format!(
-                "{r:.4} {g:.4} {b:.4} rg {:.4} {:.4} {:.4} {:.4} re f\n",
-                ox + pt(*x as f64),
-                oy + img_h - pt((*y + *rh) as f64),
-                pt(*rw as f64),
-                pt(*rh as f64)
-            );
-        }
-        if let Some(c) = caption {
-            // 6 pt, its baseline 8 pt below the image.
-            content += &format!("BT /F1 6 Tf 0 g {ox:.2} {:.2} Td ({}) Tj ET\n", oy - 8.0, pdf_text(c));
-        }
-        for (x, y, size, t) in labels.iter() {
-            let (font, t) = match t.strip_prefix('*') {
-                Some(t) => ("F2", t),
-                None => ("F1", t.as_str()),
-            };
-            content += &format!("BT /{font} {size} Tf 0 g {:.2} {:.2} Td ({}) Tj ET\n", ox + pt(*x as f64), oy + img_h - pt(*y as f64), pdf_text(t));
-        }
+    for (i, page) in pages.iter().enumerate() {
+        let (w, h) = (page.0.width, page.0.height);
+        let (content, page_w, page_h) = page_content(page, paper, dpi, mono, caption);
         let palette: String = TONER_RGB.concat().iter().map(|v| format!("{v:02x}")).collect();
         let image_dict = if mono {
             format!("/Type /XObject /Subtype /Image /Width {w} /Height {h} /ImageMask true /BitsPerComponent 1 /Decode [0 1] /Interpolate false /Filter /FlateDecode")
@@ -1883,10 +1898,125 @@ fn pdf_pages(pages: &[Page], paper: (f64, f64), dpi: u32, mono: bool, about: &st
             n + 1
         ).into_bytes());
         objs.push(pdf_content(&content));
-        objs.push(pdf_stream(&image_dict, &zlib(&sheet.data)));
+        objs.push(pdf_stream(&image_dict, &zlib(&page.0.data)));
     }
 
     pdf_file(&objs, 5)
+}
+
+/// A page's drawing commands and size (pt). [`ps_page`] draws the same ones,
+/// so they are only those its prolog defines.
+fn page_content((sheet, rects, labels): &Page, paper: (f64, f64), dpi: u32, mono: bool, caption: Option<&str>) -> (String, f64, f64) {
+    let (w, h) = (sheet.width, sheet.height);
+    let pt = |px: f64| px * 72.0 / dpi as f64;
+    let (img_w, img_h) = (pt(w as f64), pt(h as f64));
+    // A margin only for the caption; a chart without one may fill the page.
+    let pad = if caption.is_some() { 24.0 } else { 0.0 };
+    let page_w = paper.0.max(img_w + pad);
+    let page_h = paper.1.max(img_h + pad);
+    // Centered on the page, snapped to device pixels; with a caption, the
+    // image sits higher, leaving room for the caption under it.
+    let snap = |v: f64| pt((v * dpi as f64 / 72.0).round());
+    let lift = if caption.is_some() { 6.0 } else { 0.0 };
+    let (ox, oy) = (snap((page_w - img_w) / 2.0), snap((page_h - img_h) / 2.0 + lift));
+    let mut content = if mono {
+        format!("q 0 g {img_w:.4} 0 0 {img_h:.4} {ox:.4} {oy:.4} cm /Im0 Do Q\n")
+    } else {
+        format!("q {img_w:.4} 0 0 {img_h:.4} {ox:.4} {oy:.4} cm /Im0 Do Q\n")
+    };
+    for (x, y, rw, rh, [r, g, b]) in rects.iter() {
+        content += &format!(
+            "{r:.4} {g:.4} {b:.4} rg {:.4} {:.4} {:.4} {:.4} re f\n",
+            ox + pt(*x as f64),
+            oy + img_h - pt((*y + *rh) as f64),
+            pt(*rw as f64),
+            pt(*rh as f64)
+        );
+    }
+    if let Some(c) = caption {
+        // 6 pt, its baseline 8 pt below the image.
+        content += &format!("BT /F1 6 Tf 0 g {ox:.2} {:.2} Td ({}) Tj ET\n", oy - 8.0, pdf_text(c));
+    }
+    for (x, y, size, t) in labels.iter() {
+        let (font, t) = match t.strip_prefix('*') {
+            Some(t) => ("F2", t),
+            None => ("F1", t.as_str()),
+        };
+        content += &format!("BT /{font} {size} Tf 0 g {:.2} {:.2} Td ({}) Tj ET\n", ox + pt(*x as f64), oy + img_h - pt(*y as f64), pdf_text(t));
+    }
+    (content, page_w, page_h)
+}
+
+/// The PDF drawing commands [`page_content`] uses, in PostScript, and fonts
+/// in WinAnsi. Do paints the chart, whose data follows it in the file.
+const PS_PROLOG: &str = "\
+/q /gsave load def /Q /grestore load def /cm {6 array astore concat} def
+/g /setgray load def /rg /setrgbcolor load def /re /rectfill load def /f {} def
+/BT {} def /ET {} def /Td /moveto load def /Tj /show load def
+/Tf {exch findfont exch scalefont setfont} def
+/WinAnsi ISOLatin1Encoding 256 array copy def
+WinAnsi 39 /quotesingle put WinAnsi 45 /hyphen put WinAnsi 96 /grave put
+WinAnsi 128 [/Euro /.notdef /quotesinglbase /florin /quotedblbase /ellipsis /dagger /daggerdbl
+/circumflex /perthousand /Scaron /guilsinglleft /OE /.notdef /Zcaron /.notdef /.notdef /quoteleft
+/quoteright /quotedblleft /quotedblright /bullet /endash /emdash /tilde /trademark /scaron
+/guilsinglright /oe /.notdef /zcaron /Ydieresis] putinterval
+[/F1 /Helvetica /F2 /Helvetica-Bold] aload length 2 idiv {
+findfont dup length dict copy dup /Encoding WinAnsi put dup /FID undef definefont pop} repeat
+";
+
+/// PostScript 3 of one page like [`pdf_pages`]', but in the printer's own
+/// CMYK, `page`'s image from [`pack_toners`]: each pixel gets just its
+/// toners, all or nothing, with nothing to convert or screen. (A Brother
+/// HL-3170CDW screens the mixes it makes of a PDF's RGB.)
+fn ps_page(page: &Page, paper: (f64, f64), dpi: u32, mono: bool, about: &str, caption: Option<&str>) -> Vec<u8> {
+    let (w, h) = (page.0.width, page.0.height);
+    let (content, page_w, page_h) = page_content(page, paper, dpi, mono, caption);
+    let line = |t: &str| t.chars().map(|c| if c.is_ascii() && !c.is_control() { c } else { ' ' }).take(200).collect::<String>();
+    let toners: String = (0..16u8).flat_map(|v| (0..4).map(move |t| if v >> t & 1 == 1 { "ff" } else { "00" })).collect();
+    let (space, bits, paint) = match mono {
+        true => (String::new(), 1, "imagemask"),
+        false => (format!("[/Indexed /DeviceCMYK 15 <{toners}>] setcolorspace "), 4, "image"),
+    };
+    let decode = if mono { 1 } else { 15 };
+    let head = format!(
+        "%!PS-Adobe-3.0\n%%LanguageLevel: 3\n%%Title: {}\n%%Creator: astrolabel, symbology {SYMBOLOGY_VERSION}\n%%BoundingBox: 0 0 {} {}\n%%Pages: 1\n%%EndComments\n\
+         {PS_PROLOG}/Do {{pop {space}/A currentfile /ASCII85Decode filter def
+<</ImageType 1 /Width {w} /Height {h} /ImageMatrix [{w} 0 0 -{h} 0 {h}] /BitsPerComponent {bits} /Decode [0 {decode}]
+/Interpolate false /DataSource A /FlateDecode filter>> {paint} A flushfile}} def
+%%Page: 1 1
+mark {{<</HWResolution [{dpi} {dpi}]>> setpagedevice}} stopped cleartomark
+<</PageSize [{page_w:.2} {page_h:.2}] /ImagingBBox null>> setpagedevice\n",
+        line(about),
+        page_w.ceil(),
+        page_h.ceil()
+    );
+    let (before, after) = content.split_once("/Im0 Do ").expect("the page draws its image");
+    let mut out = format!("{head}{before}/Im0 Do\n").into_bytes();
+    out.extend(ascii85(&zlib(&page.0.data)));
+    out.extend(format!("\n{after}showpage\n%%EOF\n").as_bytes());
+    out
+}
+
+/// `data` for PostScript's ASCII85Decode, its end mark included.
+fn ascii85(data: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(data.len() / 4 * 5 + data.len() / 60 + 10);
+    for (k, c) in data.chunks(4).enumerate() {
+        // (No line may start with %, which a spooler could take for a comment.)
+        if k % 16 == 0 && k > 0 {
+            out.extend(b"\n ");
+        }
+        let mut word = [0; 4];
+        word[..c.len()].copy_from_slice(c);
+        let v = u32::from_be_bytes(word);
+        if v == 0 && c.len() == 4 {
+            out.push(b'z');
+        } else {
+            let digits = [85u32.pow(4), 85u32.pow(3), 85 * 85, 85, 1].map(|p| (v / p % 85) as u8 + b'!');
+            out.extend(&digits[..c.len() + 1]);
+        }
+    }
+    out.extend(b"~>");
+    out
 }
 
 #[cfg(test)]
@@ -1943,6 +2073,12 @@ mod tests {
         assert_eq!(img.unwrap().as_raw()[..], [255, 255, 255, 127, 127, 127, 0, 0, 0]);
     }
 
+    #[test]
+    fn ascii85_as_postscript_reads_it() {
+        assert_eq!(ascii85(b"Man sure."), b"9jqo^F*2M7/c~>");
+        assert_eq!(ascii85(&[0; 5]), b"z!!~>");
+    }
+
     /// Cells under a pixel are refused, not drawn larger than asked.
     #[test]
     fn tiny_cells_are_refused() {
@@ -1997,6 +2133,7 @@ mod tests {
             "encode --cell-mm 1 --cell-px 9",
             "encode --linear --tones t.json",
             "encode --screen --linear",
+            "encode --screen --out a.ps",
             "calibrate --out a.png",
             "calibrate --image a.jpg --turn 45",
         ] {

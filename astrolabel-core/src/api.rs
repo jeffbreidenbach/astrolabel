@@ -1,7 +1,7 @@
 //! The library's public face: [`Chart`] encodes; [`Image`] decodes, and
 //! reads the payload and every cell. The other modules are the workings.
 
-use crate::chart::{decode_chart_tracked, decode_photo, encode_chart_rows, hatch_color, luma_coverage, TILT_DEG};
+use crate::chart::{decode_chart_tracked, decode_photo, encode_chart_rows, luma_coverage, Hatches, TILT_DEG};
 use crate::codes::CodeSet;
 use crate::decode::{DecodeError, DecodeParams, Fix, Image as Darkness};
 use crate::payload::{cells_for, len_bits, Message, Payload, Reader};
@@ -151,10 +151,8 @@ impl Chart {
         Ok(match picture.pixels {
             Pixels::Rgb(rgb) => {
                 let px = crate::picture::cover_rows::<3>(rgb, picture.width, picture.height, w, h, self.rows.clone());
-                let toners = crate::picture::ByColor::new(&px, |p| {
-                    let [r, g, b] = p.map(|v| v as f32 / 255.0);
-                    hatch_color(r, g, b, tones)
-                });
+                let hatches = Hatches::new(tones);
+                let toners = crate::picture::ByColor::new(&px, |p| hatches.color(p.map(|v| v as f32 / 255.0)));
                 self.draw(&codes, &|x, y| toners.get(&px[3 * ((y - y0) * w + x)..]))
             }
             Pixels::Gray(gray) => {

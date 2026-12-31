@@ -116,8 +116,21 @@ fn parse_tones(fields: &[(String, Value)]) -> Result<Tones, EncodeError> {
             }
         }
     }
-    Ok(Tones { curves: [curve("c")?, curve("m")?, curve("y")?, curve("k")?], nested })
+    let solids = match fields.iter().find(|(k, _)| k == "solids") {
+        None => None,
+        Some((_, Value::Arr(v))) => {
+            let n: Vec<f32> = v.iter().filter_map(|v| if let Value::Num(n) = v { Some(*n as f32) } else { None }).collect();
+            match n.as_chunks::<3>() {
+                (&[c, m, y, k], []) if n.iter().all(|v| (0.0..=1.0).contains(v)) => Some([c, m, y, k]),
+                _ => return Err(bad(SOLIDS)),
+            }
+        }
+        Some(_) => return Err(bad(SOLIDS)),
+    };
+    Ok(Tones { curves: [curve("c")?, curve("m")?, curve("y")?, curve("k")?], nested, solids })
 }
+
+const SOLIDS: &str = "\"solids\" is 12 numbers from 0 to 1: the red, green and blue of solid c, m, y and k";
 
 /// Just enough JSON for a tone profile.
 enum Value {

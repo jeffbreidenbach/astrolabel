@@ -18,7 +18,9 @@ A. Koekemoer, A. Pagan (STScI), [CC BY 4.0](https://creativecommons.org/licenses
 3. Create your own [chart](https://jeffbreidenbach.github.io/astrolabel/encode/).
 
 You can also print [sample charts](https://github.com/jeffbreidenbach/astrolabel/releases/download/sample-charts/astrolabel-sample-charts.pdf)
-at Actual Size (100 %).
+at Actual Size (100 %), or as
+[PostScript](https://github.com/jeffbreidenbach/astrolabel/releases/download/sample-charts/astrolabel-sample-charts-ps.zip)
+if your printer supports it (see [Printing](#printing)).
 
 | 1 | 2 | 3 | 4 | 5 | 6 |
 |---|---|---|---|---|---|
@@ -143,9 +145,9 @@ astrolabel encode pictures/pillars-of-creation-sheet.jpg --out out/pillars.pdf -
 The chart looks like the input picture, or plain gray without one. `--origin`,
 optional, is where on the position code the chart starts.
 
-Output is PDF for printing, PNG for screens, or TIFF with CMYK separations for
-commercial printing. Charts can be monochrome, and can carry a caption and a
-message: an https link, text, or a file's bytes.
+Output is PDF or PostScript 3 for printing, PNG for screens, or TIFF with CMYK
+separations for commercial printing. Charts can be monochrome, and can carry a
+caption and a message: an https link, text, or a file's bytes.
 
 ## Printing
 
@@ -161,6 +163,15 @@ message: an https link, text, or a file's bytes.
    Use `gray` instead of `color` for monochrome printing. If more than one
    printer is on the network, it lists them; give the one you want after
    the PDF.
+
+   If the printer speaks PostScript 3, a `.ps` chart gives more vibrant color.
+   It tells the printer which toner goes on every pixel, in CMYK. Send it
+   straight to the printer, by its name or address on the network:
+
+   ```bash
+   astrolabel encode picture.jpg --out out/chart.ps
+   nc -N my-printer.local 9100 < out/chart.ps
+   ```
 2. **Set up the printer.** Run the printer's own color registration and
    calibration, usually in its menu or maintenance tool. Turn off color
    management in the driver, if you can.
@@ -172,8 +183,8 @@ message: an https link, text, or a file's bytes.
    ```
 
    Scan it at 300 dpi or more, or photograph it flat, evenly lit and
-   filling the frame, then measure the printer's tone curves and print
-   with them:
+   filling the frame, then measure the printer's tones and toner colors and
+   print with them:
 
    ```bash
    astrolabel calibrate --image photo.jpg --tones out/my-printer.json
