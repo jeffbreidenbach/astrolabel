@@ -136,7 +136,7 @@ for Linux, macOS and Windows
 Encoding creates an Astrolabel chart.
 
 ```bash
-astrolabel encode pictures/pillars-of-creation-sheet.jpg --out out/pillars.pdf --origin 0,512
+astrolabel encode pictures/pillars-of-creation-sheet.jpg --out pillars.pdf --origin 0,512
 ```
 
 The chart looks like the input picture, or plain gray without one. `--origin`,
@@ -150,14 +150,12 @@ caption and a message: an https link, text, or a file's bytes.
 
 1. **PostScript gives the best results.** If your printer speaks PostScript 3,
    make a `.ps` chart. It tells the printer which toner goes on every pixel,
-   for more vibrant color, and prints at its exact size. Send it from
-   the command line, not from a viewer's print dialog, so that nothing converts
-   it on the way.
+   for more vibrant color, and prints at its exact size. Print from
+   the command line.
 
    ```bash
-   astrolabel encode picture.jpg --out out/chart.ps
-   lpstat -e    # lists your printers
-   lp -d my-printer -o raw out/chart.ps
+   lpstat -e    # find your printer
+   lp -d my-printer -o raw chart.ps
    ```
 
 2. **PDF works with any printer.** Print at Actual Size (100 %), not Fit to
@@ -169,8 +167,7 @@ caption and a message: an https link, text, or a file's bytes.
    the PDF.
 
    ```bash
-   astrolabel encode picture.jpg --out out/chart.pdf
-   tools/ipp-print.sh out/chart.pdf color
+   tools/ipp-print.sh chart.pdf color
    ```
 
 3. **Optimize the printer.** Run the printer's own color registration and
@@ -183,7 +180,7 @@ caption and a message: an https link, text, or a file's bytes.
    Use the same file format (`.ps` or `.pdf`) and the same cell size.
 
    ```bash
-   astrolabel calibrate --out out/calibrate.ps
+   astrolabel calibrate --out calibrate.ps
    ```
 
    Scan it at 300 dpi or more, or photograph it flat, evenly lit and
@@ -194,8 +191,8 @@ caption and a message: an https link, text, or a file's bytes.
    can only partly correct.
 
    ```bash
-   astrolabel calibrate --image photo.jpg --tones out/my-printer.json
-   astrolabel encode picture.jpg --tones out/my-printer.json --out out/chart.ps
+   astrolabel calibrate --image photo.jpg --tones my-printer.json
+   astrolabel encode picture.jpg --tones my-printer.json --out chart.ps
    ```
 
 5. **Finer cells.** Charts print with 1.355 mm cells by default. For
@@ -203,13 +200,13 @@ caption and a message: an https link, text, or a file's bytes.
    print 0.677 mm cells. Finer cells require better imaging to decode.
 
    ```bash
-   astrolabel encode picture.jpg --cell-mm 0.677 --out out/chart.pdf
+   astrolabel encode picture.jpg --cell-mm 0.677 --out chart.pdf
    ```
 
 6. **Commercial printing.** A print shop's offset or digital press normally
    re-screens images with its own halftone, which would erase the hatching.
    Make the chart at the press's resolution as a `.tif` (for example
-   `--dpi 2400 --out out/chart.tif`; cells keep their size on paper): CMYK separations,
+   `--dpi 2400 --out chart.tif`; cells keep their size on paper): CMYK separations,
    one 1-bit image per ink. Ask the shop to output them as is, a
    "copydot" pass-through, with no re-screening. Each press needs its own
    tone curves.
@@ -234,7 +231,7 @@ pieces and scattered, and each piece decodes to where it belongs.
 
 ```bash
 astrolabel encode pictures/pillars-of-creation-square.jpg --screen --puzzle 3x3 --out screen/puzzle.png --origin 700,300
-astrolabel encode pictures/pillars-of-creation-square.jpg --puzzle 3x3 --out out/pillars-puzzle.pdf --origin 540,300
+astrolabel encode pictures/pillars-of-creation-square.jpg --puzzle 3x3 --out pillars-puzzle.pdf --origin 540,300
 ```
 
 Puzzles can also demonstrate data payloads. One sample chart carries a short hyperlink, to
@@ -244,8 +241,8 @@ Like the apocryphal treasure map split between pirates, the information
 can only be extracted once multiple pieces are combined.
 
 ```bash
-astrolabel encode pictures/full-moon-square.jpg --puzzle 3x3 --mono-deep --origin 1100,300 --url https://is.gd/vdSKsH --out out/moon-puzzle-url.pdf
-astrolabel encode pictures/pillars-of-creation-square.jpg --puzzle 3x3 --origin 540,300 --out out/pillars-puzzle-text.pdf --text "$(cat pictures/astrolabe-treatise.txt)"
+astrolabel encode pictures/full-moon-square.jpg --puzzle 3x3 --mono-deep --origin 1100,300 --url https://is.gd/vdSKsH --out moon-puzzle-url.pdf
+astrolabel encode pictures/pillars-of-creation-square.jpg --puzzle 3x3 --origin 540,300 --out pillars-puzzle-text.pdf --text "$(cat pictures/astrolabe-treatise.txt)"
 ```
 
 ## Decoding
@@ -268,7 +265,7 @@ homography
 ```
 
 Decoding can also measure, finding the exact position of every cell in the
-image. A scan of a flat gray chart (`encode --out out/gray.pdf`) works best:
+image. A scan of a flat gray chart (`encode --out gray.pdf`) works best:
 
 ```bash
 astrolabel decode scan.png --measure measure.html
@@ -469,10 +466,10 @@ The sample charts, for printing and for computer displays, can be made
 locally:
 
 ```bash
-tools/make-charts.sh target/release/astrolabel out/sample
+tools/make-charts.sh target/release/astrolabel sample
 ```
 
-This also writes a gallery at `out/sample/screen/index.html`. `SCREEN_PX`
+This also writes a gallery at `sample/screen/index.html`. `SCREEN_PX`
 sets the screen charts' size in pixels (default 2560x1440).
 
 Private symbology experiments should use the supplied private mask, to reduce

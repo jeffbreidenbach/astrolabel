@@ -44,13 +44,13 @@ Moon puzzle carries a link, readable from any one piece; the Pillars puzzle
 carries text, readable once several pieces are seen.
 
 ```bash
-astrolabel encode pictures/full-moon-sheet.jpg --out out/moon.pdf --mono-deep --origin 0,0
-astrolabel encode pictures/pillars-of-creation-sheet.jpg --out out/pillars.pdf --origin 0,512
-astrolabel encode pictures/pillars-of-creation-sheet.jpg --cell-mm 0.677 --out out/pillars-0.677mm.pdf --origin 0,1100
-astrolabel encode pictures/full-moon-square.jpg --puzzle 3x3 --out out/moon-puzzle.pdf --mono-deep --origin 1100,300 --url https://is.gd/vdSKsH
-astrolabel encode pictures/pillars-of-creation-square.jpg --puzzle 3x3 --out out/pillars-puzzle.pdf --origin 540,300 --text "$(cat pictures/astrolabe-treatise.txt)"
-astrolabel encode --out out/gray.pdf --origin 1100,900
-astrolabel calibrate --out out/calibrate.pdf
+astrolabel encode pictures/full-moon-sheet.jpg --out moon.pdf --mono-deep --origin 0,0
+astrolabel encode pictures/pillars-of-creation-sheet.jpg --out pillars.pdf --origin 0,512
+astrolabel encode pictures/pillars-of-creation-sheet.jpg --cell-mm 0.677 --out pillars-0.677mm.pdf --origin 0,1100
+astrolabel encode pictures/full-moon-square.jpg --puzzle 3x3 --out moon-puzzle.pdf --mono-deep --origin 1100,300 --url https://is.gd/vdSKsH
+astrolabel encode pictures/pillars-of-creation-square.jpg --puzzle 3x3 --out pillars-puzzle.pdf --origin 540,300 --text "$(cat pictures/astrolabe-treatise.txt)"
+astrolabel encode --out gray.pdf --origin 1100,900
+astrolabel calibrate --out calibrate.pdf
 
 astrolabel encode pictures/pillars-of-creation.jpg --screen --out screen/pillars.png --size-px 1236x2160 --origin 700,0
 astrolabel encode pictures/pillars-of-creation-square.jpg --screen --puzzle 3x3 --out screen/puzzle.png --origin 700,300
