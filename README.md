@@ -174,10 +174,12 @@ caption and a message: an https link, text, or a file's bytes.
    calibration, usually in its menu or maintenance tool. Turn off color
    management in the driver, if you can.
 
-4. **Calibrate for a new printer.** Print the calibration sheet, from the
-   sample charts or with the command below. For best results, match the
-   calibration sheet to your planned prints as closely as possible.
-   Use the same file format (`.ps` or `.pdf`) and the same cell size.
+4. **Calibrate for a new printer (optional).** The default tone curves suit a
+   Brother HL-3170CDW; calibrating can improve the tones on other printers.
+   Print the calibration sheet, from the sample charts or with the command
+   below. For best results, match the calibration sheet to your planned prints
+   as closely as possible. Use the same file format (`.ps` or `.pdf`) and the
+   same cell size.
 
    ```bash
    astrolabel calibrate --out calibrate.ps
@@ -185,10 +187,9 @@ caption and a message: an https link, text, or a file's bytes.
 
    Scan it at 300 dpi or more, or photograph it flat, evenly lit and
    filling the frame. Measure the printer's tones, to generate a tone curve
-   file for use in chart creation.
-   The default tone curves suit a Brother HL-3170CDW. Splotches the size of
-   cells usually mean poor color registration in the printer, which software
-   can only partly correct.
+   file for use in chart creation. Splotches the size of cells usually mean
+   poor color registration in the printer, which software can only partly
+   correct.
 
    ```bash
    astrolabel calibrate --image photo.jpg --tones my-printer.json
