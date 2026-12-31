@@ -17,12 +17,11 @@ A. Koekemoer, A. Pagan (STScI), [CC BY 4.0](https://creativecommons.org/licenses
 2. Scan a [sample chart](https://jeffbreidenbach.github.io/astrolabel/).
 3. Create your own [chart](https://jeffbreidenbach.github.io/astrolabel/encode/).
 
-| 1 | 2 | 3 | 4 | 5 | 6 |
-|---|---|---|---|---|---|
 | <img src="docs/charts/page-1.jpg" alt="The Pillars of Creation chart" width="100"> | <img src="docs/charts/page-2.jpg" alt="The full Moon chart" width="100"> | <img src="docs/charts/page-3.jpg" alt="The Moon as nine puzzle pieces" width="100"> | <img src="docs/charts/page-4.jpg" alt="The Pillars as nine puzzle pieces" width="100"> | <img src="docs/charts/page-5.jpg" alt="A flat gray chart" width="100"> | <img src="docs/charts/page-6.jpg" alt="The printer calibration sheet" width="100"> |
+|:---:|:---:|:---:|:---:|:---:|:---:|
+| [PDF](https://github.com/jeffbreidenbach/astrolabel/releases/download/sample-charts/1-pillars.pdf) · [PS](https://github.com/jeffbreidenbach/astrolabel/releases/download/sample-charts/1-pillars.ps) | [PDF](https://github.com/jeffbreidenbach/astrolabel/releases/download/sample-charts/2-moon.pdf) · [PS](https://github.com/jeffbreidenbach/astrolabel/releases/download/sample-charts/2-moon.ps) | [PDF](https://github.com/jeffbreidenbach/astrolabel/releases/download/sample-charts/3-moon-puzzle.pdf) · [PS](https://github.com/jeffbreidenbach/astrolabel/releases/download/sample-charts/3-moon-puzzle.ps) | [PDF](https://github.com/jeffbreidenbach/astrolabel/releases/download/sample-charts/4-pillars-puzzle.pdf) · [PS](https://github.com/jeffbreidenbach/astrolabel/releases/download/sample-charts/4-pillars-puzzle.ps) | [PDF](https://github.com/jeffbreidenbach/astrolabel/releases/download/sample-charts/5-gray.pdf) · [PS](https://github.com/jeffbreidenbach/astrolabel/releases/download/sample-charts/5-gray.ps) | [PDF](https://github.com/jeffbreidenbach/astrolabel/releases/download/sample-charts/6-calibration.pdf) · [PS](https://github.com/jeffbreidenbach/astrolabel/releases/download/sample-charts/6-calibration.ps) |
 
-You can also print the sample charts using [PDF](https://github.com/jeffbreidenbach/astrolabel/releases/download/sample-charts/astrolabel-sample-charts.pdf) or
-[PostScript](https://github.com/jeffbreidenbach/astrolabel/releases/download/sample-charts/astrolabel-sample-charts-ps.zip).
+You can also print the sample charts using PDF or PostScript.
 
 ## Version
 
@@ -149,36 +148,40 @@ caption and a message: an https link, text, or a file's bytes.
 
 ## Printing
 
-1. **Print every pixel 1:1.** Print at Actual Size (100 %), not Fit to Page.
-   Even then, some printers shrink full-sheet rasters to fit their margins,
-   which resamples the hatching. The small included utility
-   `tools/ipp-print.sh` sends a driverless (IPP Everywhere) printer a 600
-   dpi raster of just its printable area:
+1. **PostScript gives the best results.** If your printer speaks PostScript 3,
+   make a `.ps` chart. It tells the printer which toner goes on every pixel,
+   for more vibrant color, and prints at its exact size. Send it straight to
+   the printer, by its name or address on the network, not from a viewer's
+   print dialog:
 
    ```bash
-   tools/ipp-print.sh out/pillars.pdf color
+   astrolabel encode picture.jpg --out out/chart.ps
+   nc -N my-printer.local 9100 < out/chart.ps
+   ```
+
+2. **PDF works with any printer.** Print at Actual Size (100 %), not Fit to
+   Page. Even then, some printers shrink it to fit their margins, which blurs
+   the hatching. To avoid that, `tools/ipp-print.sh` sends just the printable
+   area to a driverless (IPP Everywhere) printer:
+
+   ```bash
+   astrolabel encode picture.jpg --out out/chart.pdf
+   tools/ipp-print.sh out/chart.pdf color
    ```
 
    Use `gray` instead of `color` for monochrome printing. If more than one
    printer is on the network, it lists them; give the one you want after
    the PDF.
 
-   If the printer speaks PostScript 3, a `.ps` chart gives more vibrant color.
-   It tells the printer which toner goes on every pixel, in CMYK. Send it
-   straight to the printer, by its name or address on the network:
-
-   ```bash
-   astrolabel encode picture.jpg --out out/chart.ps
-   nc -N my-printer.local 9100 < out/chart.ps
-   ```
-2. **Set up the printer.** Run the printer's own color registration and
+3. **Set up the printer.** Run the printer's own color registration and
    calibration, usually in its menu or maintenance tool. Turn off color
    management in the driver, if you can.
-3. **Calibrate a new printer.** Print the calibration sheet, from the
-   sample charts or with:
+4. **Calibrate a new printer.** Print the calibration sheet, from the
+   sample charts or with the command below, as the kind of file you will print
+   (`.ps` or `.pdf`):
 
    ```bash
-   astrolabel calibrate --out out/calibrate.pdf
+   astrolabel calibrate --out out/calibrate.ps
    ```
 
    Scan it at 300 dpi or more, or photograph it flat, evenly lit and
@@ -187,14 +190,14 @@ caption and a message: an https link, text, or a file's bytes.
 
    ```bash
    astrolabel calibrate --image photo.jpg --tones out/my-printer.json
-   astrolabel encode picture.jpg --tones out/my-printer.json --out out/chart.pdf
+   astrolabel encode picture.jpg --tones out/my-printer.json --out out/chart.ps
    ```
 
    The default tone curves suit a Brother HL-3170CDW. Splotches the size of
    cells usually mean poor color registration in the printer, which software
    can only partly correct.
 
-4. **Finer cells.** Charts print with 1.355 mm cells by default. For
+5. **Finer cells.** Charts print with 1.355 mm cells by default. For
    a finer look, with more of the picture's detail and less visible hatching,
    print 0.677 mm cells. Tone curves vary with cell size, so best practice is
    to calibrate with the same cell size you print with.
@@ -203,7 +206,7 @@ caption and a message: an https link, text, or a file's bytes.
    astrolabel encode picture.jpg --cell-mm 0.677 --out out/chart.pdf
    ```
 
-5. **Commercial printing.** A print shop's offset or digital press normally
+6. **Commercial printing.** A print shop's offset or digital press normally
    re-screens images with its own halftone, which would erase the hatching.
    Make the chart at the press's resolution as a `.tif` (for example
    `--dpi 2400 --out out/chart.tif`; cells keep their size on paper): CMYK separations,
