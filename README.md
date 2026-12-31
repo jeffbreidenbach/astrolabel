@@ -150,9 +150,9 @@ caption and a message: an https link, text, or a file's bytes.
 
 1. **PostScript gives the best results.** If your printer speaks PostScript 3,
    make a PostScript chart. It uses the CMYK color space to specify exactly
-   which toner goes on every pixel. That makes it more vibrant and easier to
-   scan, and it prints at its correct size. Send it straight to the printer's
-   network address; print systems such as CUPS may convert it to RGB.
+   which toner goes on every pixel. That makes the chart more vibrant and
+   easier to scan, and it prints at its correct size. Send it straight to the
+   printer's network address; print systems such as CUPS may convert it to RGB.
 
    ```bash
    nc -N my-printer.local 9100 < chart.ps
