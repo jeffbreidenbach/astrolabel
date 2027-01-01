@@ -38,7 +38,7 @@ USAGE
       --linear              printed: no tone curves
       --out <file>          write the chart; .pdf, .png or .tif, or .ps, CMYK
                             for PostScript 3 printers
-      --caption <text>      caption in metadata, and under PDF charts
+      --caption <text>      caption in metadata, and under PDF and .ps charts
                             (default: <picture stem>.caption.txt)
       --screen              optimize for computer display instead of printer
       --puzzle <c>x<r>      cut into c x r jigsaw pieces

@@ -1,6 +1,6 @@
 .\" Man page for astrolabel. Keep the options in step with USAGE in
 .\" src/lib.rs.
-.TH ASTROLABEL 1 2026-12-21 astrolabel "User Commands"
+.TH ASTROLABEL 1 2026-12-31 astrolabel "User Commands"
 .SH NAME
 astrolabel \- encode and decode self-locating halftone charts
 .SH SYNOPSIS
@@ -50,9 +50,14 @@ or with no picture a plain gray chart.
 .BI \-\-out " file"
 Write the chart; the extension picks the format:
 .BR .pdf ,
-.B .png
+.BR .png ,
+.B .tif
 or
-.BR .tif .
+.BR .ps .
+A
+.B .ps
+file is for PostScript 3 printers: its CMYK color says exactly which toner
+goes on every pixel.
 Give it once per format to write several.
 .TP
 .BI \-\-size\-mm " w" x h
@@ -108,7 +113,8 @@ The default curves are for a Brother HL-3170CDW.
 Printed charts: no tone curves.
 .TP
 .BI \-\-caption " text"
-Caption in the file's metadata, and under PDF charts (default: the
+Caption in the file's metadata, and under PDF and PostScript charts
+(default: the
 first line of
 .IB picture-stem .caption.txt
 beside the picture, if present).
@@ -153,7 +159,7 @@ lattice:
 .B .html
 writes a plot,
 .B .csv
-a table with columns x, y, dx, dy, i, j.
+a table with columns i, j, x, y, di, dj.
 .TP
 .BI \-\-data " file"
 Write the payload to
@@ -165,7 +171,13 @@ Nothing is written if no payload is found.
 .RI [ options ]
 .TP
 .BI \-\-out " file"
-Write the calibration sheet, a PDF for printing.
+Write the calibration sheet for printing:
+.BR .pdf ,
+or
+.B .ps
+to calibrate for
+.B .ps
+charts.
 .TP
 .BI \-\-image " file"
 Calculate tone curves from a photo or scan of the printed sheet, and
@@ -203,6 +215,15 @@ Print a chart of a picture, starting the code at cell 0,512:
 .RS
 .nf
 astrolabel encode picture.jpg \-\-origin 0,512 \-\-out chart.pdf
+.fi
+.RE
+.PP
+Print a chart on a PostScript 3 network printer:
+.PP
+.RS
+.nf
+astrolabel encode picture.jpg \-\-out chart.ps
+nc \-N my\-printer.local 9100 < chart.ps
 .fi
 .RE
 .PP
