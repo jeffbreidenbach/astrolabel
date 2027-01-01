@@ -19,6 +19,7 @@
   #drop svg { margin: 0 auto 8px; color: var(--dim); }
   .over #drop, #drop:hover, #drop:focus-within { border-color: var(--accent); }
   .over #sheet { outline: 3px solid var(--accent); outline-offset: 3px; }
+  #other { margin-top: -10px; }
   #file { position: absolute; opacity: 0; width: 1px; height: 1px; }
   textarea, select, input[type=number] { font: inherit; color: inherit; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
   textarea { width: 100%; min-height: 110px; resize: vertical; } select { width: 100%; } input[type=number] { width: 90px; }
@@ -56,20 +57,14 @@
         <option value="215.9x279.4">Letter, 8.5 × 11 in</option>
         <option value="215.9x355.6">Legal, 8.5 × 14 in</option>
         <option value="279.4x431.8">Tabloid, 11 × 17 in</option>
+        <option value="594x841">A1, 594 × 841 mm</option>
+        <option value="420x594">A2, 420 × 594 mm</option>
         <option value="297x420">A3, 297 × 420 mm</option>
         <option value="210x297">A4, 210 × 297 mm</option>
         <option value="148x210">A5, 148 × 210 mm</option>
         <option value="105x148">A6, 105 × 148 mm</option>
         <option value="">Other…</option>
       </select></label>
-    <div class="paper" role="radiogroup" aria-labelledby="as" hidden><span class="name" id="as">File type</span>
-      <label><input type="radio" name="as" id="pdf" checked> PDF</label> &nbsp;
-      <label><input type="radio" name="as" id="ps"> PostScript</label>
-      <p class="dim">PostScript prints better, if your printer supports it.</p></div>
-    <div class="paper" role="radiogroup" aria-labelledby="cells" hidden><span class="name" id="cells">Cell size</span>
-      <label><input type="radio" name="cells" id="standard" checked> Standard</label> &nbsp;
-      <label><input type="radio" name="cells" id="fine"> Fine</label>
-      <p class="dim">Fine shows more detail, but is harder to scan.</p></div>
     <label class="screen"><span class="name">Screen size</span>
       <select id="pixels">
         <option value="1920x1080">1920 × 1080</option>
@@ -80,6 +75,14 @@
     <div id="other" hidden>
       <input type="number" id="w" min="1" step="any" aria-label="Width"> × <input type="number" id="h" min="1" step="any" aria-label="Height"> <span id="unit">mm</span>
     </div>
+    <div class="paper" role="radiogroup" aria-labelledby="as" hidden><span class="name" id="as">File type</span>
+      <label><input type="radio" name="as" id="pdf" checked> PDF</label> &nbsp;
+      <label><input type="radio" name="as" id="ps"> PostScript</label>
+      <p class="dim">PostScript prints better, if your printer supports it.</p></div>
+    <div class="paper" role="radiogroup" aria-labelledby="cells" hidden><span class="name" id="cells">Cell size</span>
+      <label><input type="radio" name="cells" id="standard" checked> Standard</label> &nbsp;
+      <label><input type="radio" name="cells" id="fine"> Fine</label>
+      <p class="dim">Fine shows more detail, but is harder to scan.</p></div>
     <div role="radiogroup" aria-labelledby="color"><span class="name" id="color">Color</span>
       <label><input type="radio" name="color" id="full" checked> Full color</label> &nbsp;
       <label><input type="radio" name="color" id="mono"> Black and white</label></div>
