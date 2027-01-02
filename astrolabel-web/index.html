@@ -126,6 +126,11 @@ function start(k) {
     if (data.broken) start(k);
     waiting[k](data);
   };
+  // worker.js itself didn't load: say so, and load it anew next time.
+  workers[k].onerror = () => {
+    workers[k] = null;
+    waiting[k]({ error: 'Part of this page did not load. Try again.' });
+  };
 }
 function ask(k, q) {
   if (!workers[k]) start(k);

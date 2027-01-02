@@ -50,8 +50,9 @@ const MARGIN: f64 = 6.35;
 
 /// Makes a chart of `picture`, RGB, `pw` × `ph` px (0 × 0: plain gray), that
 /// carries `message`: a link, any other text, or empty. For a sheet of
-/// `width` × `height` mm, turned to suit the picture, as a PDF or, if `ps`, PostScript, with fine cells if `fine`; or if `screen`, for a
-/// screen of `width` × `height` px, the preview then being the chart itself.
+/// `width` × `height` mm, turned to suit the picture, as a PDF or, if `ps`,
+/// PostScript, with fine cells if `fine`; or if `screen`, for a screen of
+/// `width` × `height` px, the preview then being the chart itself.
 /// Draws strip `part` of `parts`. Returns the preview's width, or 0 if the
 /// chart can't be made.
 ///
@@ -187,9 +188,11 @@ impl Ask {
     }
 
     fn payload(&self) -> Option<Payload> {
+        // (A phone's keyboard may make it "Https://".)
+        let https = |s: &str| s.get(..8).is_some_and(|p| p.eq_ignore_ascii_case("https://"));
         match self.message.as_str() {
             "" => None,
-            link if link.starts_with("https://") && !link.contains(char::is_whitespace) => Some(Payload::Url(link.into())),
+            link if https(link) && !link.contains(char::is_whitespace) => Some(Payload::Url(link.into())),
             text => Some(Payload::Text(text.into())),
         }
     }
