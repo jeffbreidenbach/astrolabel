@@ -93,7 +93,6 @@ class MainActivity : ComponentActivity() {
     @Volatile private var frameExposureNs = 0L
     @Volatile private var frameIso = 0
 
-
     // Tracking (analysis thread): the last accepted fix and the chart
     // velocity (cells/frame) of the point under the frame center. The UI
     // thread resets track when the camera is unbound; read it once per frame.
@@ -145,7 +144,6 @@ class MainActivity : ComponentActivity() {
     @Volatile private var screen = Screen.FIX
     /** The chart cell last under the crosshair while locked (for the chart view's marker). */
     private var lastMark: Pair<Double, Double>? = null
-    /** Region last painted (frame-pixel quads) and when, for the Sight view. */
     private var camera: Camera? = null
     private val analysisExecutor = Executors.newSingleThreadExecutor()
     private var analysis: ImageAnalysis? = null
@@ -621,7 +619,7 @@ class MainActivity : ComponentActivity() {
                 if (Telemetry.enabled) Telemetry.line(filesDir, String.format(Locale.US,
                     "measure photo %dx%d jpeg %d shot %.0f ms cells %d cellpx %.2f rms %.4f cell %.4f px ms %.1f",
                     w, h, jpeg.size, shot, result?.count ?: 0, result?.cellPx ?: 0.0, result?.rms ?: 0.0, result?.rmsPx ?: 0.0, ms))
-                val m = MeasuredFrame(Frame(w, h, rotation), bmp, result, ms)
+                val m = MeasuredFrame(Frame(w, h, rotation), bmp, result)
                 runOnUiThread { onMeasured(seq, m) }
             }
 
@@ -685,8 +683,6 @@ class MainActivity : ComponentActivity() {
             if (!scale.isInProgress) tap.onTouchEvent(event)
             true
         }
-        // On the map, gestures move the map (ChartView); a tap refocuses the camera center.
-        chartView.onTap = { focusAt(previewView.width / 2f, previewView.height / 2f) }
     }
 
     /** Focuses at view point ([x], [y]); with [ring], shows the focus ring there. */
@@ -904,7 +900,6 @@ class MainActivity : ComponentActivity() {
             h[6], h[7], h[8] - h[6] * vx - h[7] * vy,
         )
     }
-
 
     @Volatile private var captureLeft = 0
     private var captureNext = 0L

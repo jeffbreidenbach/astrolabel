@@ -239,10 +239,10 @@ fn track(py: Python<'_>, image_bytes: PyReadonlyArray1<'_, u8>, shape: Vec<usize
     py.detach(|| img.track(&previous.core)).map(Fix::from).map_err(|e| decode_err(py, e))
 }
 
-/// Every chart cell the image shows: (N, 2) chart cells (i, j) and (N, 2)
-/// image positions (x, y) of their centers.
+/// (N, 2) chart cells (i, j), and (N, 2) image positions (x, y).
 type Located<'py> = (Bound<'py, PyArray2<i64>>, Bound<'py, PyArray2<f64>>);
 
+/// Every chart cell the image shows, and where its center is.
 #[pyfunction]
 fn locate<'py>(py: Python<'py>, image_bytes: PyReadonlyArray1<'py, u8>, shape: Vec<usize>, fix: &Fix) -> PyResult<Located<'py>> {
     let img = image(&shape, image_bytes.as_slice()?)?;

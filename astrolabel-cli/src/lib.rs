@@ -312,33 +312,21 @@ fn save_sheet_png(sep: &astrolabel_core::encode::Separations, dpi: u32, mono: bo
     let mut enc = png::Encoder::new(std::io::BufWriter::new(f), w as u32, h as u32);
     let ppm = (dpi as f64 / 0.0254).round() as u32;
     enc.set_pixel_dims(Some(png::PixelDimensions { xppu: ppm, yppu: ppm, unit: png::Unit::Meter }));
-    // Palette index (or gray bit) of each pixel.
-    let (bits, index): (usize, Box<dyn Fn(usize) -> u8>) = if mono {
+    if mono {
         enc.set_color(png::ColorType::Grayscale);
         enc.set_depth(png::BitDepth::One);
-        (1, Box::new(|k| 1 - sep.planes[3][k]))
     } else {
         enc.set_color(png::ColorType::Indexed);
         enc.set_depth(png::BitDepth::Four);
         enc.set_palette(TONER_RGB.concat());
-        (4, Box::new(|k| toner_mix(&sep.planes, k)))
-    };
+    }
     enc.add_itxt_chunk("Software".into(), format!("astrolabel, symbology {SYMBOLOGY_VERSION}")).map_err(|e| e.to_string())?;
     enc.add_itxt_chunk("Description".into(), about.into()).map_err(|e| e.to_string())?;
     if let Some(c) = caption {
         enc.add_itxt_chunk("Copyright".into(), c.into()).map_err(|e| e.to_string())?;
     }
-    let row_bytes = (bits * w).div_ceil(8);
-    let mut data = vec![0u8; row_bytes * h];
-    for y in 0..h {
-        for x in 0..w {
-            let v = index(y * w + x);
-            let bit = bits * x;
-            data[y * row_bytes + bit / 8] |= v << (8 - bits - bit % 8);
-        }
-    }
     let mut wr = enc.write_header().map_err(|e| e.to_string())?;
-    wr.write_image_data(&data).map_err(|e| e.to_string())?;
+    wr.write_image_data(&pack(sep, mono).data).map_err(|e| e.to_string())?;
     wr.finish().map_err(|e| e.to_string())
 }
 
@@ -645,7 +633,7 @@ fn cmd_encode(pos: &[String], o: &Opts) -> Result<(), String> {
     let (ex, ey) = (cs.abs() * nx + sn.abs() * ny, sn.abs() * nx + cs.abs() * ny);
     let (px, py) = (CHART_CELLS.0 as f64, CHART_CELLS.1 as f64);
     let (endx, endy) = (origin.0 as f64 + ex, origin.1 as f64 + ey);
-    if origin.0 < 0 || origin.1 < 0 || endx > px || endy > py {
+    if endx > px || endy > py {
         eprintln!(
             "warning: the turned chart covers cells {}..{:.0} x {}..{:.0}, past the code's period ({px} x {py}): addresses there wrap to the period's start",
             origin.0, endx, origin.1, endy
@@ -1718,8 +1706,8 @@ fn pdf_file(objs: &[Vec<u8>], info: usize) -> Vec<u8> {
 }
 
 /// One-page PDF holding an RGB image (8 bits, lossless) at `dpi`, the page
-/// the image's size (plus a strip for a caption). `about` and the caption go in the document info, as in
-/// [`pdf_pages`].
+/// the image's size (plus a strip for a caption). `about` and the caption go
+/// in the document info, as in [`pdf_pages`].
 fn pdf_rgb(img: &image::RgbImage, dpi: u32, about: &str, caption: Option<&str>) -> Vec<u8> {
     let (w, h) = (img.width(), img.height());
     let (pw, ph) = (w as f64 * 72.0 / dpi as f64, h as f64 * 72.0 / dpi as f64);
@@ -1771,7 +1759,7 @@ struct Packed {
     data: Vec<u8>,
 }
 
-/// Packs separations for [`pdf_pages`]: 1 bit a pixel for `mono`, else 4.
+/// Packs separations for [`pdf_pages`] and PNG: 1 bit a pixel for `mono`, else 4.
 fn pack(sep: &Separations, mono: bool) -> Packed {
     if mono {
         pack_mono(sep)
@@ -1819,9 +1807,10 @@ fn pack_bits(sep: &Separations, bits: usize, value: impl Fn(usize) -> u8) -> Pac
 }
 
 /// For the web page (astrolabel-web), not a public API: rows of a chart
-/// packed for [`web_sheet`] (`ps`: for a .ps file), and as an RGB image `1 / shrink` their size, about
-/// as they look printed: in the colors of printed toners, not the pure ones a
-/// PDF asks for them with ([`TONER_RGB`]), mixed as light is in paper.
+/// packed for [`web_sheet`] (`ps`: for a .ps file), and as an RGB image
+/// `1 / shrink` their size, about as they look printed: in the colors of
+/// printed toners, not the pure ones a PDF asks for them with
+/// ([`TONER_RGB`]), mixed as light is in paper.
 #[doc(hidden)]
 pub fn web_rows(planes: [Vec<u8>; 4], width: usize, mono: bool, ps: bool, shrink: usize) -> (Vec<u8>, Vec<u8>) {
     let sep = Separations { width, height: planes[3].len() / width, planes };
@@ -1868,10 +1857,11 @@ pub fn web_sheet(rows: Vec<u8>, (width, height): (usize, usize), paper: (f64, f6
 /// Color: a 4-bit indexed RGB image, each pixel the mix of toners there as
 /// a solid color from [`TONER_RGB`], no interpolation. Driverless printers
 /// take only sRGB or gray raster, and solid colors pass through to solid
-/// toner, where CMYK would be converted and screened. Mono: an /ImageMask filled with DeviceGray 0, which
-/// renderers treat like text, at device resolution with no halftoning at
-/// all. Gray 0, not CMYK (0, 0, 0, 1): color management turns CMYK black
-/// into gray 32, which the printer would screen.
+/// toner, where CMYK would be converted and screened. Mono: an /ImageMask
+/// filled with DeviceGray 0, which renderers treat like text, at device
+/// resolution with no halftoning at all. Gray 0, not CMYK (0, 0, 0, 1):
+/// color management turns CMYK black into gray 32, which the printer would
+/// screen.
 ///
 /// Pages are `paper` pt (or larger if the image doesn't fit), and each image
 /// sits on a whole number of device pixels so it lines up with the printer's

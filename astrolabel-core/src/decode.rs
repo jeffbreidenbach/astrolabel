@@ -289,7 +289,7 @@ pub fn mat3_mul(a: &[f64; 9], b: &[f64; 9]) -> [f64; 9] {
 
 /// Recovers the camera pose from `h`, which maps page millimeters
 /// (origin at the page point seen at the principal point) to image pixels,
-/// for a pinhole camera with focal length `f_px` and principal point (cx, cy).
+/// for a pinhole camera with focal length `f_px`.
 ///
 /// Tilt and distance come from the local foreshortening at the principal
 /// point: along the ray through it, the page's image is scaled by f/Z in the
@@ -298,8 +298,7 @@ pub fn mat3_mul(a: &[f64; 9], b: &[f64; 9]) -> [f64; 9] {
 /// even in a narrow field of view, where the homography's projective terms
 /// (which a full decomposition would rely on) are barely measurable. Those
 /// terms are used only for the sign: which way the page recedes.
-pub fn pose_from_homography(h: &[f64; 9], f_px: f64, cx: f64, cy: f64) -> Option<Pose> {
-    let _ = (cx, cy); // the origin is assumed to be imaged at the principal point
+pub fn pose_from_homography(h: &[f64; 9], f_px: f64) -> Option<Pose> {
     let jac = |x: f64, y: f64| {
         let w = h[6] * x + h[7] * y + h[8];
         let u = (h[0] * x + h[1] * y + h[2]) / w;

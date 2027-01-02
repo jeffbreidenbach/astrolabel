@@ -96,9 +96,6 @@ object ChartPainter {
  */
 class ChartView(ctx: Context) : View(ctx) {
     private companion object { const val TWIST_START = 12f }
-    /** Called on a single tap (the activity refocuses the camera). */
-    var onTap: () -> Unit = {}
-
     /*
      * View modes. FIT: everything painted fits the screen (the default; a
      * double-tap returns to it). ZOOMED: after a pinch, the user's zoom is
@@ -152,10 +149,6 @@ class ChartView(ctx: Context) : View(ctx) {
             if (!Telemetry.enabled) return
             val f = TileCache.save(java.io.File(context.filesDir, "chart.png"))
             android.widget.Toast.makeText(context, if (f) "Saved the chart" else "Nothing to save", android.widget.Toast.LENGTH_SHORT).show()
-        }
-        override fun onSingleTapConfirmed(e: android.view.MotionEvent): Boolean {
-            onTap()
-            return true
         }
     })
 

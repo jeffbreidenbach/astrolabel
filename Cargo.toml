@@ -3,7 +3,7 @@ resolver = "2"
 members = ["astrolabel-core", "astrolabel-cli", "astrolabel-live", "astrolabel-android", "astrolabel-ios", "astrolabel-python", "astrolabel-web"]
 
 # The one software version: every crate, and the Python package (maturin
-# reads it from astrolabel-python, spelling 0.1.0-alpha.1 as 0.1.0a1).
+# reads it from astrolabel-python).
 [workspace.package]
 version = "1.2.1"
 

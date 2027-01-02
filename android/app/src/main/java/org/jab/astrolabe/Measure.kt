@@ -39,10 +39,9 @@ object DeviationColor {
 
 /**
  * One measured photo: its geometry (sensor orientation and the turn that
- * makes it upright), the photo, what was measured (null: no fix) and how
- * long measuring took.
+ * makes it upright), the photo, and what was measured (null: no fix).
  */
-class MeasuredFrame(val frame: MainActivity.Frame, val image: Bitmap, val result: Measured?, val ms: Double)
+class MeasuredFrame(val frame: MainActivity.Frame, val image: Bitmap, val result: Measured?)
 
 /**
  * A measured photo: the photo, darkened, and over it each cell a small

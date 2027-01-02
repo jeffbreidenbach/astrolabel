@@ -941,8 +941,9 @@ impl Graph {
     /// Belief propagation (sum-product), layered: each check in turn takes
     /// its bits' latest beliefs and updates them at once, which converges in
     /// about half the sweeps of flooding. After each sweep, calls `done`
-    /// with the hard decisions and the bits' log-likelihood ratios of 0; stops when it returns true, when the
-    /// count of weak bits has not fallen for a while, or after `max` sweeps.
+    /// with the hard decisions and the bits' log-likelihood ratios of 0;
+    /// stops when it returns true, when the count of weak bits has not fallen
+    /// for a while, or after `max` sweeps.
     fn propagate(&self, max: usize, done: &mut dyn FnMut(&[u64], &[f32]) -> bool) -> Vec<f32> {
         // Stops once the count of weak bits has not fallen for STALL sweeps.
         const STALL: usize = 8;

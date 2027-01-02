@@ -16,6 +16,7 @@
 //! cancels the camera's own tone curve.
 
 use astrolabel_core::chart::Tones;
+use astrolabel_core::decode::mat3_mul;
 use astrolabel_core::region::invert;
 use astrolabel_core::ToneCurves;
 use std::collections::BTreeMap;
@@ -202,12 +203,8 @@ fn fit_homography(src: &[(f64, f64)], dst: &[(f64, f64)]) -> Option<[f64; 9]> {
     // Undo the normalizations: H = Td⁻¹ · N · Ts.
     let ts = [ss, 0.0, -ss * sx, 0.0, ss, -ss * sy, 0.0, 0.0, 1.0];
     let td_inv = [1.0 / ds, 0.0, dx, 0.0, 1.0 / ds, dy, 0.0, 0.0, 1.0];
-    let h = mul(&td_inv, &mul(&n, &ts));
+    let h = mat3_mul(&td_inv, &mat3_mul(&n, &ts));
     Some(h.map(|v| v / h[8]))
-}
-
-fn mul(a: &[f64; 9], b: &[f64; 9]) -> [f64; 9] {
-    std::array::from_fn(|k| (0..3).map(|j| a[k / 3 * 3 + j] * b[j * 3 + k % 3]).sum())
 }
 
 /// A fit affine map (as a homography) taking `src` to `dst`.

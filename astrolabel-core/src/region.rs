@@ -327,9 +327,10 @@ pub fn verified_region<const C: usize>(
     let (ci0, cj0) = (bx0 * bs, by0 * bs);
 
     // Each cell (None where not fully inside the image): 8 × 8 samples 2 px
-    // apart across its 16 px, and each hatch line direction's energy over them (sums of a whole number of
-    // periods, so flat tone adds nothing). The measure is their normalized
-    // difference, +1 for hatch lines along x + y (h-bit 1), along the first axis.
+    // apart across its 16 px, and each hatch line direction's energy over
+    // them (sums of a whole number of periods, so flat tone adds nothing).
+    // The measure is their normalized difference, +1 for hatch lines along
+    // x + y (h-bit 1), along the first axis.
     const SL: usize = 8;
     // Hatch line energy (amplitude of the hatch line frequency relative to the mean
     // level) below which a cell is not chart. Simulated at the app's scale
@@ -449,7 +450,7 @@ pub fn verified_region<const C: usize>(
         const COHERENT: f64 = 0.6;
         let placed = z.iter().all(|z| z[0].hypot(z[1]) > COHERENT * z[2]);
         let shift = if placed {
-            // In periods; x + y is sampled a quarter period on (see lphase).
+            // In periods; x + y is sampled a quarter period on.
             let phase = |z: [f64; 3]| z[1].atan2(z[0]) / std::f64::consts::TAU;
             let (p, m) = (0.25 - phase(z[0]), -phase(z[1]));
             let (p, m) = (p - p.round(), m - m.round());

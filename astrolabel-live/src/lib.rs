@@ -194,7 +194,7 @@ pub fn decode(frame: &DecodeFrame, ask: &DecodeAsk) -> Result<(i32, [f64; OUT_LE
             // Page millimeters around the decoded point → frame pixels.
             let mm = [1.0 / pitch_mm, 0.0, f.x, 0.0, 1.0 / pitch_mm, f.y, 0.0, 0.0, 1.0];
             let hl = mat3_mul(&hf, &mm);
-            if let Some(p) = pose_from_homography(&hl, f_px, (w as f64 - 1.0) / 2.0, (h as f64 - 1.0) / 2.0) {
+            if let Some(p) = pose_from_homography(&hl, f_px) {
                 o[15..20].copy_from_slice(&[p.distance_mm, p.height_mm, p.tilt_deg, p.tilt_dir_deg, p.roll_deg]);
             }
         }

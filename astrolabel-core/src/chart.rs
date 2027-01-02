@@ -199,8 +199,9 @@ impl Tones {
 
     /// How hatch lines look, `roots` being [`OVERLAPS`] to the power 1 / 2.5
     /// (as is the result, for speed). The lines share centers, so a cell is
-    /// stripes: bare paper, and each set of toners that overlap. Their colors mix as Yule and Nielsen have it (light spreads in the
-    /// paper), at n = 2.5 with each line 3 % of the period wider than drawn.
+    /// stripes: bare paper, and each set of toners that overlap. Their colors
+    /// mix as Yule and Nielsen have it (light spreads in the paper), at
+    /// n = 2.5 with each line 3 % of the period wider than drawn.
     fn stripes(roots: &[[f32; 3]; 16], coverage: [f32; 4]) -> [f32; 3] {
         let wide = coverage.map(|c| if c > 0.0 { (c + 0.03).min(1.0) } else { 0.0 });
         let mut order = [0usize, 1, 2, 3];
@@ -1323,9 +1324,8 @@ pub fn decode_chart(img: &Image, codes: &CodeSet, p: &DecodeParams) -> Result<Fi
     Ok(fix)
 }
 
-/// Alignment scores of the window corners (i0, j0) = (a + w·t, b + h·u), w × h the
-/// mask's sides,
-/// as [`crate::decode`]'s `align` defines them:
+/// Alignment scores of the window corners (i0, j0) = (a + w·t, b + h·u),
+/// w × h the mask's sides, as [`crate::decode`]'s `align` defines them:
 /// −Σ s[row][col]·α(i0 + col, (ry + row) mod il)·β(j0 + row, (rx + col) mod il),
 /// with α, β the ±1 forms of hx, hy. Calls `put(score, i0, j0)` for each.
 #[allow(clippy::too_many_arguments)]
