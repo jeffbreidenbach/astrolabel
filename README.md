@@ -15,7 +15,7 @@ A. Koekemoer, A. Pagan (STScI), [CC BY 4.0](https://creativecommons.org/licenses
 
 1. Get the app for [Android](https://play.google.com/store/apps/details?id=org.jab.astrolabe).
 2. Scan a [sample chart](https://jeffbreidenbach.github.io/astrolabel/).
-3. Create your own [chart](https://jeffbreidenbach.github.io/astrolabel/encode/).
+3. [Create](https://jeffbreidenbach.github.io/astrolabel/encode/) your own.
 
 You can also print sample charts using PDF or PostScript.
 
